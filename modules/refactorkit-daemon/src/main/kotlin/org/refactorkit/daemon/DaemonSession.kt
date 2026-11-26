@@ -2903,6 +2903,7 @@ class DaemonSession(
         val inlineVariable = operation == "inlineVariable"
         val inlineMethod = operation == "inlineMethod"
         val reorder = operation == KotlinSavedReorderParameters.OPERATION
+        val addParameter = operation == KotlinSavedReorderParameters.ADD_OPERATION
         val family = when {
             move -> "kotlin.move"
             extraction -> "kotlin.extractVariable"
@@ -2910,6 +2911,7 @@ class DaemonSession(
             inlineVariable -> "kotlin.inlineVariable"
             inlineMethod -> "kotlin.inlineMethod"
             reorder -> "kotlin.reorderParameters"
+            addParameter -> "kotlin.addIntParameter"
             else -> "kotlin.safeDelete"
         }
         fun refuse(code: String, message: String): Nothing = throw JsonRpcException(
@@ -2959,6 +2961,8 @@ class DaemonSession(
             (item as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
         }
         val reorderMutation = reorder && !parametersOnly
+        val parameterName = (arguments["name"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
+        val defaultArgument = (arguments["defaultArgument"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.intOrNull
         when {
             move && (arguments.keys != setOf("targetPackage", "acceptExternalConsumerRisk") || destination == null || risk == null) ->
                 throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin move requires a target package and explicit risk acceptance")
@@ -2966,7 +2970,10 @@ class DaemonSession(
                 throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin $operation requires arguments.$nameKey")
             reorderMutation && (arguments.keys != setOf("order") || order?.size != 2) ->
                 throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin parameter reorder requires arguments.order with two names")
-            !move && !rangedSelection && !reorderMutation && arguments.isNotEmpty() ->
+            addParameter && (arguments.keys != setOf("name", "type", "defaultArgument") ||
+                parameterName == null || arguments["type"] != JsonPrimitive("Int") || defaultArgument == null) ->
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin Add Parameter requires name, type Int and a signed JSON integer defaultArgument")
+            !move && !rangedSelection && !reorderMutation && !addParameter && arguments.isNotEmpty() ->
                 throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin $operation accepts no operation arguments")
         }
         val expected = p.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")
@@ -3012,6 +3019,8 @@ class DaemonSession(
         val read = JavaBoundContext.read(javaContextRequest(p), { scanWorkspace(root) }, cancellation) { context ->
             when {
                 reorder -> KotlinSavedReorderParameters.preview(context, path, range.start, checkNotNull(order), toolchain, cancellation)
+                addParameter -> KotlinSavedReorderParameters.previewAddition(context, path, range.start,
+                    checkNotNull(parameterName), checkNotNull(defaultArgument), toolchain, cancellation)
                 move -> KotlinSavedTopLevelFunctionMove.preview(context, path, range.start, checkNotNull(destination),
                     checkNotNull(risk), toolchain, cancellation)
                 extraction -> KotlinSavedLocalInitializerExtractVariable.preview(context, path, range, checkNotNull(newName),
@@ -3120,7 +3129,8 @@ class DaemonSession(
             "kotlinExtractVariableRange" to "extractVariable",
             "kotlinExtractMethodRange" to "extractMethod",
             "kotlinInlineMethodPosition" to "inlineMethod",
-            "kotlinChangeSignaturePosition" to KotlinSavedReorderParameters.OPERATION,
+            "kotlinChangeSignaturePosition" to if (operation == KotlinSavedReorderParameters.ADD_OPERATION)
+                KotlinSavedReorderParameters.ADD_OPERATION else KotlinSavedReorderParameters.OPERATION,
             "kotlinInlineVariablePosition" to "inlineVariable",
         ).filterKeys { it in p }
         if (savedSelections.isNotEmpty()) {
@@ -3134,7 +3144,8 @@ class DaemonSession(
             when (operation) {
                 "extractVariable" -> missing("kotlinExtractVariableRange")
                 "inlineVariable" -> missing("kotlinInlineVariablePosition")
-                KotlinSavedReorderParameters.OPERATION, "reorderParameters" -> missing("kotlinChangeSignaturePosition")
+                KotlinSavedReorderParameters.OPERATION, "reorderParameters",
+                KotlinSavedReorderParameters.ADD_OPERATION, "addParameter" -> missing("kotlinChangeSignaturePosition")
             }
         }
         if (requestedLanguage == "kotlin" && (operation == "formatFile" ||
@@ -3964,6 +3975,7 @@ class DaemonSession(
         val savedKotlinExtractMethod = plan.authorityLease?.kind == KotlinSavedExtractMethod.LEASE_KIND
         val savedKotlinInlineMethod = plan.authorityLease?.kind == KotlinSavedInlineMethod.LEASE_KIND
         val savedKotlinReorder = plan.authorityLease?.kind == KotlinSavedReorderParameters.LEASE_KIND
+        val savedKotlinAddParameter = plan.authorityLease?.kind == KotlinSavedReorderParameters.ADD_LEASE_KIND
         val savedKotlinSafeDelete = plan.authorityLease?.kind == KotlinSavedPrivateFunctionSafeDelete.LEASE_KIND
         val boundKotlinToolchain = cursorToolchain
             ?: plan.authorityLease?.attributes?.get(KotlinSavedOrganizeImports.TOOLCHAIN_ATTRIBUTE)
@@ -3974,6 +3986,7 @@ class DaemonSession(
             ?: plan.authorityLease?.attributes?.get(KotlinSavedExtractMethod.TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedInlineMethod.TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedReorderParameters.TOOLCHAIN_ATTRIBUTE)
+            ?: plan.authorityLease?.attributes?.get(KotlinSavedReorderParameters.ADD_TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedLocalInitializerInlineVariable.TOOLCHAIN_ATTRIBUTE)
         if (pending.languageId == "kotlin") {
             val lease = values.string("semanticLease") ?: missing("semanticLease")
@@ -3994,6 +4007,7 @@ class DaemonSession(
                         savedKotlinExtractMethod -> "kotlin.extractMethodAuthorityStale"
                         savedKotlinInlineMethod -> "kotlin.inlineMethodAuthorityStale"
                         savedKotlinReorder -> KotlinSavedReorderParameters.STALE_CODE
+                        savedKotlinAddParameter -> KotlinSavedReorderParameters.ADD_STALE_CODE
                         savedKotlinInline -> KotlinSavedLocalInitializerInlineVariable.STALE_CODE
                         else -> "kotlin.renameAuthorityStale"
                     }
@@ -5535,7 +5549,7 @@ class DaemonSession(
             DaemonMethodCapability(
                 KotlinSavedReorderParameters.PARAMETERS_METHOD, "beta-contract", true, false,
                 mapOf("savedCursor" to true, "declaredParameterOrder" to true, "semanticLease" to true,
-                    KotlinSavedReorderParameters.TEST_PARAMETERS_FEATURE to true),
+                    KotlinSavedReorderParameters.TEST_PARAMETERS_FEATURE to true, KotlinSavedReorderParameters.ADD_TARGET_FEATURE to true),
             ),
             DaemonMethodCapability(
                 "kotlin.symbols", "experimental", true, false,
@@ -5575,6 +5589,8 @@ class DaemonSession(
                 KotlinSavedReorderParameters.PREVIEW_CAPABILITY to true,
                 KotlinSavedReorderParameters.TEST_PREVIEW_CAPABILITY to true,
                 KotlinSavedReorderParameters.REBIND_CAPABILITY to true,
+                KotlinSavedReorderParameters.ADD_PREVIEW_CAPABILITY to true,
+                KotlinSavedReorderParameters.ADD_REBIND_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.PREVIEW_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.TEST_PREVIEW_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.REBIND_CAPABILITY to true,
@@ -5605,6 +5621,7 @@ class DaemonSession(
                 KotlinSavedInlineMethod.APPLY_CAPABILITY to true,
                 KotlinSavedReorderParameters.APPLY_CAPABILITY to true,
                 KotlinSavedReorderParameters.TEST_APPLY_CAPABILITY to true,
+                KotlinSavedReorderParameters.ADD_APPLY_CAPABILITY to true,
                 KotlinSavedInlineMethod.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.APPLY_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.TEST_APPLY_CAPABILITY to true,

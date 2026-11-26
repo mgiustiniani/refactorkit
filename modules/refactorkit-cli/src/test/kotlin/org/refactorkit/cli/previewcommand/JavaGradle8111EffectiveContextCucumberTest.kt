@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -51,6 +52,7 @@ import org.junit.platform.suite.api.Suite
 @SelectClasspathResource("kotlin-jvm-extract-method.feature")
 @SelectClasspathResource("kotlin-jvm-inline-method.feature")
 @SelectClasspathResource("kotlin-jvm-change-signature-reorder-parameters.feature")
+@SelectClasspathResource("kotlin-jvm-change-signature-add-parameter.feature")
 @SelectClasspathResource("kotlin-jvm-inline-variable.feature")
 @SelectClasspathResource("kotlin-jvm-saved-private-rename.feature")
 @SelectClasspathResource("kotlin-jvm-project-style-aware-formatting.feature")
@@ -96,6 +98,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-preserves-other-callable-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-reorder-int-parameters-preserves-argument-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-test-reorder-int-parameters-preserves-test-bindings or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-005#saved-kotlin-add-int-parameter-preserves-existing-arguments or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-inline-method-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-EXTRACT-VARIABLE-001#saved-kotlin-test-extract-variable-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-INLINE-VARIABLE-001#saved-kotlin-inline-variable-verifies-one-local-read or " +
@@ -705,6 +708,124 @@ class KotlinDraftAssistSteps {
             assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
             val expected = original.replace("$helper\n", "").replace("seed()", "(40 + 2)")
             assertEquals(expected, Files.readString(source))
+            val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+            assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
+            assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
+            assertEquals(before, images())
+            savedRefactoringRolledBack = true
+        }
+    }
+
+    @When("the daemon adds a saved Kotlin integer parameter with {string} evidence")
+    fun addSavedKotlinParameter(mode: String) {
+        val source = root.resolve(path)
+        val file = source.resolveSibling("Addition.kt")
+        val relative = root.relativize(file).joinToString("/")
+        val packageLine = Files.readAllLines(source).first()
+        val declaration = "private fun scaleForAddition(value: Int): Int = value * 2"
+        val positional = "fun positional(): Int = /* 😀 */ scaleForAddition(4)"
+        val named = "fun named(): Int = scaleForAddition(value = 4)"
+        val original = "$packageLine\n\n$declaration\n$positional\n$named\n" +
+            if (mode == "reference") "val reference = ::scaleForAddition\n" else ""
+        Files.writeString(file, original)
+        before = images()
+        val journal = root.resolve(".refactorkit/transactions")
+        withSavedRefactoringDaemon { daemon, start ->
+            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+            val authority = start()
+            val features = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+                .associate { it.getValue("name").jsonPrimitive.content to it["features"]?.jsonObject }
+            assertEquals(JsonPrimitive(true), features["refactor.preview"]?.get("kotlinSavedAddIntParameter"))
+            assertEquals(JsonPrimitive(true), features["refactor.preview"]?.get("kotlinSavedAddIntParameterLeaseRebind"))
+            assertEquals(JsonPrimitive(true), features["refactor.apply"]?.get("kotlinSavedAddIntParameterVerifiedApply"))
+            assertEquals(JsonPrimitive(true), features["kotlin.changeSignatureParameters"]?.get("addIntParameterTargets"))
+            val line = if (maven) declaration else positional
+            val selection = buildJsonObject {
+                put("languageId", "kotlin")
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                put("kotlinChangeSignaturePosition", buildJsonObject {
+                    put("path", relative)
+                    put("position", position(line.indexOf("scaleForAddition"), original.lines().indexOf(line)))
+                })
+            }
+            fun checkParameters(current: JsonObject, names: List<String>) {
+                val response = call("kotlin.changeSignatureParameters", JsonObject(current + selection))
+                assertEquals(JsonPrimitive("ready"), response["status"], response.toString())
+                assertEquals(current["expectedSnapshotHash"], response["snapshotHash"])
+                assertEquals(current["semanticLease"], response["semanticLease"])
+                val parameters = response.getValue("parameters").jsonArray.map { it.jsonObject }
+                assertEquals(names, parameters.map { it.getValue("name").jsonPrimitive.content })
+                val text = Files.readAllLines(file)
+                for ((index, parameter) in parameters.withIndex()) {
+                    assertEquals(JsonPrimitive(index), parameter["ordinal"])
+                    assertEquals(JsonPrimitive("kotlin.Int"), parameter["type"])
+                    val range = parameter.getValue("range").jsonObject
+                    val start = range.getValue("start").jsonObject
+                    val end = range.getValue("end").jsonObject
+                    val row = start.getValue("line").jsonPrimitive.int
+                    assertEquals(row, end.getValue("line").jsonPrimitive.int)
+                    assertEquals(names[index], text[row].substring(start.getValue("character").jsonPrimitive.int,
+                        end.getValue("character").jsonPrimitive.int))
+                }
+            }
+            checkParameters(authority, listOf("value"))
+            assertEquals(before, images())
+            assertFalse(Files.exists(journal))
+            val argument = when (mode) {
+                "minimum" -> Int.MIN_VALUE
+                "maximum" -> Int.MAX_VALUE
+                else -> 0
+            }
+            val request = JsonObject(authority + selection + buildJsonObject {
+                put("operation", "changeSignature.addParameter")
+                put("arguments", buildJsonObject {
+                    put("name", if (mode == "collision") "value" else "extra")
+                    put("type", "Int"); put("defaultArgument", argument)
+                })
+            })
+            fun refused(method: String, parameters: JsonObject, code: String) {
+                val failure = runCatching { call(method, parameters) }.exceptionOrNull() as? JsonRpcException
+                assertEquals(JsonPrimitive(code), failure?.data?.jsonObject?.get("refusalCode"), failure.toString())
+                assertFalse(Files.exists(journal))
+            }
+            if (mode == "collision" || mode == "reference") {
+                val reason = if (mode == "collision") "kotlin.addIntParameterNameConflict" else "kotlin.reorderParametersReferencesIncomplete"
+                refused("refactor.preview", request, reason)
+                assertEquals(before, images())
+                return@withSavedRefactoringDaemon
+            }
+            val plan = call("refactor.preview", request)
+            assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
+            assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
+            val diff = plan.getValue("structuredDiff").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive("modifyFile"), diff["type"])
+            assertEquals(JsonPrimitive(relative), diff["path"])
+            assertEquals(before, images())
+            assertFalse(Files.exists(journal))
+            val id = "planId" to plan.getValue("planId")
+            if (mode == "drift") {
+                val changed = original.replace("value * 2", "value * 3")
+                Files.writeString(file, changed)
+                try {
+                    refused("refactor.apply", JsonObject(authority + id), "java.context.snapshotStale")
+                    assertEquals(changed, Files.readString(file))
+                } finally {
+                    Files.writeString(file, original)
+                }
+                return@withSavedRefactoringDaemon
+            }
+            assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+            refused("refactor.apply", JsonObject(authority + id), "kotlin.addIntParameterAuthorityStale")
+            val renewed = start()
+            assertEquals(authority["javaContext"], renewed["javaContext"])
+            val applied = call("refactor.apply", JsonObject(renewed + id))
+            assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
+            assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
+            val expected = original.replace("scaleForAddition(value: Int)", "scaleForAddition(value: Int, extra: Int)")
+                .replace("scaleForAddition(4)", "scaleForAddition(4, $argument)")
+                .replace("scaleForAddition(value = 4)", "scaleForAddition(value = 4, extra = $argument)")
+            assertEquals(expected, Files.readString(file))
+            checkParameters(start(), listOf("value", "extra"))
             val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
             assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
             assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())

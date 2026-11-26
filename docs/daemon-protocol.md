@@ -787,6 +787,33 @@ report `sourceSetKind: "test"` and `javaEvidence`. Values
 MAIN classes from captured build outputs. The compiler proof uses the
 isolated TEST classpath and the bound MAIN class image.
 
+Saved Kotlin/JVM Change Signature Add Parameter
+
+Discover `addIntParameterTargets` on `kotlin.changeSignatureParameters`
+for a saved private top-level Kotlin MAIN function with one explicit
+`Int` parameter and an `Int` return. Use the same read request and
+authority as Reorder Parameters. The reader takes no `arguments` and
+returns one exact parameter name, ordinal zero, type `kotlin.Int`, and
+the name's UTF-16 range. The two-parameter reader remains available.
+
+Discover `kotlinSavedAddIntParameter` and
+`kotlinSavedAddIntParameterLeaseRebind` on `refactor.preview` and
+`kotlinSavedAddIntParameterVerifiedApply` on `refactor.apply`.
+Send `operation: "changeSignature.addParameter"`, the same saved cursor
+and authority, and `arguments: {"name":"extra","type":"Int","defaultArgument":0}`.
+`defaultArgument` accepts signed JSON integers from `-2147483648`
+through `2147483647`. It is inserted at call sites. The declaration
+receives a new explicit last parameter.
+
+K2 checks the identity change from `(I)I` to `(II)I` and preserves the
+existing parameter and argument bindings. Positional calls append the
+literal. Named calls append a new label and literal with the existing
+argument bytes preserved. The first cell accepts direct calls with a
+decimal Int literal or an immutable local read. A name collision,
+an unproven reference or an outdated authority refuses before writing.
+The same plan ID can rebind to a renewed Kotlin lease. Apply verifies
+under lock and rollback uses the Apply transaction ID.
+
 Saved Kotlin/JVM Extract Method
 
 Discover `kotlinSavedExtractMethodIntExpression` and

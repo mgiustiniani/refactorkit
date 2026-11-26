@@ -3391,6 +3391,16 @@ The reconciled source set covers twenty-eight feature documents, 60 repository-u
 |`@partial`. Linux daemon evidence covers evaluated Maven and synchronized Gradle MAIN and owning Kotlin TEST source sets with JDK 21. TEST is qualified before the first build and with MAIN outputs present. The contract is recorded in link:../daemon-protocol.md[the daemon protocol].
 |The acceptance compares declaration order across Apply, exact named argument text, direct literal and local reads, effect refusal, stale authority, and rollback.
 
+|REQ-KOTLIN-CHANGE-SIGNATURE-005
+|Append an explicit Int parameter to one saved private top-level Kotlin MAIN function
+|Kotlin JVM daemon consumer with an authoritative saved cursor and declaration-order read.
+|K2 verifies the descriptor change and retained parameter and caller bindings. Direct positional and named calls receive a signed Int literal without changes to existing argument bytes. Verified Apply and exact rollback use the same saved authority.
+|`@REQ-KOTLIN-CHANGE-SIGNATURE-005#saved-kotlin-add-int-parameter-preserves-existing-arguments`
+|`UC-KOTLIN-CHANGE-SIGNATURE`, `UC-APPLY-PATCH`, and `UC-ROLLBACK`.
+|`features/kotlin-jvm-change-signature-add-parameter.feature`
+|`@partial`. Maven and Gradle MAIN on JDK 21. See link:../daemon-protocol.md[the daemon protocol].
+|The bounded acceptance covers parameter order and range, both signed Int extremes, both call forms, collision, callable reference, stale authority, and rollback.
+
 |REQ-KOTLIN-IMPORT-STYLE-001
 |Apply a snapshot-bound Kotlin import layout to retained directives (default official layout and bounded `.editorconfig` grouping)
 |Kotlin JVM workspace maintainer through the Kotlin adapter; bounded snapshot-bound import-layout preview with read-only behavior and managed apply/rollback.
