@@ -102,6 +102,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-reorder-int-parameters-preserves-argument-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-test-reorder-int-parameters-preserves-test-bindings or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-open-calls-preserve-inferred-initializers or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-imports-keep-binding-with-one-main-image or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-signatures-and-imports-attest-companion-buffers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-drafts-share-an-attested-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-draft-diagnostics-report-compiler-ranges or " +
@@ -809,7 +810,7 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon reviews a companion Kotlin draft with {string} evidence")
     fun reviewCompanionKotlinDraft(mode: String) {
-        if (mode == "companion-test") return savedKotlinTestReads(mode)
+        if (mode.startsWith("companion-test")) return savedKotlinTestReads(mode)
         prepareSavedKotlinCycle()
         val source = root.resolve(path)
         val packageLine = Files.readAllLines(source).first()
@@ -827,7 +828,8 @@ class KotlinDraftAssistSteps {
         val (first, second) = files
         val declarationPath = root.relativize(first).joinToString("/")
         val usePath = root.relativize(second).joinToString("/")
-        val test = mode == "companion-test"
+        val test = mode.startsWith("companion-test")
+        val warm = mode.endsWith("-warm")
         val packageLine = Files.readAllLines(second).first()
         val packageName = packageLine.removePrefix("package ")
         val function = "draftOnlyOffer"
@@ -884,7 +886,7 @@ class KotlinDraftAssistSteps {
             assertEquals(authority["expectedSnapshotHash"], attestation["baseSnapshotHash"])
             if (test) {
                 assertEquals(JsonPrimitive("test"), reply["sourceSetKind"])
-                assertEquals(JsonPrimitive("saved-main-source-classes"), reply["javaEvidence"])
+                assertEquals(JsonPrimitive(if (warm) "attested-main-output" else "saved-main-source-classes"), reply["javaEvidence"])
             }
             return reply
         }
@@ -935,7 +937,7 @@ class KotlinDraftAssistSteps {
             }
         }
         assertEquals(before, images())
-        Files.walk(root).use { entries -> assertFalse(entries.anyMatch { it.toString().endsWith(".class") }) }
+        Files.walk(root).use { entries -> assertEquals(warm, entries.anyMatch { it.toString().endsWith(".class") }) }
     }
 
     @When("the daemon evaluates two Kotlin drafts with {string} evidence")
@@ -2331,7 +2333,7 @@ class KotlinDraftAssistSteps {
         val testEditor = case.startsWith("editor-test-")
         val testDraftDiagnostics = case == "test-diagnostics"
         val multiDraft = case.startsWith("multi-")
-        val companionDraft = case == "companion-test"
+        val companionDraft = case.startsWith("companion-test")
         val inferredOpen = case.startsWith("inferred-open-test")
         val testRename = case.startsWith("test-rename-")
         val testDelete = case.startsWith("test-delete-")
@@ -2350,7 +2352,7 @@ class KotlinDraftAssistSteps {
         val ambiguousImport = case == "test-import-ambiguous"
         val hiddenJdkImport = case == "test-import-jdk-hidden"
         val exportedJdkImport = case == "test-import-jdk-exported"
-        val withoutOutputs = mainDiagnostics || multiDraft || companionDraft || inferredOpen || case in setOf("source-only", "main-unproven", "test-references-cold",
+        val withoutOutputs = mainDiagnostics || multiDraft || companionDraft && !case.endsWith("-warm") || inferredOpen || case in setOf("source-only", "main-unproven", "test-references-cold",
             "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
             "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused", "test-diagnostics")
         if (withoutOutputs || (testRename || testDelete || testOrganize || testFormat || localInitializer || testMethod || testReorder || testAdd || testRemove || testWiden) && !case.endsWith("-warm")) {

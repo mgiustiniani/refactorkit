@@ -562,6 +562,9 @@ the type is declared in another overlay document. K2 proves a unique
 top-level type in the owning source set and checks both the proposed import
 and a fully qualified control. An ambiguous candidate is refused. The
 response contains one editor-buffer edit for the selected document.
+For TEST, each compiler check in the request uses the same verified
+MAIN class image. The provider checks saved outputs and the temporary
+image for changes and discards the image when the request ends.
 
 When the runtime advertises `kotlinDraftExpectedOverlayHash`, a draft
 query can send `expectedOverlayHash` from an earlier

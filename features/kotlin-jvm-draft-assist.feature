@@ -145,3 +145,16 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | inferred-open-test     |
       | Maven        | inferred-open-overload |
       | Gradle multi | inferred-open-test-overload |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-imports-keep-binding-with-one-main-image
+  Scenario Outline: Kotlin TEST imports keep binding with one MAIN image
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon reviews a companion Kotlin draft with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                |
+      | Maven        | companion-test      |
+      | Gradle multi | companion-test      |
+      | Maven        | companion-test-warm |
+      | Gradle multi | companion-test-warm |

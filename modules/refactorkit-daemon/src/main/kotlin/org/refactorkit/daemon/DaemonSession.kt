@@ -1579,19 +1579,24 @@ class DaemonSession(
             val quickFix = operation == KotlinDraftAssistKind.ADD_MISSING_IMPORT
             val verifyDocument = diagnostics || quickFix || "expectedDocumentVersion" in params || "expectedDocumentSha256" in params
             val stale = verifyDocument && !matchesKotlinDraftDocument(params, overlay, path)
+            val documents = overlay.documents.map { it.path }.toSet()
             fun analyze(snapshot: ProjectSnapshot) = MixedKotlinReadService.analyzeDraft(
-                context, snapshot, path, toolchain, cancellation, captureImportScope = quickFix,
-                testEditorDocuments = overlay.documents.map { it.path }.toSet(), captureDraftDiagnosticRanges = diagnostics,
+                context, snapshot, path, toolchain, cancellation,
+                testEditorDocuments = documents, captureDraftDiagnosticRanges = diagnostics,
             )
             val assist = when {
                 expectedOverlayHash != null && expectedOverlayHash != overlay.overlayHash ->
                     KotlinDraftAssistResult.Refused("kotlin.draftAuthorityStale", "The Kotlin overlay does not match the expected documents")
                 stale -> KotlinDraftAssistResult.Refused("kotlin.draftAuthorityStale", "The selected Kotlin document version or hash is stale")
                 operation == null -> KotlinDraftAssist.diagnostics(overlay, path, limit, context.view.contextHash, cancellation, ::analyze)
-                else -> KotlinDraftAssist.query(
-                    overlay, operation, path, checkNotNull(point), limit, context.view.contextHash, cancellation,
-                    quickFixContext = context.takeIf { quickFix }, analyze = ::analyze,
-                )
+                else -> {
+                    fun query(analyzer: (ProjectSnapshot) -> MixedKotlinReadResult) = KotlinDraftAssist.query(
+                        overlay, operation, path, checkNotNull(point), limit, context.view.contextHash, cancellation,
+                        quickFixContext = context.takeIf { quickFix }, analyze = analyzer,
+                    )
+                    if (quickFix) MixedKotlinReadService.withDraftImportAnalyzer(context, path, toolchain, cancellation, documents, ::query)
+                    else query(::analyze)
+                }
             }
             overlay to assist
         }

@@ -38,6 +38,49 @@ internal object KotlinTestSourceReads {
     private const val MAX_ENTRIES = 4_096
     private const val MAX_BYTES = 32 * 1024 * 1024L
 
+    internal data class MainImageKey(
+        val snapshotHash: String,
+        val provider: String,
+        val module: String,
+        val sourceSet: String,
+        val toolchainHash: String,
+        val classpath: List<Path>,
+        val outputPaths: List<Path>,
+        val outputEvidence: List<ClasspathEvidence>,
+    )
+
+    internal data class MainImage(
+        val classpath: List<Path>,
+        val classes: Set<String>,
+        val evidence: MixedKotlinJavaEvidence,
+        val fingerprints: List<ClasspathEvidence>,
+    )
+
+    /** Owns the private temporary archives until the last proof in one request. */
+    internal class MainImageLease : AutoCloseable {
+        private var scratch: Path? = null
+        var key: MainImageKey? = null
+        var image: MainImage? = null
+
+        fun directory(): Path = scratch ?: Files.createTempDirectory("refactorkit-kotlin-test-main-").also { scratch = it }
+
+        override fun close() {
+            scratch?.toFile()?.deleteRecursively()
+            scratch = null
+            key = null
+            image = null
+        }
+    }
+
+    private fun bootstrapUnavailable() = MixedKotlinReadResult.Refused(
+        "kotlin.testMainBootstrapUnavailable", "Saved MAIN sources could not be compiled with their isolated MAIN classpaths",
+    )
+
+    private sealed interface MainImageCapture {
+        data class Ready(val image: MainImage) : MainImageCapture
+        data class Refused(val result: MixedKotlinReadResult.Refused) : MainImageCapture
+    }
+
     fun analyze(
         context: JavaBoundContext,
         model: BuildModel,
@@ -51,6 +94,7 @@ internal object KotlinTestSourceReads {
         testSnapshot: ProjectSnapshot,
         captureImportScope: Boolean,
         compiler: KotlinCompilerDiagnostics,
+        mainImageLease: MainImageLease? = null,
     ): MixedKotlinReadResult {
         val saved = context.snapshot
         val workspace = saved.workspace.root
@@ -92,45 +136,70 @@ internal object KotlinTestSourceReads {
             testSnapshot.copy(files = tests, buildModels = listOf(model.copy(modules = listOf(module.copy(sourceSets = listOf(testSet)))))),
             toolchain,
         )
-        val scratch = runCatching { Files.createTempDirectory("refactorkit-kotlin-test-main-") }
-            .getOrElse { return unavailable("The temporary MAIN class image could not be created") }
+        val key = MainImageKey(
+            saved.hash, model.providerId, module.id, sourceSet.id, toolchain.provenance.projectionHash, external, outputs, captured,
+        )
+        val lease = mainImageLease ?: MainImageLease()
+        fun current(evidence: List<ClasspathEvidence>) =
+            evidence.all { ClasspathEvidence.capture(workspace, it.path, it.kind) == it }
+        fun outputsCurrent() = existing == outputs.filter { Files.exists(it, NOFOLLOW_LINKS) } && current(captured)
         try {
-            val jar = scratch.resolve("main-classes.jar")
-            val classes = archive(existing, jar, cancellation)
             if (cancellation.isCancellationRequested()) return cancelled()
-            if (captured.any { ClasspathEvidence.capture(workspace, it.path, it.kind) != it }) {
-                return unavailable("MAIN outputs changed while collecting their compiler evidence")
+            if (lease.key?.let { it != key } == true || !outputsCurrent()) {
+                return unavailable("MAIN outputs changed during Kotlin TEST analysis")
             }
-            if (classes.isEmpty()) {
-                val result = bootstrapMain(context, model, module, main, ownMain, ownTest, projected,
-                    external, scratch, toolchain, cancellation, captureImportScope, compiler)
-                if (existing != outputs.filter { Files.exists(it, NOFOLLOW_LINKS) } ||
-                    captured.any { ClasspathEvidence.capture(workspace, it.path, it.kind) != it }
-                ) return unavailable("MAIN outputs changed during source bootstrap")
-                return result
+            val image = lease.image ?: run {
+                val scratch = lease.directory()
+                val jar = scratch.resolve("main-classes.jar")
+                val classes = archive(existing, jar, cancellation)
+                if (!outputsCurrent()) return unavailable("MAIN outputs changed while collecting their compiler evidence")
+                val capturedImage = if (classes.isEmpty()) {
+                    bootstrapMain(context, model, module, main, ownMain, ownTest, external, scratch, toolchain, cancellation)
+                } else {
+                    if (declaredOutputs.isEmpty()) return cold()
+                    if (MixedKotlinReadService.hasJavaClassCollision(jar, external, workspace)) {
+                        return MixedKotlinReadResult.Refused("kotlin.testMainBinaryAmbiguous",
+                            "The TEST classpath contains a competing MAIN binary origin")
+                    }
+                    mainImage(workspace, listOf(jar), classes, MixedKotlinJavaEvidence.ATTESTED_MAIN_OUTPUT)
+                }
+                if (cancellation.isCancellationRequested()) return cancelled()
+                if (!outputsCurrent()) return unavailable("MAIN outputs changed during source bootstrap")
+                when (capturedImage) {
+                    is MainImageCapture.Refused -> return capturedImage.result
+                    is MainImageCapture.Ready -> capturedImage.image.also {
+                        lease.key = key
+                        lease.image = it
+                    }
+                }
             }
-            if (declaredOutputs.isEmpty()) return cold()
-            if (MixedKotlinReadService.hasJavaClassCollision(jar, external, workspace)) {
-                return MixedKotlinReadResult.Refused("kotlin.testMainBinaryAmbiguous",
-                    "The TEST classpath contains a competing MAIN binary origin")
-            }
-            val mainClasspath = listOf(jar)
-            val compiled = compileTest(compiler, projected, mainClasspath, captureImportScope)
+            if (!current(image.fingerprints)) return unavailable("The temporary MAIN class image changed")
+            val compiled = compileTest(compiler, projected, image.classpath, captureImportScope)
             if (cancellation.isCancellationRequested()) return cancelled()
-            if (compiled.attestation.snapshotHash != projected.hash ||
-                captured.any { ClasspathEvidence.capture(workspace, it.path, it.kind) != it }
-            ) return unavailable("The compiler returned no current TEST scope evidence")
+            if (image.evidence == MixedKotlinJavaEvidence.SAVED_MAIN_SOURCE_CLASSES &&
+                (compiled.attestation.snapshotHash != projected.hash || compiled.attestation.process == null)
+            ) return bootstrapUnavailable()
+            if (compiled.attestation.snapshotHash != projected.hash) return unavailable("The compiler returned no current TEST scope evidence")
+            val imports = if (captureImportScope) importScope(compiler, projected, external, image.classpath, cancellation) else null
+            if (cancellation.isCancellationRequested()) return cancelled()
+            if (!outputsCurrent() || !current(image.fingerprints)) return unavailable("MAIN class evidence changed during analysis")
             return MixedKotlinReadResult.Available(
-                compiled, javaMain.map { it.path }.toSet(), null,
-                MixedKotlinJavaEvidence.ATTESTED_MAIN_OUTPUT, testMainClasses = classes,
-                importScope = if (captureImportScope) importScope(compiler, projected, external, mainClasspath, cancellation) else null,
+                compiled, javaMain.map { it.path }.toSet(), null, image.evidence, testMainClasses = image.classes,
+                importScope = imports,
             )
         } catch (_: Exception) {
             return if (cancellation.isCancellationRequested()) cancelled() else unavailable("MAIN class evidence could not be captured safely")
         } finally {
-            scratch.toFile().deleteRecursively()
+            if (mainImageLease == null) lease.close()
         }
     }
+
+    private fun mainImage(
+        workspace: Path, classpath: List<Path>, classes: Set<String>, evidence: MixedKotlinJavaEvidence,
+    ): MainImageCapture.Ready = MainImageCapture.Ready(MainImage(
+        classpath, classes, evidence,
+        classpath.map { ClasspathEvidence.capture(workspace, it, ClasspathEvidenceKind.ENTRY) },
+    ))
 
     /** Uses the exact disposable MAIN images of the references query, never the project's output tree. */
     fun references(
@@ -202,16 +271,12 @@ internal object KotlinTestSourceReads {
         main: List<BuildSourceSet>,
         ownMain: Set<Path>,
         ownTest: Set<Path>,
-        test: ProjectSnapshot,
         testClasspath: List<Path>,
         scratch: Path,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
-        captureImportScope: Boolean,
-        testCompiler: KotlinCompilerDiagnostics,
-    ): MixedKotlinReadResult {
-        val failure = MixedKotlinReadResult.Refused("kotlin.testMainBootstrapUnavailable",
-            "Saved MAIN sources could not be compiled with their isolated MAIN classpaths")
+    ): MainImageCapture {
+        val failure = MainImageCapture.Refused(bootstrapUnavailable())
         val saved = context.snapshot
         val workspace = saved.workspace.root
         val javaMain = main.singleOrNull { it.kind == SourceSetKind.MAIN } ?: return failure
@@ -256,7 +321,7 @@ internal object KotlinTestSourceReads {
             files = javaSources + kotlinSources,
             buildModels = listOf(model.copy(modules = listOf(module.copy(sourceSets = listOf(kotlinSet))))),
         ), toolchain)
-        var analysis: MixedKotlinReadResult = failure
+        var captured: MainImageCapture = failure
         val bootstrap = KotlinSavedJvmCompiler.bootstrapJavaWithKotlinOutput(compiler, kotlin, java,
             canCompile = { !cancellation.isCancellationRequested() }) { javaJar, kotlinOutput ->
             val kotlinJar = scratch.resolve("kotlin-main.jar")
@@ -270,28 +335,23 @@ internal object KotlinTestSourceReads {
                 MixedKotlinReadService.hasJavaClassCollision(javaJar, testClasspath, workspace) ||
                 MixedKotlinReadService.hasJavaClassCollision(kotlinJar, testClasspath, workspace)
             ) {
-                analysis = MixedKotlinReadResult.Refused("kotlin.testMainBinaryAmbiguous",
-                    "The TEST classpath contains a competing MAIN binary origin")
+                captured = MainImageCapture.Refused(MixedKotlinReadResult.Refused("kotlin.testMainBinaryAmbiguous",
+                    "The TEST classpath contains a competing MAIN binary origin"))
                 return@bootstrapJavaWithKotlinOutput
             }
-            val mainClasspath = listOf(javaJar, kotlinJar)
-            val tested = compileTest(testCompiler, test, mainClasspath, captureImportScope)
-            if (tested.attestation.snapshotHash == test.hash && tested.attestation.process != null) {
-                analysis = MixedKotlinReadResult.Available(tested, javaSources.map { it.path }.toSet(), null,
-                    MixedKotlinJavaEvidence.SAVED_MAIN_SOURCE_CLASSES, testMainClasses = javaClasses + kotlinClasses,
-                    importScope = if (captureImportScope) importScope(compiler, test, testClasspath, mainClasspath, cancellation) else null,
-                )
-            }
+            // ECJ owns and deletes its evidence JAR when the bootstrap callback returns.
+            val retainedJava = scratch.resolve("java-main.jar")
+            Files.copy(javaJar, retainedJava)
+            if (Files.mismatch(javaJar, retainedJava) != -1L) return@bootstrapJavaWithKotlinOutput
+            captured = mainImage(workspace, listOf(retainedJava, kotlinJar), javaClasses + kotlinClasses,
+                MixedKotlinJavaEvidence.SAVED_MAIN_SOURCE_CLASSES)
         }
-        if (cancellation.isCancellationRequested()) return MixedKotlinReadResult.Refused(
-            "intelligence.cancelled", "Interactive semantic query was cancelled",
-        )
         val mainKotlin = bootstrap.kotlin as? KotlinCompilerDiagnosticsResult.Available ?: return failure
         if (mainKotlin.attestation.snapshotHash != kotlin.hash || mainKotlin.attestation.process == null ||
             mainKotlin.diagnostics.any { it.severity == Diagnostic.Severity.ERROR } ||
             bootstrap.java !is JavaEphemeralCompilationResult.Available
         ) return failure
-        return analysis
+        return captured
     }
 
     private fun compileTest(

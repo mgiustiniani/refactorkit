@@ -148,13 +148,33 @@ object MixedKotlinReadService {
         captureInitializerExpressions: Boolean = false,
         captureDraftDiagnosticRanges: Boolean = false,
     ): MixedKotlinReadResult {
-        val saved = context.snapshot
-        require(draft.workspace == saved.workspace && draft.buildModels == saved.buildModels &&
-            draft.classpathEvidence == saved.classpathEvidence) { "Draft must preserve the bound project context" }
+        requireDraftContext(context, draft)
         return analyzeSnapshot(context, draft, path, toolchain, cancellation, captureReferenceBinaries = false,
             captureLocalVariables = captureLocalVariables, captureExternalJavaFields = captureExternalJavaFields,
             captureImportScope = captureImportScope, testEditorDocuments = testEditorDocuments,
             captureInitializerExpressions = captureInitializerExpressions, captureDraftDiagnosticRanges = captureDraftDiagnosticRanges)
+    }
+
+    /** Keep TEST dependency evidence alive only while evaluating one import request. */
+    fun <T> withDraftImportAnalyzer(
+        context: JavaBoundContext,
+        path: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        editorDocuments: Set<Path>,
+        useAnalyzer: ((ProjectSnapshot) -> MixedKotlinReadResult) -> T,
+    ): T = KotlinTestSourceReads.MainImageLease().use { lease ->
+        useAnalyzer { draft ->
+            requireDraftContext(context, draft)
+            analyzeSnapshot(context, draft, path, toolchain, cancellation, captureReferenceBinaries = false,
+                captureImportScope = true, testEditorDocuments = editorDocuments, mainImageLease = lease)
+        }
+    }
+
+    private fun requireDraftContext(context: JavaBoundContext, draft: ProjectSnapshot) {
+        val saved = context.snapshot
+        require(draft.workspace == saved.workspace && draft.buildModels == saved.buildModels &&
+            draft.classpathEvidence == saved.classpathEvidence) { "Draft must preserve the bound project context" }
     }
 
     private fun analyzeSnapshot(
@@ -172,6 +192,7 @@ object MixedKotlinReadService {
         upstreamCursor: SourceLocation? = null,
         captureInitializerExpressions: Boolean = false,
         captureDraftDiagnosticRanges: Boolean = false,
+        mainImageLease: KotlinTestSourceReads.MainImageLease? = null,
     ): MixedKotlinReadResult {
         if (cancellation.isCancellationRequested()) return cancelled()
         val kotlinOwner = snapshot.owningBuildSourceRoots(path).singleOrNull {
@@ -226,7 +247,7 @@ object MixedKotlinReadService {
         }
         if (testRead) return KotlinTestSourceReads.analyze(
             context, model, module, sourceSet, javaSet, kotlinOwner.sourceSet.sourceRoots,
-            kotlinEnvironment, toolchain, cancellation, snapshot, captureImportScope, compiler,
+            kotlinEnvironment, toolchain, cancellation, snapshot, captureImportScope, compiler, mainImageLease,
         )
 
         val includeUpstream = captureImportScope || upstreamCursor != null
