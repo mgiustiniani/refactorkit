@@ -5685,7 +5685,8 @@ class DaemonSession(
             ),
             DaemonMethodCapability(
                 KotlinSavedTestSource.METHOD, "experimental", true, false,
-                mapOf(KotlinSavedTestSource.FEATURE to true, "exactUtf16Range" to true, "contentSha256" to true),
+                mapOf(KotlinSavedTestSource.FEATURE to true, KotlinSavedTestSource.JAVA_TEST_OUTPUTS_FEATURE to true,
+                    "exactUtf16Range" to true, "contentSha256" to true),
             ),
             DaemonMethodCapability(
                 "kotlin.symbols", "experimental", true, false,

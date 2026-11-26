@@ -85,9 +85,10 @@ object MixedKotlinReadService {
         cancellation: SemanticCancellationToken,
         captureReferenceBinaries: Boolean = false,
         savedNavigation: KotlinCompilerSavedNavigation? = null,
+        allowVerifiedJavaTestOutputs: Boolean = false,
     ): MixedKotlinReadResult = analyzeSnapshot(
         context, context.snapshot, path, toolchain, cancellation, captureReferenceBinaries,
-        savedNavigation = savedNavigation,
+        savedNavigation = savedNavigation, allowVerifiedJavaTestOutputs = allowVerifiedJavaTestOutputs,
     )
 
     fun analyzeDefinition(
@@ -193,6 +194,7 @@ object MixedKotlinReadService {
         captureInitializerExpressions: Boolean = false,
         captureDraftDiagnosticRanges: Boolean = false,
         mainImageLease: KotlinTestSourceReads.MainImageLease? = null,
+        allowVerifiedJavaTestOutputs: Boolean = false,
     ): MixedKotlinReadResult {
         if (cancellation.isCancellationRequested()) return cancelled()
         val kotlinOwner = snapshot.owningBuildSourceRoots(path).singleOrNull {
@@ -248,6 +250,7 @@ object MixedKotlinReadService {
         if (testRead) return KotlinTestSourceReads.analyze(
             context, model, module, sourceSet, javaSet, kotlinOwner.sourceSet.sourceRoots,
             kotlinEnvironment, toolchain, cancellation, snapshot, captureImportScope, compiler, mainImageLease,
+            allowVerifiedJavaTestOutputs,
         )
 
         val includeUpstream = captureImportScope || upstreamCursor != null

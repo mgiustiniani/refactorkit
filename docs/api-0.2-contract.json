@@ -568,6 +568,7 @@
         "writesWorkspace": false,
         "features": {
           "savedJvmTestIdentity": true,
+          "mixedJavaTestOutputs": true,
           "exactUtf16Range": true,
           "contentSha256": true
         }

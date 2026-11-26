@@ -7,6 +7,12 @@ import org.refactorkit.core.BuildSourceSet
 import org.refactorkit.core.ClasspathEvidence
 import org.refactorkit.core.ClasspathEvidenceKind
 import org.refactorkit.core.Diagnostic
+import org.refactorkit.core.ExternalSemanticProcessManager
+import org.refactorkit.core.SemanticProcessLimits
+import org.refactorkit.core.SemanticProcessSpec
+import org.refactorkit.core.SemanticWorkspaceOverlay
+import org.refactorkit.core.SourceFile
+import org.refactorkit.core.owningBuildSourceRoots
 import org.refactorkit.core.Module
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.ProtocolPath
@@ -21,11 +27,15 @@ import org.refactorkit.kotlin.KotlinCompilerExternalCallableUsage
 import org.refactorkit.kotlin.KotlinJvmBuildModelIntegration
 import org.refactorkit.kotlin.KotlinJvmBuildModelProjector
 import org.refactorkit.kotlin.KotlinSemanticToolchain
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.util.jar.Attributes
 import java.util.jar.JarEntry
+import java.util.jar.JarFile
 import java.util.jar.JarOutputStream
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 
 data class KotlinTestReferenceEvidence(
@@ -95,6 +105,7 @@ internal object KotlinTestSourceReads {
         captureImportScope: Boolean,
         compiler: KotlinCompilerDiagnostics,
         mainImageLease: MainImageLease? = null,
+        allowVerifiedJavaTestOutputs: Boolean = false,
     ): MixedKotlinReadResult {
         val saved = context.snapshot
         val workspace = saved.workspace.root
@@ -111,9 +122,10 @@ internal object KotlinTestSourceReads {
         val generated = main.flatMap { it.generatedSourceRoots } + sourceSet.generatedSourceRoots + javaTest.generatedSourceRoots
         val tests = testSnapshot.files.filter { it.languageId == "kotlin" && kotlinRoots.any(it.path::startsWith) }
         val javaMain = saved.files.filter { it.languageId == "java" && mainRoots.any(it.path::startsWith) }
+        val javaTests = saved.files.filter { it.languageId == "java" && javaTest.sourceRoots.any(it.path::startsWith) }
         if (javaMain.isEmpty() || tests.isEmpty() ||
-            (tests + javaMain).any { file -> generated.any(file.path::startsWith) } ||
-            saved.files.any { file -> file.languageId == "java" && javaTest.sourceRoots.any(file.path::startsWith) } ||
+            (tests + javaMain + javaTests).any { file -> generated.any(file.path::startsWith) } ||
+            (javaTests.isNotEmpty() && !allowVerifiedJavaTestOutputs) ||
             javaMain.any { it.path.fileName.toString() == "module-info.java" }
         ) return unavailable("Saved Kotlin TEST reads require non-generated Java MAIN and isolated Kotlin TEST sources")
         val ownMain = main.flatMap { it.outputDirectories }.map { workspace.resolve(it).normalize() }.toSet()
@@ -174,7 +186,14 @@ internal object KotlinTestSourceReads {
                 }
             }
             if (!current(image.fingerprints)) return unavailable("The temporary MAIN class image changed")
-            val compiled = compileTest(compiler, projected, image.classpath, captureImportScope)
+            val javaTestImage = if (javaTests.isEmpty()) null else when (val proof = verifyJavaTestImage(
+                context, model, module, sourceSet, javaTest, javaTests, external, ownMain, ownTest,
+                image, lease.directory(), toolchain, cancellation,
+            )) {
+                is TestJavaImage.Refused -> return proof.result
+                is TestJavaImage.Ready -> proof
+            }
+            val compiled = compileTest(compiler, projected, image.classpath + listOfNotNull(javaTestImage?.jar), captureImportScope)
             if (cancellation.isCancellationRequested()) return cancelled()
             if (image.evidence == MixedKotlinJavaEvidence.SAVED_MAIN_SOURCE_CLASSES &&
                 (compiled.attestation.snapshotHash != projected.hash || compiled.attestation.process == null)
@@ -183,6 +202,7 @@ internal object KotlinTestSourceReads {
             val imports = if (captureImportScope) importScope(compiler, projected, external, image.classpath, cancellation) else null
             if (cancellation.isCancellationRequested()) return cancelled()
             if (!outputsCurrent() || !current(image.fingerprints)) return unavailable("MAIN class evidence changed during analysis")
+            if (javaTestImage != null && !current(javaTestImage.fingerprints)) return javaTestStale().result
             return MixedKotlinReadResult.Available(
                 compiled, javaMain.map { it.path }.toSet(), null, image.evidence, testMainClasses = image.classes,
                 importScope = imports,
@@ -191,6 +211,162 @@ internal object KotlinTestSourceReads {
             return if (cancellation.isCancellationRequested()) cancelled() else unavailable("MAIN class evidence could not be captured safely")
         } finally {
             if (mainImageLease == null) lease.close()
+        }
+    }
+
+    private sealed interface TestJavaImage {
+        data class Ready(val jar: Path, val fingerprints: List<ClasspathEvidence>) : TestJavaImage
+        data class Refused(val result: MixedKotlinReadResult.Refused) : TestJavaImage
+    }
+
+    private fun javaTestUnavailable(message: String) = TestJavaImage.Refused(
+        MixedKotlinReadResult.Refused("kotlin.testJavaOutputsUnavailable", message),
+    )
+
+    private fun javaTestStale() = TestJavaImage.Refused(MixedKotlinReadResult.Refused(
+        "kotlin.testJavaBinaryStale", "The owned Java TEST binaries differ from the saved-source javac replay",
+    ))
+
+    private fun javaTestAmbiguous() = TestJavaImage.Refused(MixedKotlinReadResult.Refused(
+        "kotlin.testJavaBinaryAmbiguous", "The Java TEST class has competing binary origins",
+    ))
+
+    private fun verifyJavaTestImage(
+        context: JavaBoundContext,
+        model: BuildModel,
+        module: BuildModule,
+        kotlinTest: BuildSourceSet,
+        javaTest: BuildSourceSet,
+        javaSources: List<SourceFile>,
+        external: List<Path>,
+        ownMain: Set<Path>,
+        ownTest: Set<Path>,
+        main: MainImage,
+        scratch: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): TestJavaImage {
+        val snapshot = context.snapshot
+        val workspace = snapshot.workspace.root
+        val failure = javaTestUnavailable("The owned Java TEST compiler scope and binary outputs must be attested")
+        fun absolute(path: Path) = workspace.resolve(path).normalize()
+        fun evidenceFor(path: Path, kind: ClasspathEvidenceKind = ClasspathEvidenceKind.ENTRY) =
+            snapshot.classpathEvidence.singleOrNull { it.kind == kind && absolute(it.path) == path }
+        fun current(evidence: List<ClasspathEvidence>) =
+            evidence.all { ClasspathEvidence.capture(workspace, it.path, it.kind) == it }
+        val javaEnvironment = context.view.environments[JavaEffectiveProjectContextProvider.key(model.providerId, module.id, javaTest.id)]
+            ?: return failure
+        val javaExternal = javaEnvironment.classpathEntries.map(::absolute).filterNot { it in ownMain || it in ownTest }
+        val kotlinExternal = external.map(::absolute)
+        if (javaExternal != kotlinExternal || javaEnvironment.sourceLevel !in 8..21 ||
+            javaTest.jpmsModulePath?.entries.orEmpty().isNotEmpty() ||
+            javaSources.any { source ->
+                val owners = snapshot.owningBuildSourceRoots(source.path).filter { it.providerId == model.providerId }
+                source.path.fileName.toString() == "module-info.java" ||
+                    owners.none { it.module.id == module.id && it.sourceSet.id == javaTest.id && !it.generated } ||
+                    owners.any { it.module.id != module.id || it.generated ||
+                        it.sourceSet.id !in setOf(javaTest.id, kotlinTest.id) }
+            }
+        ) return failure
+        val kotlinOutput = kotlinTest.attributes["kotlin.outputDirectory"]?.let { absolute(ProtocolPath.parseRelative(it)) }
+        val outputs = javaTest.outputDirectories.map(::absolute).distinct().filterNot { it == kotlinOutput }
+        val peers = model.modules.flatMap { peer -> peer.sourceSets.filter { set ->
+            peer.id != module.id || set.id !in setOf(kotlinTest.id, javaTest.id)
+        }.flatMap { it.outputDirectories } }.map(::absolute)
+        if (outputs.isEmpty() || outputs.any { output -> !output.startsWith(workspace) ||
+                peers.any { output.startsWith(it) || it.startsWith(output) }
+            }
+        ) return failure
+        return try {
+            val outputEvidence = outputs.map { evidenceFor(it) ?: return failure }
+            if (outputEvidence.none { it.fingerprint != "missing" }) return failure
+            val classpathEvidence = kotlinExternal.map { path ->
+                if (!Files.isRegularFile(path, NOFOLLOW_LINKS) || path != path.toRealPath() ||
+                    !path.fileName.toString().endsWith(".jar", ignoreCase = true)) return failure
+                val implicit = JarFile(path.toFile(), false).use { jar ->
+                    jar.manifest?.mainAttributes?.getValue(Attributes.Name.CLASS_PATH)
+                }
+                if (!implicit.isNullOrBlank()) return failure
+                val recorded = evidenceFor(path) ?: evidenceFor(path, ClasspathEvidenceKind.LOCAL_REPOSITORY_ARTIFACT)
+                recorded?.takeUnless { it.fingerprint == "missing" } ?: return javaTestUnavailable(
+                    "A Java TEST classpath JAR is absent from the bound build evidence",
+                )
+            }
+            val name = if (System.getProperty("os.name").startsWith("Windows")) "javac.exe" else "javac"
+            val javac = toolchain.jdkHome.resolve("bin").resolve(name).toRealPath()
+            if (!javac.startsWith(toolchain.jdkHome.toRealPath())) return failure
+            // Maven binds the SDK platform but does not export a separate javac file row.
+            val compilerEvidence = evidenceFor(javac) ?: ClasspathEvidence.capture(workspace, javac, ClasspathEvidenceKind.ENTRY)
+            val retained = outputEvidence + classpathEvidence + compilerEvidence
+            if (!current(retained)) return javaTestStale()
+            val existing = outputs.filter { Files.exists(it, NOFOLLOW_LINKS) }
+            if (existing.any { !Files.isDirectory(it, NOFOLLOW_LINKS) || it != it.toRealPath() }) return failure
+            val replay = SemanticWorkspaceOverlay.create(snapshot.copy(files = javaSources), maxFiles = 256, maxBytes = MAX_BYTES)
+            replay.use { overlay ->
+                val classpath = kotlinExternal + main.classpath
+                if (classpath.any { File.pathSeparatorChar in it.toString() }) return failure
+                val emptySources = Files.createTempDirectory(scratch, "empty-sources-")
+                for (debug in listOf(listOf("-g"), emptyList())) {
+                    val classes = Files.createTempDirectory(scratch, "java-test-")
+                    val paths = javaSources.map { requireNotNull(overlay.toOverlayPath(it.path)) }
+                    if (!compileJavaTest(javac, overlay.root, classes, emptySources, javaEnvironment.sourceLevel,
+                            classpath, paths, debug, cancellation) || overlay.verifySourcesUnchanged().isNotEmpty()) return failure
+                    val jar = Files.createTempDirectory(scratch, "java-test-jar-").resolve("classes.jar")
+                    val names = archive(listOf(classes), jar, cancellation)
+                    if (names.isEmpty()) return failure
+                    if (names.any(main.classes::contains) || MixedKotlinReadService.hasJavaClassCollision(jar, kotlinExternal, workspace)) {
+                        return javaTestAmbiguous()
+                    }
+                    var equal = true
+                    for (binary in names) {
+                        val entry = binary.replace('.', '/') + ".class"
+                        val fresh = classes.resolve(entry)
+                        val candidates = existing.map { it.resolve(entry) }.filter { Files.exists(it, NOFOLLOW_LINKS) }
+                        if (candidates.size > 1) return javaTestAmbiguous()
+                        val built = candidates.singleOrNull()
+                            ?: return javaTestUnavailable("An owned Java TEST class is missing from the captured compiler outputs")
+                        if (!Files.isRegularFile(built, NOFOLLOW_LINKS) || built.toRealPath() != built) return failure
+                        if (Files.size(fresh) != Files.size(built) || Files.mismatch(fresh, built) != -1L) equal = false
+                    }
+                    if (equal) {
+                        if (!current(retained)) return javaTestStale()
+                        return TestJavaImage.Ready(jar, retained + ClasspathEvidence.capture(workspace, jar, ClasspathEvidenceKind.ENTRY))
+                    }
+                }
+            }
+            javaTestStale()
+        } catch (_: Exception) {
+            failure
+        }
+    }
+
+    private fun compileJavaTest(
+        javac: Path,
+        root: Path,
+        output: Path,
+        sourcePath: Path,
+        release: Int,
+        classpath: List<Path>,
+        sources: List<Path>,
+        debug: List<String>,
+        cancellation: SemanticCancellationToken,
+    ): Boolean {
+        if (cancellation.isCancellationRequested()) return false
+        val arguments = listOf("-J-Xmx256m", "-J-XX:-UsePerfData", "-J-Djava.io.tmpdir=$root",
+            "-proc:none", "-implicit:none", "-encoding", "UTF-8", "--release", release.toString(),
+            "-sourcepath", sourcePath.toString(), "-classpath", classpath.joinToString(File.pathSeparator),
+            "-d", output.toString()) + debug + sources.map(Path::toString)
+        ExternalSemanticProcessManager(1).use { manager ->
+            manager.launch(SemanticProcessSpec(
+                id = "kotlin-java-test-attestation", executable = javac, workingDirectory = root, arguments = arguments,
+                limits = SemanticProcessLimits(maxStdoutBytes = 64 * 1024L, maxStderrBytes = 64 * 1024),
+            )).use { process ->
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+                while (!process.awaitExit(100)) {
+                    if (cancellation.isCancellationRequested() || System.nanoTime() >= deadline) return false
+                }
+                return process.exitCode == 0 && !process.stderrTruncated()
+            }
         }
     }
 

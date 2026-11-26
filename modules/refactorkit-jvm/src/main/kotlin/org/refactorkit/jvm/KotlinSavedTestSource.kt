@@ -14,6 +14,7 @@ import java.security.MessageDigest
 object KotlinSavedTestSource {
     const val METHOD = "kotlin.testSource"
     const val FEATURE = "savedJvmTestIdentity"
+    const val JAVA_TEST_OUTPUTS_FEATURE = "mixedJavaTestOutputs"
 
     data class Identity(
         val providerId: String,
@@ -58,7 +59,7 @@ object KotlinSavedTestSource {
         val anchor = scope.keys.minOrNull() ?: return Result.Refused(
             "kotlin.testSourceOwnerUnavailable", "The selected provider, module and source set have no qualified Kotlin TEST sources",
         )
-        val analysis = MixedKotlinReadService.analyze(context, anchor, toolchain, cancellation)
+        val analysis = MixedKotlinReadService.analyze(context, anchor, toolchain, cancellation, allowVerifiedJavaTestOutputs = true)
         if (analysis is MixedKotlinReadResult.Refused) return Result.Refused(analysis.code, analysis.message)
         val compiler = (analysis as MixedKotlinReadResult.Available).compiler
         val index = when (compiler) {

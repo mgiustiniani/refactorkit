@@ -32,6 +32,10 @@ class KotlinSavedTestSourceSteps {
     private lateinit var classOnly: JsonObject
     private lateinit var refusals: List<String>
     private var maven = false
+    private var mixed = false
+    private lateinit var helper: Path
+    private lateinit var helperOutput: Path
+    private lateinit var mixedRefusals: List<String>
 
     private fun setting(name: String) = requireNotNull(System.getenv("REFACTORKIT_MIXED_JVM_$name"))
 
@@ -40,7 +44,8 @@ class KotlinSavedTestSourceSteps {
         assumeTrue(listOf("FIXTURES", "MAVEN_REPOSITORY", "GRADLE", "COMPILER", "JUNIT_JAR")
             .all { !System.getenv("REFACTORKIT_MIXED_JVM_$it").isNullOrBlank() },
             "Set the mixed JVM fixture, repository, compiler and JUnit paths to run native qualification")
-        maven = build == "Maven"
+        maven = build.startsWith("Maven")
+        mixed = build.endsWith("mixed TEST")
         temporary = Files.createTempDirectory("rk-kotlin-test-source-")
         root = Files.createDirectory(temporary.resolve("project"))
         val fixture = Path.of(setting("FIXTURES")).resolve(if (maven) "maven-reactor-baseline" else "gradle-single").resolve("project")
@@ -60,35 +65,102 @@ class KotlinSavedTestSourceSteps {
         testPath = "$testRoot/$pkg/CalculatorTest.kt"
         val test = root.resolve(testPath)
         Files.createDirectories(test.parent)
+        val expression = if (mixed) "JavaTestSupport.answer()" else "6 * 7"
         Files.writeString(test, """
             package $pkg
             import org.junit.Test
             class CalculatorTest {
-                /* 😀 */ @Test fun verifiesAnswer() { check(6 * 7 == 42) }
+                /* 😀 */ @Test fun verifiesAnswer() { check($expression == 42) }
                 fun verifiesAnswer(value: Int): Int = value
             }
         """.trimIndent() + "\n")
         Files.writeString(test.resolveSibling("OtherCalculatorTest.kt"), "package other\nclass CalculatorTest\n")
         if (maven) {
             val pom = root.resolve("app/pom.xml")
+            val javaTestRoot = if (mixed) "<sourceDir>${'$'}{project.basedir}/src/test/java</sourceDir>" else ""
             val testExecution = "<execution><id>kotlin-test</id><phase>process-test-sources</phase>" +
                 "<goals><goal>test-compile</goal></goals><configuration><sourceDirs>" +
-                "<sourceDir>${'$'}{project.basedir}/src/test/kotlin</sourceDir></sourceDirs></configuration></execution>"
+                "<sourceDir>${'$'}{project.basedir}/src/test/kotlin</sourceDir>" +
+                javaTestRoot + "</sourceDirs></configuration></execution>"
             Files.writeString(pom, Files.readString(pom)
                 .replace("</executions>", testExecution + "</executions>")
                 .replace("</dependencies>", "<dependency><groupId>junit</groupId><artifactId>junit</artifactId>" +
                     "<version>4.13.2</version><scope>test</scope></dependency></dependencies>"))
         } else {
+            val kotlinTestRoots = if (mixed) "'spec-code/kotlin', 'src/test/java'" else "'spec-code/kotlin'"
             Files.writeString(root.resolve("build.gradle"), """
-                kotlin.sourceSets.named('test') { kotlin.setSrcDirs(['spec-code/kotlin']) }
+                kotlin.sourceSets.named('test') { kotlin.setSrcDirs([$kotlinTestRoots]) }
                 dependencies { testImplementation files('$junit') }
             """.trimIndent().let { "\n$it\n" }, StandardOpenOption.APPEND)
+        }
+        if (mixed) {
+            val javaRoot = if (maven) "app/src/test/java" else "src/test/java"
+            val output = root.resolve(if (maven) "app/target/test-classes" else "build/classes/java/test")
+            helper = root.resolve("$javaRoot/$pkg/JavaTestSupport.java")
+            helperOutput = output.resolve("$pkg/JavaTestSupport.class")
+            Files.createDirectories(helper.parent)
+            Files.writeString(helper, "package $pkg; public final class JavaTestSupport { public static int answer() { return 42; } }\n")
+            val sdk = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
+                .getValue("jdkHome").jsonPrimitive.content
+            val process = ProcessBuilder(Path.of(sdk, "bin", "javac").toString(), "-g", "--release", "21",
+                "-proc:none", "-d", output.toString(), helper.toString()).redirectErrorStream(true).start()
+            val log = process.inputStream.use { it.readBytes().decodeToString() }
+            assertEquals(0, process.waitFor(), log)
         }
         before = images()
     }
 
     @When("the daemon resolves reported JVM test identities with bound TEST authority")
     fun resolve() {
+        withRequest { lookup, params ->
+            response = lookup(params)
+            assertEquals("ready", response.getValue("status").jsonPrimitive.content, response.toString())
+            assertEquals(params["expectedSnapshotHash"], response["snapshotHash"])
+            assertEquals(params.getValue("javaContext").jsonObject["expectedContextHash"], response["contextHash"])
+            assertEquals(params["semanticLease"], response["semanticLease"])
+            classOnly = lookup(params - "methodName" - "methodDescriptor")
+            refusals = listOf(
+                refusal(lookup(params - "methodDescriptor")),
+                refusal(lookup(params + buildJsonObject { put("className", "CalculatorTest") })),
+                refusal(lookup(params + buildJsonObject { put("className", className.substringBeforeLast('.') + ".JavaTest") })),
+                refusal(lookup(params + buildJsonObject { put("sourceSetId", "unowned") })),
+                refusal(lookup(params + buildJsonObject { put("semanticLease", "stale") })),
+                refusal(lookup(params + buildJsonObject {
+                    put("javaContext", JsonObject(params.getValue("javaContext").jsonObject +
+                        buildJsonObject { put("expectedContextHash", "0".repeat(64)) }))
+                })),
+            )
+        }
+        if (mixed) {
+            val bytecode = Files.readAllBytes(helperOutput)
+            val saved = Files.readString(helper)
+            val withoutBinary = try {
+                Files.delete(helperOutput)
+                var result = ""
+                withRequest { lookup, params -> result = refusal(lookup(params)) }
+                result
+            } finally {
+                Files.write(helperOutput, bytecode)
+            }
+            val stale = try {
+                Files.writeString(helper, saved.replace("return 42", "return 41"))
+                var result = ""
+                withRequest { lookup, params -> result = refusal(lookup(params)) }
+                result
+            } finally {
+                Files.writeString(helper, saved)
+            }
+            mixedRefusals = listOf(withoutBinary, stale)
+        }
+    }
+
+    private fun refusal(result: JsonObject): String {
+        assertEquals("refused", result.getValue("status").jsonPrimitive.content, result.toString())
+        assertFalse("classLocation" in result)
+        return result.getValue("failure").jsonObject.getValue("code").jsonPrimitive.content
+    }
+
+    private fun withRequest(runLookup: ((Map<String, JsonElement>) -> JsonObject, JsonObject) -> Unit) {
         val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
         DaemonSession().use { daemon ->
             fun call(method: String, params: JsonObject) = daemon.dispatch(method, params).jsonObject
@@ -96,6 +168,7 @@ class KotlinSavedTestSourceSteps {
             val features = methods.single { it.getValue("name").jsonPrimitive.content == "kotlin.testSource" }
                 .getValue("features").jsonObject
             assertEquals("true", features.getValue("savedJvmTestIdentity").jsonPrimitive.content)
+            if (mixed) assertEquals("true", features.getValue("mixedJavaTestOutputs").jsonPrimitive.content)
             val opened = call("project.open", buildJsonObject {
                 put("root", root.toString())
                 if (maven) put("mavenRepository", setting("MAVEN_REPOSITORY"))
@@ -105,7 +178,7 @@ class KotlinSavedTestSourceSteps {
                     put("buildSystem", "gradle"); put("allowBuildExecution", true)
                     put("expectedSnapshotHash", opened.getValue("snapshotHash"))
                     put("gradleExecutable", setting("GRADLE"))
-                    put("gradleUserHome", Files.createDirectory(temporary.resolve("gradle-home")).toString())
+                    put("gradleUserHome", Files.createDirectories(temporary.resolve("gradle-home")).toString())
                     put("sdkHome", compiler.getValue("jdkHome"))
                 })
                 assertEquals("synchronized", synchronized.getValue("status").jsonPrimitive.content, synchronized.toString())
@@ -137,29 +210,7 @@ class KotlinSavedTestSourceSteps {
                 put("providerId", module.getValue("providerId")); put("moduleId", module.getValue("id"))
                 put("sourceSetId", selected.getValue("id"))
             }
-            fun lookup(args: Map<String, JsonElement>) = call("kotlin.testSource", JsonObject(args))
-            fun refusal(args: Map<String, JsonElement>): String {
-                val result = lookup(args)
-                assertEquals("refused", result.getValue("status").jsonPrimitive.content, result.toString())
-                assertFalse("classLocation" in result)
-                return result.getValue("failure").jsonObject.getValue("code").jsonPrimitive.content
-            }
-            response = lookup(params)
-            assertEquals("ready", response.getValue("status").jsonPrimitive.content, response.toString())
-            assertEquals(snapshotHash, response["snapshotHash"])
-            assertEquals(authority["expectedContextHash"], response["contextHash"])
-            assertEquals(params["semanticLease"], response["semanticLease"])
-            classOnly = lookup(params - "methodName" - "methodDescriptor")
-            refusals = listOf(
-                refusal(params - "methodDescriptor"),
-                refusal(params + buildJsonObject { put("className", "CalculatorTest") }),
-                refusal(params + buildJsonObject { put("className", className.substringBeforeLast('.') + ".JavaTest") }),
-                refusal(params + buildJsonObject { put("sourceSetId", "unowned") }),
-                refusal(params + buildJsonObject { put("semanticLease", "stale") }),
-                refusal(params + buildJsonObject {
-                    put("javaContext", JsonObject(authority + buildJsonObject { put("expectedContextHash", "0".repeat(64)) }))
-                }),
-            )
+            runLookup({ args -> call("kotlin.testSource", JsonObject(args)) }, params)
         }
     }
 
@@ -183,6 +234,7 @@ class KotlinSavedTestSourceSteps {
         assertEquals(listOf("kotlin.testSourceMethodAmbiguous", "kotlin.testSourceIdentityUnsupported",
             "kotlin.testSourceClassNotFound", "kotlin.testSourceOwnerUnavailable",
             "kotlin.testSourceLeaseStale", "java.context.contextStale"), refusals)
+        if (mixed) assertEquals(listOf("kotlin.testJavaOutputsUnavailable", "kotlin.testJavaBinaryStale"), mixedRefusals)
         assertEquals(before, images())
     }
 

@@ -201,3 +201,14 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | build  |
       | Maven  |
       | Gradle |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-source-verifies-the-java-test-helper-image
+  Scenario Outline: Saved Kotlin TEST source verifies the Java TEST helper image
+    Given a saved Kotlin JUnit source fixture for "<build>"
+    When the daemon resolves reported JVM test identities with bound TEST authority
+    Then the exact class and method locations are attested and unsafe lookups are refused
+
+    Examples:
+      | build             |
+      | Maven mixed TEST  |
+      | Gradle mixed TEST |
