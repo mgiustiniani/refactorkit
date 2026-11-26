@@ -92,6 +92,7 @@ import org.refactorkit.jvm.KotlinSavedOrganizeImports
 import org.refactorkit.jvm.KotlinSavedPrivateRename
 import org.refactorkit.jvm.KotlinSavedPrivateRenameResult
 import org.refactorkit.jvm.KotlinSavedTopLevelFunctionMove
+import org.refactorkit.jvm.KotlinSavedPrivateFunctionSafeDelete
 import org.refactorkit.jvm.MixedKotlinReferences
 import org.refactorkit.java.JavaChangeSignaturePlanner
 import org.refactorkit.java.JavaCreateMavenModulePlanner
@@ -2682,26 +2683,33 @@ class DaemonSession(
         ))
     }
 
-    private fun kotlinSavedTopLevelMovePreview(p: JsonObject, cancellation: SemanticCancellationToken): JsonElement {
+    private fun kotlinSavedFunctionMutationPreview(p: JsonObject, operation: String, cancellation: SemanticCancellationToken): JsonElement {
+        val move = operation == "moveDeclaration"
+        val family = if (move) "kotlin.move" else "kotlin.safeDelete"
+        val cursorKey = if (move) "kotlinMovePosition" else "kotlinSafeDeletePosition"
         fun refuse(code: String, message: String): Nothing = throw JsonRpcException(
             JsonRpcErrorCodes.PLAN_REFUSED, message, buildJsonObject { put("refusalCode", code) },
         )
         if ((p["sourceAuthority"] as? JsonObject) != JsonObject(mapOf("kind" to JsonPrimitive("saved-snapshot")))) {
-            refuse("kotlin.moveSavedSourceRequired", "Kotlin cursor move requires exact saved-source authority")
+            refuse("${family}SavedSourceRequired", "Kotlin cursor mutation requires exact saved-source authority")
         }
-        val selection = p["kotlinMovePosition"] as? JsonObject ?: missing("kotlinMovePosition")
-        val point = selection["position"] as? JsonObject ?: missing("kotlinMovePosition.position")
+        val selection = p[cursorKey] as? JsonObject ?: missing(cursorKey)
+        val point = selection["position"] as? JsonObject ?: missing("$cursorKey.position")
         val line = point.string("line")?.toIntOrNull()
         val character = point.string("character")?.toIntOrNull()
         if (selection.keys != setOf("path", "position") || point.keys != setOf("line", "character") ||
-            line == null || character == null || line < 0 || character < 0 || "symbol" in p || "javaSelection" in p
+            line == null || character == null || line < 0 || character < 0 || "symbol" in p || "javaSelection" in p ||
+            "kotlinRenamePosition" in p || ("kotlinMovePosition" in p && "kotlinSafeDeletePosition" in p)
         ) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Provide only a saved Kotlin path and UTF-16 cursor")
-        val path = protocolRelativePath(selection.string("path") ?: missing("kotlinMovePosition.path"))
-        val arguments = p["arguments"] as? JsonObject ?: missing("arguments")
+        val path = protocolRelativePath(selection.string("path") ?: missing("$cursorKey.path"))
+        val arguments = p["arguments"] as? JsonObject ?: if ("arguments" in p || move) missing("arguments") else buildJsonObject {}
         val destination = (arguments["targetPackage"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
         val risk = (arguments["acceptExternalConsumerRisk"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.booleanOrNull
-        if (arguments.keys != setOf("targetPackage", "acceptExternalConsumerRisk") || destination == null || risk == null) {
+        if (move && (arguments.keys != setOf("targetPackage", "acceptExternalConsumerRisk") || destination == null || risk == null)) {
             throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin move requires a target package and explicit risk acceptance")
+        }
+        if (!move && arguments.isNotEmpty()) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin Safe Delete accepts no operation arguments")
         }
         val expected = p.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")
         val generation = p.string("expectedIndexGeneration")?.toLongOrNull() ?: missing("expectedIndexGeneration")
@@ -2710,16 +2718,19 @@ class DaemonSession(
             workspaceIndex.snapshot()?.let { it.snapshotHash == expected && it.generation == generation } == true &&
                 lease == kotlinSemanticLease
         val toolchain = kotlinToolchain
-        if (toolchain == null || !currentAuthority()) refuse("kotlin.moveAuthorityStale", "Saved Kotlin move authority is stale")
+        if (toolchain == null || !currentAuthority()) refuse("${family}AuthorityStale", "Saved Kotlin mutation authority is stale")
         val root = workspaceRoot ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
         val read = JavaBoundContext.read(javaContextRequest(p), { scanWorkspace(root) }, cancellation) { context ->
-            KotlinSavedTopLevelFunctionMove.preview(context, path, SourcePosition(line, character), destination, risk, toolchain, cancellation)
+            val position = SourcePosition(line, character)
+            if (move) KotlinSavedTopLevelFunctionMove.preview(context, path, position, checkNotNull(destination),
+                checkNotNull(risk), toolchain, cancellation)
+            else KotlinSavedPrivateFunctionSafeDelete.preview(context, path, position, toolchain, cancellation)
         }
         if (read is JavaBoundReadResult.Refused) refuse(read.code, read.message)
         val bound = read as JavaBoundReadResult.Available
         val (plan, gate) = bound.value
-        if (plan.status == PatchStatus.REFUSED) refuse(plan.refusalCode ?: "kotlin.moveEvidenceUnavailable", plan.summary)
-        if (!currentAuthority()) refuse("kotlin.moveAuthorityStale", "Saved Kotlin move authority changed during preview")
+        if (plan.status == PatchStatus.REFUSED) refuse(plan.refusalCode ?: "${family}EvidenceUnavailable", plan.summary)
+        if (!currentAuthority()) refuse("${family}AuthorityStale", "Saved Kotlin mutation authority changed during preview")
         pendingPlans.insert(plan.id, PendingPlan(
             plan, languageId = "kotlin", semanticLease = lease, indexGeneration = generation,
             diagnosticsGate = checkNotNull(gate),
@@ -2800,11 +2811,12 @@ class DaemonSession(
         if (requestedLanguage == "kotlin" && (operation == "formatFile" ||
             operation == "organizeImports" && ("javaContext" in p || "sourceAuthority" in p))
         ) return kotlinSavedDocumentPreview(p, operation, cancellation)
-        if ("kotlinMovePosition" in p) {
-            if (operation != "moveDeclaration" || requestedLanguage != "kotlin") {
-                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "kotlinMovePosition requires Kotlin moveDeclaration")
+        if ("kotlinMovePosition" in p || "kotlinSafeDeletePosition" in p) {
+            val cursorOperation = if ("kotlinMovePosition" in p) "moveDeclaration" else "safeDelete"
+            if (operation != cursorOperation || requestedLanguage != "kotlin") {
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "The cursor frame requires Kotlin $cursorOperation")
             }
-            return kotlinSavedTopLevelMovePreview(p, cancellation)
+            return kotlinSavedFunctionMutationPreview(p, operation, cancellation)
         }
         if ("kotlinRenamePosition" in p) {
             if (operation != "renameSymbol" || requestedLanguage != "kotlin") {
@@ -3625,10 +3637,12 @@ class DaemonSession(
         val savedKotlinImports = plan.authorityLease?.kind == KotlinSavedOrganizeImports.LEASE_KIND
         val savedKotlinFormat = plan.authorityLease?.kind == KotlinSavedFormatDocument.LEASE_KIND
         val savedKotlinMove = plan.authorityLease?.kind == KotlinSavedTopLevelFunctionMove.LEASE_KIND
+        val savedKotlinSafeDelete = plan.authorityLease?.kind == KotlinSavedPrivateFunctionSafeDelete.LEASE_KIND
         val boundKotlinToolchain = cursorToolchain
             ?: plan.authorityLease?.attributes?.get(KotlinSavedOrganizeImports.TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedFormatDocument.TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedTopLevelFunctionMove.TOOLCHAIN_ATTRIBUTE)
+            ?: plan.authorityLease?.attributes?.get(KotlinSavedPrivateFunctionSafeDelete.TOOLCHAIN_ATTRIBUTE)
         if (pending.languageId == "kotlin") {
             val lease = values.string("semanticLease") ?: missing("semanticLease")
             val generation = values.string("expectedIndexGeneration")?.toLongOrNull()
@@ -3643,6 +3657,7 @@ class DaemonSession(
                         savedKotlinImports -> "kotlin.organizeImportsAuthorityStale"
                         savedKotlinFormat -> "kotlin.formatDocumentAuthorityStale"
                         savedKotlinMove -> "kotlin.moveAuthorityStale"
+                        savedKotlinSafeDelete -> "kotlin.safeDeleteAuthorityStale"
                         else -> "kotlin.renameAuthorityStale"
                     }
                     throw JsonRpcException(JsonRpcErrorCodes.PLAN_VALIDATION_FAILED, "Saved Kotlin mutation authority is stale",
@@ -5182,6 +5197,8 @@ class DaemonSession(
                 KotlinSavedTopLevelFunctionMove.PREVIEW_CAPABILITY to true,
                 KotlinSavedTopLevelFunctionMove.LOCAL_JAVA_CAPABILITY to true,
                 KotlinSavedTopLevelFunctionMove.REBIND_CAPABILITY to true,
+                KotlinSavedPrivateFunctionSafeDelete.PREVIEW_CAPABILITY to true,
+                KotlinSavedPrivateFunctionSafeDelete.REBIND_CAPABILITY to true,
             )),
             DaemonMethodCapability("c.preview", "experimental", true, false),
             DaemonMethodCapability("refactor.editor.preview", "experimental", true, false, mapOf("sdkAuthority" to true,"immutableEditorOverlay" to true,"versionedDocumentChanges" to true,"fileRename" to true,"renderedDiff" to true,"retainedPlanHash" to true,"apply" to false,"exactEditorCursorSelection" to true,"durableEditorMutationMode" to true,"qualifiedDirtyApply" to true)),
@@ -5196,6 +5213,7 @@ class DaemonSession(
                 KotlinSavedOrganizeImports.APPLY_CAPABILITY to true,
                 KotlinSavedFormatDocument.APPLY_CAPABILITY to true,
                 KotlinSavedTopLevelFunctionMove.APPLY_CAPABILITY to true,
+                KotlinSavedPrivateFunctionSafeDelete.APPLY_CAPABILITY to true,
             )),
             DaemonMethodCapability("refactor.discard", "beta-contract", false, false),
             DaemonMethodCapability("patch.recover", "experimental", false, true),

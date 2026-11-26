@@ -423,6 +423,51 @@ diagnostics. Apply reports a `changedFiles` move row with the destination in
 the same path fields. [ARC42](arc42/appendix-requirements.adoc) owns the
 integrated qualification record for `REQ-KOTLIN-MOVE-FUNCTION-001`.
 
+### Safe Delete a saved Kotlin private function
+
+Discover `kotlinSavedPrivateFunctionSafeDelete` and
+`kotlinSavedPrivateFunctionSafeDeleteLeaseRebind` on `refactor.preview`, and
+`kotlinSavedPrivateFunctionSafeDeleteVerifiedApply` on `refactor.apply`.
+Send the expected saved snapshot, current index generation, active Kotlin
+lease, and evaluated Maven or synchronized Gradle `javaContext` with this
+request.
+
+```json
+{
+  "operation": "safeDelete",
+  "languageId": "kotlin",
+  "sourceAuthority": {"kind": "saved-snapshot"},
+  "kotlinSafeDeletePosition": {
+    "path": "src/main/kotlin/fixture/Greeter.kt",
+    "position": {"line": 5, "character": 12}
+  },
+  "arguments": {}
+}
+```
+
+The UTF-16 cursor selects the declaration name of a plain, file-private
+top-level function in the qualified Kotlin main source. The query uses
+the saved source-backed Java evidence when the module is mixed. K2 records
+the exact declaration and its source uses. The provider refuses known
+uses with `kotlin.safeDeleteReferencesExist` and callable-reference
+occurrences with `kotlin.safeDeleteCallableReferenceUnsupported`. Opaque
+name occurrences and incomplete compiler or surviving-binding evidence
+return `kotlin.safeDeleteReferenceCompletenessUnavailable`. This scope
+covers recorded source bindings and captured text, with arbitrary dynamic
+invocation outside its authority. The request accepts no force argument.
+
+A reviewable plan lists one path in `affectedFiles` and one `modifyFile` in
+`structuredDiff`. The edit removes the exact declaration span. Apply
+re-attests both source images and surviving bindings under lock. It
+accepts the original plan ID after a Kotlin stop/start on the same
+snapshot, toolchain and context with a current generation and lease.
+`kotlin.safeDeleteAuthorityStale` indicates a stale saved authority.
+`patch.rollback` restores the original bytes for the Apply transaction ID.
+The [Safe Delete feature](../features/kotlin-jvm-safe-delete-private-function.feature)
+owns the executable contract for `REQ-KOTLIN-SAFE-DELETE-001`. The
+[ARC42 crosscutting view](arc42/08-crosscutting-concepts.adoc) owns the
+shared transaction boundary.
+
 Saved Kotlin/JVM Organize Imports
 
 Discover this row through `refactor.preview.features.kotlinSavedOrganizeImports`

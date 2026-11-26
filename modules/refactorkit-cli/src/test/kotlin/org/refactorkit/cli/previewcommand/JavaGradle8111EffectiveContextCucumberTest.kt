@@ -46,6 +46,7 @@ import org.junit.platform.suite.api.Suite
 @SelectClasspathResource("kotlin-jvm-mixed-references.feature")
 @SelectClasspathResource("kotlin-jvm-draft-assist.feature")
 @SelectClasspathResource("kotlin-jvm-move-top-level-function.feature")
+@SelectClasspathResource("kotlin-jvm-safe-delete-private-function.feature")
 @SelectClasspathResource("kotlin-jvm-saved-private-rename.feature")
 @SelectClasspathResource("kotlin-jvm-project-style-aware-formatting.feature")
 @SelectClasspathResource("java-27-maven-semantic-analysis-refusal.feature")
@@ -66,6 +67,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-imports-unique-types-from-the-selected-compile-scope or " +
         "@REQ-KOTLIN-MOVE-FUNCTION-001#saved-daemon-move-verifies-a-top-level-function-and-its-consumers or " +
+        "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-verifies-a-private-function-and-its-consumers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-authorizes-only-a-closed-private-function-rename or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#managed-kotlin-apply-reports-the-transaction-compiler-attestation or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-parameter-rename-updates-proven-named-labels or " +
@@ -100,7 +102,7 @@ class KotlinDraftAssistSteps {
     private lateinit var capability: JsonObject
     private lateinit var expectedContext: JsonElement
     private var maven = false
-    private var moveRolledBack = false
+    private var savedRefactoringRolledBack = false
     private val extension = linkedMapOf<String, Triple<JsonObject, String, Int>>()
 
     private fun setting(key: String) = requireNotNull(System.getenv("REFACTORKIT_KOTLIN_DRAFT_$key"))
@@ -354,41 +356,8 @@ class KotlinDraftAssistSteps {
             """.trimIndent())
         }
         before = images()
-        val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
-        DaemonSession().use { daemon ->
+        withSavedRefactoringDaemon { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
-            val opened = call("project.open", buildJsonObject {
-                put("root", root.toString())
-                if (maven) put("mavenRepository", setting("MAVEN_REPOSITORY"))
-            })
-            if (!maven) {
-                val sync = call("project.sync", buildJsonObject {
-                    put("buildSystem", "gradle"); put("allowBuildExecution", true)
-                    put("expectedSnapshotHash", opened.getValue("snapshotHash"))
-                    put("gradleExecutable", setting("GRADLE"))
-                    put("gradleUserHome", Files.createDirectory(temp.resolve("gradle-move-home")).toString())
-                    put("sdkHome", compiler.getValue("jdkHome"))
-                })
-                assertEquals(JsonPrimitive("synchronized"), sync["status"], sync.toString())
-            }
-            fun start(): JsonObject {
-                val session = call("kotlin.semantic.start", compiler)
-                val snapshot = session.getValue("snapshotHash")
-                val context = call("project.context.aggregate", buildJsonObject {
-                    put("sdkHome", compiler.getValue("jdkHome")); put("expectedSnapshotHash", snapshot)
-                })
-                assertEquals(JsonPrimitive("available"), context["status"], context.toString())
-                return buildJsonObject {
-                    put("expectedSnapshotHash", snapshot)
-                    put("expectedIndexGeneration", call("index.status").getValue("generation"))
-                    put("semanticLease", session.getValue("semanticLease"))
-                    put("javaContext", buildJsonObject {
-                        put("sdkHome", compiler.getValue("jdkHome"))
-                        put("expectedContextHash", context.getValue("contextHash"))
-                        put("contextSchemaVersion", context.getValue("schemaVersion"))
-                    })
-                }
-            }
             val authority = start()
             val request = JsonObject(authority + buildJsonObject {
                 put("operation", "moveDeclaration"); put("languageId", "kotlin")
@@ -406,7 +375,7 @@ class KotlinDraftAssistSteps {
                     else "kotlin.moveFunctionCallableReferenceUnsupported"
                 assertEquals(JsonPrimitive(code), refusal.data?.jsonObject?.get("refusalCode"), refusal.message)
                 assertFalse(Files.exists(journal))
-                return
+                return@withSavedRefactoringDaemon
             }
             val preview = call("refactor.preview", request)
             assertEquals(JsonPrimitive("PREVIEW"), preview["status"], preview.toString())
@@ -455,7 +424,125 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive(destination), restored["previousPath"])
             assertEquals(JsonPrimitive(source), restored["path"])
             assertFalse(Files.exists(root.resolve(destination)))
-            moveRolledBack = true
+            savedRefactoringRolledBack = true
+        }
+    }
+
+    @When("the daemon safely deletes the saved Kotlin private function with {string} evidence")
+    fun safeDeleteSavedFunction(consumerKind: String) {
+        val source = root.resolve(path)
+        val declaration = "private fun archived(): Int = 7"
+        val base = Files.readString(source).trimEnd()
+        val consumer = when (consumerKind) {
+            "direct Kotlin call" -> "\nfun consumeArchive(): Int = archived()"
+            "callable reference" -> "\nval consumeArchive: () -> Int = ::archived"
+            else -> ""
+        }
+        val untouched = "\n\n// Keep spacing and the Java bridge exactly.\n"
+        val original = "$base\n\n$declaration$consumer$untouched"
+        Files.writeString(source, original)
+        before = images()
+        val line = base.lines().size + 1
+        withSavedRefactoringDaemon { daemon, start ->
+            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+            val authority = start()
+            val request = JsonObject(authority + buildJsonObject {
+                put("operation", "safeDelete"); put("languageId", "kotlin")
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                put("kotlinSafeDeletePosition", buildJsonObject { put("path", path); put("position", position(12, line)) })
+                put("arguments", buildJsonObject {})
+            })
+            val journal = root.resolve(".refactorkit/transactions")
+            fun expectRefusal(method: String, params: JsonObject, code: String) {
+                val refusal = runCatching { call(method, params) }.exceptionOrNull() as? JsonRpcException
+                    ?: error("Expected a typed Safe Delete refusal")
+                assertEquals(JsonPrimitive(code), refusal.data?.jsonObject?.get("refusalCode"), refusal.message)
+                assertFalse(Files.exists(journal))
+                assertEquals(before, images())
+            }
+            when (consumerKind) {
+                "direct Kotlin call" -> {
+                    expectRefusal("refactor.preview", request, "kotlin.safeDeleteReferencesExist")
+                    return@withSavedRefactoringDaemon
+                }
+                "callable reference" -> {
+                    expectRefusal("refactor.preview", request, "kotlin.safeDeleteCallableReferenceUnsupported")
+                    return@withSavedRefactoringDaemon
+                }
+            }
+            expectRefusal("refactor.preview", JsonObject(request + ("expectedSnapshotHash" to JsonPrimitive("0".repeat(64)))),
+                "kotlin.safeDeleteAuthorityStale")
+            val plan = call("refactor.preview", request)
+            assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
+            assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
+            assertEquals(listOf(path), plan.getValue("affectedFiles").jsonArray.map { it.jsonPrimitive.content })
+            val edit = plan.getValue("structuredDiff").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive("modifyFile"), edit["type"])
+            assertEquals(JsonPrimitive(path), edit["path"])
+            val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+                .associateBy { it.getValue("name").jsonPrimitive.content }
+            val flags = methods.getValue("refactor.preview").getValue("features").jsonObject
+            assertEquals(JsonPrimitive(true), flags["kotlinSavedPrivateFunctionSafeDelete"])
+            assertEquals(JsonPrimitive(true), flags["kotlinSavedPrivateFunctionSafeDeleteLeaseRebind"])
+            assertEquals(JsonPrimitive(true), methods.getValue("refactor.apply").getValue("features").jsonObject[
+                "kotlinSavedPrivateFunctionSafeDeleteVerifiedApply"])
+            assertEquals(before, images())
+            assertFalse(Files.exists(journal))
+            assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+            val id = "planId" to plan.getValue("planId")
+            expectRefusal("refactor.apply", JsonObject(authority + id), "kotlin.safeDeleteAuthorityStale")
+            val resumed = start()
+            assertEquals(authority["expectedSnapshotHash"], resumed["expectedSnapshotHash"])
+            assertEquals(authority["javaContext"], resumed["javaContext"])
+            val applied = call("refactor.apply", JsonObject(resumed + id))
+            assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
+            assertEquals(listOf(path), applied.getValue("changedFilePaths").jsonArray.map { it.jsonPrimitive.content })
+            assertTrue(applied.getValue("diagnostics").jsonArray.none { it.jsonObject["severity"] == JsonPrimitive("error") })
+            assertEquals("$base\n\n$untouched", Files.readString(source))
+            val restored = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+            assertEquals(JsonPrimitive("rolledBack"), restored["status"], restored.toString())
+            assertEquals(applied["transactionId"], restored["transactionId"])
+            savedRefactoringRolledBack = true
+        }
+    }
+
+    private fun withSavedRefactoringDaemon(action: (DaemonSession, () -> JsonObject) -> Unit) {
+        val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
+        DaemonSession().use { daemon ->
+            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+            val opened = call("project.open", buildJsonObject {
+                put("root", root.toString())
+                if (maven) put("mavenRepository", setting("MAVEN_REPOSITORY"))
+            })
+            if (!maven) {
+                val sync = call("project.sync", buildJsonObject {
+                    put("buildSystem", "gradle"); put("allowBuildExecution", true)
+                    put("expectedSnapshotHash", opened.getValue("snapshotHash"))
+                    put("gradleExecutable", setting("GRADLE"))
+                    put("gradleUserHome", Files.createDirectory(temp.resolve("gradle-refactoring-home")).toString())
+                    put("sdkHome", compiler.getValue("jdkHome"))
+                })
+                assertEquals(JsonPrimitive("synchronized"), sync["status"], sync.toString())
+            }
+            fun start(): JsonObject {
+                val session = call("kotlin.semantic.start", compiler)
+                val snapshot = session.getValue("snapshotHash")
+                val context = call("project.context.aggregate", buildJsonObject {
+                    put("sdkHome", compiler.getValue("jdkHome")); put("expectedSnapshotHash", snapshot)
+                })
+                assertEquals(JsonPrimitive("available"), context["status"], context.toString())
+                return buildJsonObject {
+                    put("expectedSnapshotHash", snapshot)
+                    put("expectedIndexGeneration", call("index.status").getValue("generation"))
+                    put("semanticLease", session.getValue("semanticLease"))
+                    put("javaContext", buildJsonObject {
+                        put("sdkHome", compiler.getValue("jdkHome"))
+                        put("expectedContextHash", context.getValue("contextHash"))
+                        put("contextSchemaVersion", context.getValue("schemaVersion"))
+                    })
+                }
+            }
+            action(daemon, ::start)
         }
     }
 
@@ -589,7 +676,7 @@ class KotlinDraftAssistSteps {
     @Then("the extended assistance uses exact compiler evidence and preserves the workspace")
     fun verifyExtension() {
         assertEquals(before, images())
-        if (!moveRolledBack) assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+        if (!savedRefactoringRolledBack) assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
         if (extension.isEmpty()) return
         val features = capability.getValue("features").jsonObject
         for (name in listOf("kotlinDraftOpenCallSignatureHelp", "kotlinDraftReceiverCompletion", "kotlinDraftJvmBindingHover")) {

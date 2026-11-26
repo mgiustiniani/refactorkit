@@ -215,7 +215,7 @@ object KotlinSavedPrivateRename {
             declaration.jvmDescriptor == evidence.jvmDescriptor.substringBeforeLast('@')
     }
 
-    private fun plainFunction(symbol: Symbol, evidence: KotlinCompilerDeclarationEvidence, text: String): Boolean {
+    internal fun plainFunction(symbol: Symbol, evidence: KotlinCompilerDeclarationEvidence, text: String): Boolean {
         if (!identifier.matches(symbol.name) || !evidence.isTopLevelFunction || evidence.hasExtensionReceiver ||
             evidence.isSuspendFunction || evidence.hasJvmNameEffect || evidence.jvmName != symbol.name || fileAnnotation.containsMatchIn(text)
         ) return false
