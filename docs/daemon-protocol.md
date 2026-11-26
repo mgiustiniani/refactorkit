@@ -1337,6 +1337,14 @@ Kotlin origins return `kotlin.testKotlinOutputsUnavailable`,
 `kotlin.testKotlinBinaryStale` and `kotlin.testKotlinBinaryAmbiguous`,
 respectively. The request and response shape stays the same.
 
+With `reciprocalJavaKotlinTestOutputs`, Kotlin TEST may also use Java TEST in
+the same source set. The initial K2 pass sees only the owned saved Java
+sources alongside the evaluated classpath. After both compiled outputs match
+their build images, a final K2 pass uses the verified Java binaries and must
+reproduce the same Kotlin bytecode and module metadata. Only that final pass
+can supply the returned ranges. Existing missing-output, drift and
+competing-origin refusals also apply to this case.
+
 Send `requestId`, `expectedSnapshotHash`, `semanticLease`, and the same bound
 `javaContext` object as saved Kotlin navigation. Pass the exact `providerId`,
 `moduleId`, and `sourceSetId` from the evaluated context. Use the Kotlin
