@@ -595,7 +595,8 @@
         "writesWorkspace": false,
         "features": {
           "kotlinSavedPrivateCursorRename": true,
-          "kotlinSavedPrivateRenameLeaseRebind": true
+          "kotlinSavedPrivateRenameLeaseRebind": true,
+          "kotlinSavedParameterCursorRename": true
         }
       },
       {

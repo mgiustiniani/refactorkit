@@ -35,9 +35,10 @@ sealed interface KotlinSavedPrivateRenameResult {
     data class Refused(val code: String, val message: String) : KotlinSavedPrivateRenameResult
 }
 
-/** Snapshot-bound managed rename of a file-private function and its exact direct calls. */
+/** Snapshot-bound managed rename of file-private Kotlin functions and value parameters. */
 object KotlinSavedPrivateRename {
     const val CAPABILITY = "kotlinSavedPrivateCursorRename"
+    const val PARAMETER_CAPABILITY = "kotlinSavedParameterCursorRename"
     const val REBIND_CAPABILITY = "kotlinSavedPrivateRenameLeaseRebind"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedPrivateRenameToolchain"
     private const val GATE = "kotlin-saved-private-function-rename-v1"
@@ -68,14 +69,26 @@ object KotlinSavedPrivateRename {
             "kotlin.renameTargetInvalid", "Choose a non-keyword Kotlin identifier",
         )
         val compiler = compile(context, before, path, toolchain, cancellation) ?: return unavailable()
-        val selection = selectedFunction(compiler, path, cursor) ?: return unsupported()
+        val selection = selectedSymbol(compiler, path, cursor) ?: return unsupported()
+        if (selection.kind !in setOf(Symbol.Kind.FUNCTION, Symbol.Kind.PARAMETER)) return unsupported()
         val evidence = compiler.declarations[selection.id] ?: return unavailable()
         if (evidence.visibility != KotlinDeclarationVisibility.PRIVATE) return refused(
-            "kotlin.renameVisibilityUnsupported", "Saved-cursor rename requires a private Kotlin function",
+            "kotlin.renameVisibilityUnsupported", "Saved-cursor rename requires a file-private Kotlin function or its value parameter",
         )
-        if (selection.location.path != path || !plainFunction(selection, evidence, text) ||
-            before.owningBuildSourceRoots(path).any { it.generated }
-        ) return unsupported()
+        if (selection.location.path != path || before.owningBuildSourceRoots(path).any { it.generated }) return unsupported()
+        val function = if (selection.kind == Symbol.Kind.FUNCTION) selection else {
+            declaringFunction(compiler, selection, evidence) ?: return unsupported()
+        }
+        val functionEvidence = compiler.declarations[function.id] ?: return unavailable()
+        if (!plainFunction(function, functionEvidence, text)) return unsupported()
+        if (selection.kind == Symbol.Kind.PARAMETER) {
+            val callableReference = Regex("::\\s*${Regex.escape(function.name)}\\b")
+            val functionToken = token(function.name)
+            if (before.trackedFiles.any { source ->
+                if (isKotlinSource(source.languageId, source.path)) callableReference.containsMatchIn(source.content)
+                else functionToken.containsMatchIn(source.content)
+            }) return incomplete()
+        }
         val oldName = selection.name
         if (oldName == newName) return refused("kotlin.renameNoChange", "Kotlin rename target is unchanged")
         val newToken = token(newName)
@@ -89,7 +102,9 @@ object KotlinSavedPrivateRename {
         val oldBindings = bindings(before, compiler, oldName) ?: return incomplete()
         val locations = oldBindings.filterValues { it == selection.id }.keys
         val usages = locations - selection.location
-        if (selection.location !in locations || usages.any { !isDirectCall(it, path, text) }) return incomplete()
+        if (selection.location !in locations || usages.any { it.path != path } ||
+            (selection.kind == Symbol.Kind.FUNCTION && usages.any { !isDirectCall(it, path, text) })
+        ) return incomplete()
 
         val sorted = locations.sortedBy { it.range.start }
         val edit = WorkspaceEdit(listOf(FileEdit.Modify(path, sorted.map { TextEdit(it.range, newName) })))
@@ -107,11 +122,13 @@ object KotlinSavedPrivateRename {
         val after = compile(context, staged, path, toolchain, cancellation) ?: return unavailable()
         val renamedLocation = moved(selection.location, newName.length)
         val renamed = after.symbols?.symbols?.singleOrNull {
-            it.kind == Symbol.Kind.FUNCTION && it.name == newName && it.location == renamedLocation
+            it.kind == selection.kind && it.name == newName && it.location == renamedLocation
         } ?: return incomplete()
         val renamedEvidence = after.declarations[renamed.id] ?: return incomplete()
-        if (renamedEvidence.visibility != KotlinDeclarationVisibility.PRIVATE || renamedEvidence.jvmName != newName ||
-            evidence.jvmOwner != renamedEvidence.jvmOwner || evidence.jvmDescriptor != renamedEvidence.jvmDescriptor
+        val expectedJvmName = if (selection.kind == Symbol.Kind.FUNCTION) newName else evidence.jvmName
+        if (renamedEvidence.visibility != evidence.visibility || renamedEvidence.jvmName != expectedJvmName ||
+            evidence.jvmOwner != renamedEvidence.jvmOwner || evidence.jvmDescriptor != renamedEvidence.jvmDescriptor ||
+            (selection.kind == Symbol.Kind.PARAMETER && renamed.id != selection.id)
         ) return incomplete()
         val expectedOld = oldBindings.filterValues { it != selection.id }.mapKeys { moved(it.key, oldName.length) }
         val expectedNew = sorted.associate { moved(it, newName.length) to renamed.id }
@@ -144,7 +161,7 @@ object KotlinSavedPrivateRename {
         })
         return KotlinSavedPrivateRenameResult.Ready(PatchPlan(
             operation = OPERATION, status = PatchStatus.PREVIEW, snapshotHash = before.hash, confidence = 1.0,
-            requiresUserApproval = true, summary = "Rename private Kotlin function '$oldName' to '$newName' across ${sorted.size} proven tokens.",
+            requiresUserApproval = true, summary = "Rename private Kotlin ${selection.kind.name.lowercase()} '$oldName' to '$newName' across ${sorted.size} proven tokens.",
             workspaceEdit = edit, affectedFiles = edit.affectedFiles(), riskLevel = RiskLevel.MEDIUM,
             evidence = RefactoringEvidence.NATIVE_AST, authorityLease = lease,
         ), gate, sorted.size)
@@ -168,7 +185,7 @@ object KotlinSavedPrivateRename {
         }
     }
 
-    private fun selectedFunction(
+    private fun selectedSymbol(
         compiler: KotlinCompilerDiagnosticsResult.Available, path: Path, point: SourcePosition,
     ): Symbol? {
         fun matches(location: SourceLocation) = location.path == path && point >= location.range.start && point < location.range.end
@@ -176,7 +193,16 @@ object KotlinSavedPrivateRename {
         val matches = symbols.filter { matches(it.location) }.map { it.id } +
             compiler.usages.filter { matches(it.location) }.map { it.targetId }
         val target = matches.distinct().singleOrNull() ?: return null
-        return symbols.singleOrNull { it.id == target && it.kind == Symbol.Kind.FUNCTION }
+        return symbols.singleOrNull { it.id == target }
+    }
+
+    private fun declaringFunction(
+        compiler: KotlinCompilerDiagnosticsResult.Available, parameter: Symbol, evidence: KotlinCompilerDeclarationEvidence,
+    ): Symbol? = compiler.symbols?.symbols?.singleOrNull { function ->
+        val declaration = compiler.declarations[function.id]
+        function.kind == Symbol.Kind.FUNCTION && function.location.path == parameter.location.path &&
+            declaration?.jvmOwner == evidence.jvmOwner && declaration.jvmName == evidence.jvmName &&
+            declaration.jvmDescriptor == evidence.jvmDescriptor.substringBeforeLast('@')
     }
 
     private fun plainFunction(symbol: Symbol, evidence: KotlinCompilerDeclarationEvidence, text: String): Boolean {
@@ -220,6 +246,6 @@ object KotlinSavedPrivateRename {
 
     private fun incomplete() = refused("kotlin.renameReferenceCompletenessUnavailable", "A Kotlin name occurrence or binding could not be proven")
     private fun unavailable() = refused("kotlin.renameEvidenceUnavailable", "An error-free compiler result with bound Kotlin declarations is required")
-    private fun unsupported() = refused("kotlin.renameCursorUnsupported", "Select a plain private top-level Kotlin function or its direct call in the same saved file")
+    private fun unsupported() = refused("kotlin.renameCursorUnsupported", "Select a file-private top-level Kotlin function, its value parameter or a proven reference in the same saved file")
     private fun refused(code: String, message: String) = KotlinSavedPrivateRenameResult.Refused(code, message)
 }

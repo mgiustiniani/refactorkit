@@ -28,3 +28,14 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | Maven  | attested Apply   |
       | Gradle | changed compiler |
       | Maven  | changed compiler |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-parameter-rename-updates-proven-named-labels
+  Scenario Outline: Saved Kotlin parameter rename updates proven named labels
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When a saved Kotlin function rename is requested with "parameter"
+    Then only the compiler-closed rename can apply and roll back exactly
+
+    Examples:
+      | build  |
+      | Gradle |
+      | Maven  |

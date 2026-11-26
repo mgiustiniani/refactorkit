@@ -5007,6 +5007,7 @@ class DaemonSession(
             DaemonMethodCapability("typescript.refactorings", "additive-api-0.2", true, false),
             DaemonMethodCapability("refactor.preview", "beta-contract", true, false, mapOf(
                 KotlinSavedPrivateRename.CAPABILITY to true, KotlinSavedPrivateRename.REBIND_CAPABILITY to true,
+                KotlinSavedPrivateRename.PARAMETER_CAPABILITY to true,
             )),
             DaemonMethodCapability("c.preview", "experimental", true, false),
             DaemonMethodCapability("refactor.editor.preview", "experimental", true, false, mapOf("sdkAuthority" to true,"immutableEditorOverlay" to true,"versionedDocumentChanges" to true,"fileRename" to true,"renderedDiff" to true,"retainedPlanHash" to true,"apply" to false,"exactEditorCursorSelection" to true,"durableEditorMutationMode" to true,"qualifiedDirtyApply" to true)),

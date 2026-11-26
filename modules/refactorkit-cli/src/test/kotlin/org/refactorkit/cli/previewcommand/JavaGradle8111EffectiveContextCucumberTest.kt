@@ -60,6 +60,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-authorizes-only-a-closed-private-function-rename or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#managed-kotlin-apply-reports-the-transaction-compiler-attestation or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-parameter-rename-updates-proven-named-labels or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-composite-resync-retains-parent-owned-artifacts-after-run or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-selected-context-retains-build-tree-project-path-across-compilation or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#aggregate-gradle-context-exports-the-evaluated-build-tree-project-path or " +
@@ -294,7 +295,18 @@ class KotlinDraftAssistSteps {
         val packageLine = Files.readAllLines(root.resolve(path)).first()
         val java = if (maven) "Runner" else "Main"
         val source = root.resolve(path)
-        val old = """
+        val old = if (consumer == "parameter") """
+            $packageLine
+            private fun hidden(lexicalSeed: String): String = lexicalSeed
+            private fun other(lexicalSeed: String): String = lexicalSeed
+            fun exposed(publicInput: String): String = publicInput
+            private fun collision(): String = "occupied"
+            object Greeter {
+                @JvmStatic fun message(): String {
+                    val marker = "😀"; return $java.fromJava() + hidden(lexicalSeed = "kotlin") + other(lexicalSeed = "other") + marker
+                }
+            }
+        """.trimIndent() + "\n" else """
             $packageLine
             private fun hidden(): String = "kotlin"
             private fun collision(): String = "occupied"
@@ -385,7 +397,30 @@ class KotlinDraftAssistSteps {
             }
             val authority = start()
             val journal = root.resolve(".refactorkit/transactions")
-            if (changedDependency != null) {
+            if (consumer == "parameter") {
+                val lines = original.lines()
+                val callLine = lines.indexOfFirst { "hidden(lexicalSeed =" in it }
+                val caret = position(lines[callLine].indexOf("lexicalSeed") + 2, callLine)
+                val publicLine = lines.indexOfFirst { "fun exposed(" in it }
+                assertRefusal("kotlin.renameVisibilityUnsupported", preview(authority, "lexicalMoved",
+                    caret = position(lines[publicLine].indexOf("publicInput") + 1, publicLine)))
+                assertRefusal("kotlin.renameConflict", preview(authority, "collision", caret = caret))
+                val plan = call("refactor.preview", preview(authority, "lexicalMoved", caret = caret))
+                assertEquals(JsonPrimitive("PREVIEW"), plan["status"])
+                assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
+                assertEquals(JsonPrimitive(3), plan["provenRenameTokenCount"])
+                assertEquals(before, images())
+                assertFalse(Files.exists(journal))
+                val apply = call("refactor.apply", JsonObject(authority + ("planId" to plan.getValue("planId"))))
+                assertEquals(JsonPrimitive("applied"), apply["status"])
+                assertTrue(apply.getValue("diagnostics").jsonArray.isEmpty(), apply.toString())
+                val expected = original.replace("hidden(lexicalSeed: String): String = lexicalSeed",
+                    "hidden(lexicalMoved: String): String = lexicalMoved")
+                    .replace("hidden(lexicalSeed =", "hidden(lexicalMoved =")
+                assertEquals(expected, Files.readString(source))
+                val rollback = call("patch.rollback", buildJsonObject { put("transactionId", apply.getValue("transactionId")) })
+                assertEquals(JsonPrimitive("rolledBack"), rollback["status"])
+            } else if (changedDependency != null) {
                 val plan = call("refactor.preview", preview(authority, "renamed"))
                 assertEquals(JsonPrimitive("PREVIEW"), plan["status"])
                 assertEquals(before, images())

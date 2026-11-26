@@ -295,6 +295,21 @@ tokens, public declarations, unsupported Kotlin name occurrences and
 potential consumers in other tracked inputs produce a refusal. Untracked
 external reflection and general Kotlin mutation are outside this row.
 
+With `refactor.preview.features.kotlinSavedParameterCursorRename`, the
+same request selects a value parameter of a plain, private top-level
+function. K2 binds the declaration, body references and named Kotlin
+argument labels in direct calls in the same file. Apply preserves the
+owner, JVM callable name, descriptor and parameter ordinal. Public and
+internal signatures, constructor parameters, callable references to the
+owner and potential Java consumers of the old name or owner are outside
+this qualified row.
+
+With `refactor.preview.features.kotlinSavedLocalVariableCursorRename`,
+the same request selects a simple local `val` or `var` in a named Kotlin
+function body. K2 binds the declaration and its exact Kotlin reads and
+writes. Named arguments, properties, destructuring and JVM signatures
+are outside the local-variable row.
+
 `refactor.apply` accepts the `planId`, the exact preview
 `expectedSnapshotHash` and `javaContext`, plus the active Kotlin
 `semanticLease` and current `expectedIndexGeneration` from `index.status`.
