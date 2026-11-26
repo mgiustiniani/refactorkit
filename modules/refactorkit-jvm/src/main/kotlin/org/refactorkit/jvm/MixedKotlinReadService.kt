@@ -60,11 +60,12 @@ object MixedKotlinReadService {
         path: Path,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
+        captureLocalVariables: Boolean = false,
     ): MixedKotlinReadResult {
         val saved = context.snapshot
         require(draft.workspace == saved.workspace && draft.buildModels == saved.buildModels &&
             draft.classpathEvidence == saved.classpathEvidence) { "Draft must preserve the bound project context" }
-        return analyzeSnapshot(context, draft, path, toolchain, cancellation, captureReferenceBinaries = false)
+        return analyzeSnapshot(context, draft, path, toolchain, cancellation, captureReferenceBinaries = false, captureLocalVariables)
     }
 
     private fun analyzeSnapshot(
@@ -74,6 +75,7 @@ object MixedKotlinReadService {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
         captureReferenceBinaries: Boolean,
+        captureLocalVariables: Boolean = false,
     ): MixedKotlinReadResult {
         if (cancellation.isCancellationRequested()) return cancelled()
         val kotlinOwner = snapshot.owningBuildSourceRoots(path).singleOrNull {
@@ -136,7 +138,7 @@ object MixedKotlinReadService {
             buildModels = listOf(model.copy(modules = listOf(module.copy(sourceSets = listOf(compilerSet))))),
         )
         val kotlinSnapshot = KotlinJvmBuildModelIntegration.attach(scoped, toolchain)
-        val compiler = KotlinCompilerDiagnostics(toolchain)
+        val compiler = KotlinCompilerDiagnostics(toolchain, captureLocalVariables)
         val evaluatedModuleName = if (provider == "gradle-effective-v1") {
             sourceSet.attributes["kotlin.moduleName"]
         } else module.attributes["java.maven.artifactId"]

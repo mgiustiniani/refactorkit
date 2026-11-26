@@ -596,7 +596,8 @@
         "features": {
           "kotlinSavedPrivateCursorRename": true,
           "kotlinSavedPrivateRenameLeaseRebind": true,
-          "kotlinSavedParameterCursorRename": true
+          "kotlinSavedParameterCursorRename": true,
+          "kotlinSavedLocalVariableCursorRename": true
         }
       },
       {

@@ -175,6 +175,11 @@ class KotlinCompilerDiagnostics private constructor(
         ExecutionConfiguration(REQUEST_TIMEOUT_MILLIS, KotlinCompilerBridgeMain::class.java),
     )
 
+    constructor(toolchain: KotlinSemanticToolchain, captureLocalVariables: Boolean) : this(
+        toolchain,
+        ExecutionConfiguration(REQUEST_TIMEOUT_MILLIS, KotlinCompilerBridgeMain::class.java, captureLocalVariables),
+    )
+
     internal constructor(
         toolchain: KotlinSemanticToolchain,
         requestTimeoutMillis: Long,
@@ -456,7 +461,10 @@ class KotlinCompilerDiagnostics private constructor(
         Files.createDirectories(temporaryDirectory)
         Files.createDirectories(homeDirectory)
         writeLauncherClasspathJar(launcherClasspath, processClasspath)
-        val arguments = listOf(
+        val localBindingOption = if (execution.captureLocalVariables) {
+            listOf("-Drefactorkit.kotlin.captureLocalVariables=true")
+        } else emptyList()
+        val arguments = localBindingOption + listOf(
             "-Xmx${COMPILER_HEAP_MIB}m",
             "-Dfile.encoding=UTF-8",
             "-Duser.language=en",
@@ -621,7 +629,8 @@ class KotlinCompilerDiagnostics private constructor(
                 it.length in 1..MAX_SYMBOL_NAME_CHARS && JVM_NAME.matches(it)
             } ?: error("Kotlin compiler symbol name is invalid")
             val kind = value.string("kind")?.let { runCatching { Symbol.Kind.valueOf(it) }.getOrNull() }
-                ?.takeIf { it in SYMBOL_KINDS } ?: error("Kotlin compiler symbol kind is invalid")
+                ?.takeIf { it in SYMBOL_KINDS || (execution.captureLocalVariables && it == Symbol.Kind.VARIABLE) }
+                ?: error("Kotlin compiler symbol kind is invalid")
             val owner = value.string("owner")?.takeIf {
                 it.length in 1..MAX_SYMBOL_IDENTITY_CHARS && SYMBOL_IDENTITY.matches(it)
             } ?: error("Kotlin compiler symbol owner is invalid")
@@ -661,6 +670,11 @@ class KotlinCompilerDiagnostics private constructor(
                         "Kotlin compiler $family identity is invalid"
                     }
                     SymbolId("kotlin-jvm-$family-v1:${sha256("kotlin-jvm-$family-v1\u0000$owner\u0000$jvmName\u0000$descriptor")}")
+                }
+                Symbol.Kind.VARIABLE -> {
+                    check(owner == "kotlinLocal" && jvmName.isEmpty() && descriptor.isEmpty() &&
+                        LOCAL_VARIABLE_IDENTITY.matches(identity)) { "Kotlin compiler local identity is invalid" }
+                    SymbolId("kotlin-local-variable-v1:${sha256("kotlin-local-variable-v1\u0000$identity")}")
                 }
                 else -> {
                     check(jvmName.isEmpty() && descriptor.isEmpty() && identity == owner &&
@@ -1298,6 +1312,7 @@ class KotlinCompilerDiagnostics private constructor(
     private data class ExecutionConfiguration(
         val requestTimeoutMillis: Long,
         val bridgeClass: Class<*>,
+        val captureLocalVariables: Boolean = false,
     ) {
         init {
             require(requestTimeoutMillis in 1..REQUEST_TIMEOUT_MILLIS)
@@ -1337,6 +1352,7 @@ class KotlinCompilerDiagnostics private constructor(
         private val SEQUENCE = AtomicLong(1)
         private val DIAGNOSTIC_CODE = Regex("^\\[([A-Z][A-Z0-9_]{0,63})]")
         private val JVM_NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
+        private val LOCAL_VARIABLE_IDENTITY = Regex("local:[0-9]{1,4}:[0-9]{1,4}")
         private val SYMBOL_IDENTITY = Regex("[A-Za-z_][A-Za-z0-9_]*(?:[.$][A-Za-z_][A-Za-z0-9_]*)*")
         private val JVM_METHOD_DESCRIPTOR = Regex(
             "\\((?:\\[*(?:[BCDFIJSZ]|L[A-Za-z0-9_$/]+;))*\\)(?:V|\\[*(?:[BCDFIJSZ]|L[A-Za-z0-9_$/]+;))",

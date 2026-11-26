@@ -39,3 +39,14 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | build  |
       | Gradle |
       | Maven  |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-local-rename-preserves-lexical-binding
+  Scenario Outline: Saved Kotlin local rename preserves lexical binding
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When a saved Kotlin function rename is requested with "local variable"
+    Then only the compiler-closed rename can apply and roll back exactly
+
+    Examples:
+      | build  |
+      | Gradle |
+      | Maven  |

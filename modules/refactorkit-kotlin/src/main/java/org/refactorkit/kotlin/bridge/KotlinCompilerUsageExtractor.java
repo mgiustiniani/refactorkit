@@ -102,6 +102,7 @@ final class KotlinCompilerUsageExtractor {
     private static final int MAX_USAGES = 2_000;
     private static final int MAX_SELECTION_CHARS = 512;
     private static final int MAX_TYPE_ARGUMENT_DEPTH = 64;
+    private static final java.util.regex.Pattern LOCAL_NAME = java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z_0-9]{0,127}");
 
     private KotlinCompilerUsageExtractor() {}
 
@@ -165,6 +166,9 @@ final class KotlinCompilerUsageExtractor {
                 Collections.<String>emptyList()
             );
             if (result == null) throw failure("kotlin.usageFirResolutionFailed");
+            if (Boolean.getBoolean("refactorkit.kotlin.captureLocalVariables")) {
+                collectLocalTargets(environment.getSourceFiles(), sources, symbols, declarationTargets);
+            }
 
             final List<ExtractedUsage> usages = new ArrayList<ExtractedUsage>();
             final Set<String> identities = new HashSet<String>();
@@ -266,6 +270,40 @@ final class KotlinCompilerUsageExtractor {
             ? ((KtPsiSourceElement) callSource).getPsi() : referencePsi;
         if (usagePsi == null) return;
         addResolvedFunctionUsage(usagePsi, function, targets, identities, usages);
+    }
+
+    private static void collectLocalTargets(
+        List<KtFile> files,
+        List<Path> sources,
+        List<KotlinCompilerSymbolExtractor.ExtractedSymbol> symbols,
+        Map<String, KotlinCompilerSymbolExtractor.ExtractedSymbol> targets
+    ) {
+        for (KtFile file : files) {
+            Path path = canonicalPath(file);
+            int fileIndex = sources.indexOf(path);
+            if (fileIndex < 0) throw failure("kotlin.usageTargetLocationUnavailable");
+            List<KtProperty> locals = new ArrayList<>(PsiTreeUtil.findChildrenOfType(file, KtProperty.class));
+            locals.sort(Comparator.comparingInt(property -> property.getTextRange().getStartOffset()));
+            int ordinal = 0;
+            for (KtProperty property : locals) {
+                if (!property.isLocal() || property.hasDelegate() || !property.getAnnotationEntries().isEmpty()) continue;
+                PsiElement block = property.getParent();
+                if (!(block instanceof KtBlockExpression) || !(block.getParent() instanceof KtNamedFunction) ||
+                    ((KtNamedFunction) block.getParent()).getBodyExpression() != block) continue;
+                PsiElement identifier = property.getNameIdentifier();
+                if (identifier == null || !LOCAL_NAME.matcher(identifier.getText()).matches()) continue;
+                if (symbols.size() >= 500) throw failure("kotlin.symbolLimitExceeded");
+                int start = identifier.getTextRange().getStartOffset();
+                KotlinCompilerSymbolExtractor.ExtractedSymbol symbol = new KotlinCompilerSymbolExtractor.ExtractedSymbol(
+                    "local:" + fileIndex + ":" + ordinal++, identifier.getText(), "VARIABLE", path.toString(),
+                    "kotlinLocal", "", "", identifier.getText(), "PRIVATE", start, identifier.getTextRange().getEndOffset()
+                );
+                if (targets.put(declarationTargetKey(path, start, "VARIABLE"), symbol) != null) {
+                    throw failure("kotlin.usageTargetCollision");
+                }
+                symbols.add(symbol);
+            }
+        }
     }
 
     private static void collectNamedArguments(
@@ -407,10 +445,10 @@ final class KotlinCompilerUsageExtractor {
             targetKind = "FUNCTION";
         } else if (targetPsi instanceof KtProperty) {
             KtProperty property = (KtProperty) targetPsi;
-            if (property.isLocal()) return;
             targetIdentifier = property.getNameIdentifier();
+            if (property.isLocal() && targetIdentifier == null) return;
             targetFile = property.getContainingKtFile();
-            targetKind = "PROPERTY";
+            targetKind = property.isLocal() ? "VARIABLE" : "PROPERTY";
         } else if (targetPsi instanceof KtParameter) {
             KtParameter parameter = (KtParameter) targetPsi;
             targetIdentifier = parameter.getNameIdentifier();
@@ -439,6 +477,7 @@ final class KotlinCompilerUsageExtractor {
         if (target == null && targetPsi instanceof KtParameter &&
             !targets.containsKey(declarationTargetKey(targetPath, targetOffset, "PARAMETER")) &&
             !targets.containsKey(declarationTargetKey(targetPath, targetOffset, "PROPERTY"))) return;
+        if (target == null && "VARIABLE".equals(targetKind)) return;
         if (target == null) throw failure("kotlin.usageTargetMissing");
         PsiElement usageIdentifier = ((KtSimpleNameExpression) usagePsi).getReferencedNameElement();
         if (usageIdentifier == null) throw failure("kotlin.usageLocationUnavailable");
