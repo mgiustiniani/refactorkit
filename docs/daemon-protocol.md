@@ -278,6 +278,20 @@ for the selected method name, the request refuses with `kotlin.upstreamDefinitio
 This comparison qualifies declaration identity and overload signatures.
 Unavailable scope or compiler evidence yields a typed refusal.
 
+Discover `intelligence.query.features.kotlinSavedUpstreamKotlinDefinition`
+for a saved Kotlin constructor call in the direct evaluated MAIN consumer
+of a Kotlin MAIN library. Use the same `kind: "definition"` request. The
+ready response reports `definitionOrigin: "upstream-kotlin-source"`,
+a single class declaration in `locations`, and a path-to-digest entry in
+`definitionContentSha256`. Its `jvmIdentity` reports the bound callable
+owner, member `<init>` and descriptor `(I)V`. The provider compiles the
+library into temporary classes before the first build and verifies the
+consumer's Kotlin binding with that image. A competing origin returns
+`kotlin.upstreamKotlinDefinitionAmbiguous`. Visible upstream constructor
+signatures that disagree with the saved definition return
+`kotlin.upstreamKotlinDefinitionStale`. Local and upstream Java
+definitions use their existing paths.
+
 When `intelligence.query.features.mixedJvmReferences` is true, the same
 saved Kotlin cursor and context can use `kind: "references"`. The target
 must be one Kotlin declaration resolved by K2. Set `includeDeclaration`

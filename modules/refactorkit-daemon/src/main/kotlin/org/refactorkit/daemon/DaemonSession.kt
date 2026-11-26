@@ -1855,7 +1855,7 @@ class DaemonSession(
                     put(ProtocolPath.serialize(target.path), definitionDigest)
                 })
                 if (upstream != null) {
-                    put("definitionOrigin", "upstream-java-source")
+                    put("definitionOrigin", upstream.origin.protocolId)
                     put("jvmIdentity", buildJsonObject {
                         put("kind", "callable")
                         put("ownerBinaryName", upstream.identity.ownerBinaryName)
@@ -5586,6 +5586,7 @@ class DaemonSession(
                     "javaSavedSnapshotDefinition" to true,
                     "kotlinDefinitionToolchain" to true,
                     "kotlinSavedUpstreamJavaDefinition" to true,
+                    "kotlinSavedUpstreamKotlinDefinition" to true,
                     "mixedJvmReferences" to true,
                     "mixedJvmReferenceContentHashes" to true,
                     "mixedJvmDownstreamMainTypeReferences" to true,

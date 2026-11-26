@@ -15,8 +15,17 @@ import java.nio.file.Path
 import java.util.jar.JarFile
 import java.util.zip.ZipFile
 
+enum class KotlinUpstreamDefinitionOrigin(val protocolId: String) {
+    JAVA_SOURCE("upstream-java-source"),
+    KOTLIN_SOURCE("upstream-kotlin-source"),
+}
+
 sealed interface KotlinUpstreamDefinition {
-    data class Available(val location: SourceLocation, val identity: JdtJavaJvmIdentity) : KotlinUpstreamDefinition
+    data class Available(
+        val location: SourceLocation,
+        val identity: JdtJavaJvmIdentity,
+        val origin: KotlinUpstreamDefinitionOrigin = KotlinUpstreamDefinitionOrigin.JAVA_SOURCE,
+    ) : KotlinUpstreamDefinition
     data class Local(val location: SourceLocation) : KotlinUpstreamDefinition
     data class Refused(val code: String, val message: String) : KotlinUpstreamDefinition
 }
@@ -68,7 +77,7 @@ internal object KotlinUpstreamJavaDefinition {
         return KotlinUpstreamDefinition.Available(location, identity)
     }
 
-    private fun signatures(path: Path, entry: String, identity: JdtJavaJvmIdentity): Set<JavaMethodBindingSignature>? {
+    internal fun signatures(path: Path, entry: String, identity: JdtJavaJvmIdentity): Set<JavaMethodBindingSignature>? {
         if (!Files.exists(path, NOFOLLOW_LINKS)) return null
         require(path.toRealPath() == path && !Files.isSymbolicLink(path))
         val bytes = if (Files.isDirectory(path, NOFOLLOW_LINKS)) {

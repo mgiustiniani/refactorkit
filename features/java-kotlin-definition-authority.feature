@@ -15,3 +15,14 @@ Feature: Java definition reports Kotlin source authority
       | LocalJava  | exact saved Java declaration     |
       | BinaryJava | no workspace Java declaration    |
       | Missing    | no workspace Java declaration    |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-construction-defines-the-upstream-kotlin-type
+  Scenario Outline: Saved Kotlin construction defines the upstream Kotlin type
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon requests the definition of a saved downstream Kotlin constructor call
+    Then the exact upstream Kotlin class is attested without project writes
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

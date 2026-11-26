@@ -71,6 +71,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#uncompiled-java-consumer-retains-proven-kotlin-errors or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#uncompiled-java-consumer-retains-an-unresolved-kotlin-call or " +
         "@REQ-JAVA-KOTLIN-DEFINITION-002#saved-java-definition-follows-the-owned-kotlin-gradle-project-artifact or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-construction-defines-the-upstream-kotlin-type or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-type-references-include-qualified-downstream-main-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-references-report-exact-qualified-java-and-kotlin-usages or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#returned-kotlin-reference-paths-carry-saved-content-hashes or " +
@@ -4033,6 +4034,16 @@ class KotlinDraftAssistSteps {
         assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
     }
 
+    @When("the daemon requests the definition of a saved downstream Kotlin constructor call")
+    fun upstreamKotlinTypeDefinition() =
+        publicJvmRename(type = true, intConstructor = true, explicitImports = true, downstream = true, definitionOnly = true)
+
+    @Then("the exact upstream Kotlin class is attested without project writes")
+    fun verifyUpstreamKotlinTypeDefinition() {
+        assertEquals(before, images())
+        assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+    }
+
     private fun publicJvmRename(
         type: Boolean,
         intConstructor: Boolean = false,
@@ -4040,6 +4051,7 @@ class KotlinDraftAssistSteps {
         aliasedImport: Boolean = false,
         downstream: Boolean = false,
         referencesOnly: Boolean = false,
+        definitionOnly: Boolean = false,
     ) {
         val pkg = if (maven) "pkg" else "fixture"
         val javaName = if (maven) "Runner" else "Main"
@@ -4178,6 +4190,38 @@ class KotlinDraftAssistSteps {
             if (referencesOnly) {
                 checkCapability("intelligence.query", "mixedJvmDownstreamMainTypeReferences")
                 verifyDownstreamReferences(::call, ::start, authority, declaration, caller, java, inputs)
+                return@use
+            }
+            if (definitionOnly) {
+                checkCapability("intelligence.query", "kotlinSavedUpstreamKotlinDefinition")
+                val name = "PublicAnswer"
+                val lines = inputs.getValue(caller).lines()
+                val row = lines.indexOfFirst { "answer()" in it }
+                val result = call("intelligence.query", JsonObject(authority + buildJsonObject {
+                    put("requestId", "upstream-kotlin-definition")
+                    put("kind", "definition")
+                    put("languageId", "kotlin")
+                    put("path", caller)
+                    put("position", position(lines[row].indexOf(name) + 2, row))
+                    put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                }))
+                assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+                assertEquals(JsonPrimitive("upstream-kotlin-source"), result["definitionOrigin"])
+                assertEquals(buildJsonObject {
+                    put("kind", "callable")
+                    put("ownerBinaryName", "$pkg.$name")
+                    put("memberName", "<init>")
+                    put("descriptor", "(I)V")
+                }, result["jvmIdentity"])
+                assertEquals(buildJsonObject {
+                    put("path", declaration)
+                    put("range", buildJsonObject {
+                        put("start", position(6, 1))
+                        put("end", position(6 + name.length, 1))
+                    })
+                }, result.getValue("locations").jsonArray.single())
+                assertEquals(buildJsonObject { put(declaration, before.getValue(Path.of(declaration))) },
+                    result["definitionContentSha256"])
                 return@use
             }
             for (consent in listOf(null, JsonPrimitive(false))) {

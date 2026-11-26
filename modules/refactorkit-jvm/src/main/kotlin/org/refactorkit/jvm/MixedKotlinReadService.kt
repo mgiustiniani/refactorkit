@@ -102,7 +102,8 @@ object MixedKotlinReadService {
         val compiler = available?.compiler as? KotlinCompilerDiagnosticsResult.Available
         if (available != null && compiler != null && definition(context, cursor, available, compiler) != null) return local
         if (cancellation.isCancellationRequested()) return cancelled()
-        return analyzeUpstreamDefinition(context, cursor, toolchain, cancellation) ?: local
+        return KotlinDownstreamPublicTypeRename.definition(context, cursor, toolchain, cancellation)
+            ?: analyzeUpstreamDefinition(context, cursor, toolchain, cancellation) ?: local
     }
 
     private fun analyzeUpstreamDefinition(

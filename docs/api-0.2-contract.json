@@ -421,6 +421,7 @@
           "javaSavedSnapshotDefinition": true,
           "mixedJvmJavaContext": true,
           "kotlinDefinitionToolchain": true,
+          "kotlinSavedUpstreamKotlinDefinition": true,
           "mixedJvmReferences": true,
           "mixedJvmReferenceContentHashes": true,
           "mixedJvmDownstreamMainTypeReferences": true,
