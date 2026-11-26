@@ -93,3 +93,14 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | Gradle multi | test-rename-lexical-cold |
       | Maven        | test-rename-lexical-warm |
       | Gradle multi | test-rename-lexical-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-function-rename-updates-java-and-kotlin-callers
+  Scenario Outline: Saved Kotlin public JVM function rename updates Java and Kotlin callers
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When a saved Kotlin function rename is requested with "public JVM function"
+    Then only the compiler-closed rename can apply and roll back exactly
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |

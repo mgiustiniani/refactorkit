@@ -610,6 +610,7 @@
         "requiresProject": true,
         "writesWorkspace": false,
         "features": {
+          "kotlinSavedPublicJvmFunctionCursorRename": true,
           "kotlinSavedPrivateCursorRename": true,
           "kotlinSavedPrivateRenameLeaseRebind": true,
           "kotlinSavedParameterCursorRename": true,
@@ -3071,6 +3072,7 @@
         "requiresProject": true,
         "writesWorkspace": true,
         "features": {
+          "kotlinSavedPublicJvmFunctionRenameVerifiedApply": true,
           "kotlinSavedPrivateRenameVerifiedApply": true,
           "kotlinSavedOrganizeImportsVerifiedApply": true,
           "kotlinSavedFormatDocumentVerifiedApply": true

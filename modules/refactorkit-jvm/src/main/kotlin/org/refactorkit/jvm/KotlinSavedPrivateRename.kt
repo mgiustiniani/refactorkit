@@ -36,12 +36,15 @@ sealed interface KotlinSavedPrivateRenameResult {
         val diagnosticsGate: DiagnosticsGate,
         val editedTokens: Int,
         val testJavaEvidence: MixedKotlinJavaEvidence?,
+        val publicJvm: Boolean = false,
     ) : KotlinSavedPrivateRenameResult
     data class Refused(val code: String, val message: String) : KotlinSavedPrivateRenameResult
 }
 
 /** Snapshot-bound managed rename of file-private Kotlin functions, value parameters and local variables. */
 object KotlinSavedPrivateRename {
+    const val PUBLIC_JVM_CAPABILITY = "kotlinSavedPublicJvmFunctionCursorRename"
+    const val PUBLIC_JVM_APPLY_CAPABILITY = "kotlinSavedPublicJvmFunctionRenameVerifiedApply"
     const val CAPABILITY = "kotlinSavedPrivateCursorRename"
     const val TEST_CAPABILITY = "kotlinSavedTestPrivateCursorRename"
     const val TEST_APPLY_CAPABILITY = "kotlinSavedTestPrivateRenameVerifiedApply"
@@ -70,6 +73,7 @@ object KotlinSavedPrivateRename {
         newName: String,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
+        acceptExternalConsumerRisk: Boolean = false,
     ): KotlinSavedPrivateRenameResult {
         val before = context.snapshot
         val text = kotlinSource(before, path) ?: return unsupported()
@@ -94,6 +98,13 @@ object KotlinSavedPrivateRename {
             )
         }
         val evidence = compiler.declarations[selection.id] ?: return unavailable()
+        if (testScope == null && selection.kind == Symbol.Kind.FUNCTION && evidence.isTopLevelFunction &&
+            evidence.visibility == KotlinDeclarationVisibility.PUBLIC
+        ) {
+            return KotlinSavedPublicJvmFunctionRename.preview(
+                context, selection, evidence, newName, acceptExternalConsumerRisk, toolchain, cancellation,
+            )
+        }
         if (evidence.visibility != KotlinDeclarationVisibility.PRIVATE) return refused(
             "kotlin.renameVisibilityUnsupported", "Saved-cursor rename requires a file-private Kotlin function or its value parameter",
         )

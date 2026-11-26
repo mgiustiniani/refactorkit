@@ -13,6 +13,8 @@ import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolId
 import org.refactorkit.core.TextEdit
+import org.refactorkit.core.TextEdits
+import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.core.WorkspaceEdit
 import org.refactorkit.core.WorkspaceEditSimulator
 import org.refactorkit.core.owningBuildSourceRoots
@@ -23,6 +25,10 @@ import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinCompilerSymbolsResult
 import org.refactorkit.kotlin.KotlinDeclarationVisibility
 import org.refactorkit.kotlin.KotlinLanguageAdapter
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.jar.JarFile
+import java.util.zip.ZipFile
 
 /** First shared-JVM mutation row: a public top-level Kotlin type used by Java. */
 class KotlinJavaPublicTypeRenamePlanner(
@@ -124,9 +130,7 @@ class KotlinJavaPublicTypeRenamePlanner(
                 selectedText(source.content, location) != target.name
             }) return refused(snapshot, "jvm.renameRangeInvalid", "Shared JVM evidence contains an invalid exact token")
 
-        val edit = WorkspaceEdit(locations.groupBy { it.path.normalize() }.toSortedMap(compareBy { it.toString() }).map { (path, ranges) ->
-            FileEdit.Modify(path, ranges.map { TextEdit(it.range, newName) })
-        })
+        val edit = renameEdit(locations, newName)
         val staged = runCatching { WorkspaceEditSimulator.apply(snapshot, edit) }.getOrElse {
             return refused(snapshot, "jvm.renamePreviewInvalid", it.message ?: "Shared JVM preview is invalid")
         }
@@ -163,9 +167,108 @@ class KotlinJavaPublicTypeRenamePlanner(
         )
     }
 
-    private fun analyzeMixed(snapshot: ProjectSnapshot): MixedEvidence {
+    internal data class FunctionBindings(
+        val declaration: SourceLocation,
+        val kotlinCalls: Set<SourceLocation>,
+        val javaCalls: Set<SourceLocation>,
+    ) {
+        val locations: Set<SourceLocation> get() = setOf(declaration) + kotlinCalls + javaCalls
+
+        fun edit(newName: String): WorkspaceEdit = renameEdit(locations, newName)
+
+        fun relocate(before: ProjectSnapshot, after: ProjectSnapshot, oldName: String, newName: String): FunctionBindings {
+            val old = before.files.associate { it.path to it.content }
+            val updated = after.files.associate { it.path to it.content }
+            val ordered = locations.groupBy { it.path }.mapValues { (_, uses) -> uses.sortedBy { it.range.start } }
+            fun move(location: SourceLocation): SourceLocation {
+                val shift = ordered.getValue(location.path).indexOf(location) * (newName.length - oldName.length)
+                val offset = TextEdits.offsetOf(old.getValue(location.path), location.range.start)
+                return SourceLocation(location.path, TextEdits.rangeForOffset(updated.getValue(location.path), offset + shift, newName.length))
+            }
+            return FunctionBindings(move(declaration), kotlinCalls.map(::move).toSet(), javaCalls.map(::move).toSet())
+        }
+    }
+
+    /**
+     * Saved-cursor evidence for the closed, direct-call cell. An unmatched token in any
+     * tracked input is a potential consumer, including sources outside the selected MAIN.
+     */
+    internal fun savedFunctionBindings(
+        snapshot: ProjectSnapshot,
+        scoped: ProjectSnapshot,
+        identity: JdtJavaJvmIdentity,
+    ): FunctionBindings? {
+        val facade = identity.ownerBinaryName.replace('.', '/') + ".class"
+        val classpath = scoped.buildModels.flatMap { model ->
+            model.modules.flatMap { module -> module.sourceSets.flatMap { it.classpathEntries } }
+        }.distinct()
+        if (classpath.any { entry ->
+                val path = scoped.workspace.root.resolve(entry)
+                when {
+                    Files.isDirectory(path) -> Files.exists(path.resolve(facade))
+                    Files.isRegularFile(path) -> JarFile(path.toFile(), false, ZipFile.OPEN_READ, Runtime.Version.parse("21")).use {
+                        it.getJarEntry(facade) != null
+                    }
+                    else -> false
+                }
+            }) return null
+        var freshFacade = false
+        val evidence = analyzeMixed(scoped) { consume ->
+            kotlin.compilerDiagnosticsWithOutput(scoped) { output ->
+                freshFacade = Files.isRegularFile(output.resolve(facade))
+                if (freshFacade) consume(output)
+            }
+        } as? MixedEvidence.Available ?: return null
+        if (!freshFacade || evidence.kotlin.attestation.process == null ||
+            evidence.kotlin.diagnostics.any { it.severity == Diagnostic.Severity.ERROR } ||
+            evidence.java.warnings.isNotEmpty()
+        ) return null
+
+        val name = identity.memberName
+        val symbols = evidence.kotlin.symbols?.symbols ?: return null
+        val target = symbols.singleOrNull { it.kind == Symbol.Kind.FUNCTION && it.name == name } ?: return null
+        val declaration = evidence.kotlin.declarations[target.id] ?: return null
+        if (!declaration.isTopLevelFunction || declaration.visibility != KotlinDeclarationVisibility.PUBLIC ||
+            declaration.hasExtensionReceiver || declaration.isSuspendFunction || declaration.hasJvmNameEffect ||
+            declaration.jvmOwner != identity.ownerBinaryName || declaration.jvmName != name ||
+            declaration.jvmDescriptor != identity.descriptor
+        ) return null
+
+        val kotlinCalls = evidence.kotlin.usages.filter { it.targetId == target.id }.map { it.location }.toSet()
+        val javaCalls = evidence.java.bindingUses.filter {
+            it.jvmIdentity == identity && it.isKotlinBinaryOwner && !it.recovered && !it.isImport
+        }.map { SourceLocation(it.path, it.sourceRange) }.toSet()
+        if (javaCalls.isEmpty() || kotlinCalls.isEmpty()) return null
+
+        val bindings = FunctionBindings(target.location, kotlinCalls, javaCalls)
+        val sources = scoped.files.associate { it.path to it.content }
+        val targetText = sources[target.location.path] ?: return null
+        val headerStart = declaration.declarationRange?.start ?: return null
+        val header = targetText.substring(TextEdits.offsetOf(targetText, headerStart),
+            TextEdits.offsetOf(targetText, target.location.range.start))
+        if (!plainPublicHeader.matches(header) || fileAnnotation.containsMatchIn(targetText)) return null
+        for (call in kotlinCalls + javaCalls) {
+            val source = sources[call.path] ?: return null
+            if (directCall.matchAt(source, TextEdits.offsetOf(source, call.range.end)) == null) return null
+        }
+        val token = Regex("(?<![\\p{L}\\p{M}\\p{N}_])${Regex.escape(name)}(?![\\p{L}\\p{M}\\p{N}_])")
+        val occurrences = snapshot.trackedFiles.flatMap { source ->
+            token.findAll(source.content).map {
+                SourceLocation(source.path, TextEdits.rangeForOffset(source.content, it.range.first, name.length))
+            }.toList()
+        }.toSet()
+        if (occurrences != bindings.locations || bindings.locations.any {
+                selectedText(sources[it.path] ?: return null, it) != name
+            }) return null
+        return bindings
+    }
+
+    private fun analyzeMixed(
+        snapshot: ProjectSnapshot,
+        compile: ((Path) -> Unit) -> KotlinCompilerDiagnosticsResult = { output -> kotlin.compilerDiagnosticsWithOutput(snapshot, output) },
+    ): MixedEvidence {
         var javaEvidence: JdtJavaSemanticAnalysisResult? = null
-        val kotlinResult = kotlin.compilerDiagnosticsWithOutput(snapshot) { output ->
+        val kotlinResult = compile { output ->
             javaEvidence = java.analyze(snapshot, additionalClasspathEntries = listOf(output))
         }
         return when (kotlinResult) {
@@ -243,6 +346,14 @@ class KotlinJavaPublicTypeRenamePlanner(
     }
 
     companion object {
+        private fun renameEdit(locations: Collection<SourceLocation>, newName: String) =
+            WorkspaceEdit(locations.groupBy { it.path.normalize() }.toSortedMap(compareBy { it.toString() }).map { (path, ranges) ->
+                FileEdit.Modify(path, ranges.sortedBy { it.range.start }.map { TextEdit(it.range, newName) })
+            })
+
+        private val plainPublicHeader = Regex("""(?:public\s+)?fun\s+""")
+        private val fileAnnotation = Regex("""@\s*file\s*:""")
+        private val directCall = Regex("""\s*\(""")
         private val IDENTIFIER = Regex("[A-Za-z_][A-Za-z0-9_]{0,511}")
         private val TYPE_KINDS = setOf(
             Symbol.Kind.CLASS, Symbol.Kind.INTERFACE, Symbol.Kind.OBJECT, Symbol.Kind.ENUM, Symbol.Kind.ANNOTATION,

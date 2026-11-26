@@ -123,6 +123,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-INLINE-VARIABLE-001#saved-kotlin-test-inline-variable-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-authorizes-only-a-closed-private-function-rename or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-authorizes-a-file-private-function-rename or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-function-rename-updates-java-and-kotlin-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-parameters-and-local-variables or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-rename-rollback-reports-the-verified-restored-image or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#managed-kotlin-apply-reports-the-transaction-compiler-attestation or " +
@@ -3785,6 +3786,7 @@ class KotlinDraftAssistSteps {
 
     @When("a saved Kotlin function rename is requested with {string}")
     fun renameFromSavedCursor(consumer: String) {
+        if (consumer == "public JVM function") return publicJvmFunctionRename()
         if (consumer.startsWith("test-rename-")) {
             savedKotlinTestReads(consumer)
             return
@@ -4003,6 +4005,146 @@ class KotlinDraftAssistSteps {
                 val applyCapability = methods.single { it["name"] == JsonPrimitive("refactor.apply") }
                 assertEquals(JsonPrimitive(true), applyCapability["features"]?.jsonObject?.get("kotlinSavedPrivateRenameVerifiedApply"))
             }
+        }
+    }
+
+    private fun publicJvmFunctionRename() {
+        val pkg = if (maven) "pkg" else "fixture"
+        val javaName = if (maven) "Runner" else "Main"
+        val javaRunner = if (maven) "app/src/main/java/pkg/Runner.java" else "src/main/java/fixture/Main.java"
+        val java = javaRunner.substringBeforeLast('/') + "/JavaPublicCaller.java"
+        val kotlinRoot = path.substringBeforeLast('/')
+        val declaration = "$kotlinRoot/PublicAnswers.kt"
+        val caller = "$kotlinRoot/KotlinPublicCaller.kt"
+        val inputs = mapOf(
+            declaration to "package $pkg\npublic fun publicSeed(value: Int): Int = value + 1\n",
+            caller to "package $pkg\nobject KotlinPublicCaller { @JvmStatic fun answer() = /* 😀 */ publicSeed(41) }\n",
+            java to "package $pkg; public class JavaPublicCaller { public static int answer() { return PublicAnswersKt.publicSeed(41); } }\n",
+        )
+        inputs.forEach { (name, content) -> Files.writeString(root.resolve(name), content) }
+        Files.writeString(root.resolve(path),
+            "package $pkg\nobject Greeter { @JvmStatic fun message(): String = $javaName.fromJava() }\n")
+        Files.writeString(root.resolve(javaRunner), """
+            package $pkg;
+            public class $javaName {
+                public static String fromJava() { return "java"; }
+                public static void main(String[] args) {
+                    if (Greeter.message().isEmpty()) throw new IllegalStateException();
+                    System.out.println(JavaPublicCaller.answer() + ":" + KotlinPublicCaller.answer());
+                }
+            }
+        """.trimIndent() + "\n")
+        before = images()
+        val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
+        DaemonSession().use { daemon ->
+            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+            val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+            fun checkCapability(method: String, feature: String) {
+                val descriptor = methods.single { it["name"] == JsonPrimitive(method) }
+                assertEquals(JsonPrimitive(true), descriptor["features"]?.jsonObject?.get(feature))
+            }
+            checkCapability("refactor.preview", "kotlinSavedPublicJvmFunctionCursorRename")
+            checkCapability("refactor.apply", "kotlinSavedPublicJvmFunctionRenameVerifiedApply")
+            val opened = call("project.open", buildJsonObject {
+                put("root", root.toString())
+                if (maven) put("mavenRepository", setting("MAVEN_REPOSITORY"))
+            })
+            if (!maven) {
+                val sync = call("project.sync", buildJsonObject {
+                    put("buildSystem", "gradle")
+                    put("allowBuildExecution", true)
+                    put("expectedSnapshotHash", opened.getValue("snapshotHash"))
+                    put("gradleExecutable", setting("GRADLE"))
+                    put("gradleUserHome", Files.createDirectory(temp.resolve("gradle-public-rename-home")).toString())
+                    put("sdkHome", compiler.getValue("jdkHome"))
+                })
+                assertEquals(JsonPrimitive("synchronized"), sync["status"], sync.toString())
+            }
+            fun start(): JsonObject {
+                val started = call("kotlin.semantic.start", compiler)
+                val context = call("project.context.aggregate", buildJsonObject {
+                    put("sdkHome", compiler.getValue("jdkHome"))
+                    put("expectedSnapshotHash", started.getValue("snapshotHash"))
+                })
+                assertEquals(JsonPrimitive("available"), context["status"], context.toString())
+                return buildJsonObject {
+                    put("expectedSnapshotHash", started.getValue("snapshotHash"))
+                    put("semanticLease", started.getValue("semanticLease"))
+                    put("expectedIndexGeneration", call("index.status").getValue("generation"))
+                    put("javaContext", buildJsonObject {
+                        put("sdkHome", compiler.getValue("jdkHome"))
+                        put("expectedContextHash", context.getValue("contextHash"))
+                        put("contextSchemaVersion", context.getValue("schemaVersion"))
+                    })
+                }
+            }
+            fun preview(authority: JsonObject, risk: JsonPrimitive? = null) = JsonObject(authority + buildJsonObject {
+                val selection = if (maven) declaration else caller
+                put("operation", "renameSymbol")
+                put("languageId", "kotlin")
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                put("kotlinRenamePosition", buildJsonObject {
+                    put("path", selection)
+                    put("position", position(inputs.getValue(selection).lines()[1].indexOf("publicSeed") + 2, 1))
+                })
+                put("arguments", buildJsonObject {
+                    put("newName", "publicValue")
+                    risk?.let { put("acceptExternalConsumerRisk", it) }
+                })
+            })
+            fun assertRefusal(method: String, params: JsonObject): JsonRpcException =
+                runCatching { call(method, params) }.exceptionOrNull() as? JsonRpcException
+                    ?: error("Expected refusal from $method")
+
+            val journal = root.resolve(".refactorkit/transactions")
+            val authority = start()
+            for (consent in listOf(null, JsonPrimitive(false))) {
+                val refused = assertRefusal("refactor.preview", preview(authority, consent))
+                assertEquals(JsonPrimitive("jvm.renameExternalConsumerApprovalRequired"), refused.data?.jsonObject?.get("refusalCode"))
+            }
+            assertRefusal("refactor.preview", preview(authority, JsonPrimitive("true")))
+            val plan = call("refactor.preview", preview(authority, JsonPrimitive(true)))
+            assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
+            assertEquals(JsonPrimitive("public-jvm"), plan["renameScope"])
+            assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
+            assertEquals(JsonPrimitive(3), plan["provenRenameTokenCount"])
+            assertEquals(inputs.keys.map(::JsonPrimitive).toSet(), plan.getValue("affectedFiles").jsonArray.toSet())
+            val changes = plan.getValue("structuredDiff").jsonArray.map { it.jsonObject }
+            assertEquals(inputs.keys.map(::JsonPrimitive).toSet(), changes.map { it["path"] }.toSet())
+            assertTrue(changes.all { it["type"] == JsonPrimitive("modifyFile") })
+            assertTrue(plan.getValue("warnings").jsonArray.isNotEmpty())
+            assertEquals(before, images())
+            assertFalse(Files.exists(journal))
+
+            val planId = "planId" to plan.getValue("planId")
+            assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+            val resumed = start()
+            assertTrue(authority["semanticLease"] != resumed["semanticLease"])
+            assertRefusal("refactor.apply", JsonObject(authority + planId))
+            assertFalse(Files.exists(journal))
+            val applied = call("refactor.apply", JsonObject(resumed + planId))
+            assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
+            assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
+            val appliedChanges = applied.getValue("changedFiles").jsonArray.map { it.jsonObject }
+            assertEquals(inputs.keys.map(::JsonPrimitive).toSet(), appliedChanges.map { it["path"] }.toSet())
+            assertTrue(appliedChanges.all { it["change"] == JsonPrimitive("modify") })
+            inputs.forEach { (name, original) ->
+                assertEquals(original.replace("publicSeed", "publicValue"), Files.readString(root.resolve(name)))
+            }
+            val undo = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+            assertEquals(JsonPrimitive("rolledBack"), undo["status"], undo.toString())
+            assertTrue(undo.getValue("diagnostics").jsonArray.isEmpty(), undo.toString())
+            assertEquals(before, images())
+
+            val refreshed = start()
+            val next = call("refactor.preview", preview(refreshed, JsonPrimitive(true)))
+            val mutated = inputs.getValue(java) + "\n"
+            Files.writeString(root.resolve(java), mutated)
+            val journalBefore = Files.list(journal).use { it.sorted().toList() }
+            assertRefusal("refactor.apply", JsonObject(refreshed + ("planId" to next.getValue("planId"))))
+            assertEquals(mutated, Files.readString(root.resolve(java)))
+            assertEquals(journalBefore, Files.list(journal).use { it.sorted().toList() })
+            Files.writeString(root.resolve(java), inputs.getValue(java))
         }
     }
 

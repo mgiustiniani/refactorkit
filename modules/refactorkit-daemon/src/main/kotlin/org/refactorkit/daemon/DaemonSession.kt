@@ -2907,9 +2907,12 @@ class DaemonSession(
         val path = protocolRelativePath(selection.string("path") ?: missing("kotlinRenamePosition.path"))
         val arguments = p["arguments"] as? JsonObject ?: missing("arguments")
         val newName = (arguments["newName"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
-        if (arguments.keys != setOf("newName") || newName == null) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved-cursor rename accepts only a string arguments.newName")
-        }
+        val risk = (arguments["acceptExternalConsumerRisk"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.booleanOrNull
+        if (newName == null || arguments.keys.any { it !in setOf("newName", "acceptExternalConsumerRisk") } ||
+            ("acceptExternalConsumerRisk" in arguments && risk == null)
+        ) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS,
+            "Saved-cursor rename accepts a string arguments.newName and optional boolean arguments.acceptExternalConsumerRisk")
+
         val expected = p.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")
         val generation = p.string("expectedIndexGeneration")?.toLongOrNull() ?: missing("expectedIndexGeneration")
         val lease = p.string("semanticLease") ?: missing("semanticLease")
@@ -2920,7 +2923,7 @@ class DaemonSession(
         if (toolchain == null || !currentAuthority()) refuse("kotlin.renameAuthorityStale", "Saved Kotlin rename authority is stale")
         val root = workspaceRoot ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
         val bound = JavaBoundContext.read(javaContextRequest(p), { scanWorkspace(root) }, cancellation) { context ->
-            KotlinSavedPrivateRename.preview(context, path, SourcePosition(line, character), newName, toolchain, cancellation)
+            KotlinSavedPrivateRename.preview(context, path, SourcePosition(line, character), newName, toolchain, cancellation, risk == true)
         }
         if (bound is JavaBoundReadResult.Refused) refuse(bound.code, bound.message)
         val result = (bound as JavaBoundReadResult.Available).value
@@ -2935,9 +2938,10 @@ class DaemonSession(
             "managedWriteAuthority" to JsonPrimitive("managed-stable"),
             "contextHash" to JsonPrimitive(bound.context.view.contextHash),
             "provenRenameTokenCount" to JsonPrimitive(result.editedTokens),
-        ) + (result.testJavaEvidence?.let {
-            mapOf("sourceSetKind" to JsonPrimitive("test"), "javaEvidence" to JsonPrimitive(it.protocolId))
-        } ?: emptyMap()))
+        ) + (if (result.publicJvm) mapOf("renameScope" to JsonPrimitive("public-jvm")) else emptyMap()) +
+            (result.testJavaEvidence?.let {
+                mapOf("sourceSetKind" to JsonPrimitive("test"), "javaEvidence" to JsonPrimitive(it.protocolId))
+            } ?: emptyMap()))
     }
 
     private fun kotlinSavedSelection(
@@ -5702,6 +5706,7 @@ class DaemonSession(
             ),
             DaemonMethodCapability("typescript.refactorings", "additive-api-0.2", true, false),
             DaemonMethodCapability("refactor.preview", "beta-contract", true, false, mapOf(
+                KotlinSavedPrivateRename.PUBLIC_JVM_CAPABILITY to true,
                 KotlinSavedPrivateRename.CAPABILITY to true, KotlinSavedPrivateRename.REBIND_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_PARAMETER_CAPABILITY to true,
@@ -5754,6 +5759,7 @@ class DaemonSession(
             DaemonMethodCapability("refactor.editor.recover","experimental",true,false,mapOf("durableRecovery" to true,"guardedInverse" to true)),
             DaemonMethodCapability("refactor.editor.transactions","experimental",true,false,mapOf("durableDiscovery" to true)),
             DaemonMethodCapability("refactor.apply", "beta-contract", true, true, mapOf(
+                KotlinSavedPrivateRename.PUBLIC_JVM_APPLY_CAPABILITY to true,
                 "kotlinSavedPrivateRenameVerifiedApply" to true,
                 KotlinSavedPrivateRename.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedOrganizeImports.APPLY_CAPABILITY to true,

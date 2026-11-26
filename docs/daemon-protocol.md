@@ -656,9 +656,33 @@ compiler bindings before and after the proposed changes, including
 unrelated declarations and calls with the same name. A successful preview
 returns a `planId`, `managedWriteAuthority: "managed-stable"`,
 `provenRenameTokenCount` and the bound `contextHash`. Existing new-name
-tokens, public declarations, unsupported Kotlin name occurrences and
-potential consumers in other tracked inputs produce a refusal. Untracked
-external reflection and general Kotlin mutation are outside this row.
+tokens, unsupported Kotlin name occurrences and potential consumers in other
+tracked inputs produce a refusal for this private scope.
+
+Discover saved-cursor public Kotlin/JVM function rename with
+`refactor.preview.features.kotlinSavedPublicJvmFunctionCursorRename` and
+`refactor.apply.features.kotlinSavedPublicJvmFunctionRenameVerifiedApply`.
+Use the same request with a cursor on a public top-level Kotlin function or
+a direct Kotlin call and arguments
+`{"newName":"newName","acceptExternalConsumerRisk":true}`.
+An absent or false approval returns
+`data.refusalCode: "jvm.renameExternalConsumerApprovalRequired"`.
+Ask for explicit approval because callers outside the workspace may still
+refer to the old public name. A successful preview returns
+`renameScope: "public-jvm"`, the complete `affectedFiles` list,
+`structuredDiff` entries of type `modifyFile`, and a warning about external
+consumers. The existing private rename response has no `renameScope` field.
+
+The qualified cell requires a public, non-overloaded Kotlin function and
+direct Kotlin and Java calls in one effective Maven or synchronized Gradle
+MAIN module. K2 and JDT compare exact source ranges and the JVM owner,
+method name and descriptor on both images. Potential consumers outside the
+bound module, callable references, aliases, generated sources, workspace
+compile dependencies and unproven binding changes cause a refusal. Preview
+is read-only. Apply accepts a matching reissued Kotlin lease and rechecks
+both images under the transaction lock. `changedFiles` reports each modified
+path. Rollback restores the original bytes and checks the verified
+pre-image when reporting diagnostics.
 
 For Kotlin TEST, discover `kotlinSavedTestPrivateCursorRename` on
 `refactor.preview` and `kotlinSavedTestPrivateRenameVerifiedApply` on
