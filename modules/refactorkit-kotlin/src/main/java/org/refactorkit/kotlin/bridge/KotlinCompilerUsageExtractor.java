@@ -28,6 +28,7 @@ import org.jetbrains.kotlin.fir.FirSession;
 import org.jetbrains.kotlin.fir.declarations.FirFunction;
 import org.jetbrains.kotlin.fir.declarations.FirProperty;
 import org.jetbrains.kotlin.fir.declarations.FirReceiverParameter;
+import org.jetbrains.kotlin.fir.declarations.FirRegularClass;
 import org.jetbrains.kotlin.fir.declarations.FirResolvedImport;
 import org.jetbrains.kotlin.fir.declarations.FirTypeParameter;
 import org.jetbrains.kotlin.fir.expressions.FirFunctionCall;
@@ -55,10 +56,12 @@ import org.jetbrains.kotlin.fir.symbols.impl.FirEnumEntrySymbol;
 import org.jetbrains.kotlin.fir.symbols.impl.FirFieldSymbol;
 import org.jetbrains.kotlin.fir.symbols.impl.FirNamedFunctionSymbol;
 import org.jetbrains.kotlin.fir.symbols.impl.FirPropertySymbol;
+import org.jetbrains.kotlin.fir.symbols.impl.FirRegularClassSymbol;
 import org.jetbrains.kotlin.fir.symbols.impl.FirTypeAliasSymbol;
 import org.jetbrains.kotlin.fir.symbols.impl.FirTypeParameterSymbol;
 import org.jetbrains.kotlin.fir.symbols.impl.FirValueParameterSymbol;
 import org.jetbrains.kotlin.fir.visitors.FirVisitorVoid;
+import org.jetbrains.kotlin.descriptors.Modality;
 import org.jetbrains.kotlin.name.ClassId;
 import org.jetbrains.kotlin.name.FqName;
 import org.jetbrains.kotlin.name.Name;
@@ -196,6 +199,7 @@ final class KotlinCompilerUsageExtractor {
             final Map<PsiElement, String> initializerArithmetic = Boolean.getBoolean("refactorkit.kotlin.captureInitializerExpressions")
                 ? new HashMap<PsiElement, String>() : null;
             final Set<String> identities = new HashSet<String>();
+            final boolean captureImplementations = Boolean.getBoolean("refactorkit.kotlin.captureDirectImplementations");
             final ExternalJavaFields externalFields = Boolean.getBoolean("refactorkit.kotlin.captureExternalJavaFields")
                 ? new ExternalJavaFields(jdkHome, classpath) : null;
             final Map<FirTypeParameterSymbol, KotlinCompilerSymbolExtractor.ExtractedSymbol> typeParameters =
@@ -226,6 +230,10 @@ final class KotlinCompilerUsageExtractor {
                 @Override public Object visitElement(FirElement element, Object ignored) {
                     visitElement(element);
                     return null;
+                }
+                @Override public void visitRegularClass(FirRegularClass declaration) {
+                    if (captureImplementations) collectDirectImplementations(declaration, usageSession, typeTargets, identities, usages);
+                    declaration.acceptChildren(this);
                 }
                 @Override public void visitResolvedNamedReference(FirResolvedNamedReference reference) {
                     collectNamedReference(reference, declarationTargets, importAliases, identities, usages, externalFields);
@@ -472,6 +480,42 @@ final class KotlinCompilerUsageExtractor {
             }
         }
         return true;
+    }
+
+    private static void collectDirectImplementations(
+        FirRegularClass declaration,
+        FirSession session,
+        Map<String, KotlinCompilerSymbolExtractor.ExtractedSymbol> targets,
+        Set<String> identities,
+        List<ExtractedUsage> usages
+    ) {
+        ClassId childId = declaration.getSymbol().getClassId();
+        if (childId.isLocal() || !(declaration.getSource() instanceof KtPsiSourceElement)) return;
+        Modality modality = declaration.getStatus().getModality();
+        if (modality != Modality.FINAL && modality != Modality.OPEN) return;
+        KotlinCompilerSymbolExtractor.ExtractedSymbol child = targets.get(binaryName(childId));
+        if (child == null || !("CLASS".equals(child.kind()) || "OBJECT".equals(child.kind()) || "ENUM".equals(child.kind()))) return;
+        for (FirTypeRef reference : declaration.getSuperTypeRefs()) {
+            if (!(reference instanceof FirResolvedTypeRef)) throw failure("kotlin.implementationSupertypeUnavailable");
+            ConeKotlinType type = ((FirResolvedTypeRef) reference).getType();
+            if (!(type instanceof ConeClassLikeType)) throw failure("kotlin.implementationSupertypeUnavailable");
+            ConeClassLikeType supertype = (ConeClassLikeType) type;
+            KotlinCompilerSymbolExtractor.ExtractedSymbol parent = targets.get(binaryName(supertype.getLookupTag().getClassId()));
+            if (parent == null || !"INTERFACE".equals(parent.kind())) continue;
+            FirClassLikeSymbol<?> symbol = LookupTagUtilsKt.toSymbol(supertype.getLookupTag(), session);
+            if (!(symbol instanceof FirRegularClassSymbol) || !(symbol.getSource() instanceof KtPsiSourceElement)) {
+                throw failure("kotlin.implementationSupertypeUnavailable");
+            }
+            PsiElement parentPsi = ((KtPsiSourceElement) symbol.getSource()).getPsi();
+            if (!(parentPsi instanceof KtClass) || !((KtClass) parentPsi).isInterface() ||
+                !canonicalPath(((KtClass) parentPsi).getContainingKtFile()).toString().equals(parent.path())) {
+                throw failure("kotlin.implementationSupertypeUnavailable");
+            }
+            String key = "direct-kotlin-implementation-v1:" + parent.identity();
+            if (!identities.add(key + "\u0000" + child.identity())) continue;
+            if (usages.size() >= MAX_USAGES) throw failure("kotlin.usageLimitExceeded");
+            usages.add(new ExtractedUsage(child.path(), key, child.selectionText(), child.startOffset(), child.endOffset()));
+        }
     }
 
     private static void collectNamedReference(

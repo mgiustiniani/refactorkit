@@ -60,7 +60,11 @@ object MixedKotlinReadService {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
         captureReferenceBinaries: Boolean = false,
-    ): MixedKotlinReadResult = analyzeSnapshot(context, context.snapshot, path, toolchain, cancellation, captureReferenceBinaries)
+        captureDirectImplementations: Boolean = false,
+    ): MixedKotlinReadResult = analyzeSnapshot(
+        context, context.snapshot, path, toolchain, cancellation, captureReferenceBinaries,
+        captureDirectImplementations = captureDirectImplementations,
+    )
 
     fun analyzeDraft(
         context: JavaBoundContext,
@@ -90,6 +94,7 @@ object MixedKotlinReadService {
         captureLocalVariables: Boolean = false,
         captureExternalJavaFields: Boolean = false,
         captureImportScope: Boolean = false,
+        captureDirectImplementations: Boolean = false,
     ): MixedKotlinReadResult {
         if (cancellation.isCancellationRequested()) return cancelled()
         val kotlinOwner = snapshot.owningBuildSourceRoots(path).singleOrNull {
@@ -176,7 +181,9 @@ object MixedKotlinReadService {
         val javaClasspath = environment.classpathEntries.filterNot { workspace.resolve(it).normalize() in upstreamOutputs }
         val javaModule = Module(module.id, workspace.resolve(module.root), javaRoots, javaClasspath,
             languageSettings = mapOf("java.sourceLevel" to environment.sourceLevel.toString()))
-        val compiler = KotlinCompilerDiagnostics(toolchain, captureLocalVariables, captureExternalJavaFields)
+        val compiler = KotlinCompilerDiagnostics(toolchain, captureLocalVariables, captureExternalJavaFields).let {
+            if (captureDirectImplementations) it.withDirectImplementations() else it
+        }
         val importScope = if (captureImportScope) {
             val standardLibrary = compiler.semanticStandardLibrary()
                 ?: return unavailable("Import analysis requires the compiler's attested Kotlin standard library")

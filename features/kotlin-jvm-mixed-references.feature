@@ -18,3 +18,18 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
     Given a saved Kotlin reference reactor with "Maven reactor"
     When the daemon requests bounded references at the Kotlin declaration
     Then the references report "Maven Java and Kotlin with content hashes" with exact UTF-16 ranges and no source changes
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-implementation-lookup-reports-bounded-coverage
+  Scenario Outline: Saved Kotlin implementation lookup reports bounded coverage
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon looks up saved Kotlin implementations with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case        |
+      | Maven        | exact       |
+      | Gradle multi | exact       |
+      | Maven        | empty       |
+      | Gradle multi | empty       |
+      | Maven        | unavailable |
+      | Gradle multi | unavailable |

@@ -95,6 +95,8 @@ import org.refactorkit.jvm.KotlinSavedTopLevelFunctionMove
 import org.refactorkit.jvm.KotlinSavedLocalInitializerExtractVariable
 import org.refactorkit.jvm.KotlinSavedLocalInitializerInlineVariable
 import org.refactorkit.jvm.KotlinSavedPrivateFunctionSafeDelete
+import org.refactorkit.jvm.MixedKotlinImplementationResult
+import org.refactorkit.jvm.MixedKotlinImplementations
 import org.refactorkit.jvm.MixedKotlinReferences
 import org.refactorkit.java.JavaChangeSignaturePlanner
 import org.refactorkit.java.JavaCreateMavenModulePlanner
@@ -649,6 +651,9 @@ class DaemonSession(
     ): JsonElement {
         val p = params ?: missing("params")
         if (p.string("kind") == "entryPoints") return javaEntryPointQuery(p, cancellation)
+        if (p.string("kind") == "implementations" && p.string("languageId") == "kotlin") {
+            return mixedKotlinNavigation(p, cancellation)
+        }
         if ("javaContext" in p) {
             if (p.string("languageId") == "kotlin" && p.string("kind") in setOf("completion", "hover", "signatureHelp", "quickFix") &&
                 (p["sourceAuthority"] as? JsonObject)?.string("kind") == "immutable-editor-overlay"
@@ -1626,11 +1631,12 @@ class DaemonSession(
         val requestId = params.string("requestId") ?: missing("requestId")
         val kind = params.string("kind") ?: missing("kind")
         val references = kind == "references"
+        val implementations = kind == "implementations"
         val limit = params.string("limit")?.toIntOrNull()
-            ?: if (references && "limit" in params) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "references limit must be an integer")
+            ?: if ((references || implementations) && "limit" in params) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "$kind limit must be an integer")
             else ProtocolLimits.MAX_REFERENCE_RESULTS
-        if (references && limit !in 1..ProtocolLimits.MAX_REFERENCE_RESULTS) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "references limit is outside the supported range")
+        if ((references || implementations) && limit !in 1..ProtocolLimits.MAX_REFERENCE_RESULTS) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "$kind limit is outside the supported range")
         }
         val includeDeclaration = if (references) {
             params.string("includeDeclaration")?.toBooleanStrictOrNull()
@@ -1645,6 +1651,14 @@ class DaemonSession(
         fun refuse(code: String, message: String) = intelligenceRefusal(requestId, kind, index, code, message)
         if ((params.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")) != index.snapshotHash) {
             return refuse("intelligence.snapshotStale", "Expected Kotlin snapshot is stale")
+        }
+        if (implementations) {
+            val generation = params.string("expectedIndexGeneration")?.toLongOrNull()
+                ?: missing("expectedIndexGeneration")
+            if (generation != index.generation) return refuse("intelligence.indexStale", "Expected Kotlin index generation is stale")
+            if ("javaContext" !in params) return refuse(
+                "java.context.authorityRequired", "Kotlin implementation lookup requires an evaluated JVM context",
+            )
         }
         val root = workspaceRoot ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
         val toolchain = kotlinToolchain
@@ -1666,17 +1680,19 @@ class DaemonSession(
         val point = SourcePosition(line, character)
         val cursor = SourceLocation(path, SourceRange(point, point))
         val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
-            val evidence = MixedKotlinReadService.analyze(context, path, toolchain, cancellation, captureReferenceBinaries = references)
+            val evidence = MixedKotlinReadService.analyze(context, path, toolchain, cancellation,
+                captureReferenceBinaries = references, captureDirectImplementations = implementations)
             val available = evidence as? MixedKotlinReadResult.Available
             val compiler = available?.compiler as? KotlinCompilerDiagnosticsResult.Available
             val usages = if (references && available != null && compiler != null) {
                 MixedKotlinReferences.find(context, cursor, available, compiler, cancellation)
             } else null
-            evidence to usages
+            val lookup = if (implementations && compiler != null) MixedKotlinImplementations.find(cursor, compiler, cancellation) else null
+            Triple(evidence, usages, lookup)
         }
         if (read is JavaBoundReadResult.Refused) return refuse(read.code, read.message)
         val bound = read as JavaBoundReadResult.Available
-        val (evidence, usages) = bound.value
+        val (evidence, usages, lookup) = bound.value
         if (evidence is MixedKotlinReadResult.Refused) return refuse(evidence.code, evidence.message)
         evidence as MixedKotlinReadResult.Available
         val compiler = when (val result = evidence.compiler) {
@@ -1685,6 +1701,20 @@ class DaemonSession(
             is KotlinCompilerDiagnosticsResult.Error -> return refuse(result.failure.code ?: "kotlin.usagesUnavailable", result.failure.message)
         }
         if (cancellation.isCancellationRequested()) return refuse("intelligence.cancelled", "Interactive semantic query was cancelled")
+        if (implementations) {
+            if (lookup is MixedKotlinImplementationResult.Refused) return refuse(lookup.code, lookup.message)
+            val ready = lookup as? MixedKotlinImplementationResult.Available
+                ?: return refuse("kotlin.implementationsUnavailable", "The compiler did not attest Kotlin implementation edges")
+            val items = ready.items.take(limit)
+            val savedPaths = (listOf(ready.target) + items).map { it.location.path.normalize() }.toSet()
+            val hashes = index.sources.filter { it.path.normalize() in savedPaths }
+                .associate { it.path.normalize() to it.contentSha256 }
+            if (hashes.keys != savedPaths) return refuse(
+                "kotlin.implementationSourceUnavailable", "A destination is absent from the attested saved snapshot",
+            )
+            return kotlinImplementationsResponse(requestId, index, source.path, source.contentSha256, bound.context,
+                evidence, compiler, ready.target, items, ready.items.size, hashes)
+        }
         if (references && usages == null) {
             return refuse("kotlin.mixedReferencesUnqualified", "No unique compiler-proven saved Kotlin declaration exists at this position")
         }
@@ -1730,6 +1760,49 @@ class DaemonSession(
             })
             put("cache", buildJsonObject { put("entries", 1); put("hits", 0); put("misses", 1) })
         }
+    }
+
+    private fun kotlinImplementationsResponse(
+        requestId: String,
+        index: WorkspaceIndex,
+        sourcePath: Path,
+        sourceSha256: String,
+        context: JavaBoundContext,
+        evidence: MixedKotlinReadResult.Available,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        target: Symbol,
+        items: List<Symbol>,
+        total: Int,
+        hashes: Map<Path, String>,
+    ): JsonObject = buildJsonObject {
+        val provenance = MixedKotlinReadService.provenance(context, evidence, target.location)
+        fun symbol(value: Symbol) = buildJsonObject {
+            put("id", value.id.value); put("name", value.name)
+            put("symbolKind", value.kind.name.lowercase().replace('_', '-'))
+            put("languageId", "kotlin"); put("providerId", MixedKotlinImplementations.PROVIDER)
+            put("backend", KotlinCompilerDiagnostics.SYMBOL_BACKEND); put("evidence", "compiler")
+            put("completeness", "semantic"); put("provenanceHash", provenance)
+            put("location", intelligenceLocationToJson(value.location))
+            put("contentSha256", hashes.getValue(value.location.path.normalize()))
+        }
+        put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", "implementations")
+        put("snapshotHash", index.snapshotHash); put("indexGeneration", index.generation)
+        put("providerId", MixedKotlinImplementations.PROVIDER); put("backend", KotlinCompilerDiagnostics.SYMBOL_BACKEND)
+        put("evidence", "compiler"); put("provenanceHash", provenance); put("completeness", "partial")
+        put("contextHash", context.view.contextHash); put("contextSchemaVersion", context.contextSchemaVersion)
+        put("providerSnapshotHash", compiler.attestation.snapshotHash)
+        put("platformIdentities", JsonArray(context.view.sdk.map { JsonPrimitive(it.identitySha256) }))
+        put("sourceAuthority", buildJsonObject {
+            put("kind", "saved-snapshot"); put("path", ProtocolPath.serialize(sourcePath)); put("contentSha256", sourceSha256)
+        })
+        put("targetKind", "type"); put("root", symbol(target))
+        put("scope", MixedKotlinImplementations.SCOPE); put("scopeComplete", items.size == total)
+        put("complete", false); put("warningCount", 1)
+        put("total", total); put("returned", items.size); put("truncated", items.size < total)
+        put("items", buildJsonArray {
+            items.forEach { item -> add(buildJsonObject { put("relation", "concreteType"); put("symbol", symbol(item)) }) }
+        })
+        put("cache", buildJsonObject { put("entries", 1); put("hits", 0); put("misses", 1) })
     }
 
     private fun kotlinUsageNavigation(
@@ -5172,6 +5245,7 @@ class DaemonSession(
                     "javaResolvedClasspathCallHierarchyTargets" to true,
                     "implementationsAtPosition" to true,
                     "javaSavedSnapshotImplementations" to true,
+                    "kotlinSavedSnapshotImplementations" to true,
                     "javaImmutableEditorOverlayImplementations" to true,
                     "snapshotKeyedJdtCache" to true,
                     "referencesAtPosition" to true,

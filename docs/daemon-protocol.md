@@ -218,6 +218,44 @@ This response always reports `completeness: "partial"` and `complete: false`.
 source sets, Java imports, unqualified usages and external consumers are
 outside this result. It supplies navigation ranges and cannot authorize rename.
 
+Saved Kotlin/JVM Find Implementations
+
+Discover `intelligence.query.features.kotlinSavedSnapshotImplementations`.
+Use `intelligence.query` with `kind: "implementations"`,
+`languageId: "kotlin"`, a saved workspace-relative `.kt` `path`,
+zero-based UTF-16 `position` on an interface name or its bound use,
+and `sourceAuthority: {"kind": "saved-snapshot"}`. Include `requestId`,
+`expectedSnapshotHash`, `expectedIndexGeneration`, `semanticLease`, and
+the bound Maven or synchronized Gradle `javaContext`. Optional `limit`
+bounds the number of returned results.
+
+Provider `kotlin-k2-fir-direct-implementations-v1` reports named, non-local
+concrete Kotlin classes, objects and enums whose direct supertype binds to the
+selected Kotlin interface in the same evaluated main source set. The
+response uses `root`, `targetKind: "type"`, and
+`items: [{relation: "concreteType", symbol: {...}}]`. Each symbol contains
+its exact saved declaration `location` and `contentSha256`. Compare that
+digest with the destination file before navigating to the range.
+
+The workspace result reports `complete: false`, `completeness: "partial"`
+and `scope: "kotlin-source-set-direct-implementations"`. Within that scope
+`scopeComplete` is true when the result is untruncated. `total` counts
+all proven items in the scope, `returned` counts the items sent, and
+`truncated` signals a result limited by the request. Indirect implementations,
+Java declarations, binaries, other source sets, local classes and anonymous declarations are
+outside this scope.
+
+A completed lookup with no direct implementation returns `status: "ready"`,
+`scopeComplete: true`, `total: 0` and `items: []`. A compiler that cannot
+supply the analysis returns `status: "refused"` with a typed `error.code`
+such as `kotlin.implementationsUnavailable`, and no `items` or completion
+claim. An unsupported selection returns `kotlin.implementationsTargetUnsupported`.
+
+The [navigation feature](../features/kotlin-jvm-mixed-references.feature)
+owns the executable contract under `REQ-KOTLIN-CAPABILITY-BOUNDARY-001`.
+The [ARC42 crosscutting view](arc42/08-crosscutting-concepts.adoc) describes
+the shared authority model.
+
 Kotlin draft assistance is discovered independently on
 `intelligence.query` through `kotlinImmutableEditorOverlayCompletion`,
 `kotlinImmutableEditorOverlayHover` and `kotlinImmutableEditorOverlaySignatureHelp`.

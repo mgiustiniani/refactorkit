@@ -64,6 +64,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-JAVA-KOTLIN-DEFINITION-002#saved-java-definition-follows-the-owned-kotlin-gradle-project-artifact or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-references-report-exact-qualified-java-and-kotlin-usages or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#returned-kotlin-reference-paths-carry-saved-content-hashes or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-implementation-lookup-reports-bounded-coverage or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
@@ -686,6 +687,86 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive("rolledBack"), restored["status"], restored.toString())
             assertEquals(applied["transactionId"], restored["transactionId"])
             savedRefactoringRolledBack = true
+        }
+    }
+
+    @When("the daemon looks up saved Kotlin implementations with {string} evidence")
+    fun findSavedKotlinImplementations(case: String) {
+        val source = root.resolve(path)
+        val existing = Files.readString(source).trimEnd()
+        val packageLine = existing.lineSequence().first()
+        val contents = "$existing\n\ninterface Port\n" +
+            if (case == "unavailable") "fun brokenPort(): Int = \"wrong\"\n" else ""
+        Files.writeString(source, contents)
+        val destination = source.resolveSibling("PortImplementations.kt")
+        val implementationLine = "class /* 😀 */ Impl : Port"
+        val implementations = if (case == "exact") {
+            "$implementationLine\nclass Secondary : Port\nabstract class AbstractOnly : Port\n"
+        } else {
+            "interface SubPort : Port\nabstract class AbstractOnly : Port\nclass Indirect : SubPort\n"
+        }
+        val destinationText = "$packageLine\n$implementations"
+        Files.writeString(destination, destinationText)
+        Files.writeString(source.resolveSibling("OtherPort.kt"), "package other\ninterface Port\nclass Decoy : Port\n")
+        before = images()
+        val line = contents.lines().indexOf("interface Port")
+        val interfaceName = "interface ".length
+        withSavedRefactoringDaemon { daemon, start ->
+            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+            val authority = start()
+            val request = JsonObject(authority + buildJsonObject {
+                put("requestId", "kotlin-implementations")
+                put("kind", "implementations")
+                put("languageId", "kotlin")
+                put("path", path)
+                put("position", position(interfaceName, line))
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                if (case == "exact") put("limit", 1)
+            })
+            val capability = call("server.capabilities").getValue("methods").jsonArray.first {
+                it.jsonObject["name"] == JsonPrimitive("intelligence.query")
+            }.jsonObject.getValue("features").jsonObject
+            assertEquals(JsonPrimitive(true), capability["kotlinSavedSnapshotImplementations"])
+            val result = call("intelligence.query", request)
+            if (case == "unavailable") {
+                assertEquals(JsonPrimitive("refused"), result["status"], result.toString())
+                assertEquals(JsonPrimitive("kotlin.implementationsUnavailable"), result["error"]?.jsonObject?.get("code"))
+                assertFalse("items" in result)
+                assertFalse("scopeComplete" in result)
+                return@withSavedRefactoringDaemon
+            }
+            assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+            assertEquals(JsonPrimitive("kotlin-k2-fir-direct-implementations-v1"), result["providerId"])
+            assertEquals(JsonPrimitive("kotlin-source-set-direct-implementations"), result["scope"])
+            assertEquals(JsonPrimitive(false), result["complete"])
+            assertEquals(JsonPrimitive(case == "empty"), result["scopeComplete"])
+            assertEquals(JsonPrimitive(case == "exact"), result["truncated"])
+            assertEquals(authority["expectedSnapshotHash"], result["snapshotHash"])
+            val items = result.getValue("items").jsonArray
+            if (case == "empty") {
+                assertEquals(JsonPrimitive(0), result["total"])
+                assertTrue(items.isEmpty())
+            } else {
+                assertEquals(JsonPrimitive(2), result["total"])
+                assertEquals(JsonPrimitive(1), result["returned"])
+                val item = items.single().jsonObject
+                assertEquals(JsonPrimitive("concreteType"), item["relation"])
+                val symbol = item.getValue("symbol").jsonObject
+                assertEquals(JsonPrimitive("Impl"), symbol["name"])
+                val location = symbol.getValue("location").jsonObject
+                assertEquals(JsonPrimitive(root.relativize(destination).toString()), location["path"])
+                val column = implementationLine.indexOf("Impl")
+                assertEquals(buildJsonObject {
+                    put("start", position(column, 1))
+                    put("end", position(column + "Impl".length, 1))
+                }, location["range"])
+                val digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(destination))
+                    .joinToString("") { "%02x".format(it) }
+                assertEquals(JsonPrimitive(digest), symbol["contentSha256"])
+                val stale = call("intelligence.query", JsonObject(request + ("expectedIndexGeneration" to JsonPrimitive(0))))
+                assertEquals(JsonPrimitive("intelligence.indexStale"), stale["error"]?.jsonObject?.get("code"))
+                assertFalse("items" in stale)
+            }
         }
     }
 
