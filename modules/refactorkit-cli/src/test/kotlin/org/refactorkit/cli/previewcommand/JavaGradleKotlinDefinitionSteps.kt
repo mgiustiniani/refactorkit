@@ -32,8 +32,9 @@ class JavaGradleKotlinDefinitionSteps {
     private lateinit var result: JsonObject
     private lateinit var condition: String
     private lateinit var kotlinSession: JsonObject
-    private val javaPath = "src/main/java/fixture/Main.java"
-    private val kotlinPath = "src/main/kotlin/fixture/Greeter.kt"
+    private var javaPath = "src/main/java/fixture/Main.java"
+    private var kotlinPath = "src/main/kotlin/fixture/Greeter.kt"
+    private var multimodule = false
     private val sdk by lazy { Path.of(requireNotNull(System.getenv("REFACTORKIT_IDE_KOTLIN_GRADLE_JDK"))) }
     private val gradle by lazy { Path.of(requireNotNull(System.getenv("REFACTORKIT_IDE_KOTLIN_GRADLE_EXECUTABLE"))) }
 
@@ -48,18 +49,26 @@ class JavaGradleKotlinDefinitionSteps {
 
     @Given("the saved Gradle JVM definition fixture is {string}")
     fun prepare(value: String) {
-        condition = value
-        if (condition == "independent Kotlin body") {
+        multimodule = value.startsWith("multimodule ")
+        condition = value.removePrefix("multimodule ")
+        val fixtureVariable = if (multimodule) "REFACTORKIT_IDE_KOTLIN_GRADLE_MULTIMODULE_FIXTURE"
+            else "REFACTORKIT_IDE_KOTLIN_GRADLE_FIXTURE"
+        if (multimodule || condition == "independent Kotlin body") {
             val required = listOf("REFACTORKIT_IDE_KOTLIN_GRADLE_JDK", "REFACTORKIT_IDE_KOTLIN_GRADLE_EXECUTABLE",
-                "REFACTORKIT_IDE_KOTLIN_GRADLE_FIXTURE", "REFACTORKIT_IDE_KOTLIN_DEFINITION_COMPILER")
+                fixtureVariable, "REFACTORKIT_IDE_KOTLIN_DEFINITION_COMPILER")
             assumeTrue(required.all { !System.getenv(it).isNullOrBlank() },
                 "Set the Kotlin Gradle fixture and toolchain paths to run native qualification")
         }
         fixture = Files.createTempDirectory("rk-gradle-jvm-definition-")
         root = Files.createDirectory(fixture.resolve("workspace"))
         gradleHome = Files.createDirectory(fixture.resolve("gradle-home"))
-        val inputs = Path.of(requireNotNull(System.getenv("REFACTORKIT_IDE_KOTLIN_GRADLE_FIXTURE")))
-        for (name in listOf("settings.gradle", "build.gradle", javaPath, kotlinPath)) {
+        val inputs = Path.of(requireNotNull(System.getenv(fixtureVariable)))
+        val fixtureFiles = if (multimodule) {
+            javaPath = "app/$javaPath"
+            kotlinPath = "lib/$kotlinPath"
+            listOf("settings.gradle", "app/build.gradle", "lib/build.gradle", "lib/src/main/java/fixture/Helper.java")
+        } else listOf("settings.gradle", "build.gradle")
+        for (name in fixtureFiles + listOf(javaPath, kotlinPath)) {
             val output = root.resolve(name)
             Files.createDirectories(output.parent)
             Files.copy(inputs.resolve(name), output)
@@ -72,7 +81,8 @@ class JavaGradleKotlinDefinitionSteps {
             Files.writeString(kotlin, independent)
         }
         val log = fixture.resolve("gradle.log")
-        val build = ProcessBuilder(gradle.toString(), "--offline", "--no-daemon", "--no-watch-fs", "--max-workers=1", "--console=plain", ":run")
+        val runTask = if (multimodule) ":app:run" else ":run"
+        val build = ProcessBuilder(gradle.toString(), "--offline", "--no-daemon", "--no-watch-fs", "--max-workers=1", "--console=plain", runTask)
             .directory(root.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).apply {
                 environment()["JAVA_HOME"] = sdk.toString()
                 environment()["GRADLE_USER_HOME"] = gradleHome.toString()
@@ -84,8 +94,11 @@ class JavaGradleKotlinDefinitionSteps {
         } finally {
             if (build.isAlive) build.destroyForcibly()
         }
-        val compiled = root.resolve("build/classes/kotlin/main/fixture/Greeter.class")
+        val producer = if (multimodule) root.resolve("lib") else root
+        val consumer = if (multimodule) root.resolve("app") else root
+        val compiled = producer.resolve("build/classes/kotlin/main/fixture/Greeter.class")
         assertTrue(Files.isRegularFile(compiled))
+        if (multimodule) assertTrue(Files.isRegularFile(producer.resolve("build/libs/lib.jar")))
         when (condition) {
             "stale bytecode" -> {
                 val kotlin = root.resolve(kotlinPath)
@@ -95,12 +108,12 @@ class JavaGradleKotlinDefinitionSteps {
                 Files.writeString(kotlin, changed)
             }
             "ambiguous binary" -> {
-                JarOutputStream(Files.newOutputStream(root.resolve("shadow.jar"))).use { jar ->
+                JarOutputStream(Files.newOutputStream(consumer.resolve("shadow.jar"))).use { jar ->
                     jar.putNextEntry(JarEntry("fixture/Greeter.class"))
                     Files.copy(compiled, jar)
                     jar.closeEntry()
                 }
-                Files.writeString(root.resolve("build.gradle"), "\ndependencies { implementation files('shadow.jar') }\n",
+                Files.writeString(consumer.resolve("build.gradle"), "\ndependencies { implementation files('shadow.jar') }\n",
                     java.nio.file.StandardOpenOption.APPEND)
             }
         }
@@ -218,7 +231,10 @@ class JavaGradleKotlinDefinitionSteps {
     private fun scopedImages(): Map<String, List<Byte>> = Files.walk(root).use { paths ->
         paths.filter { Files.isRegularFile(it) }.filter { path ->
             val relative = root.relativize(path)
-            relative.startsWith("src") || relative.startsWith("build/classes") || relative.nameCount == 1
+            val modulePath = if (multimodule && relative.nameCount > 1) relative.subpath(1, relative.nameCount)
+                else relative
+            modulePath.startsWith("src") || modulePath.startsWith("build/classes") ||
+                modulePath.startsWith("build/libs") || modulePath.nameCount == 1
         }.toList().associate { path ->
             root.relativize(path).toString() to MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)).toList()
         }

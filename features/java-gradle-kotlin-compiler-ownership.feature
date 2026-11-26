@@ -33,3 +33,15 @@ Feature: Evaluated Kotlin compiler ownership in Gradle
     Given the saved Gradle JVM definition fixture is "independent Kotlin body"
     When the daemon requests saved Kotlin diagnostics for the synchronized Gradle project
     Then the Kotlin compiler attests the saved Gradle sources and preserves workspace and binaries
+
+  @REQ-JAVA-KOTLIN-DEFINITION-002#saved-java-definition-follows-the-owned-kotlin-gradle-project-artifact
+  Scenario Outline: Saved Java definition follows the owned Kotlin Gradle project artifact
+    Given the saved Gradle JVM definition fixture is "<condition>"
+    When the daemon resolves the selected Java token with its bound context
+    Then the definition returns "<outcome>" and preserves the saved workspace and binaries
+
+    Examples:
+      | condition                    | outcome                 |
+      | multimodule Kotlin call      | exact Kotlin method     |
+      | multimodule stale bytecode   | compiled Kotlin drift   |
+      | multimodule ambiguous binary | Kotlin binary ambiguity |

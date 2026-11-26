@@ -1,11 +1,14 @@
 package org.refactorkit.jvm
 
 import org.refactorkit.core.BuildModelStatus
+import org.refactorkit.core.BuildSourceSet
+import org.refactorkit.core.DependencyScope
 import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.Module
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourceLocation
+import org.refactorkit.core.SourceSetKind
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.owningBuildSourceRoots
 import org.refactorkit.java.JavaBoundContext
@@ -36,6 +39,7 @@ object GradleKotlinDefinitionService {
     private const val PROVIDER = "gradle-effective-v1"
     private const val MAX_CLASS_BYTES = 2 * 1024 * 1024
     private const val MAX_CLASSPATH = 128
+    private const val MAX_PROJECT_JAR_ENTRIES = 50_000
     private val BINARY_NAME = Regex("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*")
 
     fun resolve(
@@ -74,25 +78,47 @@ object GradleKotlinDefinitionService {
             ?: return unqualified("The Java cursor has no evaluated Gradle source-set owner")
         val model = snapshot.buildModels.singleOrNull { it.providerId == PROVIDER && it.status == BuildModelStatus.AVAILABLE }
             ?: return unqualified("The evaluated Gradle build model is unavailable")
-        val sourceSet = owner.sourceSet
-        val key = JavaEffectiveProjectContextProvider.key(owner.providerId, owner.module.id, sourceSet.id)
-        val environment = context.view.environments[key]
+        val callerKey = JavaEffectiveProjectContextProvider.key(owner.providerId, owner.module.id, owner.sourceSet.id)
+        val callerEnvironment = context.view.environments[callerKey]
             ?: return unqualified("The Java cursor has no bound compiler classpath")
-        val entries = environment.classpathEntries.distinct()
-        if (entries.size > MAX_CLASSPATH) return unqualified("The Java classpath exceeds the bounded Kotlin origin check")
-        val boundClasses = entries.map(root::resolve).map(Path::normalize).distinct().filter { entry ->
-            hasClass(entry, classEntry)
-        }
+        val callerEntries = callerEnvironment.classpathEntries.map { root.resolve(it).normalize() }.distinct()
+        if (callerEntries.size > MAX_CLASSPATH) return unqualified("The Java classpath exceeds the bounded Kotlin origin check")
+        val boundClasses = callerEntries.filter { hasClass(it, classEntry) }
         if (boundClasses.size > 1) return GradleKotlinDefinition.Refused(
             "java.definitionKotlinBinaryAmbiguous", "More than one Java classpath entry contains the bound Kotlin class",
         )
-        val attrs = sourceSet.attributes
-        val relativeOutput = attrs["kotlin.outputDirectory"]?.let(Path::of)
+        val boundEntry = boundClasses.singleOrNull()
+            ?: return unqualified("The Java classpath has no unique Kotlin class origin")
+        val crossModule = boundEntry != kotlinOutput(root, owner.sourceSet)
+        val module = if (crossModule) {
+            val dependency = callerEnvironment.compileClasspath.filter {
+                root.resolve(it.path).normalize() == boundEntry
+            }.distinct().singleOrNull()?.takeIf {
+                it.moduleId != owner.module.id && it.dependencyScope == DependencyScope.COMPILE
+            } ?: return unqualified("The Kotlin class origin has no evaluated Gradle compile dependency owner")
+            model.modules.singleOrNull { it.id == dependency.moduleId }?.takeIf { producer ->
+                producer.attributes["gradle.mainArtifact"]?.takeIf(String::isNotBlank)?.let {
+                    root.resolve(it).normalize() == boundEntry
+                } == true && producer.sourceSets.any { it.id == dependency.sourceSetId && it.kind == SourceSetKind.MAIN }
+            } ?: return unqualified("The Kotlin class origin is not the producer's evaluated Gradle main JAR")
+        } else owner.module
+        val sourceSet = if (crossModule) {
+            module.sourceSets.singleOrNull { it.kind == SourceSetKind.MAIN }
+                ?: return unqualified("The Kotlin dependency has no unique Gradle main source set")
+        } else owner.sourceSet
+        val outputRoot = kotlinOutput(root, sourceSet)
             ?: return unqualified("The evaluated source set has no owned Kotlin compiler output")
-        val boundRoot = boundClasses.singleOrNull()?.takeIf { it == root.resolve(relativeOutput).normalize() }
-            ?: return unqualified("The bound Kotlin class does not come from the owned Gradle output directory")
-        val originalClass = boundRoot.resolve(classEntry)
-        val originalBytes = classBytes(originalClass)
+        val environment = if (crossModule) {
+            val producerKey = JavaEffectiveProjectContextProvider.key(PROVIDER, module.id, sourceSet.id)
+            context.view.environments[producerKey]
+                ?: return unqualified("The bound context has no compiler environment for the Kotlin dependency")
+        } else callerEnvironment
+        val entries = environment.classpathEntries.distinct()
+        if (entries.size > MAX_CLASSPATH) return unqualified("The Kotlin producer classpath exceeds the bounded origin check")
+        fun boundClassBytes(): ByteArray = if (crossModule) projectJarClassBytes(root, boundEntry, classEntry)
+            else classBytes(boundEntry.resolve(classEntry))
+        val originalBytes = boundClassBytes()
+        val attrs = sourceSet.attributes
         val facet = sourceSet.languageFacets.singleOrNull { it.languageId == "kotlin" }
         if (attrs["kotlin.compilerEvidenceAvailability"] != "complete" || facet?.platformId != "jvm" ||
             attrs["kotlin.freeCompilerArgumentsPresent"] != "false" ||
@@ -121,16 +147,17 @@ object GradleKotlinDefinitionService {
         }
         val compilerSet = sourceSet.copy(
             sourceRoots = roots, generatedSourceRoots = emptyList(), sourceRootEvidence = emptyList(),
-            classpathEntries = entries.filterNot { root.resolve(it).normalize() == boundRoot }, moduleDependencies = emptyList(),
+            classpathEntries = entries.filterNot { root.resolve(it).normalize() == outputRoot }, moduleDependencies = emptyList(),
         )
-        val javaSources = snapshot.files.filter { it.languageId == "java" && environment.sourceRoots.any(it.path::startsWith) }
+        val javaRoots = if (crossModule) sourceSet.sourceRoots else environment.sourceRoots
+        val javaSources = snapshot.files.filter { it.languageId == "java" && javaRoots.any(it.path::startsWith) }
         val kotlinSources = snapshot.files.filter { it.languageId == "kotlin" && roots.any(it.path::startsWith) }
         if (kotlinSources.isEmpty()) return unqualified("The owned Gradle source set has no saved Kotlin declarations")
-        val javaModule = Module(owner.module.id, root.resolve(owner.module.root), sourceSet.sourceRoots, entries,
+        val javaModule = Module(module.id, root.resolve(module.root), sourceSet.sourceRoots, entries,
             languageSettings = mapOf("java.sourceLevel" to environment.sourceLevel.toString()))
         val scoped = snapshot.copy(
             files = javaSources + kotlinSources, modules = listOf(javaModule),
-            buildModels = listOf(model.copy(modules = listOf(owner.module.copy(sourceSets = listOf(compilerSet))))),
+            buildModels = listOf(model.copy(modules = listOf(module.copy(sourceSets = listOf(compilerSet))))),
         )
         val kotlinSnapshot = KotlinJvmBuildModelIntegration.attach(scoped, toolchain)
         var analysis: KotlinCompilerDiagnosticsResult? = null
@@ -163,7 +190,7 @@ object GradleKotlinDefinitionService {
         if (kotlin.attestation.snapshotHash != kotlinSnapshot.hash || kotlin.attestation.process == null || emitted == null) {
             return unqualified("Independent Kotlin compilation returned no snapshot-bound class output")
         }
-        if (!originalBytes.contentEquals(emitted) || !originalBytes.contentEquals(classBytes(originalClass))) {
+        if (!originalBytes.contentEquals(emitted) || !originalBytes.contentEquals(boundClassBytes())) {
             return GradleKotlinDefinition.Refused("java.definitionKotlinBinaryDrift",
                 "The bound Gradle Kotlin class differs from a fresh compilation of the saved Kotlin sources")
         }
@@ -173,9 +200,29 @@ object GradleKotlinDefinitionService {
         if (kotlinSources.none { it.path == location.path }) return unqualified("The Kotlin declaration is outside the saved source scope")
         val provenanceHash = sha256(listOf(context.view.contextHash, snapshot.hash, kotlinSnapshot.hash,
             javaEvidence.outputHash, kotlin.attestation.toolchainProjectionHash, kotlin.attestation.buildProjectionHash,
+            module.id, sourceSet.id, root.relativize(boundEntry).toString(),
             identity.ownerBinaryName, identity.memberName, identity.descriptor, sha256(originalBytes),
             location.path.toString(), location.range.toString()).joinToString("\u0000").toByteArray(Charsets.UTF_8))
         return GradleKotlinDefinition.Available(location, provenanceHash)
+    }
+
+    private fun kotlinOutput(root: Path, sourceSet: BuildSourceSet): Path? {
+        val evaluated = sourceSet.attributes["kotlin.outputDirectory"]?.let(Path::of) ?: return null
+        val absolute = root.resolve(evaluated).normalize()
+        return absolute.takeIf { !evaluated.isAbsolute && absolute.startsWith(root) &&
+            sourceSet.outputDirectories.any { root.resolve(it).normalize() == absolute } }
+    }
+
+    private fun projectJarClassBytes(root: Path, path: Path, classEntry: String): ByteArray {
+        require(path.startsWith(root) && path.toRealPath() == path && Files.isRegularFile(path, NOFOLLOW_LINKS))
+        JarFile(path.toFile(), false).use { jar ->
+            require(!jar.isMultiRelease && jar.size() <= MAX_PROJECT_JAR_ENTRIES)
+            val entry = jar.entries().asSequence().filter { it.name == classEntry }.singleOrNull()
+            require(entry != null && !entry.isDirectory && entry.size in 1L..MAX_CLASS_BYTES.toLong())
+            return jar.getInputStream(entry).use { stream ->
+                stream.readNBytes(MAX_CLASS_BYTES + 1).also { require(it.size.toLong() == entry.size) }
+            }
+        }
     }
 
     private fun hasClass(entry: Path, classEntry: String): Boolean {

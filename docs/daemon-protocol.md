@@ -140,8 +140,15 @@ evaluated module name. The bound class must come from the unique declared Kotlin
 output and match the fresh class bytes before the exact JVM declaration can
 supply a Kotlin source location. Ambiguous origins and changed binaries return
 `java.definitionKotlinBinaryAmbiguous` and `java.definitionKotlinBinaryDrift`.
-The response keeps the Java binding provider and includes the compiler and binary
-evidence in `provenanceHash`. The opt-in only applies to this read-only query.
+An aggregate context can also bind a Java caller to a Kotlin declaration in
+another Gradle project. The caller's evaluated compile classpath must identify
+a unique producer main JAR and the context must bind that producer's main source
+set. The daemon recompiles the producer's saved sources and compares the exact
+class bytes against the JAR entry. This scope covers ordinary project JARs.
+Other archive layouts and ambiguous bytecode retain a typed refusal.
+The response keeps the Java binding provider and includes the producer, compiler
+and binary evidence in `provenanceHash`. The opt-in applies to this read-only
+query.
 Java `hover` returns the exact selected range, binding-derived Java
 signature, qualified identity, bounded Javadoc and warning-derived completeness.
 Java `references` uses the same authority, accepts `includeDeclaration`
