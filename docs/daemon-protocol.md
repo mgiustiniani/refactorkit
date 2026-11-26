@@ -747,6 +747,37 @@ owns the executable contract for `REQ-KOTLIN-SAFE-DELETE-001`. The
 [ARC42 crosscutting view](arc42/08-crosscutting-concepts.adoc) owns the
 shared transaction boundary.
 
+Saved Kotlin/JVM Change Signature Reorder Parameters
+
+Discover the read method `kotlin.changeSignatureParameters` with
+`features.declaredParameterOrder: true`. Send `languageId: "kotlin"`,
+`sourceAuthority: {"kind": "saved-snapshot"}` and
+`kotlinChangeSignaturePosition: {"path": "...", "position": {"line": 0, "character": 0}}`
+using zero-based UTF-16. The cursor can select the declaration or a bound
+direct call. Supply the current expected snapshot, index generation,
+semantic lease and bound Maven or synchronized Gradle `javaContext`.
+The read returns `status: "ready"`, `snapshotHash`, `contextHash`,
+`semanticLease`, `indexGeneration`, `function: {name, location}` and
+`parameters: [{name, ordinal, type, range}]` in declaration order. Ordinals
+are zero-based, types are `kotlin.Int` and ranges select parameter names.
+
+For preview, discover `kotlinSavedReorderIntParameters` and
+`kotlinSavedReorderIntParametersLeaseRebind` on `refactor.preview` and
+`kotlinSavedReorderIntParametersVerifiedApply` on `refactor.apply`.
+Reuse the read authority and selection with `operation: "changeSignature.reorderParameters"`
+and `arguments.order` as a JSON array containing the names in reversed order.
+
+The bounded MAIN operation accepts a saved private top-level function
+with two explicit `Int` parameters and an `Int` return. It reorders whole
+parameter declarations and positional argument values after proving
+plain decimal literals or direct, immutable local reads. Calls with
+both arguments named keep their original bytes and source evaluation
+order. Mixed or unproven reference shapes refuse. Evaluation without a
+purity proof returns `kotlin.reorderParametersEvaluationOrderUnproven`.
+Apply retains the original plan ID, accepts a renewed lease for the
+reviewed snapshot, and replays the K2 bindings under lock. Rollback uses
+the Apply transaction ID.
+
 Saved Kotlin/JVM Extract Method
 
 Discover `kotlinSavedExtractMethodIntExpression` and

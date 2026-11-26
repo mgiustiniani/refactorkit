@@ -50,6 +50,7 @@ import org.junit.platform.suite.api.Suite
 @SelectClasspathResource("kotlin-jvm-extract-variable.feature")
 @SelectClasspathResource("kotlin-jvm-extract-method.feature")
 @SelectClasspathResource("kotlin-jvm-inline-method.feature")
+@SelectClasspathResource("kotlin-jvm-change-signature-reorder-parameters.feature")
 @SelectClasspathResource("kotlin-jvm-inline-variable.feature")
 @SelectClasspathResource("kotlin-jvm-saved-private-rename.feature")
 @SelectClasspathResource("kotlin-jvm-project-style-aware-formatting.feature")
@@ -93,6 +94,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-extract-method-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-verifies-a-private-integer-expression or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-preserves-other-callable-bindings or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-reorder-int-parameters-preserves-argument-bindings or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-inline-method-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-EXTRACT-VARIABLE-001#saved-kotlin-test-extract-variable-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-INLINE-VARIABLE-001#saved-kotlin-inline-variable-verifies-one-local-read or " +
@@ -702,6 +704,121 @@ class KotlinDraftAssistSteps {
             assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
             val expected = original.replace("$helper\n", "").replace("seed()", "(40 + 2)")
             assertEquals(expected, Files.readString(source))
+            val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+            assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
+            assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
+            assertEquals(before, images())
+            savedRefactoringRolledBack = true
+        }
+    }
+
+    @When("the daemon reads and reorders the saved Kotlin integer parameters with {string} evidence")
+    fun reorderSavedKotlinParameters(mode: String) {
+        val file = root.resolve(path).resolveSibling("Order.kt")
+        val relative = root.relativize(file).joinToString("/")
+        val packageLine = Files.readAllLines(root.resolve(path)).first()
+        val function = "private fun scoreForReorder(left: Int, right: Int): Int = left * 10 + right"
+        val positional = "fun positional(): Int = /* 😀 */ scoreForReorder(2, 7)"
+        val original = buildString {
+            appendLine(packageLine)
+            appendLine()
+            appendLine(function)
+            appendLine(positional)
+            appendLine("fun locals(): Int {")
+            appendLine("    val first = 2")
+            appendLine("    val second = 7")
+            appendLine("    return scoreForReorder(first, second)")
+            appendLine("}")
+            appendLine("fun named(): Int = scoreForReorder(right = 7, left = 2)")
+            if (mode == "effects") {
+                appendLine("private var trace = 0")
+                appendLine("private fun effect(value: Int): Int { trace = trace * 10 + value; return value }")
+                appendLine("fun effects(): Int = scoreForReorder(effect(2), effect(7))")
+            }
+        }
+        Files.writeString(file, original)
+        before = images()
+        val journal = root.resolve(".refactorkit/transactions")
+        withSavedRefactoringDaemon { daemon, start ->
+            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+            val authority = start()
+            val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+                .associate { it.getValue("name").jsonPrimitive.content to it["features"]?.jsonObject }
+            val discovery = "kotlinSavedReorderIntParameters"
+            assertEquals(JsonPrimitive(true), methods["refactor.preview"]?.get(discovery))
+            assertEquals(JsonPrimitive(true), methods["refactor.preview"]?.get("${discovery}LeaseRebind"))
+            assertEquals(JsonPrimitive(true), methods["refactor.apply"]?.get("${discovery}VerifiedApply"))
+            assertEquals(JsonPrimitive(true), methods["kotlin.changeSignatureParameters"]?.get("declaredParameterOrder"))
+            val line = if (maven) function else positional
+            val selection = buildJsonObject {
+                put("languageId", "kotlin")
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                put("kotlinChangeSignaturePosition", buildJsonObject {
+                    put("path", relative)
+                    put("position", position(line.indexOf("scoreForReorder"), original.lines().indexOf(line)))
+                })
+            }
+            fun checkParameters(current: JsonObject, names: List<String>) {
+                val result = call("kotlin.changeSignatureParameters", JsonObject(current + selection))
+                assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+                assertEquals(current["expectedSnapshotHash"], result["snapshotHash"])
+                assertEquals(current["semanticLease"], result["semanticLease"])
+                assertEquals(JsonPrimitive("scoreForReorder"), result.getValue("function").jsonObject["name"])
+                val parameters = result.getValue("parameters").jsonArray.map { it.jsonObject }
+                assertEquals(names, parameters.map { it.getValue("name").jsonPrimitive.content })
+                assertEquals(listOf(JsonPrimitive(0), JsonPrimitive(1)), parameters.map { it["ordinal"] })
+                assertTrue(parameters.all { it["type"] == JsonPrimitive("kotlin.Int") && "range" in it }, result.toString())
+            }
+            checkParameters(authority, listOf("left", "right"))
+            assertEquals(before, images())
+            assertFalse(Files.exists(journal))
+            val request = JsonObject(authority + selection + buildJsonObject {
+                put("operation", "changeSignature.reorderParameters")
+                put("arguments", buildJsonObject { put("order", buildJsonArray { add(JsonPrimitive("right")); add(JsonPrimitive("left")) }) })
+            })
+            fun refused(method: String, parameters: JsonObject, code: String) {
+                val failure = runCatching { call(method, parameters) }.exceptionOrNull() as? JsonRpcException
+                assertEquals(JsonPrimitive(code), failure?.data?.jsonObject?.get("refusalCode"), failure.toString())
+                assertFalse(Files.exists(journal))
+            }
+            if (mode == "effects") {
+                refused("refactor.preview", request, "kotlin.reorderParametersEvaluationOrderUnproven")
+                assertEquals(before, images())
+                return@withSavedRefactoringDaemon
+            }
+            val plan = call("refactor.preview", request)
+            assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
+            assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
+            val diff = plan.getValue("structuredDiff").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive("modifyFile"), diff["type"])
+            assertEquals(JsonPrimitive(relative), diff["path"])
+            assertEquals(before, images())
+            assertFalse(Files.exists(journal))
+            val id = "planId" to plan.getValue("planId")
+            if (mode == "drift") {
+                val changed = original.replace("left * 10", "left * 100")
+                Files.writeString(file, changed)
+                try {
+                    refused("refactor.apply", JsonObject(authority + id), "java.context.snapshotStale")
+                    assertEquals(changed, Files.readString(file))
+                } finally {
+                    Files.writeString(file, original)
+                }
+                return@withSavedRefactoringDaemon
+            }
+            assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+            refused("refactor.apply", JsonObject(authority + id), "kotlin.reorderParametersAuthorityStale")
+            val renewed = start()
+            assertEquals(authority["javaContext"], renewed["javaContext"])
+            val applied = call("refactor.apply", JsonObject(renewed + id))
+            assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
+            assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
+            val expected = original.replace("left: Int, right: Int", "right: Int, left: Int")
+                .replace("scoreForReorder(2, 7)", "scoreForReorder(7, 2)")
+                .replace("scoreForReorder(first, second)", "scoreForReorder(second, first)")
+            assertEquals(expected, Files.readString(file))
+            assertEquals(before - setOf(Path.of(relative)), images() - setOf(Path.of(relative)))
+            checkParameters(start(), listOf("right", "left"))
             val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
             assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
             assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())

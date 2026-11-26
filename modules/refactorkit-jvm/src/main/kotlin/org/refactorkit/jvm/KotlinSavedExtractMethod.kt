@@ -80,7 +80,7 @@ internal object KotlinSavedMethodAuthority {
         return plan.copy(authorityLease = lease) to gate
     }
 
-    private fun sameCompilerEvidence(
+    fun sameCompilerEvidence(
         observed: KotlinCompilerDiagnosticsResult.Available,
         reviewed: KotlinCompilerDiagnosticsResult.Available,
     ): Boolean = observed.declarations == reviewed.declarations && observed.usages == reviewed.usages &&

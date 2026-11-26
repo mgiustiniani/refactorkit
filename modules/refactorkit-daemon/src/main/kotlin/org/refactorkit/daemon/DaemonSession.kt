@@ -96,6 +96,7 @@ import org.refactorkit.jvm.KotlinVerifiedRollbackDiagnostics
 import org.refactorkit.jvm.KotlinSavedTopLevelFunctionMove
 import org.refactorkit.jvm.KotlinSavedExtractMethod
 import org.refactorkit.jvm.KotlinSavedInlineMethod
+import org.refactorkit.jvm.KotlinSavedReorderParameters
 import org.refactorkit.jvm.KotlinSavedLocalInitializerExtractVariable
 import org.refactorkit.jvm.KotlinSavedLocalInitializerInlineVariable
 import org.refactorkit.jvm.KotlinSavedPrivateFunctionSafeDelete
@@ -272,6 +273,10 @@ class DaemonSession(
         "kotlin.semantic.stop" -> kotlinSemanticStop()
         "kotlin.diagnostics" -> kotlinDiagnostics(params, cancellation)
         "kotlin.symbols" -> kotlinSymbols(params)
+        KotlinSavedReorderParameters.PARAMETERS_METHOD -> kotlinSavedSelection(
+            params ?: missing("params"), KotlinSavedReorderParameters.OPERATION, "kotlinChangeSignaturePosition",
+            cancellation, parametersOnly = true,
+        )
         "kotlin.definition" -> kotlinDefinition(params)
         TypeScriptDiagnosticsProtocol.METHOD -> diagnosticsV2(params)
         "symbol.search"     -> symbolSearch(params)
@@ -2887,8 +2892,9 @@ class DaemonSession(
         } ?: emptyMap()))
     }
 
-    private fun kotlinSavedSelectionMutationPreview(
+    private fun kotlinSavedSelection(
         p: JsonObject, operation: String, selectionKey: String, cancellation: SemanticCancellationToken,
+        parametersOnly: Boolean = false,
     ): JsonElement {
         val move = operation == "moveDeclaration"
         val extraction = operation == "extractVariable"
@@ -2896,12 +2902,14 @@ class DaemonSession(
         val rangedSelection = extraction || extractMethod
         val inlineVariable = operation == "inlineVariable"
         val inlineMethod = operation == "inlineMethod"
+        val reorder = operation == KotlinSavedReorderParameters.OPERATION
         val family = when {
             move -> "kotlin.move"
             extraction -> "kotlin.extractVariable"
             extractMethod -> "kotlin.extractMethod"
             inlineVariable -> "kotlin.inlineVariable"
             inlineMethod -> "kotlin.inlineMethod"
+            reorder -> "kotlin.reorderParameters"
             else -> "kotlin.safeDelete"
         }
         fun refuse(code: String, message: String): Nothing = throw JsonRpcException(
@@ -2909,6 +2917,9 @@ class DaemonSession(
         )
         if ((p["sourceAuthority"] as? JsonObject) != JsonObject(mapOf("kind" to JsonPrimitive("saved-snapshot")))) {
             refuse("${family}SavedSourceRequired", "Kotlin mutation requires exact saved-source authority")
+        }
+        if (parametersOnly && p.string("languageId")?.let { it != "kotlin" } == true) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "The parameter query requires languageId=kotlin")
         }
         val selection = p[selectionKey] as? JsonObject ?: missing(selectionKey)
         val locationKey = if (rangedSelection) "range" else "position"
@@ -2944,12 +2955,18 @@ class DaemonSession(
         val risk = (arguments["acceptExternalConsumerRisk"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.booleanOrNull
         val nameKey = if (extractMethod) "methodName" else "newName"
         val newName = (arguments[nameKey] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
+        val order = (arguments["order"] as? JsonArray)?.takeIf { it.size == 2 }?.mapNotNull { item ->
+            (item as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
+        }
+        val reorderMutation = reorder && !parametersOnly
         when {
             move && (arguments.keys != setOf("targetPackage", "acceptExternalConsumerRisk") || destination == null || risk == null) ->
                 throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin move requires a target package and explicit risk acceptance")
             rangedSelection && (arguments.keys != setOf(nameKey) || newName == null) ->
                 throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin $operation requires arguments.$nameKey")
-            !move && !rangedSelection && arguments.isNotEmpty() ->
+            reorderMutation && (arguments.keys != setOf("order") || order?.size != 2) ->
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin parameter reorder requires arguments.order with two names")
+            !move && !rangedSelection && !reorderMutation && arguments.isNotEmpty() ->
                 throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin $operation accepts no operation arguments")
         }
         val expected = p.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")
@@ -2961,8 +2978,36 @@ class DaemonSession(
         val toolchain = kotlinToolchain
         if (toolchain == null || !currentAuthority()) refuse("${family}AuthorityStale", "Saved Kotlin mutation authority is stale")
         val root = workspaceRoot ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
+        if (parametersOnly) {
+            val selection = JavaBoundContext.read(javaContextRequest(p), { scanWorkspace(root) }, cancellation) { context ->
+                KotlinSavedReorderParameters.parameters(context, path, range.start, toolchain, cancellation)
+            }
+            if (selection is JavaBoundReadResult.Refused) refuse(selection.code, selection.message)
+            val proved = selection as JavaBoundReadResult.Available
+            if (!currentAuthority()) refuse(KotlinSavedReorderParameters.STALE_CODE, "Saved Kotlin parameter authority changed")
+            return buildJsonObject {
+                put("status", "ready")
+                put("snapshotHash", expected)
+                put("contextHash", proved.context.view.contextHash)
+                put("semanticLease", lease)
+                put("indexGeneration", generation)
+                put("function", buildJsonObject {
+                    put("name", proved.value.function.name)
+                    put("location", intelligenceLocationToJson(proved.value.function.location))
+                })
+                put("parameters", buildJsonArray {
+                    proved.value.parameters.forEach { parameter -> add(buildJsonObject {
+                        put("name", parameter.name)
+                        put("ordinal", parameter.ordinal)
+                        put("type", "kotlin.Int")
+                        put("range", rangeToJson(parameter.range))
+                    }) }
+                })
+            }
+        }
         val read = JavaBoundContext.read(javaContextRequest(p), { scanWorkspace(root) }, cancellation) { context ->
             when {
+                reorder -> KotlinSavedReorderParameters.preview(context, path, range.start, checkNotNull(order), toolchain, cancellation)
                 move -> KotlinSavedTopLevelFunctionMove.preview(context, path, range.start, checkNotNull(destination),
                     checkNotNull(risk), toolchain, cancellation)
                 extraction -> KotlinSavedLocalInitializerExtractVariable.preview(context, path, range, checkNotNull(newName),
@@ -3071,6 +3116,7 @@ class DaemonSession(
             "kotlinExtractVariableRange" to "extractVariable",
             "kotlinExtractMethodRange" to "extractMethod",
             "kotlinInlineMethodPosition" to "inlineMethod",
+            "kotlinChangeSignaturePosition" to KotlinSavedReorderParameters.OPERATION,
             "kotlinInlineVariablePosition" to "inlineVariable",
         ).filterKeys { it in p }
         if (savedSelections.isNotEmpty()) {
@@ -3078,12 +3124,13 @@ class DaemonSession(
             if (selected == null || operation != selected.value || requestedLanguage != "kotlin") {
                 throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "The saved Kotlin selection must match the requested operation")
             }
-            return kotlinSavedSelectionMutationPreview(p, operation, selected.key, cancellation)
+            return kotlinSavedSelection(p, operation, selected.key, cancellation)
         }
         if (requestedLanguage == "kotlin") {
             when (operation) {
                 "extractVariable" -> missing("kotlinExtractVariableRange")
                 "inlineVariable" -> missing("kotlinInlineVariablePosition")
+                KotlinSavedReorderParameters.OPERATION, "reorderParameters" -> missing("kotlinChangeSignaturePosition")
             }
         }
         if (requestedLanguage == "kotlin" && (operation == "formatFile" ||
@@ -3912,6 +3959,7 @@ class DaemonSession(
         val savedKotlinExtraction = plan.authorityLease?.kind == KotlinSavedLocalInitializerExtractVariable.LEASE_KIND
         val savedKotlinExtractMethod = plan.authorityLease?.kind == KotlinSavedExtractMethod.LEASE_KIND
         val savedKotlinInlineMethod = plan.authorityLease?.kind == KotlinSavedInlineMethod.LEASE_KIND
+        val savedKotlinReorder = plan.authorityLease?.kind == KotlinSavedReorderParameters.LEASE_KIND
         val savedKotlinSafeDelete = plan.authorityLease?.kind == KotlinSavedPrivateFunctionSafeDelete.LEASE_KIND
         val boundKotlinToolchain = cursorToolchain
             ?: plan.authorityLease?.attributes?.get(KotlinSavedOrganizeImports.TOOLCHAIN_ATTRIBUTE)
@@ -3921,6 +3969,7 @@ class DaemonSession(
             ?: plan.authorityLease?.attributes?.get(KotlinSavedLocalInitializerExtractVariable.TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedExtractMethod.TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedInlineMethod.TOOLCHAIN_ATTRIBUTE)
+            ?: plan.authorityLease?.attributes?.get(KotlinSavedReorderParameters.TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedLocalInitializerInlineVariable.TOOLCHAIN_ATTRIBUTE)
         if (pending.languageId == "kotlin") {
             val lease = values.string("semanticLease") ?: missing("semanticLease")
@@ -3940,6 +3989,7 @@ class DaemonSession(
                         savedKotlinExtraction -> KotlinSavedLocalInitializerExtractVariable.STALE_CODE
                         savedKotlinExtractMethod -> "kotlin.extractMethodAuthorityStale"
                         savedKotlinInlineMethod -> "kotlin.inlineMethodAuthorityStale"
+                        savedKotlinReorder -> KotlinSavedReorderParameters.STALE_CODE
                         savedKotlinInline -> KotlinSavedLocalInitializerInlineVariable.STALE_CODE
                         else -> "kotlin.renameAuthorityStale"
                     }
@@ -5479,6 +5529,10 @@ class DaemonSession(
                     "mixedJvmTestSourceBootstrap" to true),
             ),
             DaemonMethodCapability(
+                KotlinSavedReorderParameters.PARAMETERS_METHOD, "beta-contract", true, false,
+                mapOf("savedCursor" to true, "declaredParameterOrder" to true, "semanticLease" to true),
+            ),
+            DaemonMethodCapability(
                 "kotlin.symbols", "experimental", true, false,
                 mapOf(
                     "compilerBacked" to true, "exactUtf16Range" to true,
@@ -5513,6 +5567,8 @@ class DaemonSession(
                 KotlinSavedInlineMethod.PREVIEW_CAPABILITY to true,
                 KotlinSavedInlineMethod.TEST_PREVIEW_CAPABILITY to true,
                 KotlinSavedInlineMethod.REBIND_CAPABILITY to true,
+                KotlinSavedReorderParameters.PREVIEW_CAPABILITY to true,
+                KotlinSavedReorderParameters.REBIND_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.PREVIEW_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.TEST_PREVIEW_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.REBIND_CAPABILITY to true,
@@ -5541,6 +5597,7 @@ class DaemonSession(
                 KotlinSavedExtractMethod.APPLY_CAPABILITY to true,
                 KotlinSavedExtractMethod.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedInlineMethod.APPLY_CAPABILITY to true,
+                KotlinSavedReorderParameters.APPLY_CAPABILITY to true,
                 KotlinSavedInlineMethod.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.APPLY_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.TEST_APPLY_CAPABILITY to true,
