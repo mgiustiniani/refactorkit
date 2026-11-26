@@ -49,6 +49,7 @@ internal object KotlinTestSourceReads {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
         testSnapshot: ProjectSnapshot,
+        captureImportScope: Boolean,
     ): MixedKotlinReadResult {
         val saved = context.snapshot
         val workspace = saved.workspace.root
@@ -101,7 +102,7 @@ internal object KotlinTestSourceReads {
             }
             if (classes.isEmpty()) {
                 val result = bootstrapMain(context, model, module, main, ownMain, ownTest, projected,
-                    external, scratch, toolchain, cancellation)
+                    external, scratch, toolchain, cancellation, captureImportScope)
                 if (existing != outputs.filter { Files.exists(it, NOFOLLOW_LINKS) } ||
                     captured.any { ClasspathEvidence.capture(workspace, it.path, it.kind) != it }
                 ) return unavailable("MAIN outputs changed during source bootstrap")
@@ -112,14 +113,17 @@ internal object KotlinTestSourceReads {
                 return MixedKotlinReadResult.Refused("kotlin.testMainBinaryAmbiguous",
                     "The TEST classpath contains a competing MAIN binary origin")
             }
-            val compiler = KotlinCompilerDiagnostics(toolchain).analyzeWithAdditionalClasspath(projected, listOf(jar))
+            val compiler = KotlinCompilerDiagnostics(toolchain)
+            val mainClasspath = listOf(jar)
+            val compiled = compileTest(compiler, projected, mainClasspath, captureImportScope)
             if (cancellation.isCancellationRequested()) return cancelled()
-            if (compiler.attestation.snapshotHash != projected.hash ||
+            if (compiled.attestation.snapshotHash != projected.hash ||
                 captured.any { ClasspathEvidence.capture(workspace, it.path, it.kind) != it }
             ) return unavailable("The compiler returned no current TEST scope evidence")
             return MixedKotlinReadResult.Available(
-                compiler, javaMain.map { it.path }.toSet(), null,
+                compiled, javaMain.map { it.path }.toSet(), null,
                 MixedKotlinJavaEvidence.ATTESTED_MAIN_OUTPUT, testMainClasses = classes,
+                importScope = if (captureImportScope) importScope(compiler, projected, external, mainClasspath, cancellation) else null,
             )
         } catch (_: Exception) {
             return if (cancellation.isCancellationRequested()) cancelled() else unavailable("MAIN class evidence could not be captured safely")
@@ -203,6 +207,7 @@ internal object KotlinTestSourceReads {
         scratch: Path,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
+        captureImportScope: Boolean,
     ): MixedKotlinReadResult {
         val failure = MixedKotlinReadResult.Refused("kotlin.testMainBootstrapUnavailable",
             "Saved MAIN sources could not be compiled with their isolated MAIN classpaths")
@@ -268,10 +273,13 @@ internal object KotlinTestSourceReads {
                     "The TEST classpath contains a competing MAIN binary origin")
                 return@bootstrapJavaWithKotlinOutput
             }
-            val tested = compiler.analyzeWithAdditionalClasspath(test, listOf(javaJar, kotlinJar))
+            val mainClasspath = listOf(javaJar, kotlinJar)
+            val tested = compileTest(compiler, test, mainClasspath, captureImportScope)
             if (tested.attestation.snapshotHash == test.hash && tested.attestation.process != null) {
                 analysis = MixedKotlinReadResult.Available(tested, javaSources.map { it.path }.toSet(), null,
-                    MixedKotlinJavaEvidence.SAVED_MAIN_SOURCE_CLASSES, testMainClasses = javaClasses + kotlinClasses)
+                    MixedKotlinJavaEvidence.SAVED_MAIN_SOURCE_CLASSES, testMainClasses = javaClasses + kotlinClasses,
+                    importScope = if (captureImportScope) importScope(compiler, test, testClasspath, mainClasspath, cancellation) else null,
+                )
             }
         }
         if (cancellation.isCancellationRequested()) return MixedKotlinReadResult.Refused(
@@ -283,6 +291,28 @@ internal object KotlinTestSourceReads {
             bootstrap.java !is JavaEphemeralCompilationResult.Available
         ) return failure
         return analysis
+    }
+
+    private fun compileTest(
+        compiler: KotlinCompilerDiagnostics,
+        project: ProjectSnapshot,
+        mainClasspath: List<Path>,
+        namedDiagnostics: Boolean,
+    ): KotlinCompilerDiagnosticsResult = if (namedDiagnostics) {
+        compiler.analyzeWithNamedDiagnostics(project, mainClasspath)
+    } else compiler.analyzeWithAdditionalClasspath(project, mainClasspath)
+
+    private fun importScope(
+        compiler: KotlinCompilerDiagnostics,
+        project: ProjectSnapshot,
+        external: List<Path>,
+        mainClasspath: List<Path>,
+        cancellation: SemanticCancellationToken,
+    ): KotlinImportCompileScope? {
+        val standardLibrary = compiler.semanticStandardLibrary() ?: return null
+        val mainTypes = KotlinImportCatalog.testMainTypes(mainClasspath, cancellation) ?: return null
+        return KotlinImportCompileScope(emptySet(), project.files.map { it.path }.toSet(),
+            external + listOf(standardLibrary), testMainTypes = mainTypes)
     }
 
     private fun archive(outputs: List<Path>, target: Path, cancellation: SemanticCancellationToken): Set<String> {

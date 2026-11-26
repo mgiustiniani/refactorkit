@@ -57,3 +57,18 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | editor-test-cold  |
       | Maven        | editor-test-warm  |
       | Gradle multi | editor-test-warm  |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-draft-imports-a-unique-public-classpath-type
+  Scenario Outline: Kotlin TEST draft imports a unique public classpath type
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                  |
+      | Maven        | test-import-cold      |
+      | Gradle multi | test-import-cold      |
+      | Maven        | test-import-warm      |
+      | Gradle multi | test-import-warm      |
+      | Maven        | test-import-ambiguous |
+      | Gradle multi | test-import-ambiguous |

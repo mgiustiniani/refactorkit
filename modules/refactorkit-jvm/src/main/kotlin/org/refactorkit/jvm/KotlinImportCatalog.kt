@@ -7,11 +7,13 @@ import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolId
 import org.refactorkit.core.TextEdits
 import org.refactorkit.java.JavaBoundContext
+import org.refactorkit.java.JavaClassVisibility
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.java.JdtJavaSemanticEvidence
 import org.refactorkit.java.JdtJavaSemanticSymbolKind
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinDeclarationVisibility
+import java.io.InputStream
 import java.lang.module.ModuleDescriptor
 import java.net.URI
 import java.nio.file.FileSystems
@@ -34,6 +36,7 @@ internal object KotlinImportCatalog {
     private const val MAX_SOURCE_CHARACTERS = 16L * 1024 * 1024
     private const val MAX_ENTRIES = 500_000
     private const val MAX_NAME_OCCURRENCES = 128
+    private const val MAX_CLASS_BYTES = 2 * 1024 * 1024
     const val NEUTRAL_TYPE = "kotlin.Any"
     private val qualifiedJvmType = Regex("[A-Za-z_][A-Za-z_0-9]*(?:\\.[A-Za-z_][A-Za-z_0-9]*)+")
     private val javaTypes = setOf(JdtJavaSemanticSymbolKind.CLASS, JdtJavaSemanticSymbolKind.INTERFACE,
@@ -51,14 +54,17 @@ internal object KotlinImportCatalog {
         cancellation: SemanticCancellationToken,
         neutralCompile: () -> KotlinCompilerDiagnosticsResult.Available?,
     ): KotlinImportCandidateResult {
-        val binaries = binaryMatches(context, scope.externalClasspath, name, cancellation)
+        val testMainTypes = scope.testMainTypes
+        val binaries = binaryMatches(context, scope.externalClasspath, name, cancellation, publicOnly = testMainTypes != null)
             ?: return KotlinImportCandidateResult.Unavailable
-        if (binaries.matches > 1) return KotlinImportCandidateResult.Ambiguous
+        val mainMatches = testMainTypes.orEmpty().filterKeys { it.substringAfterLast('.') == name }
+        val binaryCount = binaries.matches + mainMatches.size
+        if (binaryCount > 1) return KotlinImportCandidateResult.Ambiguous
 
         val java = context.view.analysis?.analysis?.symbols.orEmpty().filter {
             it.path in scope.javaPaths && it.simpleName == name && it.ownerQualifiedName == null && it.kind in javaTypes
         }
-        if (java.size + binaries.matches > 1) return KotlinImportCandidateResult.Ambiguous
+        if (java.size + binaryCount > 1) return KotlinImportCandidateResult.Ambiguous
 
         val kotlin = when (val matches = kotlinMatches(project, scope, path, offset, name, cancellation, neutralCompile)) {
             is KotlinImportCandidateResult.Unique -> matches.candidate
@@ -66,12 +72,13 @@ internal object KotlinImportCatalog {
             KotlinImportCandidateResult.Unavailable -> return matches
             null -> null
         }
-        if (kotlin != null && (java.isNotEmpty() || binaries.matches > 0)) return KotlinImportCandidateResult.Ambiguous
-        val candidate = kotlin ?: if (java.isNotEmpty()) {
+        if (kotlin != null && (java.isNotEmpty() || binaryCount > 0)) return KotlinImportCandidateResult.Ambiguous
+        val mainCandidate = mainMatches.entries.singleOrNull()?.takeIf { it.value }?.let { KotlinImportCandidate(it.key) }
+        val candidate = kotlin?.takeIf { testMainTypes == null } ?: if (java.isNotEmpty()) {
             java.single().takeIf { it.evidence == JdtJavaSemanticEvidence.JDT_BINDING && !it.recovered }?.jvmIdentity
                 ?.takeIf { it.kind == JdtJavaJvmIdentityKind.TYPE && qualifiedJvmType.matches(it.ownerBinaryName) }
                 ?.let { KotlinImportCandidate(it.ownerBinaryName) }
-        } else binaries.candidate
+        } else binaries.candidate ?: mainCandidate
         return candidate?.let(KotlinImportCandidateResult::Unique) ?: KotlinImportCandidateResult.Unavailable
     }
 
@@ -124,6 +131,28 @@ internal object KotlinImportCatalog {
         return KotlinImportCandidateResult.Unique(KotlinImportCandidate(evidence.jvmOwner, declaration.id))
     }
 
+    fun testMainTypes(archives: List<Path>, cancellation: SemanticCancellationToken): Map<String, Boolean>? = runCatching {
+        buildMap {
+            for (archive in archives) {
+                JarFile(archive.toFile(), false).use { jar ->
+                    for (entry in jar.entries().asSequence()) {
+                        check(!cancellation.isCancellationRequested())
+                        val binary = entry.name.takeIf { it.endsWith(".class") }
+                            ?.removeSuffix(".class")?.replace('/', '.')?.takeIf(qualifiedJvmType::matches) ?: continue
+                        val visible = jar.getInputStream(entry).use { publicClass(it, binary) }
+                        check(put(binary, visible) == null)
+                    }
+                }
+            }
+        }
+    }.getOrNull()
+
+    private fun publicClass(input: InputStream, binaryName: String): Boolean {
+        val bytes = input.readNBytes(MAX_CLASS_BYTES + 1)
+        check(bytes.size in 1..MAX_CLASS_BYTES)
+        return requireNotNull(JavaClassVisibility.isPublic(bytes, binaryName))
+    }
+
     private data class BinaryMatches(val matches: Int, val candidate: KotlinImportCandidate?)
 
     private fun binaryMatches(
@@ -131,6 +160,7 @@ internal object KotlinImportCatalog {
         dependencies: List<Path>,
         name: String,
         cancellation: SemanticCancellationToken,
+        publicOnly: Boolean,
     ): BinaryMatches? = runCatching {
         val platform = context.view.sdk.map { it.platformHome }.distinct().single()
         val classFile = "$name.class"
@@ -154,7 +184,9 @@ internal object KotlinImportCatalog {
                     if (!qualifiedJvmType.matches(binary)) continue
                     matches++
                     val descriptor = Files.newInputStream(modules.resolve("$module/module-info.class")).use(ModuleDescriptor::read)
-                    if (descriptor.exports().any { !it.isQualified && it.source() == binary.substringBeforeLast('.') }) {
+                    if (descriptor.exports().any { !it.isQualified && it.source() == binary.substringBeforeLast('.') } &&
+                        (!publicOnly || Files.newInputStream(entry).use { publicClass(it, binary) })
+                    ) {
                         candidate = KotlinImportCandidate(binary)
                     }
                 }
@@ -180,7 +212,9 @@ internal object KotlinImportCatalog {
                     val binary = entry.name.removeSuffix(".class").replace('/', '.')
                     if (!qualifiedJvmType.matches(binary)) continue
                     if (++matches > 1) return@runCatching BinaryMatches(matches, null)
-                    candidate = KotlinImportCandidate(binary)
+                    if (!publicOnly || jar.getInputStream(entry).use { publicClass(it, binary) }) {
+                        candidate = KotlinImportCandidate(binary)
+                    }
                 }
             }
         }

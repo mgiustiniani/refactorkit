@@ -1568,7 +1568,7 @@ class DaemonSession(
                 ) { snapshot ->
                     MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, cancellation,
                         captureImportScope = quickFix,
-                        testEditorDocuments = overlay.documents.map { it.path }.toSet().takeUnless { quickFix },
+                        testEditorDocuments = overlay.documents.map { it.path }.toSet(),
                     )
                 }
             }
@@ -5357,6 +5357,7 @@ class DaemonSession(
                     "kotlinTestDraftCompletion" to true,
                     "kotlinTestDraftHover" to true,
                     "kotlinTestDraftSignatureHelp" to true,
+                    "kotlinTestDraftAddMissingImport" to true,
                     "kotlinDraftAddMissingImport" to true,
                     "kotlinDraftAddMissingImportJarAndWorkspaceTypes" to true,
                     "mixedJvmJavaContext" to true,

@@ -482,10 +482,18 @@ Replies add `sourceSetKind: "test"` and `javaEvidence` with
 overlay, document versions and content hashes. For a request-side guard, supply
 both `expectedDocumentVersion` and `expectedDocumentSha256`.
 A mismatch returns `kotlin.draftAuthorityStale`. Match the reply to the current
-buffer identity again before using its results. Add Missing Import requires
-separate TEST candidate and import-binding evidence and currently refuses TEST.
+buffer identity again before using its results.
 
 ### Kotlin Add Missing Import
+
+Discover `kotlinTestDraftAddMissingImport` independently for saved Kotlin TEST
+files with versioned buffers. The candidate search uses public JVM types from
+the evaluated TEST classpath and the same module's attested MAIN class images.
+It includes the selected JDK and refuses competing names across these inputs.
+K2 checks both the proposed import and the fully qualified control. A success
+returns exactly one `editor-buffer` action, `sourceSetKind: "test"`,
+`javaEvidence` and the same buffer authority as TEST hover. The client checks
+the version and digest before applying the insertion range.
 
 Discover `intelligence.query.features.kotlinDraftAddMissingImport`. Send
 `kind: "quickFix"` and `languageId: "kotlin"` with the draft query fields

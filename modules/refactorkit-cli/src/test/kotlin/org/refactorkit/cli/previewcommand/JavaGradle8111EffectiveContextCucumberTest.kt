@@ -76,6 +76,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-references-include-bound-same-module-kotlin-tests or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-function-references-stay-in-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-test-drafts-use-the-owning-test-classpath or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-draft-imports-a-unique-public-classpath-type or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
@@ -1096,8 +1097,10 @@ class KotlinDraftAssistSteps {
         val testReferences = case.startsWith("test-references-")
         val ownedReferences = case.startsWith("test-owned-references-")
         val testEditor = case.startsWith("editor-test-")
+        val testImport = case.startsWith("test-import-")
+        val ambiguousImport = case == "test-import-ambiguous"
         val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven", "test-references-cold",
-            "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold")
+            "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous")
         if (withoutOutputs) prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
         val module = if (maven) "app" else "lib"
         val namespace = if (maven) "pkg" else "fixture"
@@ -1105,8 +1108,19 @@ class KotlinDraftAssistSteps {
         val dependencySource = Files.writeString(temp.resolve("TestOnly.java"),
             "package fixture.testonly; public final class TestOnly { public static String token() { return \"test\"; } }")
         val classes = Files.createDirectory(temp.resolve("dependency-classes"))
+        val inputs = mutableListOf(dependencySource.toString())
+        if (testImport) {
+            val unique = temp.resolve("FixtureTestScopeType.java")
+            Files.writeString(unique, "package fixture.testonly; public final class FixtureTestScopeType {}")
+            inputs += unique.toString()
+        }
+        if (ambiguousImport) {
+            val other = Files.createDirectories(temp.resolve("ambiguous-import")).resolve("FixtureTestScopeType.java")
+            Files.writeString(other, "package fixture.alternative; public final class FixtureTestScopeType {}")
+            inputs += other.toString()
+        }
         assertEquals(0, requireNotNull(ToolProvider.getSystemJavaCompiler())
-            .run(null, null, null, "-d", classes.toString(), dependencySource.toString()))
+            .run(null, null, null, "-d", classes.toString(), *inputs.toTypedArray()))
         val repository = if (maven) {
             val target = Files.createDirectory(temp.resolve("test-maven-repository"))
             val offline = Path.of(setting("MAVEN_REPOSITORY"))
@@ -1139,10 +1153,16 @@ class KotlinDraftAssistSteps {
                 "\ndependencies { testImplementation files(${JsonPrimitive(jar.toString())}) }\n", StandardOpenOption.APPEND)
         }
         JarOutputStream(Files.newOutputStream(artifact)).use { jar ->
-            val entry = "fixture/testonly/TestOnly.class"
-            jar.putNextEntry(JarEntry(entry))
-            Files.copy(classes.resolve(entry), jar)
-            jar.closeEntry()
+            val entries = listOfNotNull(
+                "fixture/testonly/TestOnly.class",
+                "fixture/testonly/FixtureTestScopeType.class".takeIf { testImport },
+                "fixture/alternative/FixtureTestScopeType.class".takeIf { ambiguousImport },
+            )
+            for (entry in entries) {
+                jar.putNextEntry(JarEntry(entry))
+                Files.copy(classes.resolve(entry), jar)
+                jar.closeEntry()
+            }
         }
         if (case == "main-unproven") {
             val java = root.resolve("$module/src/main/java/$namespace/$owner.java")
@@ -1189,6 +1209,10 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon(repository?.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
+            if (testImport) {
+                verifyKotlinTestImport(daemon, authority, testPath, namespace, withoutOutputs, ambiguousImport)
+                return@withSavedRefactoringDaemon
+            }
             if (testEditor) {
                 verifyKotlinTestDraft(daemon, authority, testPath, namespace, withoutOutputs)
                 return@withSavedRefactoringDaemon
@@ -1363,6 +1387,60 @@ class KotlinDraftAssistSteps {
         }
         if (withoutOutputs) Files.walk(root).use { paths ->
             assertFalse(paths.anyMatch { it.toString().endsWith(".class") || it.toString().endsWith(".kotlin_module") })
+        }
+    }
+
+    private fun verifyKotlinTestImport(
+        daemon: DaemonSession,
+        authority: JsonObject,
+        path: String,
+        namespace: String,
+        cold: Boolean,
+        ambiguous: Boolean,
+    ) {
+        val line = "private val candidate: FixtureTestScopeType? = null"
+        val text = "package $namespace\n\n$line\n"
+        val digest = sha(text.toByteArray(Charsets.UTF_8))
+        val request = JsonObject(authority + buildJsonObject {
+            put("requestId", "test-draft-import")
+            put("kind", "quickFix"); put("languageId", "kotlin"); put("path", path)
+            put("position", position(line.indexOf("FixtureTestScopeType"), 2))
+            put("expectedDocumentVersion", 32); put("expectedDocumentSha256", digest)
+            put("sourceAuthority", buildJsonObject {
+                put("kind", "immutable-editor-overlay")
+                put("documents", buildJsonArray { add(buildJsonObject {
+                    put("path", path); put("version", 32); put("content", text)
+                }) })
+            })
+        })
+        fun query(params: JsonObject) = daemon.dispatch("intelligence.query", params).jsonObject
+        val result = query(request)
+        if (ambiguous) {
+            assertEquals(JsonPrimitive("refused"), result["status"], result.toString())
+            assertEquals(JsonPrimitive("kotlin.missingImportAmbiguous"), result["error"]?.jsonObject?.get("code"))
+            assertFalse("actions" in result)
+            return
+        }
+        assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+        assertEquals(JsonPrimitive("test"), result["sourceSetKind"])
+        assertEquals(JsonPrimitive(if (cold) "saved-main-source-classes" else "attested-main-output"), result["javaEvidence"])
+        val document = result.getValue("sourceAuthority").jsonObject.getValue("documents").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive(path), document["path"])
+        assertEquals(JsonPrimitive(32), document["version"])
+        assertEquals(JsonPrimitive(digest), document["contentSha256"])
+        val action = result.getValue("actions").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive(path), action["path"])
+        assertEquals(JsonPrimitive("editor-buffer"), action["writeAuthority"])
+        assertEquals(JsonPrimitive("fixture.testonly.FixtureTestScopeType"), action["qualifiedName"])
+        val edit = action.getValue("edit").jsonObject
+        assertEquals(buildJsonObject { put("start", position(0, 1)); put("end", position(0, 1)) }, edit["range"])
+        assertEquals(JsonPrimitive("\nimport fixture.testonly.FixtureTestScopeType\n"), edit["newText"])
+        assertFalse("planId" in result || "transactionId" in result)
+        for ((key, value) in listOf("expectedDocumentVersion" to JsonPrimitive(31),
+            "expectedDocumentSha256" to JsonPrimitive("0".repeat(64)))) {
+            val stale = query(JsonObject(request + (key to value)))
+            assertEquals(JsonPrimitive("kotlin.draftAuthorityStale"), stale["error"]?.jsonObject?.get("code"))
+            assertFalse("actions" in stale)
         }
     }
 

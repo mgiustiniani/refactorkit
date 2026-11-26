@@ -308,3 +308,13 @@ object JavaMethodBindingSignatures {
         }.toSet()
     }
 }
+
+/** Reads the JVM class access flag and checks the declared binary identity without loading the class. */
+object JavaClassVisibility {
+    fun isPublic(bytes: ByteArray, binaryName: String): Boolean? {
+        val reader = ToolFactory.createDefaultClassFileReader(ByteArrayInputStream(bytes), IClassFileReader.CLASSFILE_ATTRIBUTES)
+            ?: return null
+        if (String(reader.className) != binaryName.replace('.', '/')) return null
+        return java.lang.reflect.Modifier.isPublic(reader.accessFlags)
+    }
+}

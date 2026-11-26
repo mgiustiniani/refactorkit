@@ -40,6 +40,7 @@ data class KotlinImportCompileScope(
     val javaPaths: Set<Path>,
     val kotlinPaths: Set<Path>,
     val externalClasspath: List<Path>,
+    val testMainTypes: Map<String, Boolean>? = null,
 )
 
 sealed interface MixedKotlinReadResult {
@@ -153,7 +154,7 @@ object MixedKotlinReadService {
             KotlinUpstreamJavaDefinition.NOT_APPLICABLE, "Upstream definition applies to MAIN",
         )
         if (testRead && (savedNavigation != null ||
-                snapshot !== context.snapshot && (testEditorDocuments == null || captureImportScope))
+                snapshot !== context.snapshot && testEditorDocuments == null)
         ) return unavailable("This Kotlin query requires a qualified MAIN source set")
         if (testRead && testEditorDocuments != null &&
             (path !in testEditorDocuments || testEditorDocuments.any { document ->
@@ -184,7 +185,7 @@ object MixedKotlinReadService {
 
         if (testRead) return KotlinTestSourceReads.analyze(
             context, model, module, sourceSet, javaSet, kotlinOwner.sourceSet.sourceRoots,
-            kotlinEnvironment, toolchain, cancellation, snapshot,
+            kotlinEnvironment, toolchain, cancellation, snapshot, captureImportScope,
         )
 
         val includeUpstream = captureImportScope || upstreamCursor != null
