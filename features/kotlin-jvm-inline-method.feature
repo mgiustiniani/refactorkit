@@ -1,0 +1,19 @@
+@functional-requirement @partial
+Feature: Inline a private Kotlin integer expression at its only saved direct call
+  K2 must prove the selected private helper, its only same-file call and the
+  retained JVM bindings before managing Apply and rollback.
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-verifies-a-private-integer-expression
+  Scenario Outline: Saved Kotlin Inline Method verifies a private integer expression
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon inlines the saved private Kotlin integer helper with "<scope>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | scope     |
+      | Maven        | eligible  |
+      | Gradle multi | eligible  |
+      | Maven        | multiple  |
+      | Gradle multi | callable  |
+      | Maven        | drift     |
+      | Gradle multi | drift     |

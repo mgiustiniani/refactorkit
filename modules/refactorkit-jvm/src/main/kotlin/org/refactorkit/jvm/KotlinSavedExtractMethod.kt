@@ -3,6 +3,7 @@ package org.refactorkit.jvm
 import org.refactorkit.core.DiagnosticsGate
 import org.refactorkit.core.PatchPlan
 import org.refactorkit.core.PatchStatus
+import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourceRange
 import org.refactorkit.core.WorkspaceEdit
@@ -30,14 +31,32 @@ object KotlinSavedExtractMethod {
         kotlin: KotlinLanguageAdapter,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
+    ): Pair<PatchPlan, DiagnosticsGate?> = KotlinSavedMethodAuthority.preview(
+        context, path, toolchain, cancellation, KotlinExtractMethodPlanner.OPERATION, LEASE_KIND,
+        TOOLCHAIN_ATTRIBUTE, "kotlin.extractSelectionUnsupported", "kotlin.extractStagedEvidenceUnavailable",
+    ) { analyze -> KotlinExtractMethodPlanner(kotlin).previewExact(context.snapshot, path, range, methodName, analyze) }
+}
+
+internal object KotlinSavedMethodAuthority {
+    fun preview(
+        context: JavaBoundContext,
+        path: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        operation: String,
+        leaseKind: String,
+        toolchainAttribute: String,
+        selectionRefusal: String,
+        stagedRefusal: String,
+        makePlan: ((ProjectSnapshot) -> KotlinCompilerDiagnosticsResult?) -> PatchPlan,
     ): Pair<PatchPlan, DiagnosticsGate?> {
         val snapshot = context.snapshot
         if (!path.toString().endsWith(".kt") || MixedKotlinReadService.isOwnedTestSource(snapshot, path)) {
-            return refused(snapshot.hash, "kotlin.extractSelectionUnsupported", "Extract Method requires a saved Kotlin MAIN function body")
+            return refused(operation, snapshot.hash, selectionRefusal, "Select a saved Kotlin MAIN function")
         }
         val authority = KotlinSavedLocalInitializerAuthority(context, path, toolchain, cancellation, captureInitializerExpressions = false)
         val evidence = mutableMapOf<String, KotlinSavedLocalInitializerAuthority.Compilation>()
-        val plan = KotlinExtractMethodPlanner(kotlin).previewExact(snapshot, path, range, methodName) { candidate ->
+        val plan = makePlan { candidate ->
             authority.previewEvidence(candidate)?.also { evidence[candidate.hash] = it }?.value
         }
         if (plan.status != PatchStatus.PREVIEW) return plan to null
@@ -45,11 +64,11 @@ object KotlinSavedExtractMethod {
         val before = evidence.getValue(snapshot.hash)
         val after = evidence.getValue(staged.hash)
         if (!before.sameClasspath(after)) {
-            return refused(snapshot.hash, "kotlin.extractStagedEvidenceUnavailable", "The mixed JVM classpath changed during preview")
+            return refused(operation, snapshot.hash, stagedRefusal, "The mixed JVM classpath changed during preview")
         }
         val original = checkNotNull(before.value)
         val transformed = checkNotNull(after.value)
-        val (lease, gate) = authority.authorize(plan.operation, LEASE_KIND, TOOLCHAIN_ATTRIBUTE, staged, plan.workspaceEdit, before,
+        val (lease, gate) = authority.authorize(plan.operation, leaseKind, toolchainAttribute, staged, plan.workspaceEdit, before,
             verifiesBefore = { sameCompilerEvidence(it, original) },
             verifiesAfter = { sameCompilerEvidence(it, transformed) },
             additionalAttributes = KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(snapshot, original.diagnostics.isEmpty()),
@@ -65,8 +84,8 @@ object KotlinSavedExtractMethod {
         observed.externalCallableUsages == reviewed.externalCallableUsages &&
         observed.externalFieldUsages == reviewed.externalFieldUsages && observed.diagnostics == reviewed.diagnostics
 
-    private fun refused(snapshotHash: String, code: String, message: String) = PatchPlan(
-        operation = KotlinExtractMethodPlanner.OPERATION, status = PatchStatus.REFUSED, snapshotHash = snapshotHash,
+    private fun refused(operation: String, snapshotHash: String, code: String, message: String) = PatchPlan(
+        operation = operation, status = PatchStatus.REFUSED, snapshotHash = snapshotHash,
         confidence = 0.0, summary = message, affectedFiles = emptySet(), workspaceEdit = WorkspaceEdit(), refusalCode = code,
     ) to null
 }

@@ -772,6 +772,31 @@ A stale lease returns `kotlin.extractMethodAuthorityStale`.
 Use `patch.rollback` with the Apply transaction ID to restore the
 original bytes.
 
+Saved Kotlin/JVM Inline Method
+
+Discover `kotlinSavedInlineMethodIntExpression` and
+`kotlinSavedInlineMethodIntExpressionLeaseRebind` on `refactor.preview`,
+and `kotlinSavedInlineMethodIntExpressionVerifiedApply` on `refactor.apply`.
+Send `operation: "inlineMethod"`, `languageId: "kotlin"`,
+`sourceAuthority: {"kind": "saved-snapshot"}` and
+`kotlinInlineMethodPosition: {"path": "...", "position": {"line": 0, "character": 0}}`.
+Place the zero-based UTF-16 cursor on the private helper's declaration name
+or its direct call. Operation arguments are empty. Supply the current snapshot
+hash, index generation, Kotlin lease and bound Maven or synchronized Gradle
+`javaContext`.
+
+The qualified helper is a private, top-level, zero-argument integer expression
+in a saved MAIN file. K2 must resolve exactly one direct call in that file.
+One `modifyFile` replaces the call with the parenthesized expression and
+removes the helper. Multiple calls yield `kotlin.inlineUsageCardinalityUnsupported`.
+Callable-reference tokens yield `kotlin.inlineCallableReferenceUnsupported`.
+Apply checks both images under lock. The same plan can rebind after a Kotlin
+restart with unchanged snapshot, context and toolchain. A stale lease or indexed
+snapshot returns `kotlin.inlineMethodAuthorityStale`. A change first detected
+while checking the bound project returns `java.context.snapshotStale`. Rollback restores the
+original bytes by Apply transaction ID. The existing symbol-based request
+remains available for proposal previews.
+
 Saved Kotlin/JVM Extract Variable
 
 Discover `refactor.preview.features.kotlinSavedExtractVariableLocalInitializer`

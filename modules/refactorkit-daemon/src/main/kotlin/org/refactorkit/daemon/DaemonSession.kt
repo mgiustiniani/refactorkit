@@ -95,6 +95,7 @@ import org.refactorkit.jvm.KotlinSavedPrivateRenameResult
 import org.refactorkit.jvm.KotlinVerifiedRollbackDiagnostics
 import org.refactorkit.jvm.KotlinSavedTopLevelFunctionMove
 import org.refactorkit.jvm.KotlinSavedExtractMethod
+import org.refactorkit.jvm.KotlinSavedInlineMethod
 import org.refactorkit.jvm.KotlinSavedLocalInitializerExtractVariable
 import org.refactorkit.jvm.KotlinSavedLocalInitializerInlineVariable
 import org.refactorkit.jvm.KotlinSavedPrivateFunctionSafeDelete
@@ -2894,11 +2895,13 @@ class DaemonSession(
         val extractMethod = operation == "extractMethod"
         val rangedSelection = extraction || extractMethod
         val inlineVariable = operation == "inlineVariable"
+        val inlineMethod = operation == "inlineMethod"
         val family = when {
             move -> "kotlin.move"
             extraction -> "kotlin.extractVariable"
             extractMethod -> "kotlin.extractMethod"
             inlineVariable -> "kotlin.inlineVariable"
+            inlineMethod -> "kotlin.inlineMethod"
             else -> "kotlin.safeDelete"
         }
         fun refuse(code: String, message: String): Nothing = throw JsonRpcException(
@@ -2966,6 +2969,7 @@ class DaemonSession(
                     toolchain, cancellation)
                 extractMethod -> KotlinSavedExtractMethod.preview(context, path, range, checkNotNull(newName),
                     kotlinAdapter, toolchain, cancellation)
+                inlineMethod -> KotlinSavedInlineMethod.preview(context, path, range.start, kotlinAdapter, toolchain, cancellation)
                 inlineVariable -> KotlinSavedLocalInitializerInlineVariable.preview(context, path, range.start, toolchain, cancellation)
                 else -> KotlinSavedPrivateFunctionSafeDelete.preview(context, path, range.start, toolchain, cancellation)
             }
@@ -3066,6 +3070,7 @@ class DaemonSession(
             "kotlinSafeDeletePosition" to "safeDelete",
             "kotlinExtractVariableRange" to "extractVariable",
             "kotlinExtractMethodRange" to "extractMethod",
+            "kotlinInlineMethodPosition" to "inlineMethod",
             "kotlinInlineVariablePosition" to "inlineVariable",
         ).filterKeys { it in p }
         if (savedSelections.isNotEmpty()) {
@@ -3906,6 +3911,7 @@ class DaemonSession(
         val savedKotlinInline = plan.authorityLease?.kind == KotlinSavedLocalInitializerInlineVariable.LEASE_KIND
         val savedKotlinExtraction = plan.authorityLease?.kind == KotlinSavedLocalInitializerExtractVariable.LEASE_KIND
         val savedKotlinExtractMethod = plan.authorityLease?.kind == KotlinSavedExtractMethod.LEASE_KIND
+        val savedKotlinInlineMethod = plan.authorityLease?.kind == KotlinSavedInlineMethod.LEASE_KIND
         val savedKotlinSafeDelete = plan.authorityLease?.kind == KotlinSavedPrivateFunctionSafeDelete.LEASE_KIND
         val boundKotlinToolchain = cursorToolchain
             ?: plan.authorityLease?.attributes?.get(KotlinSavedOrganizeImports.TOOLCHAIN_ATTRIBUTE)
@@ -3914,6 +3920,7 @@ class DaemonSession(
             ?: plan.authorityLease?.attributes?.get(KotlinSavedPrivateFunctionSafeDelete.TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedLocalInitializerExtractVariable.TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedExtractMethod.TOOLCHAIN_ATTRIBUTE)
+            ?: plan.authorityLease?.attributes?.get(KotlinSavedInlineMethod.TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedLocalInitializerInlineVariable.TOOLCHAIN_ATTRIBUTE)
         if (pending.languageId == "kotlin") {
             val lease = values.string("semanticLease") ?: missing("semanticLease")
@@ -3932,6 +3939,7 @@ class DaemonSession(
                         savedKotlinSafeDelete -> "kotlin.safeDeleteAuthorityStale"
                         savedKotlinExtraction -> KotlinSavedLocalInitializerExtractVariable.STALE_CODE
                         savedKotlinExtractMethod -> "kotlin.extractMethodAuthorityStale"
+                        savedKotlinInlineMethod -> "kotlin.inlineMethodAuthorityStale"
                         savedKotlinInline -> KotlinSavedLocalInitializerInlineVariable.STALE_CODE
                         else -> "kotlin.renameAuthorityStale"
                     }
@@ -5501,6 +5509,8 @@ class DaemonSession(
                 KotlinSavedPrivateFunctionSafeDelete.REBIND_CAPABILITY to true,
                 KotlinSavedExtractMethod.PREVIEW_CAPABILITY to true,
                 KotlinSavedExtractMethod.REBIND_CAPABILITY to true,
+                KotlinSavedInlineMethod.PREVIEW_CAPABILITY to true,
+                KotlinSavedInlineMethod.REBIND_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.PREVIEW_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.TEST_PREVIEW_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.REBIND_CAPABILITY to true,
@@ -5527,6 +5537,7 @@ class DaemonSession(
                 KotlinSavedPrivateFunctionSafeDelete.APPLY_CAPABILITY to true,
                 KotlinSavedPrivateFunctionSafeDelete.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedExtractMethod.APPLY_CAPABILITY to true,
+                KotlinSavedInlineMethod.APPLY_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.APPLY_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedLocalInitializerInlineVariable.APPLY_CAPABILITY to true,

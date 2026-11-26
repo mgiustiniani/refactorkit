@@ -8,7 +8,9 @@ import org.refactorkit.core.PatchStatus
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.RefactoringEvidence
 import org.refactorkit.core.RiskLevel
+import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourceRange
+import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolId
 import org.refactorkit.core.TextEdit
 import org.refactorkit.core.TextEdits
@@ -20,11 +22,31 @@ import org.refactorkit.core.owningBuildSourceRoots
 class KotlinInlineMethodPlanner(
     private val kotlin: KotlinLanguageAdapter,
 ) {
-    fun preview(snapshot: ProjectSnapshot, symbolId: SymbolId): PatchPlan {
-        val before = available(snapshot) ?: return refused(
+    fun preview(snapshot: ProjectSnapshot, symbolId: SymbolId): PatchPlan =
+        plan(snapshot, kotlin::compilerDiagnostics) { symbolId }
+
+    fun previewAt(
+        snapshot: ProjectSnapshot,
+        cursor: SourceLocation,
+        analyze: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult?,
+    ): PatchPlan = plan(snapshot, analyze) { before ->
+        fun selected(location: SourceLocation): Boolean = location.path.normalize() == cursor.path.normalize() &&
+            cursor.range.start >= location.range.start && cursor.range.start < location.range.end
+        val declarations = before.symbols.symbols.filter { it.kind == Symbol.Kind.FUNCTION && selected(it.location) }.map { it.id }
+        val uses = before.usages.filter { selected(it.location) }.map { it.targetId }
+        (declarations + uses).distinct().singleOrNull()
+    }
+
+    private fun plan(
+        snapshot: ProjectSnapshot,
+        analyze: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult?,
+        select: (Evidence) -> SymbolId?,
+    ): PatchPlan {
+        val before = available(analyze(snapshot)) ?: return refused(
             snapshot, "kotlin.inlineEvidenceUnavailable",
             "Kotlin inline requires complete error-free K2 declaration and usage evidence",
         )
+        val symbolId = select(before)
         val target = before.symbols.symbols.singleOrNull { it.id == symbolId }
             ?: return refused(snapshot, "kotlin.inlineTargetMissing", "Kotlin inline target is absent")
         val declaration = before.declarations[target.id]
@@ -92,7 +114,7 @@ class KotlinInlineMethodPlanner(
         val staged = runCatching { WorkspaceEditSimulator.apply(snapshot, workspaceEdit) }.getOrElse {
             return refused(snapshot, "kotlin.inlinePreviewInvalid", it.message ?: "Invalid Kotlin inline preview")
         }
-        val after = available(staged) ?: return refused(
+        val after = available(analyze(staged)) ?: return refused(
             snapshot, "kotlin.inlineStagedEvidenceUnavailable",
             "K2 did not return complete error-free evidence for the inlined post-image",
         )
@@ -166,7 +188,7 @@ class KotlinInlineMethodPlanner(
         }.sorted()
     }
 
-    private fun available(snapshot: ProjectSnapshot): Evidence? = when (val result = kotlin.compilerDiagnostics(snapshot)) {
+    private fun available(result: KotlinCompilerDiagnosticsResult?): Evidence? = when (result) {
         is KotlinCompilerDiagnosticsResult.Available -> if (
             result.symbolFailure == null && result.symbols != null &&
             result.diagnostics.none { it.severity == Diagnostic.Severity.ERROR }
@@ -175,7 +197,7 @@ class KotlinInlineMethodPlanner(
             result.externalCallableUsages, result.diagnostics,
         ) else null
         is KotlinCompilerDiagnosticsResult.Refused -> null
-        is KotlinCompilerDiagnosticsResult.Error -> null
+        is KotlinCompilerDiagnosticsResult.Error, null -> null
     }
 
     private fun refused(snapshot: ProjectSnapshot, code: String, message: String) = PatchPlan(
