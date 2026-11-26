@@ -256,3 +256,14 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | build        |
       | Maven        |
       | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-type-tokens-define-the-upstream-kotlin-class
+  Scenario Outline: Saved Kotlin type tokens define the upstream Kotlin class
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon requests upstream Kotlin definitions from type and constructor tokens
+    Then the exact upstream Kotlin class is attested without project writes
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

@@ -91,15 +91,10 @@ internal object KotlinDownstreamPublicTypeRename {
         val owner = compiler.compileLibrary(pair.library, cancellation) { jar, classes ->
             val candidate = compiler.analyzeWithAdditionalClasspath(pair.application, listOf(jar)).clean()
                 ?: return@compileLibrary
-            val binding = candidate.externalCallableUsages.filter {
-                it.location.path == cursor.path && cursor.range.start >= it.location.range.start &&
-                    cursor.range.start < it.location.range.end && it.callableName == "<init>" &&
-                    it.jvmDescriptor == CONSTRUCTOR && it.jvmOwner in classes
-            }.map { JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, it.jvmOwner, it.callableName, it.jvmDescriptor) }
-                .distinct().singleOrNull() ?: return@compileLibrary
+            val binding = definitionBinding(candidate, cursor, classes) ?: return@compileLibrary
             refusal = when {
                 pair.competingClass(binding.ownerBinaryName) -> ambiguousDefinition()
-                else -> verifyVisibleConstructor(pair.visibleOutputs, jar, binding)
+                else -> verifyVisibleConstructor(pair.visibleOutputs, jar, binding.ownerBinaryName)
             }
             captured = candidate
             identity = binding
@@ -113,6 +108,27 @@ internal object KotlinDownstreamPublicTypeRename {
                 declaration, binding, KotlinUpstreamDefinitionOrigin.KOTLIN_SOURCE,
             ),
         )
+    }
+
+    private fun definitionBinding(
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        cursor: SourceLocation,
+        classes: Set<String>,
+    ): JdtJavaJvmIdentity? {
+        fun contains(location: SourceLocation) = location.path == cursor.path &&
+            cursor.range.start >= location.range.start && cursor.range.start < location.range.end
+        val constructors = compiler.externalCallableUsages.filter {
+            it.callableName == "<init>" && contains(it.location)
+        }.distinct()
+        if (constructors.isNotEmpty()) {
+            val call = constructors.singleOrNull()?.takeIf { it.jvmOwner in classes && it.jvmDescriptor == CONSTRUCTOR }
+                ?: return null
+            return JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, call.jvmOwner, call.callableName, call.jvmDescriptor)
+        }
+
+        val owner = compiler.externalTypeUsages.filter { contains(it.location) }.map { it.jvmBinaryName }
+            .distinct().singleOrNull()?.takeIf { it in classes } ?: return null
+        return JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.TYPE, owner, "", "L${owner.replace('.', '/')};")
     }
 
     private fun KotlinCompilerDiagnostics.compileLibrary(
@@ -147,9 +163,10 @@ internal object KotlinDownstreamPublicTypeRename {
     private fun verifyVisibleConstructor(
         outputs: List<Path>,
         jar: Path,
-        identity: JdtJavaJvmIdentity,
+        owner: String,
     ): MixedKotlinReadResult.Refused? {
-        val entry = identity.ownerBinaryName.replace('.', '/') + ".class"
+        val identity = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, owner, "<init>", CONSTRUCTOR)
+        val entry = owner.replace('.', '/') + ".class"
         fun stale() = MixedKotlinReadResult.Refused(
             "kotlin.upstreamKotlinDefinitionStale", "The visible upstream binary disagrees with the saved Kotlin constructor signatures",
         )

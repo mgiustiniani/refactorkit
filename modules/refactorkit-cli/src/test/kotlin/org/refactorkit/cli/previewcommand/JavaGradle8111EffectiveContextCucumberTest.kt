@@ -71,6 +71,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#uncompiled-java-consumer-retains-proven-kotlin-errors or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#uncompiled-java-consumer-retains-an-unresolved-kotlin-call or " +
         "@REQ-JAVA-KOTLIN-DEFINITION-002#saved-java-definition-follows-the-owned-kotlin-gradle-project-artifact or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-type-tokens-define-the-upstream-kotlin-class or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-construction-defines-the-upstream-kotlin-type or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-type-references-include-qualified-downstream-main-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-references-report-exact-qualified-java-and-kotlin-usages or " +
@@ -4042,6 +4043,11 @@ class KotlinDraftAssistSteps {
     fun upstreamKotlinTypeDefinition() =
         publicJvmRename(type = true, intConstructor = true, explicitImports = true, downstream = true, definitionOnly = true)
 
+    @When("the daemon requests upstream Kotlin definitions from type and constructor tokens")
+    fun upstreamKotlinTypeTokenDefinitions() =
+        publicJvmRename(type = true, intConstructor = true, explicitImports = true, downstream = true,
+            definitionOnly = true, includeTypeTokens = true)
+
     @Then("the exact upstream Kotlin class is attested without project writes")
     fun verifyUpstreamKotlinTypeDefinition() {
         assertEquals(before, images())
@@ -4056,6 +4062,7 @@ class KotlinDraftAssistSteps {
         downstream: Boolean = false,
         referencesOnly: Boolean = false,
         definitionOnly: Boolean = false,
+        includeTypeTokens: Boolean = false,
     ) {
         val pkg = if (maven) "pkg" else "fixture"
         val javaName = if (maven) "Runner" else "Main"
@@ -4200,32 +4207,47 @@ class KotlinDraftAssistSteps {
                 checkCapability("intelligence.query", "kotlinSavedUpstreamKotlinDefinition")
                 val name = "PublicAnswer"
                 val lines = inputs.getValue(caller).lines()
-                val row = lines.indexOfFirst { "answer()" in it }
-                val result = call("intelligence.query", JsonObject(authority + buildJsonObject {
-                    put("requestId", "upstream-kotlin-definition")
-                    put("kind", "definition")
-                    put("languageId", "kotlin")
-                    put("path", caller)
-                    put("position", position(lines[row].indexOf(name) + 2, row))
-                    put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
-                }))
-                assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
-                assertEquals(JsonPrimitive("upstream-kotlin-source"), result["definitionOrigin"])
-                assertEquals(buildJsonObject {
-                    put("kind", "callable")
-                    put("ownerBinaryName", "$pkg.$name")
-                    put("memberName", "<init>")
-                    put("descriptor", "(I)V")
-                }, result["jvmIdentity"])
-                assertEquals(buildJsonObject {
-                    put("path", declaration)
-                    put("range", buildJsonObject {
-                        put("start", position(6, 1))
-                        put("end", position(6 + name.length, 1))
-                    })
-                }, result.getValue("locations").jsonArray.single())
-                assertEquals(buildJsonObject { put(declaration, before.getValue(Path.of(declaration))) },
-                    result["definitionContentSha256"])
+                val constructorRow = lines.indexOfFirst { "answer()" in it }
+                val constructor = position(lines[constructorRow].indexOf(name) + 2, constructorRow)
+                val queries = buildList {
+                    if (includeTypeTokens) {
+                        checkCapability("intelligence.query", "kotlinSavedUpstreamKotlinTypeDefinition")
+                        val importRow = lines.indexOfFirst { it.startsWith("import ") }
+                        val signatureRow = lines.indexOfFirst { "fun echo(" in it }
+                        add("import" to position(lines[importRow].indexOf(name) + 2, importRow))
+                        add("parameter" to position(lines[signatureRow].indexOf(name) + 2, signatureRow))
+                        add("return" to position(lines[signatureRow].lastIndexOf(name) + 2, signatureRow))
+                    }
+                    add("constructor" to constructor)
+                }
+                for ((token, caret) in queries) {
+                    val result = call("intelligence.query", JsonObject(authority + buildJsonObject {
+                        put("requestId", "upstream-kotlin-$token")
+                        put("kind", "definition")
+                        put("languageId", "kotlin")
+                        put("path", caller)
+                        put("position", caret)
+                        put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                    }))
+                    assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+                    assertEquals(JsonPrimitive("upstream-kotlin-source"), result["definitionOrigin"])
+                    val callSite = token == "constructor"
+                    assertEquals(buildJsonObject {
+                        put("kind", if (callSite) "callable" else "type")
+                        put("ownerBinaryName", "$pkg.$name")
+                        put("memberName", if (callSite) "<init>" else "")
+                        put("descriptor", if (callSite) "(I)V" else "L$pkg/$name;")
+                    }, result["jvmIdentity"])
+                    assertEquals(buildJsonObject {
+                        put("path", declaration)
+                        put("range", buildJsonObject {
+                            put("start", position(6, 1))
+                            put("end", position(6 + name.length, 1))
+                        })
+                    }, result.getValue("locations").jsonArray.single())
+                    assertEquals(buildJsonObject { put(declaration, before.getValue(Path.of(declaration))) },
+                        result["definitionContentSha256"])
+                }
                 return@use
             }
             for (consent in listOf(null, JsonPrimitive(false))) {

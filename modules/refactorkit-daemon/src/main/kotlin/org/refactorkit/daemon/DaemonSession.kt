@@ -1857,7 +1857,7 @@ class DaemonSession(
                 if (upstream != null) {
                     put("definitionOrigin", upstream.origin.protocolId)
                     put("jvmIdentity", buildJsonObject {
-                        put("kind", "callable")
+                        put("kind", upstream.identity.kind.name.lowercase())
                         put("ownerBinaryName", upstream.identity.ownerBinaryName)
                         put("memberName", upstream.identity.memberName)
                         put("descriptor", upstream.identity.descriptor)
@@ -5587,6 +5587,7 @@ class DaemonSession(
                     "kotlinDefinitionToolchain" to true,
                     "kotlinSavedUpstreamJavaDefinition" to true,
                     "kotlinSavedUpstreamKotlinDefinition" to true,
+                    "kotlinSavedUpstreamKotlinTypeDefinition" to true,
                     "mixedJvmReferences" to true,
                     "mixedJvmReferenceContentHashes" to true,
                     "mixedJvmDownstreamMainTypeReferences" to true,

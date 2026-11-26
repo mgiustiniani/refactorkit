@@ -422,6 +422,7 @@
           "mixedJvmJavaContext": true,
           "kotlinDefinitionToolchain": true,
           "kotlinSavedUpstreamKotlinDefinition": true,
+          "kotlinSavedUpstreamKotlinTypeDefinition": true,
           "mixedJvmReferences": true,
           "mixedJvmReferenceContentHashes": true,
           "mixedJvmDownstreamMainTypeReferences": true,

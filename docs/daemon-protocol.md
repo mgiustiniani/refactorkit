@@ -292,6 +292,15 @@ signatures that disagree with the saved definition return
 `kotlin.upstreamKotlinDefinitionStale`. Local and upstream Java
 definitions use their existing paths.
 
+Discover `intelligence.query.features.kotlinSavedUpstreamKotlinTypeDefinition`
+for the explicit import and the parameter and return type tokens of the
+same Kotlin class. These lookups use the same origin, class declaration
+range and digest, with `jvmIdentity.kind: "type"`, an empty `memberName`
+and the class descriptor, for example `Lpkg/PublicAnswer;`. The constructor
+lookup keeps the callable identity. Both paths verify the visible library
+binary against the saved constructor signatures and refuse competing
+classpath origins.
+
 When `intelligence.query.features.mixedJvmReferences` is true, the same
 saved Kotlin cursor and context can use `kind: "references"`. The target
 must be one Kotlin declaration resolved by K2. Set `includeDeclaration`
