@@ -3470,11 +3470,11 @@ class DaemonSession(
                 )
             }
         }
+        val cursorToolchain = plan.authorityLease?.attributes?.get(KotlinSavedPrivateRename.TOOLCHAIN_ATTRIBUTE)
         if (pending.languageId == "kotlin") {
             val lease = values.string("semanticLease") ?: missing("semanticLease")
             val generation = values.string("expectedIndexGeneration")?.toLongOrNull()
                 ?: missing("expectedIndexGeneration")
-            val cursorToolchain = plan.authorityLease?.attributes?.get(KotlinSavedPrivateRename.TOOLCHAIN_ATTRIBUTE)
             if (cursorToolchain != null) {
                 val index = workspaceIndex.snapshot()
                 if (lease != kotlinSemanticLease || cursorToolchain != kotlinToolchain?.provenance?.projectionHash ||
@@ -3529,7 +3529,9 @@ class DaemonSession(
                     when (pending.languageId) {
                         "java" -> if (plan.authorityLease?.attributes?.containsKey("javaContextHash") == true)
                             applyDiagnosticsGate.provider?.invoke(refreshed).orEmpty() else adapter.diagnostics(refreshed)
-                        "kotlin" -> applyDiagnosticsGate.provider?.invoke(refreshed).orEmpty()
+                        "kotlin" -> if (cursorToolchain != null) {
+                            checkNotNull(result.authoritativeDiagnostics)
+                        } else applyDiagnosticsGate.provider?.invoke(refreshed).orEmpty()
                         else -> emptyList()
                     },
                 )

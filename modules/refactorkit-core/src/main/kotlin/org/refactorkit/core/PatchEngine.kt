@@ -1369,7 +1369,7 @@ class PatchEngine(
                 code = "transaction.journalMissing",
             )))
         val failure = authoritativePostApplyFailure(stagedEvaluation, validation.provider, gateId)
-        if (failure == null) return ApplyResult.Applied(transaction)
+        if (failure == null) return ApplyResult.Applied(transaction, stagedEvaluation.diagnostics)
 
         val rollbackDiagnostics = rollbackAppliedRecord(
             record,
@@ -2586,6 +2586,10 @@ class WorkspaceWriteException(
 ) : RuntimeException(message, cause)
 
 sealed interface ApplyResult {
-    data class Applied(val transaction: Transaction) : ApplyResult
+    data class Applied @JvmOverloads constructor(
+        val transaction: Transaction,
+        /** Staged diagnostics whose multiset was verified against the committed candidate under the workspace lock. */
+        val authoritativeDiagnostics: List<Diagnostic>? = null,
+    ) : ApplyResult
     data class Refused(val diagnostics: List<Diagnostic>) : ApplyResult
 }

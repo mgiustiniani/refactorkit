@@ -137,10 +137,10 @@ object KotlinSavedPrivateRename {
                 else -> false
             }
             context.authority.requireCurrent()
-            val diagnostics = if (proven) emptyList() else listOf(Diagnostic(
-                "Kotlin rename bindings no longer match the preview", Diagnostic.Severity.ERROR, code = "kotlin.renameEvidenceChanged",
-            ))
-            AuthoritativeDiagnosticsEvaluation(candidate, diagnostics)
+            // Missing binding proof is an authority failure. It cannot be treated
+            // as a baseline diagnostic that the same staged diagnostic may cancel.
+            check(proven) { "kotlin.renameEvidenceChanged: Kotlin rename bindings no longer match the preview" }
+            AuthoritativeDiagnosticsEvaluation(candidate, emptyList())
         })
         return KotlinSavedPrivateRenameResult.Ready(PatchPlan(
             operation = OPERATION, status = PatchStatus.PREVIEW, snapshotHash = before.hash, confidence = 1.0,

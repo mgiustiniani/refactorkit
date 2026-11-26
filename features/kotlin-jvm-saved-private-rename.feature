@@ -15,3 +15,16 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | Maven  | opaque Java   |
       | Gradle | callable ref  |
       | Maven  | callable ref  |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#managed-kotlin-apply-reports-the-transaction-compiler-attestation
+  Scenario Outline: Managed Kotlin apply reports the transaction compiler attestation
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When a saved Kotlin function rename is requested with "<compiler>"
+    Then the live Kotlin compiler gate has preserved the expected workspace bytes
+
+    Examples:
+      | build  | compiler         |
+      | Gradle | attested Apply   |
+      | Maven  | attested Apply   |
+      | Gradle | changed compiler |
+      | Maven  | changed compiler |

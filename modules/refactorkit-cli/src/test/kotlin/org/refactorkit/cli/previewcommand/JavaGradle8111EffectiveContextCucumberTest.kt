@@ -5,6 +5,7 @@ import io.cucumber.java.en.Given
 import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -17,9 +18,11 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.refactorkit.core.JsonRpcException
+import org.refactorkit.core.JsonRpcErrorCodes
 import org.refactorkit.daemon.DaemonSession
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -56,6 +59,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-authorizes-only-a-closed-private-function-rename or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#managed-kotlin-apply-reports-the-transaction-compiler-attestation or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-composite-resync-retains-parent-owned-artifacts-after-run or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-selected-context-retains-build-tree-project-path-across-compilation or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#aggregate-gradle-context-exports-the-evaluated-build-tree-project-path or " +
@@ -309,7 +313,19 @@ class KotlinDraftAssistSteps {
                 "static final String MEMBER = \"hidden\"; static String fromJava()"))
         }
         before = images()
-        val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
+        val configuredCompiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
+        val changedDependency = if (consumer == "changed compiler") {
+            val dependency = configuredCompiler.getValue("compilerClasspath").jsonArray.single {
+                it.jsonPrimitive.content.endsWith("/annotations-13.0.jar")
+            }
+            val originalPath = Path.of(dependency.jsonPrimitive.content)
+            Files.copy(originalPath, temp.resolve(originalPath.fileName))
+        } else null
+        val compiler = if (changedDependency == null) configuredCompiler else JsonObject(configuredCompiler + (
+            "compilerClasspath" to JsonArray(configuredCompiler.getValue("compilerClasspath").jsonArray.map {
+                if (it.jsonPrimitive.content.endsWith("/annotations-13.0.jar")) JsonPrimitive(changedDependency.toString()) else it
+            })
+        ))
         DaemonSession().use { daemon ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val capabilities = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
@@ -369,7 +385,17 @@ class KotlinDraftAssistSteps {
             }
             val authority = start()
             val journal = root.resolve(".refactorkit/transactions")
-            if (consumer != "closed") {
+            if (changedDependency != null) {
+                val plan = call("refactor.preview", preview(authority, "renamed"))
+                assertEquals(JsonPrimitive("PREVIEW"), plan["status"])
+                assertEquals(before, images())
+                assertFalse(Files.exists(journal))
+                Files.write(changedDependency, byteArrayOf(0), StandardOpenOption.APPEND)
+                val failure = refusal("refactor.apply", JsonObject(authority + ("planId" to plan.getValue("planId"))))
+                assertEquals(JsonRpcErrorCodes.DIAGNOSTICS_FAILED, failure.code, failure.message)
+                assertTrue(failure.message.contains("baseline") && failure.message.contains("kotlin.renameEvidenceChanged"), failure.message)
+                assertFalse(Files.exists(journal))
+            } else if (consumer in setOf("opaque Java", "callable ref")) {
                 val reason = if (consumer == "opaque Java") "kotlin.renameCrossLanguageIncomplete"
                     else "kotlin.renameReferenceCompletenessUnavailable"
                 assertRefusal(reason, preview(authority, "renamed"))
@@ -402,6 +428,7 @@ class KotlinDraftAssistSteps {
                 assertFalse(Files.exists(journal))
                 val apply = call("refactor.apply", JsonObject(resumed + planId))
                 assertEquals(JsonPrimitive("applied"), apply["status"], apply.toString())
+                assertTrue(apply.getValue("diagnostics").jsonArray.isEmpty(), apply.toString())
                 val expected = old.replace("private fun hidden(", "private fun renamed(")
                     .replace("+ hidden() +", "+ renamed() +")
                 assertEquals(expected, Files.readString(source))
@@ -423,6 +450,11 @@ class KotlinDraftAssistSteps {
 
     @Then("only the compiler-closed rename can apply and roll back exactly")
     fun verifySavedRename() {
+        assertEquals(before, images())
+    }
+
+    @Then("the live Kotlin compiler gate has preserved the expected workspace bytes")
+    fun verifyRenameAttestation() {
         assertEquals(before, images())
     }
 
