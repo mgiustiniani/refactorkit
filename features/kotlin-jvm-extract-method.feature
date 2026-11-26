@@ -1,0 +1,19 @@
+@functional-requirement @partial
+Feature: Extract a private Kotlin function from a complete saved Int expression body
+  K2 must prove an exact saved private function body, the new helper and the
+  retained JVM bindings before managing Apply and rollback.
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-extract-method-verifies-a-private-integer-expression
+  Scenario Outline: Saved Kotlin Extract Method verifies a private integer expression
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon extracts the saved private Kotlin integer body with "<scope>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | scope     |
+      | Maven        | eligible  |
+      | Gradle multi | eligible  |
+      | Maven        | selection |
+      | Gradle multi | selection |
+      | Maven        | drift     |
+      | Gradle multi | drift     |

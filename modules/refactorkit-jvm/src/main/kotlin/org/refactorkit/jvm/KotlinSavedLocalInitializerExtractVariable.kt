@@ -132,6 +132,7 @@ internal class KotlinSavedLocalInitializerAuthority(
     private val path: Path,
     private val toolchain: KotlinSemanticToolchain,
     private val cancellation: SemanticCancellationToken,
+    private val captureInitializerExpressions: Boolean = true,
 ) {
     private val testScope = MixedKotlinReadService.isOwnedTestSource(context.snapshot, path)
 
@@ -157,7 +158,9 @@ internal class KotlinSavedLocalInitializerAuthority(
             return Compilation(compiler?.takeIf { classpath != null }, classpath, bound?.javaEvidence)
         }
         val projected = KotlinSavedJvmCompiler.withoutOwnOutputs(snapshot)
-        val main = KotlinSavedJvmCompiler.evaluate(context, projected, path, toolchain, token, captureInitializerExpressions = true) { adapter ->
+        val main = KotlinSavedJvmCompiler.evaluate(context, projected, path, toolchain, token,
+            captureInitializerExpressions = captureInitializerExpressions,
+        ) { adapter ->
             var javaQualified = false
             val result = adapter.compilerDiagnosticsWithOutput(projected) { kotlinOutput ->
                 javaQualified = JdtJavaSemanticAnalyzer().analyze(projected, token, listOf(kotlinOutput)).warnings.isEmpty()
@@ -187,6 +190,7 @@ internal class KotlinSavedLocalInitializerAuthority(
         before: Compilation,
         verifiesBefore: (KotlinCompilerDiagnosticsResult.Available) -> Boolean,
         verifiesAfter: (KotlinCompilerDiagnosticsResult.Available) -> Boolean,
+        additionalAttributes: Map<String, String> = emptyMap(),
     ): Pair<OperationAuthorityLease, DiagnosticsGate> {
         val saved = context.snapshot
         val editHash = WorkspaceEditIdentity.sha256(edit)
@@ -203,7 +207,7 @@ internal class KotlinSavedLocalInitializerAuthority(
                 toolchainAttribute to toolchain.provenance.projectionHash,
                 "javaContextHash" to context.view.contextHash,
                 "javaContextSchemaVersion" to context.contextSchemaVersion,
-            ) + (before.testEvidence?.let {
+            ) + additionalAttributes + (before.testEvidence?.let {
                 mapOf(KotlinSavedLocalInitializerExtractVariable.TEST_EVIDENCE_ATTRIBUTE to it.protocolId) +
                     KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved, cleanRollback)
             } ?: emptyMap()),

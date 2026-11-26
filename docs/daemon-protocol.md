@@ -747,6 +747,31 @@ owns the executable contract for `REQ-KOTLIN-SAFE-DELETE-001`. The
 [ARC42 crosscutting view](arc42/08-crosscutting-concepts.adoc) owns the
 shared transaction boundary.
 
+Saved Kotlin/JVM Extract Method
+
+Discover `kotlinSavedExtractMethodIntExpression` and
+`kotlinSavedExtractMethodIntExpressionLeaseRebind` on `refactor.preview`,
+and `kotlinSavedExtractMethodIntExpressionVerifiedApply` on `refactor.apply`.
+Send `operation: "extractMethod"`, `languageId: "kotlin"`,
+`sourceAuthority: {"kind": "saved-snapshot"}`, `arguments: {"methodName": "..."}`
+and `kotlinExtractMethodRange: {"path": "...", "range": {"start": ..., "end": ...}}`.
+The coordinates use zero-based UTF-16 and must cover exactly the
+PSI-proven whole integer expression body of a private, top-level,
+zero-argument function in MAIN. Supply the current snapshot hash, index
+generation, Kotlin lease and bound Maven or synchronized Gradle
+`javaContext`. The existing one-based line request remains available
+for proposal previews.
+
+The managed preview contains one `modifyFile` that inserts the private
+helper and replaces the original expression with a call. A partial
+selection produces `kotlin.extractSelectionUnsupported` and a conflicting
+helper name produces `kotlin.extractNameConflict`. Apply rechecks both
+images under lock. After a semantic restart, send the same `planId`
+with the current lease and index generation for the same context.
+A stale lease returns `kotlin.extractMethodAuthorityStale`.
+Use `patch.rollback` with the Apply transaction ID to restore the
+original bytes.
+
 Saved Kotlin/JVM Extract Variable
 
 Discover `refactor.preview.features.kotlinSavedExtractVariableLocalInitializer`

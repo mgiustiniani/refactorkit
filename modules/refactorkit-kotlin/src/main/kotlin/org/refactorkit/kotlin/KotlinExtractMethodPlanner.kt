@@ -29,6 +29,27 @@ class KotlinExtractMethodPlanner(
         startLine: Int,
         endLine: Int,
         methodName: String,
+    ): PatchPlan = plan(snapshot, filePath, methodName, kotlin::compilerDiagnostics,
+        invalidLineRange = startLine < 1 || endLine < startLine,
+    ) { _, body -> body.start.line + 1 == startLine && body.end.line + 1 == endLine }
+
+    fun previewExact(
+        snapshot: ProjectSnapshot,
+        filePath: Path,
+        bodyRange: SourceRange,
+        methodName: String,
+        analyze: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult?,
+    ): PatchPlan = plan(snapshot, filePath, methodName, analyze) { declaration, body ->
+        body == bodyRange && declaration.isTopLevelFunction && declaration.visibility == KotlinDeclarationVisibility.PRIVATE
+    }
+
+    private fun plan(
+        snapshot: ProjectSnapshot,
+        filePath: Path,
+        methodName: String,
+        analyze: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult?,
+        invalidLineRange: Boolean = false,
+        selected: (KotlinCompilerDeclarationEvidence, SourceRange) -> Boolean,
     ): PatchPlan {
         val normalized = filePath.normalize()
         val source = snapshot.files.singleOrNull { it.path.normalize() == normalized }
@@ -45,11 +66,11 @@ class KotlinExtractMethodPlanner(
         if (!IDENTIFIER.matches(methodName) || methodName in KEYWORDS) return refused(
             snapshot, "kotlin.extractInvalidName", "Invalid Kotlin helper name: $methodName",
         )
-        if (startLine < 1 || endLine < startLine) return refused(
+        if (invalidLineRange) return refused(
             snapshot, "kotlin.extractInvalidRange", "Kotlin extract uses a non-empty one-based line range",
         )
 
-        val before = available(snapshot, "kotlin.extract") ?: return refused(
+        val before = available(analyze(snapshot)) ?: return refused(
             snapshot, "kotlin.extractEvidenceUnavailable",
             "Kotlin extract requires complete error-free K2 declaration and usage evidence",
         )
@@ -57,7 +78,7 @@ class KotlinExtractMethodPlanner(
             val evidence = before.declarations[symbol.id] ?: return@mapNotNull null
             val body = evidence.bodyRange ?: return@mapNotNull null
             if (symbol.location.path.normalize() == normalized && evidence.isSimpleIntegerExpressionBody &&
-                body.start.line + 1 == startLine && body.end.line + 1 == endLine) {
+                selected(evidence, body)) {
                 symbol to evidence
             } else null
         }
@@ -90,7 +111,7 @@ class KotlinExtractMethodPlanner(
         val staged = runCatching { WorkspaceEditSimulator.apply(snapshot, workspaceEdit) }.getOrElse {
             return refused(snapshot, "kotlin.extractPreviewInvalid", it.message ?: "Invalid Kotlin extract preview")
         }
-        val after = available(staged, "kotlin.extractStaged") ?: return refused(
+        val after = available(analyze(staged)) ?: return refused(
             snapshot, "kotlin.extractStagedEvidenceUnavailable",
             "K2 did not return complete error-free evidence for the extracted post-image",
         )
@@ -173,9 +194,7 @@ class KotlinExtractMethodPlanner(
         }.sorted()
     }
 
-    private fun available(snapshot: ProjectSnapshot, @Suppress("UNUSED_PARAMETER") prefix: String): Evidence? = when (
-        val result = kotlin.compilerDiagnostics(snapshot)
-    ) {
+    private fun available(result: KotlinCompilerDiagnosticsResult?): Evidence? = when (result) {
         is KotlinCompilerDiagnosticsResult.Available -> if (
             result.symbolFailure == null && result.symbols != null &&
             result.diagnostics.none { it.severity == Diagnostic.Severity.ERROR }
@@ -184,7 +203,7 @@ class KotlinExtractMethodPlanner(
             result.externalTypeUsages, result.externalCallableUsages, result.diagnostics,
         ) else null
         is KotlinCompilerDiagnosticsResult.Refused -> null
-        is KotlinCompilerDiagnosticsResult.Error -> null
+        is KotlinCompilerDiagnosticsResult.Error, null -> null
     }
 
     private fun refused(
