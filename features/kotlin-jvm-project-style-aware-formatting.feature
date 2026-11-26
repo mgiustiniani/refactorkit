@@ -204,3 +204,16 @@ Business Need: Apply a snapshot-bound Kotlin import layout to retained directive
     Given a Kotlin draft assistance fixture on evaluated "Gradle multi"
     When the daemon organizes Kotlin imports in a saved "root properties" import block
     Then managed import organization preserves the expected bindings and workspace bytes
+
+  @REQ-KOTLIN-IMPORT-STYLE-001#kotlin-organize-imports-preserves-exact-external-java-field-bindings
+  Scenario Outline: Kotlin organize imports preserves exact external Java field bindings
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon organizes Kotlin imports in a saved "<block>" import block
+    Then managed import organization preserves the expected bindings and workspace bytes
+
+    Examples:
+      | build        | block                 |
+      | Maven        | external fields       |
+      | Gradle multi | external fields       |
+      | Maven        | ambiguous Java fields |
+      | Gradle multi | ambiguous Java fields |

@@ -256,7 +256,10 @@ class KotlinOrganizeImportsPlanner(
         val externalCallables = ordered(result.externalCallableUsages, { it.location }) {
             listOf(it.jvmOwner, it.callableName, it.jvmDescriptor)
         }
-        return SemanticFingerprint(symbols, internal, externalTypes, externalCallables)
+        val externalFields = ordered(result.externalFieldUsages, { it.location }) {
+            listOf(it.jvmOwner, it.fieldName, it.jvmDescriptor)
+        }
+        return SemanticFingerprint(symbols, internal, externalTypes, externalCallables, externalFields)
     }
 
     private fun hasUncapturedStyle(snapshot: ProjectSnapshot, source: SourceFile): Boolean {
@@ -420,6 +423,7 @@ class KotlinOrganizeImportsPlanner(
         val internalUsages: List<String>,
         val externalTypeUsages: List<String>,
         val externalCallableUsages: List<String>,
+        val externalFieldUsages: List<String>,
     )
 
     private data class ImportBlock(

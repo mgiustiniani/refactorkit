@@ -30,7 +30,7 @@ object KotlinSavedOrganizeImports {
         val snapshot = context.snapshot
         val (plan, gate) = KotlinOrganizeImportsPlanner(kotlin).previewWithGate(snapshot, path, cancellation) { candidate, token ->
             context.authority.requireCurrent()
-            val result = MixedKotlinReadService.analyzeDraft(context, candidate, path, toolchain, token)
+            val result = MixedKotlinReadService.analyzeDraft(context, candidate, path, toolchain, token, captureExternalJavaFields = true)
             context.authority.requireCurrent()
             (result as? MixedKotlinReadResult.Available)?.compiler
         }

@@ -37,6 +37,7 @@ import org.jetbrains.kotlin.fir.expressions.impl.FirResolvedArgumentList;
 import org.jetbrains.kotlin.fir.pipeline.FirResult;
 import org.jetbrains.kotlin.fir.pipeline.ModuleCompilerAnalyzedOutput;
 import org.jetbrains.kotlin.fir.scopes.jvm.SignatureUtilsKt;
+import org.jetbrains.kotlin.fir.java.declarations.FirJavaField;
 import org.jetbrains.kotlin.fir.references.FirResolvedNamedReference;
 import org.jetbrains.kotlin.fir.resolve.LookupTagUtilsKt;
 import org.jetbrains.kotlin.fir.types.AbbreviatedTypeAttributeKt;
@@ -85,7 +86,19 @@ import org.jetbrains.kotlin.psi.KtTypeReference;
 import org.jetbrains.kotlin.psi.KtTypeParameter;
 import org.jetbrains.kotlin.psi.KtUserType;
 import org.jetbrains.kotlin.psi.KtValueArgument;
+import org.jetbrains.org.objectweb.asm.ClassReader;
+import org.jetbrains.org.objectweb.asm.ClassVisitor;
+import org.jetbrains.org.objectweb.asm.FieldVisitor;
+import org.jetbrains.org.objectweb.asm.Opcodes;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
+import java.nio.file.FileSystemNotFoundException;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -96,6 +109,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+import java.util.stream.Stream;
 
 /** K2 FIR extraction for compiler-resolved source function and type usages after successful compilation. */
 final class KotlinCompilerUsageExtractor {
@@ -172,6 +188,8 @@ final class KotlinCompilerUsageExtractor {
 
             final List<ExtractedUsage> usages = new ArrayList<ExtractedUsage>();
             final Set<String> identities = new HashSet<String>();
+            final ExternalJavaFields externalFields = Boolean.getBoolean("refactorkit.kotlin.captureExternalJavaFields")
+                ? new ExternalJavaFields(jdkHome, classpath) : null;
             final Map<FirTypeParameterSymbol, KotlinCompilerSymbolExtractor.ExtractedSymbol> typeParameters =
                 new HashMap<FirTypeParameterSymbol, KotlinCompilerSymbolExtractor.ExtractedSymbol>();
             final Map<String, String> importAliases = new HashMap<String, String>();
@@ -202,7 +220,7 @@ final class KotlinCompilerUsageExtractor {
                     return null;
                 }
                 @Override public void visitResolvedNamedReference(FirResolvedNamedReference reference) {
-                    collectNamedReference(reference, declarationTargets, importAliases, identities, usages);
+                    collectNamedReference(reference, declarationTargets, importAliases, identities, usages, externalFields);
                     reference.acceptChildren(this);
                 }
                 @Override public void visitFunctionCall(FirFunctionCall call) {
@@ -354,14 +372,17 @@ final class KotlinCompilerUsageExtractor {
         Map<String, KotlinCompilerSymbolExtractor.ExtractedSymbol> targets,
         Map<String, String> importAliases,
         Set<String> identities,
-        List<ExtractedUsage> usages
+        List<ExtractedUsage> usages,
+        ExternalJavaFields externalFields
     ) {
         KtSourceElement usageSource = reference.getSource();
         KtSourceElement targetSource = reference.getResolvedSymbol().getSource();
         if (!(usageSource instanceof KtPsiSourceElement)) return;
         PsiElement usagePsi = ((KtPsiSourceElement) usageSource).getPsi();
         if (reference.getResolvedSymbol() instanceof FirFieldSymbol) {
-            throw failure("kotlin.usageExternalFieldUnsupported");
+            if (externalFields == null) throw failure("kotlin.usageExternalFieldUnsupported");
+            externalFields.collect((FirFieldSymbol) reference.getResolvedSymbol(), usagePsi, identities, usages);
+            return;
         }
         if (reference.getResolvedSymbol() instanceof FirEnumEntrySymbol) {
             throw failure("kotlin.usageExternalEnumEntryUnsupported");
@@ -852,6 +873,132 @@ final class KotlinCompilerUsageExtractor {
         if (!identities.add(identity)) return;
         if (usages.size() >= MAX_USAGES) throw failure("kotlin.usageLimitExceeded");
         usages.add(new ExtractedUsage(path.toString(), targetIdentity, identifier.getText(), start, end));
+    }
+
+    /** Proves a direct static Java field by joining its FIR owner/name to a unique class image. */
+    private static final class ExternalJavaFields {
+        private static final int MAX_OWNERS = 64;
+        private static final int MAX_CLASS_BYTES = 16 * 1024 * 1024;
+        private static final int MAX_FIELDS = 4096;
+        private static final String REFUSAL = "kotlin.usageExternalFieldUnsupported";
+        private final Path jdkHome;
+        private final List<Path> classpath;
+        private final Map<String, Map<String, String>> known = new HashMap<>();
+
+        ExternalJavaFields(Path jdkHome, List<Path> classpath) {
+            this.jdkHome = jdkHome;
+            this.classpath = classpath;
+        }
+
+        void collect(FirFieldSymbol symbol, PsiElement usage, Set<String> identities, List<ExtractedUsage> usages) {
+            ClassId classId = symbol.getCallableId().getClassId();
+            if (!(symbol.getFir() instanceof FirJavaField) || classId == null || classId.isLocal() ||
+                !(usage instanceof KtSimpleNameExpression)) throw failure(REFUSAL);
+            PsiElement identifier = ((KtSimpleNameExpression) usage).getReferencedNameElement();
+            String name = symbol.getCallableId().getCallableName().asString();
+            String owner = binaryName(classId);
+            if (identifier == null || !name.equals(identifier.getText()) ||
+                !name.matches("[A-Za-z_][A-Za-z_0-9]*") || !(identifier.getContainingFile() instanceof KtFile)) {
+                throw failure(REFUSAL);
+            }
+            final String descriptor;
+            try {
+                Map<String, String> fields = known.get(owner);
+                if (fields == null) {
+                    if (known.size() >= MAX_OWNERS) throw failure(REFUSAL);
+                    fields = declaredFields(owner);
+                    known.put(owner, fields);
+                }
+                descriptor = fields.get(name);
+            } catch (IOException | IllegalArgumentException | FileSystemNotFoundException error) {
+                throw failure(REFUSAL);
+            }
+            if (descriptor == null) throw failure(REFUSAL);
+            Path path = canonicalPath((KtFile) identifier.getContainingFile());
+            int start = identifier.getTextRange().getStartOffset();
+            int end = identifier.getTextRange().getEndOffset();
+            String target = "external-jvm-field-v1:" + owner + "#" + name + ":" + descriptor;
+            if (!identities.add(path + "\u0000" + start + "\u0000" + end + "\u0000" + target)) return;
+            if (usages.size() >= MAX_USAGES) throw failure("kotlin.usageLimitExceeded");
+            usages.add(new ExtractedUsage(path.toString(), target, identifier.getText(), start, end));
+        }
+
+        private Map<String, String> declaredFields(String owner) throws IOException {
+            if (!owner.matches("[A-Za-z_][A-Za-z_0-9]*(?:[.$][A-Za-z_][A-Za-z_0-9]*)*") ||
+                !Paths.get(System.getProperty("java.home")).toRealPath().equals(jdkHome.toRealPath())) throw failure(REFUSAL);
+            String internal = owner.replace('.', '/');
+            String relative = internal + ".class";
+            byte[] found = null;
+            Path modules = FileSystems.getFileSystem(URI.create("jrt:/")).getPath("/modules");
+            try (Stream<Path> children = Files.list(modules)) {
+                for (Path module : (Iterable<Path>) children::iterator) {
+                    Path entry = module.resolve(relative);
+                    if (Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
+                        if (found != null) throw failure(REFUSAL);
+                        try (InputStream stream = Files.newInputStream(entry)) { found = readClass(stream); }
+                    }
+                }
+            }
+            for (Path root : classpath) {
+                if (Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+                    Path entry = root.resolve(relative);
+                    if (Files.notExists(entry, LinkOption.NOFOLLOW_LINKS)) continue;
+                    if (found != null || !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS) ||
+                        !entry.toRealPath().startsWith(root.toRealPath())) throw failure(REFUSAL);
+                    try (InputStream stream = Files.newInputStream(entry, LinkOption.NOFOLLOW_LINKS)) {
+                        found = readClass(stream);
+                    }
+                } else if (Files.isRegularFile(root, LinkOption.NOFOLLOW_LINKS)) {
+                    try (JarFile jar = new JarFile(root.toFile(), false)) {
+                        String versionPrefix = "META-INF/versions/";
+                        try (Stream<JarEntry> entries = jar.stream()) {
+                            long visibleImages = entries.filter(item -> {
+                                String name = item.getName();
+                                if (relative.equals(name)) return true;
+                                if (!name.startsWith(versionPrefix)) return false;
+                                int separator = name.indexOf('/', versionPrefix.length());
+                                if (separator >= 0 && relative.equals(name.substring(separator + 1))) throw failure(REFUSAL);
+                                return false;
+                            }).limit(2).count();
+                            if (visibleImages > 1) throw failure(REFUSAL);
+                        }
+                        JarEntry entry = jar.getJarEntry(relative);
+                        if (entry == null) continue;
+                        if (found != null) throw failure(REFUSAL);
+                        try (InputStream stream = jar.getInputStream(entry)) { found = readClass(stream); }
+                    }
+                } else throw failure(REFUSAL);
+            }
+            if (found == null) throw failure(REFUSAL);
+            ClassReader reader = new ClassReader(found);
+            if (!internal.equals(reader.getClassName())) throw failure(REFUSAL);
+            Map<String, String> fields = new HashMap<>();
+            Set<String> seen = new HashSet<>();
+            reader.accept(new ClassVisitor(Opcodes.ASM9) {
+                @Override public FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
+                    if (seen.size() >= MAX_FIELDS) throw failure(REFUSAL);
+                    if (!seen.add(name)) {
+                        fields.remove(name);
+                    } else if ((access & Opcodes.ACC_STATIC) != 0 && (access & (Opcodes.ACC_SYNTHETIC | Opcodes.ACC_ENUM)) == 0) {
+                        fields.put(name, descriptor);
+                    }
+                    return null;
+                }
+            }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            return fields;
+        }
+
+        private static byte[] readClass(InputStream stream) throws IOException {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = stream.read(buffer)) != -1) {
+                if (bytes.size() + read > MAX_CLASS_BYTES) throw failure(REFUSAL);
+                bytes.write(buffer, 0, read);
+            }
+            if (bytes.size() == 0) throw failure(REFUSAL);
+            return bytes.toByteArray();
+        }
     }
 
     private static String propertyGetterDescriptor(FirProperty property) {

@@ -343,9 +343,16 @@ evaluated Maven or synchronized Gradle `javaContext`.
 
 A successful preview returns `planId`, `managedWriteAuthority: "managed-stable"`
 and `contextHash`. K2 checks each explicit directive proposed for removal
-and compares ordered bindings for the complete staged edit. Retained
-aliased and wildcard directives preserve their bytes. Wildcards are
-retained. Layout follows captured `.editorconfig` with the supported
+and compares ordered bindings for the complete staged edit.
+Resolved direct static Java fields include the declaring JVM owner, name
+and exact field descriptor in that comparison. The provider joins the FIR
+binding to a unique class image in the selected JDK or evaluated classpath.
+For example, `Stamp.EPOCH` with `import java.time.Instant as Stamp` binds
+to `java.time.Instant#EPOCH:Ljava/time/Instant;`. Duplicate owner binaries,
+unproved field names or descriptors and multi-release variants of that class
+produce `kotlin.usageExternalFieldUnsupported`. Retained aliased and
+wildcard directives preserve their bytes. Layout follows captured
+`.editorconfig` with the supported
 `ij_kotlin_imports_layout` grammar or captured official Gradle style.
 Evaluated Gradle captures `gradle.properties` at the workspace root and
 project directories as declaration evidence alongside `.editorconfig`.
@@ -417,10 +424,7 @@ context and toolchain. The gate checks K2, formatter and style under lock.
 `patch.rollback` uses the transaction ID to restore original bytes.
 
 Style acquisition includes the workspace root for Maven and Gradle and
-captured reactor POM directories. Organize Imports still refuses unresolved
-Java-field identity, for example `Stamp.EPOCH`, with
-`kotlin.usageExternalFieldUnsupported`. The qualified import fixture uses
-the compiler-bound `Stamp.ofEpochSecond(0L)` call.
+captured reactor POM directories.
 [ARC42](arc42/appendix-requirements.adoc) owns integrated qualification.
 
 Java `hover` returns the exact selected range, binding-derived Java

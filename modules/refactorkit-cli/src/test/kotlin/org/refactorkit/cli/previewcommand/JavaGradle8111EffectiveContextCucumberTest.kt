@@ -24,6 +24,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import javax.tools.ToolProvider
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -67,6 +70,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-imports-bind-the-reactor-root-editorconfig or " +
         "@REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-format-preserves-comments-and-literal-content or " +
         "@REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-gradle-organize-imports-captures-root-properties or " +
+        "@REQ-KOTLIN-IMPORT-STYLE-001#kotlin-organize-imports-preserves-exact-external-java-field-bindings or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-composite-resync-retains-parent-owned-artifacts-after-run or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-selected-context-retains-build-tree-project-path-across-compilation or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#aggregate-gradle-context-exports-the-evaluated-build-tree-project-path or " +
@@ -542,6 +546,10 @@ class KotlinDraftAssistSteps {
             path.startsWith("lib/") -> "Helper"
             else -> "Main"
         }
+        val withFields = block in setOf("external fields", "ambiguous Java fields")
+        val ambiguous = block == "ambiguous Java fields"
+        val mavenRepository = Path.of(setting("MAVEN_REPOSITORY"))
+        val selectedRepository = if (withFields) addJavaFieldDependencies(ambiguous, mavenRepository) else mavenRepository
         val stylePath = when {
             block == "module style" -> "lib/.editorconfig"
             maven && block != "root style" -> "app/.editorconfig"
@@ -555,7 +563,16 @@ class KotlinDraftAssistSteps {
         """.trimIndent() + "\n")
         val style = root.resolve(stylePath)
         Files.writeString(style, "root = true\n\n[*.kt]\nij_kotlin_imports_layout = ^,java.util.**,*\n")
-        val body = """
+        val body = if (withFields) """
+            object Greeter {
+                @JvmStatic fun message(): String {
+                    val EPOCH = "local"
+                    // Same spelling, three distinct bindings.
+                    return StringJoiner("|").add($java.fromJava()).add(Stamp.EPOCH.toString())
+                        .add(FieldDependency.EPOCH.toString()).add(EPOCH).toString()
+                }
+            }
+        """.trimIndent() + "\n" else """
             object Greeter {
                 @JvmStatic fun message(): String {
                     // Preserve this comment and the Java call.
@@ -564,7 +581,8 @@ class KotlinDraftAssistSteps {
             }
         """.trimIndent() + "\n"
         val comment = if (block == "comments") "// Keep attached to the following import\n" else ""
-        val original = "$packageLine\n\nimport java.util.*\n${comment}import java.time.LocalDate\nimport java.time.Instant as Stamp\n\n$body"
+        val alias = if (withFields) "import fixture.fields.Owner as FieldDependency\n" else ""
+        val original = "$packageLine\n\nimport java.util.*\n${comment}import java.time.LocalDate\nimport java.time.Instant as Stamp\n$alias\n$body"
         Files.writeString(file, original)
         before = images()
         val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
@@ -572,7 +590,7 @@ class KotlinDraftAssistSteps {
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val opened = call("project.open", buildJsonObject {
                 put("root", root.toString())
-                if (maven) put("mavenRepository", setting("MAVEN_REPOSITORY"))
+                if (maven) put("mavenRepository", selectedRepository.toString())
             })
             if (!maven) {
                 val sync = call("project.sync", buildJsonObject {
@@ -613,11 +631,11 @@ class KotlinDraftAssistSteps {
             })
             val journal = root.resolve(".refactorkit/transactions")
             val preview = runCatching { call("refactor.preview", request) }
-            if (block == "comments") {
+            if (block == "comments" || ambiguous) {
                 val refusal = preview.exceptionOrNull() as? JsonRpcException
-                    ?: error("Expected a comment-preserving refusal, observed ${preview.getOrNull()}")
-                assertEquals(JsonPrimitive("kotlin.organizeImportsShapeUnsupported"),
-                    refusal.data?.jsonObject?.get("refusalCode"), refusal.message)
+                    ?: error("Expected a safe refusal, observed ${preview.getOrNull()}")
+                val code = if (ambiguous) "kotlin.usageExternalFieldUnsupported" else "kotlin.organizeImportsShapeUnsupported"
+                assertEquals(JsonPrimitive(code), refusal.data?.jsonObject?.get("refusalCode"), refusal.message)
                 assertFalse(Files.exists(journal))
             } else {
                 val plan = preview.getOrThrow()
@@ -646,7 +664,7 @@ class KotlinDraftAssistSteps {
                 assertTrue(result.getValue("diagnostics").jsonArray.none {
                     it.jsonObject["severity"] == JsonPrimitive("error")
                 }, result.toString())
-                assertEquals("$packageLine\n\nimport java.time.Instant as Stamp\n\nimport java.util.*\n\n$body", Files.readString(file))
+                assertEquals("$packageLine\n\n${alias}import java.time.Instant as Stamp\n\nimport java.util.*\n\n$body", Files.readString(file))
                 val rolled = call("patch.rollback", buildJsonObject { put("transactionId", result.getValue("transactionId")) })
                 assertEquals(JsonPrimitive("rolledBack"), rolled["status"])
             }
@@ -656,6 +674,50 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive(true), caps.getValue("refactor.preview")["features"]?.jsonObject?.get("kotlinSavedOrganizeImportsLeaseRebind"))
             assertEquals(JsonPrimitive(true), caps.getValue("refactor.apply")["features"]?.jsonObject?.get("kotlinSavedOrganizeImportsVerifiedApply"))
         }
+    }
+
+    private fun addJavaFieldDependencies(ambiguous: Boolean, offlineRepository: Path): Path {
+        val variants = linkedMapOf("primary" to "String EPOCH = \"dependency\"")
+        if (ambiguous) variants["shadow"] = "Integer EPOCH = 2"
+        val jars = variants.mapValues { (artifact, field) ->
+            val fixture = Files.createDirectory(temp.resolve("field-$artifact"))
+            val source = Files.writeString(fixture.resolve("Owner.java"),
+                "package fixture.fields; public final class Owner { public static final $field; }")
+            val javac = requireNotNull(ToolProvider.getSystemJavaCompiler()) { "The field fixture requires a JDK" }
+            assertEquals(0, javac.run(null, null, null, "-d", fixture.toString(), source.toString()))
+            val entry = "fixture/fields/Owner.class"
+            val jar = fixture.resolve("$artifact.jar")
+            JarOutputStream(Files.newOutputStream(jar)).use { output ->
+                output.putNextEntry(JarEntry(entry))
+                Files.copy(fixture.resolve(entry), output)
+                output.closeEntry()
+            }
+            jar
+        }
+        if (!maven) {
+            val arguments = jars.values.joinToString(", ") { JsonPrimitive(it.toString()).toString() }
+            val script = root.resolve("lib/build.gradle")
+            Files.writeString(script, "\ndependencies { implementation files($arguments) }\n", StandardOpenOption.APPEND)
+            return offlineRepository
+        }
+        val repository = Files.createDirectory(temp.resolve("field-maven-repository"))
+        Files.walk(offlineRepository).use { paths ->
+            paths.filter { Files.isRegularFile(it) }.forEach { source ->
+                val target = repository.resolve(offlineRepository.relativize(source))
+                Files.createDirectories(target.parent)
+                Files.copy(source, target)
+            }
+        }
+        val declarations = jars.entries.joinToString("\n") { (artifact, jar) ->
+            val location = Files.createDirectories(repository.resolve("fixture/fields/$artifact/1"))
+            Files.copy(jar, location.resolve("$artifact-1.jar"))
+            val coordinates = "<groupId>fixture.fields</groupId><artifactId>$artifact</artifactId><version>1</version>"
+            Files.writeString(location.resolve("$artifact-1.pom"), "<project><modelVersion>4.0.0</modelVersion>$coordinates</project>")
+            "<dependency>$coordinates</dependency>"
+        }
+        val pom = root.resolve("app/pom.xml")
+        Files.writeString(pom, Files.readString(pom).replace("</dependencies>", "$declarations</dependencies>"))
+        return repository
     }
 
     @Then("managed import organization preserves the expected bindings and workspace bytes")

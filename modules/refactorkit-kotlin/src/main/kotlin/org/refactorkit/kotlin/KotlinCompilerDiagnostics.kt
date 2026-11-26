@@ -72,6 +72,13 @@ data class KotlinCompilerExternalCallableUsage(
     val jvmDescriptor: String = "",
 )
 
+data class KotlinCompilerExternalFieldUsage(
+    val jvmOwner: String,
+    val fieldName: String,
+    val jvmDescriptor: String,
+    val location: SourceLocation,
+)
+
 enum class KotlinDeclarationVisibility { PUBLIC, INTERNAL, PROTECTED, PRIVATE }
 
 data class KotlinCompilerDeclarationEvidence(
@@ -110,6 +117,7 @@ private data class ParsedKotlinSymbols(
     val externalTypeUsages: List<KotlinCompilerExternalTypeUsage>,
     val externalCallableUsages: List<KotlinCompilerExternalCallableUsage>,
     val declarations: Map<SymbolId, KotlinCompilerDeclarationEvidence>,
+    val externalFields: List<KotlinCompilerExternalFieldUsage>,
 )
 
 sealed interface KotlinCompilerDiagnosticsResult {
@@ -125,6 +133,7 @@ sealed interface KotlinCompilerDiagnosticsResult {
         val externalCallableUsages: List<KotlinCompilerExternalCallableUsage> = emptyList(),
         val declarations: Map<SymbolId, KotlinCompilerDeclarationEvidence> = emptyMap(),
         val symbolFailure: Diagnostic? = null,
+        val externalFieldUsages: List<KotlinCompilerExternalFieldUsage> = emptyList(),
     ) : KotlinCompilerDiagnosticsResult
 
     data class Refused(
@@ -178,6 +187,16 @@ class KotlinCompilerDiagnostics private constructor(
     constructor(toolchain: KotlinSemanticToolchain, captureLocalVariables: Boolean) : this(
         toolchain,
         ExecutionConfiguration(REQUEST_TIMEOUT_MILLIS, KotlinCompilerBridgeMain::class.java, captureLocalVariables),
+    )
+
+    constructor(
+        toolchain: KotlinSemanticToolchain,
+        captureLocalVariables: Boolean,
+        captureExternalJavaFields: Boolean,
+    ) : this(
+        toolchain,
+        ExecutionConfiguration(REQUEST_TIMEOUT_MILLIS, KotlinCompilerBridgeMain::class.java,
+            captureLocalVariables, captureExternalJavaFields),
     )
 
     internal constructor(
@@ -461,10 +480,11 @@ class KotlinCompilerDiagnostics private constructor(
         Files.createDirectories(temporaryDirectory)
         Files.createDirectories(homeDirectory)
         writeLauncherClasspathJar(launcherClasspath, processClasspath)
-        val localBindingOption = if (execution.captureLocalVariables) {
-            listOf("-Drefactorkit.kotlin.captureLocalVariables=true")
-        } else emptyList()
-        val arguments = localBindingOption + listOf(
+        val evidenceOptions = buildList {
+            if (execution.captureLocalVariables) add("-Drefactorkit.kotlin.captureLocalVariables=true")
+            if (execution.captureExternalJavaFields) add("-Drefactorkit.kotlin.captureExternalJavaFields=true")
+        }
+        val arguments = evidenceOptions + listOf(
             "-Xmx${COMPILER_HEAP_MIB}m",
             "-Dfile.encoding=UTF-8",
             "-Duser.language=en",
@@ -596,6 +616,7 @@ class KotlinCompilerDiagnostics private constructor(
             usages = symbols.getOrNull()?.usages.orEmpty(),
             externalTypeUsages = symbols.getOrNull()?.externalTypeUsages.orEmpty(),
             externalCallableUsages = symbols.getOrNull()?.externalCallableUsages.orEmpty(),
+            externalFieldUsages = symbols.getOrNull()?.externalFields.orEmpty(),
             declarations = symbols.getOrNull()?.declarations.orEmpty(),
             symbolFailure = symbols.exceptionOrNull()?.asSymbolDiagnostic(),
         )
@@ -848,13 +869,14 @@ class KotlinCompilerDiagnostics private constructor(
         }.sortedBy { it.id.value }
         val index = SymbolIndex(symbols)
         val usages = parseUsages(payload, sourcePaths, overlayRoot, identityIds, offsetMappers)
-        ParsedKotlinSymbols(index, usages.internal, usages.externalTypes, usages.externalCallables, declarations.toMap())
+        ParsedKotlinSymbols(index, usages.internal, usages.externalTypes, usages.externalCallables, declarations.toMap(), usages.externalFields)
     }
 
     private data class ParsedUsageEvidence(
         val internal: List<KotlinCompilerResolvedUsage>,
         val externalTypes: List<KotlinCompilerExternalTypeUsage>,
         val externalCallables: List<KotlinCompilerExternalCallableUsage>,
+        val externalFields: List<KotlinCompilerExternalFieldUsage>,
     )
 
     private fun parseUsages(
@@ -874,6 +896,7 @@ class KotlinCompilerDiagnostics private constructor(
         val internal = mutableListOf<KotlinCompilerResolvedUsage>()
         val externalTypes = mutableListOf<KotlinCompilerExternalTypeUsage>()
         val externalCallables = mutableListOf<KotlinCompilerExternalCallableUsage>()
+        val externalFields = mutableListOf<KotlinCompilerExternalFieldUsage>()
         encoded.forEach { item ->
             val value = item as? JsonObject
                 ?: throw SymbolPayloadException("kotlin.compilerUsageFieldsInvalid")
@@ -900,7 +923,18 @@ class KotlinCompilerDiagnostics private constructor(
                         JVM_METHOD_DESCRIPTOR.matches(descriptor)
                 }
             }
-            if (targetId == null && externalTypeIdentity == null && externalCallableIdentity == null) {
+            val externalFieldIdentity = targetIdentity.removePrefix(EXTERNAL_JVM_FIELD_PREFIX).takeIf {
+                execution.captureExternalJavaFields && targetId == null && targetIdentity.startsWith(EXTERNAL_JVM_FIELD_PREFIX)
+            }?.let { identity ->
+                val owner = identity.substringBefore('#', "")
+                val member = identity.substringAfter('#', "")
+                val name = member.substringBefore(':', "")
+                val descriptor = member.substringAfter(':', "")
+                Triple(owner, name, descriptor).takeIf {
+                    SYMBOL_IDENTITY.matches(owner) && JVM_NAME.matches(name) && JVM_FIELD_DESCRIPTOR.matches(descriptor)
+                }
+            }
+            if (targetId == null && externalTypeIdentity == null && externalCallableIdentity == null && externalFieldIdentity == null) {
                 throw SymbolPayloadException("kotlin.compilerUsageTargetInvalid")
             }
             val selectionText = value.string("selectionText")?.takeIf {
@@ -938,9 +972,9 @@ class KotlinCompilerDiagnostics private constructor(
                 source.content.substring(start, end) != selectionText) {
                 throw SymbolPayloadException("kotlin.compilerUsageRangeInvalid")
             }
-            val targetKey = targetId?.value ?: externalTypeIdentity ?: externalCallableIdentity!!.let {
+            val targetKey = targetId?.value ?: externalTypeIdentity ?: externalCallableIdentity?.let {
                 "${it.first}#${it.second}${it.third}"
-            }
+            } ?: targetIdentity
             if (!unique.add("$relative\u0000$start\u0000$end\u0000$targetKey")) {
                 throw SymbolPayloadException("kotlin.compilerUsageDuplicate")
             }
@@ -948,6 +982,11 @@ class KotlinCompilerDiagnostics private constructor(
             when {
                 targetId != null -> internal += KotlinCompilerResolvedUsage(targetId, location)
                 externalTypeIdentity != null -> externalTypes += KotlinCompilerExternalTypeUsage(externalTypeIdentity, location)
+                externalFieldIdentity != null -> {
+                    val (owner, name, descriptor) = externalFieldIdentity
+                    if (selectionText != name) throw SymbolPayloadException("kotlin.compilerUsageSelectionInvalid")
+                    externalFields += KotlinCompilerExternalFieldUsage(owner, name, descriptor, location)
+                }
                 else -> externalCallables += KotlinCompilerExternalCallableUsage(
                     externalCallableIdentity!!.first,
                     externalCallableIdentity.second,
@@ -963,6 +1002,8 @@ class KotlinCompilerDiagnostics private constructor(
                 { it.location.range.start.character }, { it.jvmBinaryName })),
             externalCallables.sortedWith(compareBy({ it.location.path.toString() }, { it.location.range.start.line },
                 { it.location.range.start.character }, { it.jvmOwner }, { it.callableName }, { it.jvmDescriptor })),
+            externalFields.sortedWith(compareBy({ it.location.path.toString() }, { it.location.range.start.line },
+                { it.location.range.start.character }, { it.jvmOwner }, { it.fieldName }, { it.jvmDescriptor })),
         )
     }
 
@@ -1313,6 +1354,7 @@ class KotlinCompilerDiagnostics private constructor(
         val requestTimeoutMillis: Long,
         val bridgeClass: Class<*>,
         val captureLocalVariables: Boolean = false,
+        val captureExternalJavaFields: Boolean = false,
     ) {
         init {
             require(requestTimeoutMillis in 1..REQUEST_TIMEOUT_MILLIS)
@@ -1346,6 +1388,7 @@ class KotlinCompilerDiagnostics private constructor(
         private const val MAX_EPHEMERAL_CLASS_FILES = 10_000
         private const val MAX_EPHEMERAL_CLASS_BYTES = 128L * 1024L * 1024L
         private const val EXTERNAL_JVM_TYPE_PREFIX = "external-jvm-type-v1:"
+        private const val EXTERNAL_JVM_FIELD_PREFIX = "external-jvm-field-v1:"
         private const val EXTERNAL_JVM_CALLABLE_PREFIX = "external-jvm-callable-v1:"
         private const val MAX_XML_BYTES = 6 * 1024 * 1024
         private val JSON = Json { isLenient = false; ignoreUnknownKeys = false }
