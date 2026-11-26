@@ -235,6 +235,16 @@ compilation cannot establish evidence, they refuse with
 non-generated Java MAIN in the same source-owning module with regular external
 dependencies and no unqualified upstream workspace binaries.
 
+For `intelligence.query` references, discover `mixedJvmMainToTestReferences`.
+On a saved public Kotlin MAIN function with exact JVM identity, the daemon can
+add Kotlin callers from the same module's qualified TEST source set. It compiles
+the test sources against disposable MAIN classes and the evaluated TEST
+classpath, including before the first build. MAIN keeps its own classpath.
+The coverage flag `sameModuleKotlinTestsAnalyzed` is true when this TEST phase
+establishes evidence for the selected function. References remain partial and
+each returned destination has its saved `referenceContentSha256`. Existing
+qualified MAIN Kotlin and Java references remain in the response.
+
 Discover saved Kotlin-to-upstream-Java method definitions through
 `intelligence.query.features.kotlinSavedUpstreamJavaDefinition`. Send the
 same Kotlin `kind: "definition"` query with the saved cursor and evaluated

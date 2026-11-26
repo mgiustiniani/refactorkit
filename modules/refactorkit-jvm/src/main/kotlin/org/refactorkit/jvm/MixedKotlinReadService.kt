@@ -52,6 +52,7 @@ sealed interface MixedKotlinReadResult {
         val importScope: KotlinImportCompileScope? = null,
         val upstreamDefinition: KotlinUpstreamDefinition? = null,
         val testMainClasses: Set<String>? = null,
+        val testReferenceEvidence: KotlinTestReferenceEvidence? = null,
     ) : MixedKotlinReadResult
 
     data class Refused(val code: String, val message: String) : MixedKotlinReadResult
@@ -265,13 +266,16 @@ object MixedKotlinReadService {
             captureReferenceBinaries && it.matches(Regex("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"))
         }
         var kotlinBinaries: KotlinReferenceBinaries? = null
+        var testReferenceEvidence: KotlinTestReferenceEvidence? = null
         fun compileKotlin(javaClasspath: List<Path>): KotlinCompilerDiagnosticsResult {
             if (referenceModuleName == null) {
                 if (captureImportScope) return compiler.analyzeWithNamedDiagnostics(kotlinSnapshot, javaClasspath)
                 return if (javaClasspath.isEmpty()) compiler.analyze(kotlinSnapshot)
                     else compiler.analyzeWithAdditionalClasspath(kotlinSnapshot, javaClasspath)
             }
-            return compiler.analyzeWithAdditionalClasspathAndCompiledOutput(
+            var compiledBinaries: KotlinReferenceBinaries? = null
+            var compiledTests: KotlinTestReferenceEvidence? = null
+            val result = compiler.analyzeWithAdditionalClasspathAndCompiledOutput(
                 kotlinSnapshot, javaClasspath, referenceModuleName,
             ) { output ->
                 val kotlinOutput = sourceSet.attributes["kotlin.outputDirectory"]
@@ -280,10 +284,20 @@ object MixedKotlinReadService {
                     .map { workspace.resolve(it).normalize() }.toSet()
                 val mainArtifact = module.attributes["gradle.mainArtifact"]?.takeIf(String::isNotBlank)
                     ?.let { workspace.resolve(it).normalize() }?.takeIf { it.startsWith(workspace) }
-                kotlinBinaries = KotlinReferenceBinaries(
+                compiledBinaries = KotlinReferenceBinaries(
                     provider, module.id, ownedOutputs, mainArtifact, MixedKotlinReferences.fingerprints(output),
                 )
+                compiledTests = KotlinTestSourceReads.references(
+                    context, model, module, output, javaClasspath, toolchain, cancellation,
+                )
             }
+            if (result is KotlinCompilerDiagnosticsResult.Available && result.symbolFailure == null &&
+                result.diagnostics.none { it.severity == Diagnostic.Severity.ERROR }
+            ) {
+                kotlinBinaries = compiledBinaries
+                testReferenceEvidence = compiledTests
+            }
+            return result
         }
         if (javaSources.isEmpty()) {
             val visibleRoots = environment.sourceRoots + kotlinEnvironment.sourceRoots
@@ -301,6 +315,7 @@ object MixedKotlinReadService {
             }
             return MixedKotlinReadResult.Available(
                 result, emptySet(), null, MixedKotlinJavaEvidence.NO_JAVA_SOURCES, kotlinBinaries, importScope,
+                testReferenceEvidence = testReferenceEvidence,
             )
         }
         val visibleUpstreamOutputs = kotlinEnvironment.classpathEntries.map { workspace.resolve(it).normalize() }
@@ -333,8 +348,13 @@ object MixedKotlinReadService {
                         upstream = upstreamCursor != null, prove = ::prove,
                     )
                 }
-                kotlinBeforeJava(scoped, kotlinSnapshot, compiler, ownOutputs, compilerSet.classpathEntries, cancellation)
-                    ?.let { return if (it is MixedKotlinReadResult.Available) it.copy(importScope = importScope) else it }
+                kotlinBeforeJava(scoped, kotlinSnapshot, compiler, ownOutputs, compilerSet.classpathEntries, cancellation,
+                    ::compileKotlin, captureReferenceBinaries,
+                )?.let {
+                    return if (it is MixedKotlinReadResult.Available) it.copy(
+                        importScope = importScope, kotlinBinaries = kotlinBinaries, testReferenceEvidence = testReferenceEvidence,
+                    ) else it
+                }
             }
             return MixedKotlinReadResult.Refused(java.code, java.message)
         }
@@ -344,6 +364,7 @@ object MixedKotlinReadService {
         return MixedKotlinReadResult.Available(
             captured, javaSources.map { it.path }.toSet(), (java as JavaEphemeralCompilationResult.Available).outputHash,
             MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES, kotlinBinaries, importScope, upstreamProof,
+            testReferenceEvidence = testReferenceEvidence,
         )
     }
 
@@ -409,6 +430,8 @@ object MixedKotlinReadService {
         ownOutputs: Set<Path>,
         kotlinClasspath: List<Path>,
         cancellation: SemanticCancellationToken,
+        compileKotlin: (List<Path>) -> KotlinCompilerDiagnosticsResult,
+        captureReferenceBinaries: Boolean,
     ): MixedKotlinReadResult? {
         val workspace = snapshot.workspace.root
         val module = snapshot.modules.single()
@@ -418,6 +441,7 @@ object MixedKotlinReadService {
         }
         var java: JavaEphemeralCompilationResult? = null
         var binaryCollision = false
+        var independentReplay: KotlinCompilerDiagnosticsResult? = null
         val kotlin = compiler.analyzeWithNamedDiagnosticsAndCompiledOutput(kotlinSnapshot) { compiledKotlin ->
             if (!cancellation.isCancellationRequested()) {
                 val javaSnapshot = snapshot.copy(
@@ -425,6 +449,9 @@ object MixedKotlinReadService {
                 )
                 java = JavaEphemeralCompiler().compile(javaSnapshot) { javaJar ->
                     binaryCollision = hasJavaClassCollision(javaJar, kotlinClasspath, workspace)
+                    if (captureReferenceBinaries && !binaryCollision && !cancellation.isCancellationRequested()) {
+                        independentReplay = compileKotlin(listOf(javaJar))
+                    }
                 }
             }
         }
@@ -448,7 +475,7 @@ object MixedKotlinReadService {
                 ) { javaJar ->
                     if (!cancellation.isCancellationRequested()) {
                         bootstrapCollision = hasJavaClassCollision(javaJar, kotlinClasspath, workspace)
-                        if (!bootstrapCollision) replay = compiler.analyzeWithAdditionalClasspath(kotlinSnapshot, listOf(javaJar))
+                        if (!bootstrapCollision) replay = compileKotlin(listOf(javaJar))
                     }
                 }
                 if (cancellation.isCancellationRequested()) return cancelled()
@@ -479,7 +506,10 @@ object MixedKotlinReadService {
         }
         val checkedJava = java as? JavaEphemeralCompilationResult.Available ?: return null
         if (binaryCollision) return ambiguousJavaBinary()
-        return MixedKotlinReadResult.Available(kotlin, emptySet(), checkedJava.outputHash, MixedKotlinJavaEvidence.CHECKED_JAVA_CONSUMER)
+        val replay = independentReplay as? KotlinCompilerDiagnosticsResult.Available
+        val proven = replay?.takeIf { result -> result.attestation.snapshotHash == kotlinSnapshot.hash &&
+            result.attestation.process != null && result.diagnostics.none { it.severity == Diagnostic.Severity.ERROR } } ?: kotlin
+        return MixedKotlinReadResult.Available(proven, emptySet(), checkedJava.outputHash, MixedKotlinJavaEvidence.CHECKED_JAVA_CONSUMER)
     }
 
     internal fun hasJavaClassCollision(javaJar: Path, classpath: List<Path>, workspace: Path): Boolean {

@@ -17,6 +17,7 @@ import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.java.JdtJavaSemanticEvidence
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
+import org.refactorkit.kotlin.KotlinDeclarationVisibility
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -33,7 +34,11 @@ data class KotlinReferenceBinaries(
     val classes: Map<String, String>,
 )
 
-data class MixedKotlinReferenceResult(val declaration: SourceLocation, val uses: List<SourceLocation>)
+data class MixedKotlinReferenceResult(
+    val declaration: SourceLocation,
+    val uses: List<SourceLocation>,
+    val sameModuleKotlinTestsAnalyzed: Boolean,
+)
 
 /** Reuse only compiler-resolved locations and require binary origin before adding a Java consumer. */
 object MixedKotlinReferences {
@@ -74,7 +79,23 @@ object MixedKotlinReferences {
             ?: return null
         val kotlinUses = compiler.usages.filter { it.targetId == target.id }.map { it.location }
         val javaUses = javaConsumers(context, target, compiler, evidence.kotlinBinaries, cancellation)
-        return MixedKotlinReferenceResult(target.location, (kotlinUses + javaUses).distinct())
+        val tests = testConsumers(target, compiler, evidence.testReferenceEvidence)
+        return MixedKotlinReferenceResult(target.location, (kotlinUses + javaUses + tests.orEmpty()).distinct(), tests != null)
+    }
+
+    private fun testConsumers(
+        target: Symbol,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        evidence: KotlinTestReferenceEvidence?,
+    ): List<SourceLocation>? {
+        if (target.kind != Symbol.Kind.FUNCTION || evidence == null) return null
+        val declaration = compiler.declarations[target.id] ?: return null
+        if (declaration.visibility != KotlinDeclarationVisibility.PUBLIC ||
+            declaration.jvmOwner !in evidence.mainKotlinClasses ||
+            declaration.jvmName.isEmpty() || declaration.jvmDescriptor.isEmpty()
+        ) return null
+        return evidence.calls.filter { it.jvmOwner == declaration.jvmOwner &&
+            it.callableName == declaration.jvmName && it.jvmDescriptor == declaration.jvmDescriptor }.map { it.location }
     }
 
     private fun javaConsumers(

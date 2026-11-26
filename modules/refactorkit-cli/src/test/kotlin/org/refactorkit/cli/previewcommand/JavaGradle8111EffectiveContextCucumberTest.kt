@@ -73,6 +73,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-reads-bootstrap-main-without-project-outputs or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-reports-persistent-errors-in-an-uncompiled-jvm-cycle or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-checks-a-valid-jvm-cycle-before-build or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-references-include-bound-same-module-kotlin-tests or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
@@ -1090,7 +1091,8 @@ class KotlinDraftAssistSteps {
     @When("the daemon qualifies saved Kotlin TEST reads with {string} evidence")
     fun savedKotlinTestReads(case: String) {
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
-        val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven")
+        val testReferences = case.startsWith("test-references-")
+        val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven", "test-references-cold")
         if (withoutOutputs) prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
         val module = if (maven) "app" else "lib"
         val namespace = if (maven) "pkg" else "fixture"
@@ -1148,6 +1150,13 @@ class KotlinDraftAssistSteps {
         val line = "fun fromTest(): String = /* 😀 */ $owner.fromJava() + Greeter.message() + fixture.testonly.TestOnly.token()"
         Files.writeString(root.resolve(testPath), "package $namespace\n$line\n")
         val mainPath = "$module/src/main/kotlin/$namespace"
+        val mainCaller = "$mainPath/MainCaller.kt"
+        val mainCallLine = "fun fromMain(): String = Greeter.message()"
+        val testCallLine = "fun fromTestReference(): String = /* 😀 */ Greeter.message() + Shadow.message() + fixture.testonly.TestOnly.token()"
+        if (testReferences) {
+            Files.writeString(root.resolve(mainCaller), "package $namespace\n$mainCallLine\n")
+            Files.writeString(root.resolve(testPath), "package $namespace\n$testCallLine\nobject Shadow { fun message() = \"shadow\" }\n")
+        }
         val queriedPath = when (case) {
             "isolation", "main-isolated-error" -> "$mainPath/Isolation.kt".also { source ->
                 Files.writeString(root.resolve(source), "package $namespace\nimport fixture.testonly.TestOnly\nfun leak(): String = TestOnly.token()\n")
@@ -1166,6 +1175,35 @@ class KotlinDraftAssistSteps {
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
             val request = JsonObject(authority + mapOf("requestId" to JsonPrimitive("test-diagnostics"), "path" to JsonPrimitive(queriedPath)))
+            if (testReferences) {
+                val greeter = "$mainPath/Greeter.kt"
+                val declaration = Files.readAllLines(root.resolve(greeter))
+                val row = declaration.indexOfFirst { "fun message" in it }
+                val column = declaration[row].indexOf("message")
+                val results = call("intelligence.query", JsonObject(authority + buildJsonObject {
+                    put("requestId", "main-test-references")
+                    put("kind", "references"); put("languageId", "kotlin"); put("path", greeter)
+                    put("includeDeclaration", false)
+                    put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                    put("position", position(column, row))
+                }))
+                assertEquals(JsonPrimitive("ready"), results["status"], results.toString())
+                assertEquals(JsonPrimitive(false), results["complete"])
+                assertEquals(JsonPrimitive("partial"), results["completeness"])
+                assertEquals(JsonPrimitive(true), results["sameModuleKotlinTestsAnalyzed"], results.toString())
+                val refs = results.getValue("references").jsonArray.map { it.jsonObject }
+                val hashes = results.getValue("referenceContentSha256").jsonObject
+                assertEquals(refs.map { it.getValue("path").jsonPrimitive.content }.toSet(), hashes.keys)
+                hashes.forEach { (file, digest) -> assertEquals(sha(Files.readAllBytes(root.resolve(file))), digest.jsonPrimitive.content) }
+                for ((file, use) in listOf(mainCaller to mainCallLine, testPath to testCallLine)) {
+                    val start = use.indexOf("message")
+                    assertEquals(buildJsonObject {
+                        put("path", file)
+                        put("range", buildJsonObject { put("start", position(start, 1)); put("end", position(start + 7, 1)) })
+                    }, refs.single { it["path"] == JsonPrimitive(file) }, results.toString())
+                }
+                return@withSavedRefactoringDaemon
+            }
             val diagnostics = call("kotlin.diagnostics", request)
             val capabilities = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
             for (method in listOf("kotlin.diagnostics", "intelligence.query")) {

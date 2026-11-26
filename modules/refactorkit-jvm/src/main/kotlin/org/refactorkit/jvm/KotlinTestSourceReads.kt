@@ -17,6 +17,7 @@ import org.refactorkit.java.JavaBuildSourceSetContext
 import org.refactorkit.java.JavaEffectiveProjectContextProvider
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
+import org.refactorkit.kotlin.KotlinCompilerExternalCallableUsage
 import org.refactorkit.kotlin.KotlinJvmBuildModelIntegration
 import org.refactorkit.kotlin.KotlinJvmBuildModelProjector
 import org.refactorkit.kotlin.KotlinSemanticToolchain
@@ -26,6 +27,11 @@ import java.nio.file.Path
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import java.util.zip.ZipFile
+
+data class KotlinTestReferenceEvidence(
+    val mainKotlinClasses: Set<String>,
+    val calls: List<KotlinCompilerExternalCallableUsage>,
+)
 
 /** Compiles saved Kotlin tests against their evaluated dependencies and a bounded image of MAIN. */
 internal object KotlinTestSourceReads {
@@ -119,6 +125,69 @@ internal object KotlinTestSourceReads {
         } finally {
             scratch.toFile().deleteRecursively()
         }
+    }
+
+    /** Uses the exact disposable MAIN images of the references query, never the project's output tree. */
+    fun references(
+        context: JavaBoundContext,
+        model: BuildModel,
+        module: BuildModule,
+        kotlinOutput: Path,
+        javaClasspath: List<Path>,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): KotlinTestReferenceEvidence? {
+        val snapshot = context.snapshot
+        val workspace = snapshot.workspace.root
+        val kotlinModel = snapshot.buildModels.singleOrNull {
+            it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && it.status == BuildModelStatus.AVAILABLE
+        } ?: return null
+        val projectedModule = kotlinModel.modules.singleOrNull { it.attributes["baseModelProvider"] == model.providerId &&
+            it.attributes["baseModuleId"] == module.id } ?: return null
+        val projected = projectedModule.sourceSets.singleOrNull { owned ->
+            module.sourceSets.any { it.id == owned.id && (it.kind == SourceSetKind.TEST ||
+                model.providerId == "maven-effective-v1" && it.kind == SourceSetKind.CUSTOM && it.attributes["visibility"] == "test") }
+        } ?: return null
+        val test = module.sourceSets.single { it.id == projected.id }
+        val javaTest = if (test.kind == SourceSetKind.TEST) test else module.sourceSets.singleOrNull {
+            it.kind == SourceSetKind.TEST && it.outputDirectories.isNotEmpty() &&
+                it.outputDirectories.toSet() == test.outputDirectories.toSet()
+        } ?: return null
+        val environment = context.view.environments[JavaEffectiveProjectContextProvider.key(model.providerId, module.id, test.id)]
+            ?: return null
+        val ownedOutputs = module.sourceSets.flatMap { it.outputDirectories }.map { workspace.resolve(it).normalize() }.toSet()
+        val external = environment.classpathEntries.filterNot { workspace.resolve(it).normalize() in ownedOutputs }
+        if (external.any { workspace.resolve(it).normalize().startsWith(workspace) }) return null
+        val tests = snapshot.files.filter { it.languageId == "kotlin" && it.path.toString().endsWith(".kt") &&
+            projected.sourceRoots.any(it.path::startsWith) }
+        if (tests.isEmpty() || tests.any { file -> projected.generatedSourceRoots.any(file.path::startsWith) } ||
+            snapshot.files.any { it.languageId == "java" && javaTest.sourceRoots.any(it.path::startsWith) }
+        ) return null
+        val testSet = test.copy(classpathEntries = external, moduleDependencies = emptyList())
+        val scoped = KotlinJvmBuildModelIntegration.attach(snapshot.copy(
+            files = tests,
+            buildModels = listOf(model.copy(modules = listOf(module.copy(sourceSets = listOf(testSet))))),
+        ), toolchain)
+        return runCatching {
+            val scratch = Files.createTempDirectory("refactorkit-kotlin-test-references-")
+            try {
+                val kotlinJar = scratch.resolve("kotlin-main.jar")
+                val mainClasses = archive(listOf(kotlinOutput.toRealPath()), kotlinJar, cancellation)
+                val mainClasspath = javaClasspath + listOf(kotlinJar)
+                if (mainClasses.isEmpty() || cancellation.isCancellationRequested() ||
+                    mainClasspath.any { MixedKotlinReadService.hasJavaClassCollision(it, external, workspace) }
+                ) return null
+                val compiled = KotlinCompilerDiagnostics(toolchain).analyzeWithAdditionalClasspath(scoped, mainClasspath)
+                    as? KotlinCompilerDiagnosticsResult.Available ?: return null
+                if (cancellation.isCancellationRequested() || compiled.attestation.snapshotHash != scoped.hash ||
+                    compiled.attestation.process == null || compiled.symbolFailure != null ||
+                    compiled.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }
+                ) return null
+                KotlinTestReferenceEvidence(mainClasses, compiled.externalCallableUsages)
+            } finally {
+                scratch.toFile().deleteRecursively()
+            }
+        }.getOrNull()
     }
 
     private fun bootstrapMain(

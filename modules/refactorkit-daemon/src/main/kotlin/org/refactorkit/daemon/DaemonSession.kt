@@ -1816,6 +1816,7 @@ class DaemonSession(
                 put("total", allReferences.size); put("returned", returnedReferences.size)
                 put("truncated", returnedReferences.size < allReferences.size)
                 put("complete", false); put("warningCount", 1)
+                put("sameModuleKotlinTestsAnalyzed", requireNotNull(usages).sameModuleKotlinTestsAnalyzed)
                 put("references", buildJsonArray { returnedReferences.forEach { add(intelligenceLocationToJson(it)) } })
                 put("referenceContentSha256", requireNotNull(referenceHashes))
             }
@@ -5333,6 +5334,7 @@ class DaemonSession(
                     "kotlinSavedUpstreamJavaDefinition" to true,
                     "mixedJvmReferences" to true,
                     "mixedJvmReferenceContentHashes" to true,
+                    "mixedJvmMainToTestReferences" to true,
                     "kotlinImmutableEditorOverlayCompletion" to true,
                     "kotlinImmutableEditorOverlayHover" to true,
                     "kotlinImmutableEditorOverlaySignatureHelp" to true,

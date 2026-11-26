@@ -147,3 +147,16 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | build        |
       | Maven        |
       | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-references-include-bound-same-module-kotlin-tests
+  Scenario Outline: Saved Kotlin MAIN references include bound same module Kotlin tests
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                 |
+      | Maven        | test-references-cold |
+      | Gradle multi | test-references-cold |
+      | Maven        | test-references-warm |
+      | Gradle multi | test-references-warm |
