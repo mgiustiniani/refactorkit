@@ -667,7 +667,7 @@ class DaemonSession(
             return mixedKotlinNavigation(p, cancellation)
         }
         if ("javaContext" in p) {
-            if (p.string("languageId") == "kotlin" && p.string("kind") in setOf("completion", "hover", "signatureHelp", "quickFix") &&
+            if (p.string("languageId") == "kotlin" && p.string("kind") in setOf("completion", "hover", "signatureHelp", "quickFix", "diagnostics") &&
                 (p["sourceAuthority"] as? JsonObject)?.string("kind") == "immutable-editor-overlay"
             ) return kotlinDraftAssistQuery(p, cancellation)
             return if (p.string("languageId") == "kotlin" && p.string("kind") in setOf("definition", "references")) {
@@ -1545,14 +1545,19 @@ class DaemonSession(
         )
         val root = workspaceRoot ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
         val path = protocolRelativePath(params.string("path") ?: missing("path"))
-        val position = params["position"] as? JsonObject ?: missing("position")
-        val line = position.string("line")?.toIntOrNull() ?: missing("position.line")
-        val character = position.string("character")?.toIntOrNull() ?: missing("position.character")
-        if (line < 0 || character < 0) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "position must be non-negative")
+        val diagnostics = kind == "diagnostics"
+        val point = if (!diagnostics) {
+            val position = params["position"] as? JsonObject ?: missing("position")
+            val line = position.string("line")?.toIntOrNull() ?: missing("position.line")
+            val character = position.string("character")?.toIntOrNull() ?: missing("position.character")
+            if (line < 0 || character < 0) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "position must be non-negative")
+            SourcePosition(line, character)
+        } else null
+        val maximum = if (diagnostics) ProtocolLimits.MAX_PREVIEW_DIAGNOSTICS else ProtocolLimits.MAX_SYMBOL_RESULTS
         val limit = params.string("limit")?.toIntOrNull()
             ?: if ("limit" in params) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "limit must be an integer")
-            else ProtocolLimits.MAX_SYMBOL_RESULTS
-        if (limit !in 1..ProtocolLimits.MAX_SYMBOL_RESULTS) {
+            else maximum
+        if (limit !in 1..maximum) {
             throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Kotlin draft query limit exceeds its bound")
         }
         val operation = when (kind) {
@@ -1560,25 +1565,25 @@ class DaemonSession(
             "hover" -> KotlinDraftAssistKind.HOVER
             "signatureHelp" -> KotlinDraftAssistKind.SIGNATURE_HELP
             "quickFix" -> KotlinDraftAssistKind.ADD_MISSING_IMPORT
+            "diagnostics" -> null
             else -> error("Unexpected Kotlin draft query")
         }
         val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
             val overlay = parseIntelligenceOverlay(params.getValue("sourceAuthority").jsonObject, context.snapshot, "kotlin")
             val quickFix = operation == KotlinDraftAssistKind.ADD_MISSING_IMPORT
-            val verifyDocument = quickFix || "expectedDocumentVersion" in params || "expectedDocumentSha256" in params
+            val verifyDocument = diagnostics || quickFix || "expectedDocumentVersion" in params || "expectedDocumentSha256" in params
             val stale = verifyDocument && !matchesKotlinDraftDocument(params, overlay, path)
-            val assist = if (stale) {
-                KotlinDraftAssistResult.Refused("kotlin.draftAuthorityStale", "The selected Kotlin document version or hash is stale")
-            } else {
-                KotlinDraftAssist.query(
-                    overlay, operation, path, SourcePosition(line, character), limit, context.view.contextHash, cancellation,
-                    quickFixContext = context.takeIf { quickFix },
-                ) { snapshot ->
-                    MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, cancellation,
-                        captureImportScope = quickFix,
-                        testEditorDocuments = overlay.documents.map { it.path }.toSet(),
-                    )
-                }
+            fun analyze(snapshot: ProjectSnapshot) = MixedKotlinReadService.analyzeDraft(
+                context, snapshot, path, toolchain, cancellation, captureImportScope = quickFix,
+                testEditorDocuments = overlay.documents.map { it.path }.toSet(), captureDraftDiagnosticRanges = diagnostics,
+            )
+            val assist = when {
+                stale -> KotlinDraftAssistResult.Refused("kotlin.draftAuthorityStale", "The selected Kotlin document version or hash is stale")
+                operation == null -> KotlinDraftAssist.diagnostics(overlay, path, limit, context.view.contextHash, cancellation, ::analyze)
+                else -> KotlinDraftAssist.query(
+                    overlay, operation, path, checkNotNull(point), limit, context.view.contextHash, cancellation,
+                    quickFixContext = context.takeIf { quickFix }, analyze = ::analyze,
+                )
             }
             overlay to assist
         }
@@ -1599,6 +1604,18 @@ class DaemonSession(
                 put("javaEvidence", it.protocolId)
             }
             when (val payload = assist.payload) {
+                is KotlinDraftAssistPayload.Diagnostics -> {
+                    val truncated = payload.items.size < payload.total
+                    put("path", ProtocolPath.serialize(payload.path))
+                    put("coverage", "compiler-diagnostics"); put("complete", !truncated)
+                    put("total", payload.total); put("returned", payload.items.size); put("truncated", truncated)
+                    put("items", buildJsonArray { payload.items.forEach { diagnostic -> add(buildJsonObject {
+                        put("severity", diagnostic.severity.name.lowercase())
+                        put("code", diagnostic.code); put("message", diagnostic.message)
+                        put("location", intelligenceLocationToJson(requireNotNull(diagnostic.location)))
+                        put("locationPrecision", diagnostic.locationPrecision.name.lowercase().replace('_', '-'))
+                    }) } })
+                }
                 is KotlinDraftAssistPayload.AddMissingImport -> put("actions", buildJsonArray { add(buildJsonObject {
                     put("id", "kotlin.addMissingImport")
                     put("title", "Import ${payload.qualifiedName}")
@@ -5481,6 +5498,8 @@ class DaemonSession(
                     "kotlinImmutableEditorOverlayCompletion" to true,
                     "kotlinImmutableEditorOverlayHover" to true,
                     "kotlinImmutableEditorOverlaySignatureHelp" to true,
+                    "kotlinImmutableEditorOverlayDiagnostics" to true,
+                    "kotlinTestDraftDiagnostics" to true,
                     "kotlinDraftOpenCallSignatureHelp" to true,
                     "kotlinDraftReceiverCompletion" to true,
                     "kotlinDraftJvmBindingHover" to true,

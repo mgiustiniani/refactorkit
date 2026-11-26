@@ -85,3 +85,18 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-import-jdk-hidden     |
       | Maven        | test-import-jdk-exported   |
       | Gradle multi | test-import-jdk-exported   |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-draft-diagnostics-report-compiler-ranges
+  Scenario Outline: Versioned Kotlin draft diagnostics report compiler ranges
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon diagnoses an immutable Kotlin draft with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case             |
+      | Maven        | main             |
+      | Gradle multi | main             |
+      | Maven        | test-diagnostics |
+      | Gradle multi | test-diagnostics |
+      | Maven        | truncated        |
+      | Gradle multi | stale            |

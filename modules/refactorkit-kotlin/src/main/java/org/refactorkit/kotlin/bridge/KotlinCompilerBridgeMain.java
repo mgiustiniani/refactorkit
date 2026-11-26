@@ -4,8 +4,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -15,6 +13,11 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.jetbrains.kotlin.cli.common.ExitCode;
+import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity;
+import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSourceLocation;
+import org.jetbrains.kotlin.cli.common.messages.MessageRenderer;
+import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler;
 
 /** Minimal isolated entry point for the explicitly supplied Kotlin compiler. */
 public final class KotlinCompilerBridgeMain {
@@ -41,22 +44,13 @@ public final class KotlinCompilerBridgeMain {
             System.arraycopy(args, 3, compilerArguments, 0, compilerArguments.length);
             BridgeInputs inputs = validateCompilerArguments(overlay, compilerArguments);
 
-            Class<?> compilerClass = Class.forName("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", true,
-                Thread.currentThread().getContextClassLoader());
-            Class<?> servicesClass = Class.forName("org.jetbrains.kotlin.config.Services", true,
-                Thread.currentThread().getContextClassLoader());
-            Object compiler = compilerClass.getConstructor().newInstance();
-            Field emptyField = servicesClass.getField("EMPTY");
-            Object services = emptyField.get(null);
-            Method execute = compilerClass.getMethod("execAndOutputXml", PrintStream.class, servicesClass, String[].class);
-
             BoundedOutputStream bounded = new BoundedOutputStream(MAX_XML_BYTES);
-            Object exitCode;
+            ExitCode exitCode;
             try (PrintStream output = new PrintStream(bounded, false, "UTF-8")) {
-                exitCode = execute.invoke(compiler, output, services, compilerArguments);
+                exitCode = new K2JVMCompiler().exec(output, XML_WITH_RANGES, compilerArguments);
             }
             String xmlBase64 = Base64.getEncoder().encodeToString(bounded.toByteArray());
-            String exitName = exitCode instanceof Enum<?> ? ((Enum<?>) exitCode).name() : "UNKNOWN";
+            String exitName = exitCode.name();
             String symbolPayload = "\"symbolsComplete\":false,\"symbolFailure\":\"kotlin.symbolCompilationFailed\"";
             if ("OK".equals(exitName)) {
                 try {
@@ -89,6 +83,24 @@ public final class KotlinCompilerBridgeMain {
             fail("kotlin.compilerBridgeFailed");
         }
     }
+
+    // The compiler supplies range endpoints that its standard XML renderer omits.
+    private static final MessageRenderer XML_WITH_RANGES = new MessageRenderer() {
+        @Override public String renderPreamble() { return XML.renderPreamble(); }
+        @Override public String renderConclusion() { return XML.renderConclusion(); }
+        @Override public String getName() { return XML.getName(); }
+        @Override public String renderUsage(String usage) { return XML.renderUsage(usage); }
+
+        @Override
+        public String render(CompilerMessageSeverity severity, String message, CompilerMessageSourceLocation location) {
+            String rendered = XML.render(severity, message, location);
+            if (location == null || location.getLineEnd() <= 0 || location.getColumnEnd() <= 0) return rendered;
+            int tagEnd = rendered.indexOf('>');
+            if (tagEnd < 0) return rendered;
+            return rendered.substring(0, tagEnd) + " lineEnd=\"" + location.getLineEnd()
+                + "\" columnEnd=\"" + location.getColumnEnd() + "\"" + rendered.substring(tagEnd);
+        }
+    };
 
     private static BridgeInputs validateCompilerArguments(Path overlay, String[] arguments) throws IOException {
         if (arguments.length == 0 || arguments.length > 4096) throw new IllegalArgumentException();

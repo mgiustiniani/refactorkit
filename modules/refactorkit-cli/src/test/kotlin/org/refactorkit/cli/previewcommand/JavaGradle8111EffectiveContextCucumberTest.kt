@@ -29,6 +29,7 @@ import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import javax.tools.ToolProvider
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import io.cucumber.junit.platform.engine.Constants.FILTER_TAGS_PROPERTY_NAME
@@ -100,6 +101,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-preserves-other-callable-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-reorder-int-parameters-preserves-argument-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-test-reorder-int-parameters-preserves-test-bindings or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-draft-diagnostics-report-compiler-ranges or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-int-to-long-preserves-test-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-int-to-long-preserves-existing-results or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-006#saved-kotlin-test-remove-int-parameter-preserves-test-bindings or " +
@@ -721,6 +723,110 @@ class KotlinDraftAssistSteps {
             assertEquals(before, images())
             savedRefactoringRolledBack = true
         }
+    }
+
+    @When("the daemon diagnoses an immutable Kotlin draft with {string} evidence")
+    fun diagnoseKotlinDraft(mode: String) {
+        if (mode == "test-diagnostics") return savedKotlinTestReads(mode)
+        prepareSavedKotlinCycle()
+        val source = root.resolve(path)
+        val file = source.resolveSibling("DraftDiagnostics.kt")
+        val owner = if (maven) "Runner" else "Helper"
+        val packageLine = Files.readAllLines(source).first()
+        Files.writeString(file, "$packageLine\nval draftLabel: String = /* 😀 */ $owner.fromJava()\n")
+        before = images()
+        withSavedRefactoringDaemon { daemon, start -> verifyKotlinDraftDiagnostics(file, mode, daemon, start()) }
+    }
+
+    private fun verifyKotlinDraftDiagnostics(file: Path, mode: String, daemon: DaemonSession, authority: JsonObject) {
+        val saved = Files.readString(file)
+        val test = mode == "test-diagnostics"
+        val valid = if (test) "TestOnly.token()" else if (maven) "Runner.fromJava()" else "Helper.fromJava()"
+        val name = "missingDraftValue"
+        val relative = root.relativize(file).joinToString("/")
+        val broken = saved.replace(valid, "$name()")
+        assertNotEquals(saved, broken)
+        fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+        val features = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+            .single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
+        assertEquals(JsonPrimitive(true), features["kotlinImmutableEditorOverlayDiagnostics"])
+        assertEquals(JsonPrimitive(true), features["kotlinTestDraftDiagnostics"])
+        fun request(text: String, version: Int, limit: Int? = null) = JsonObject(authority + buildJsonObject {
+            put("requestId", "draft-diagnostics-$version")
+            put("kind", "diagnostics")
+            put("languageId", "kotlin")
+            put("path", relative)
+            put("expectedDocumentVersion", version)
+            put("expectedDocumentSha256", sha(text.toByteArray(Charsets.UTF_8)))
+            if (limit != null) put("limit", limit)
+            put("sourceAuthority", buildJsonObject {
+                put("kind", "immutable-editor-overlay")
+                put("documents", buildJsonArray { add(buildJsonObject {
+                    put("path", relative); put("version", version); put("content", text)
+                }) })
+            })
+        })
+        fun attest(reply: JsonObject, text: String, version: Int, total: Int, returned: Int) {
+            assertEquals(JsonPrimitive("ready"), reply["status"], reply.toString())
+            assertEquals(JsonPrimitive("compiler-diagnostics"), reply["coverage"])
+            assertEquals(JsonPrimitive("kotlin-k2-draft-assist-v1"), reply["providerId"])
+            assertEquals(JsonPrimitive(relative), reply["path"])
+            assertEquals(authority["expectedSnapshotHash"], reply["snapshotHash"])
+            assertEquals(authority["expectedIndexGeneration"], reply["indexGeneration"])
+            assertEquals(JsonPrimitive(total), reply["total"])
+            assertEquals(JsonPrimitive(returned), reply["returned"])
+            assertEquals(JsonPrimitive(returned < total), reply["truncated"])
+            assertEquals(JsonPrimitive(returned == total), reply["complete"])
+            val overlay = reply.getValue("sourceAuthority").jsonObject
+            assertEquals(JsonPrimitive("immutable-editor-overlay"), overlay["kind"])
+            assertEquals(authority["expectedSnapshotHash"], overlay["baseSnapshotHash"])
+            val document = overlay.getValue("documents").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive(relative), document["path"])
+            assertEquals(JsonPrimitive(version), document["version"])
+            assertEquals(JsonPrimitive(sha(text.toByteArray(Charsets.UTF_8))), document["contentSha256"])
+            if (test) {
+                assertEquals(JsonPrimitive("test"), reply["sourceSetKind"])
+                assertEquals(JsonPrimitive("saved-main-source-classes"), reply["javaEvidence"])
+            }
+        }
+
+        if (mode == "stale") {
+            val base = request(broken, 7)
+            val mismatches = listOf("expectedDocumentVersion" to JsonPrimitive(6), "expectedDocumentSha256" to JsonPrimitive("0".repeat(64)))
+            mismatches.forEach { mismatch ->
+                val result = call("intelligence.query", JsonObject(base + mismatch))
+                assertEquals(JsonPrimitive("refused"), result["status"], result.toString())
+                assertEquals(JsonPrimitive("kotlin.draftAuthorityStale"), result.getValue("error").jsonObject["code"])
+            }
+        } else {
+            val truncated = mode == "truncated"
+            val text = if (truncated) broken + "val second: String = anotherMissingDraftValue()\n" else broken
+            val first = call("intelligence.query", request(text, 7, if (truncated) 1 else null))
+            attest(first, text, 7, if (truncated) 2 else 1, 1)
+            val diagnostic = first.getValue("items").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive("error"), diagnostic["severity"])
+            assertEquals(JsonPrimitive("KOTLIN_UNRESOLVED_REFERENCE"), diagnostic["code"])
+            assertEquals(JsonPrimitive("exact-range"), diagnostic["locationPrecision"])
+            assertTrue(diagnostic.getValue("message").jsonPrimitive.content.contains(name))
+            val location = diagnostic.getValue("location").jsonObject
+            assertEquals(JsonPrimitive(relative), location["path"])
+            val row = text.lines().indexOfFirst { name in it }
+            val column = text.lines()[row].indexOf(name)
+            val range = location.getValue("range").jsonObject
+            assertEquals(position(column, row), range["start"])
+            assertEquals(position(column + name.length, row), range["end"])
+
+            val fixedText = saved.replace("draftLabel", "fixedDraftLabel")
+            val fixed = call("intelligence.query", request(fixedText, 8))
+            attest(fixed, fixedText, 8, 0, 0)
+            assertTrue(fixed.getValue("items").jsonArray.isEmpty())
+            assertNotEquals(first.getValue("sourceAuthority").jsonObject["overlayHash"],
+                fixed.getValue("sourceAuthority").jsonObject["overlayHash"])
+            attest(first, text, 7, if (truncated) 2 else 1, 1)
+        }
+        assertEquals(saved, Files.readString(file))
+        assertEquals(before, images())
+        Files.walk(root).use { entries -> assertFalse(entries.anyMatch { it.toString().endsWith(".class") }) }
     }
 
     @When("the daemon widens a saved Kotlin integer parameter with {string} evidence")
@@ -1895,6 +2001,7 @@ class KotlinDraftAssistSteps {
         val testReferences = case.startsWith("test-references-")
         val ownedReferences = case.startsWith("test-owned-references-")
         val testEditor = case.startsWith("editor-test-")
+        val testDraftDiagnostics = case == "test-diagnostics"
         val testRename = case.startsWith("test-rename-")
         val testDelete = case.startsWith("test-delete-")
         val testReorder = case.startsWith("test-reorder-")
@@ -1914,7 +2021,7 @@ class KotlinDraftAssistSteps {
         val exportedJdkImport = case == "test-import-jdk-exported"
         val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven", "test-references-cold",
             "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
-            "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused")
+            "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused", "test-diagnostics")
         if (withoutOutputs || (testRename || testDelete || testOrganize || testFormat || localInitializer || testMethod || testReorder || testAdd || testRemove || testWiden) && !case.endsWith("-warm")) {
             prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
         }
@@ -2128,6 +2235,8 @@ class KotlinDraftAssistSteps {
         if (testAdd) Files.writeString(root.resolve(testPath), additionFixture("package $namespace", case, owner))
         if (testRemove) Files.writeString(root.resolve(testPath), removalFixture("package $namespace", case, owner))
         if (testWiden) Files.writeString(root.resolve(testPath), wideningFixture("package $namespace", case, owner))
+        if (testDraftDiagnostics) Files.writeString(root.resolve(testPath),
+            "package $namespace\nimport fixture.testonly.TestOnly\nval draftLabel: String = /* 😀 */ TestOnly.token()\n")
         val queriedPath = when (case) {
             "isolation", "main-isolated-error" -> "$mainPath/Isolation.kt".also { source ->
                 Files.writeString(root.resolve(source), "package $namespace\nimport fixture.testonly.TestOnly\nfun leak(): String = TestOnly.token()\n")
@@ -2145,6 +2254,10 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon(repository?.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
+            if (testDraftDiagnostics) {
+                verifyKotlinDraftDiagnostics(root.resolve(testPath), case, daemon, authority)
+                return@withSavedRefactoringDaemon
+            }
             if (testWiden) {
                 verifyWidenParameter(root.resolve(testPath), case, daemon, authority, start)
                 return@withSavedRefactoringDaemon

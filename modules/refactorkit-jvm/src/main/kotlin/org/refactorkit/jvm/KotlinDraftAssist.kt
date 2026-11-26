@@ -21,6 +21,7 @@ import java.security.MessageDigest
 enum class KotlinDraftAssistKind { COMPLETION, HOVER, SIGNATURE_HELP, ADD_MISSING_IMPORT }
 
 sealed interface KotlinDraftAssistPayload {
+    data class Diagnostics(val path: Path, val items: List<Diagnostic>, val total: Int) : KotlinDraftAssistPayload
     data class AddMissingImport(val path: Path, val qualifiedName: String, val edit: TextEdit) : KotlinDraftAssistPayload
     data class Completion(val items: List<SemanticCompletionItem>) : KotlinDraftAssistPayload
     data class Hover(val range: SourceRange, val signature: String) : KotlinDraftAssistPayload
@@ -53,6 +54,46 @@ object KotlinDraftAssist {
     private val packageDirective = Regex("""package[ 	]+$IDENTIFIER(?:\.$IDENTIFIER)*[ 	]*""")
     private val parameter = Regex("""$IDENTIFIER[ \t]*:[ \t]*$TYPE""")
     private val header = Regex("""($IDENTIFIER)[ \t]*\(([ \t]*(?:${parameter.pattern}(?:[ \t]*,[ \t]*${parameter.pattern}){0,7})?[ \t]*)\)[ \t]*:[ \t]*($TYPE)(?=[ \t\r\n={;]|$)""")
+
+    fun diagnostics(
+        overlay: ImmutableEditorOverlay,
+        path: Path,
+        limit: Int,
+        contextHash: String,
+        cancellation: SemanticCancellationToken,
+        analyze: (ProjectSnapshot) -> MixedKotlinReadResult,
+    ): KotlinDraftAssistResult {
+        if (overlay.documents.singleOrNull()?.path != path) {
+            return refused("kotlin.draftDiagnosticsScopeUnavailable", "Draft diagnostics require the selected Kotlin document")
+        }
+        if (cancellation.isCancellationRequested()) return cancelled()
+        val mixed = when (val read = analyze(overlay.providerSnapshot)) {
+            is MixedKotlinReadResult.Refused -> return refused(read.code, read.message)
+            is MixedKotlinReadResult.Available -> read
+        }
+        if (cancellation.isCancellationRequested()) return cancelled()
+        val compiler = when (val result = mixed.compiler) {
+            is KotlinCompilerDiagnosticsResult.Refused ->
+                return refused(result.reason.code ?: "kotlin.draftDiagnosticsUnavailable", result.reason.message)
+            is KotlinCompilerDiagnosticsResult.Error ->
+                return refused(result.failure.code ?: "kotlin.draftDiagnosticsUnavailable", result.failure.message)
+            is KotlinCompilerDiagnosticsResult.Available -> result
+        }
+        if (compiler.attestation.process == null) {
+            return refused("kotlin.draftDiagnosticsUnavailable", "The Kotlin compiler did not attest diagnostics for the draft")
+        }
+        if (compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR && it.location?.path != path }) {
+            return refused("kotlin.draftDiagnosticsScopeIncomplete", "Compilation reports an error outside the selected Kotlin draft")
+        }
+        val values = compiler.diagnostics.filter { it.location?.path == path }
+        val proof = compiler.attestation
+        val fingerprint = hash(listOf(contextHash, overlay.baseSnapshotHash, overlay.overlayHash, "diagnostics", path.toString(),
+            proof.snapshotHash, proof.toolchainProjectionHash, proof.buildProjectionHash, proof.ephemeralClasspathHash))
+        return KotlinDraftAssistResult.Ready(
+            KotlinDraftAssistPayload.Diagnostics(path, values.take(limit), values.size),
+            fingerprint, mixed.javaEvidence.takeIf { mixed.testMainClasses != null },
+        )
+    }
 
     fun query(
         overlay: ImmutableEditorOverlay,
@@ -164,12 +205,13 @@ object KotlinDraftAssist {
             }
         }
         if (cancellation.isCancellationRequested()) return cancelled()
-        val hash = MessageDigest.getInstance("SHA-256").digest(
-            (listOf(contextHash, overlay.baseSnapshotHash, overlay.overlayHash, kind.name, path.toString(), point.toString()) + proofs)
-                .joinToString("\u0000").toByteArray(Charsets.UTF_8),
-        ).joinToString("") { "%02x".format(it) }
-        return KotlinDraftAssistResult.Ready(payload, hash, testJavaEvidence)
+        val provenance = hash(listOf(contextHash, overlay.baseSnapshotHash, overlay.overlayHash, kind.name, path.toString(), point.toString()) + proofs)
+        return KotlinDraftAssistResult.Ready(payload, provenance, testJavaEvidence)
     }
+
+    private fun hash(values: List<String>): String = MessageDigest.getInstance("SHA-256")
+        .digest(values.joinToString("\u0000").toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
 
     private fun missingImport(
         project: ProjectSnapshot,

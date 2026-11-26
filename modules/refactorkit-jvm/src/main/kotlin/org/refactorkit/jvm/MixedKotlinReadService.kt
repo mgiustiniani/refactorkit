@@ -124,6 +124,7 @@ object MixedKotlinReadService {
         captureImportScope: Boolean = false,
         testEditorDocuments: Set<Path>? = null,
         captureInitializerExpressions: Boolean = false,
+        captureDraftDiagnosticRanges: Boolean = false,
     ): MixedKotlinReadResult {
         val saved = context.snapshot
         require(draft.workspace == saved.workspace && draft.buildModels == saved.buildModels &&
@@ -131,7 +132,7 @@ object MixedKotlinReadService {
         return analyzeSnapshot(context, draft, path, toolchain, cancellation, captureReferenceBinaries = false,
             captureLocalVariables = captureLocalVariables, captureExternalJavaFields = captureExternalJavaFields,
             captureImportScope = captureImportScope, testEditorDocuments = testEditorDocuments,
-            captureInitializerExpressions = captureInitializerExpressions)
+            captureInitializerExpressions = captureInitializerExpressions, captureDraftDiagnosticRanges = captureDraftDiagnosticRanges)
     }
 
     private fun analyzeSnapshot(
@@ -148,6 +149,7 @@ object MixedKotlinReadService {
         savedNavigation: KotlinCompilerSavedNavigation? = null,
         upstreamCursor: SourceLocation? = null,
         captureInitializerExpressions: Boolean = false,
+        captureDraftDiagnosticRanges: Boolean = false,
     ): MixedKotlinReadResult {
         if (cancellation.isCancellationRequested()) return cancelled()
         val kotlinOwner = snapshot.owningBuildSourceRoots(path).singleOrNull {
@@ -201,7 +203,8 @@ object MixedKotlinReadService {
         }
 
         val compiler = KotlinCompilerDiagnostics(toolchain, captureLocalVariables, captureExternalJavaFields).let { base ->
-            val configured = if (captureInitializerExpressions) base.withInitializerExpressions() else base
+            val diagnosticCompiler = if (captureDraftDiagnosticRanges) base.withDraftDiagnosticRanges() else base
+            val configured = if (captureInitializerExpressions) diagnosticCompiler.withInitializerExpressions() else diagnosticCompiler
             savedNavigation?.let(configured::withSavedNavigation) ?: configured
         }
         if (testRead) return KotlinTestSourceReads.analyze(

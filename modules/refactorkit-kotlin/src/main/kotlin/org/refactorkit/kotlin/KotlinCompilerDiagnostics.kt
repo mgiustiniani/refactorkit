@@ -23,6 +23,7 @@ import org.refactorkit.core.SemanticWorkspaceOverlay
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceRange
+import org.refactorkit.core.TextEdits
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolId
 import org.refactorkit.core.SymbolIndex
@@ -241,6 +242,9 @@ class KotlinCompilerDiagnostics private constructor(
         toolchain, execution.copy(captureLocalVariables = true, captureInitializerExpressions = true),
     )
 
+    fun withDraftDiagnosticRanges(): KotlinCompilerDiagnostics =
+        KotlinCompilerDiagnostics(toolchain, execution.copy(captureDraftDiagnosticRanges = true))
+
     /** Keep qualified disposable JVM inputs bound for every analysis by this instance. */
     fun withEphemeralClasspath(classpath: List<Path>): KotlinCompilerDiagnostics =
         KotlinCompilerDiagnostics(toolchain, execution.copy(ephemeralClasspath = classpath.toList()))
@@ -432,7 +436,7 @@ class KotlinCompilerDiagnostics private constructor(
                 moduleName?.let { add("-module-name"); add(it) }
                 add("-jdk-home"); add(toolchain.jdkHome.toString())
                 add("-no-stdlib"); add("-no-reflect")
-                if (namedDiagnostics) add("-Xrender-internal-diagnostic-names")
+                if (namedDiagnostics || execution.captureDraftDiagnosticRanges) add("-Xrender-internal-diagnostic-names")
                 javaSources.forEach { path ->
                     val file = requireNotNull(overlay.toOverlayPath(path))
                     require(file.fileName.toString().endsWith(".java") && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
@@ -1272,9 +1276,19 @@ class KotlinCompilerDiagnostics private constructor(
             }
             val line = element.getAttribute("line").toIntOrNull()?.takeIf { it > 0 }
             val column = element.getAttribute("column").toIntOrNull()?.takeIf { it > 0 }
+            var locationPrecision = DiagnosticLocationPrecision.NONE
             val location = if (workspacePath != null && line != null) {
                 val position = SourcePosition(line - 1, (column ?: 1) - 1)
-                SourceLocation(workspacePath, SourceRange(position, position))
+                val end = if (execution.captureDraftDiagnosticRanges && column != null) {
+                    val content = sourcePaths.getValue(workspacePath).content
+                    check(validDiagnosticPosition(content, position)) { "Kotlin compiler diagnostic starts outside the source" }
+                    val endLine = element.getAttribute("lineEnd").toIntOrNull()?.takeIf { it > 0 }
+                    val endColumn = element.getAttribute("columnEnd").toIntOrNull()?.takeIf { it > 0 }
+                    if (endLine != null && endColumn != null) SourcePosition(endLine - 1, endColumn - 1)
+                        .takeIf { it > position && validDiagnosticPosition(content, it) } else null
+                } else null
+                locationPrecision = if (end == null) DiagnosticLocationPrecision.LINE_ONLY else DiagnosticLocationPrecision.EXACT_RANGE
+                SourceLocation(workspacePath, SourceRange(position, end ?: position))
             } else {
                 check(workspacePath == null && line == null && column == null) { "Kotlin compiler diagnostic has a partial location" }
                 null
@@ -1289,10 +1303,16 @@ class KotlinCompilerDiagnostics private constructor(
                 category = if (element.tagName.equals("EXCEPTION", ignoreCase = true)) {
                     DiagnosticCategory.SAFETY
                 } else DiagnosticCategory.TYPE_RESOLUTION,
-                locationPrecision = if (location == null) DiagnosticLocationPrecision.NONE else DiagnosticLocationPrecision.LINE_ONLY,
+                locationPrecision = locationPrecision,
             )
         }
         diagnostics.sortedWith(compareBy({ it.location?.path?.toString().orEmpty() }, { it.location?.range?.start?.line ?: -1 }, { it.code.orEmpty() }))
+    }
+
+    private fun validDiagnosticPosition(content: String, position: SourcePosition): Boolean {
+        val offset = runCatching { TextEdits.offsetOf(content, position) }.getOrNull() ?: return false
+        return offset <= 0 || offset >= content.length ||
+            !(content[offset - 1].isHighSurrogate() && content[offset].isLowSurrogate())
     }
 
     /** The attested runtime JAR added to the semantic JVM classpath. */
@@ -1476,6 +1496,7 @@ class KotlinCompilerDiagnostics private constructor(
         val ephemeralClasspath: List<Path> = emptyList(),
         val captureInitializerExpressions: Boolean = false,
         val savedNavigation: KotlinCompilerSavedNavigation? = null,
+        val captureDraftDiagnosticRanges: Boolean = false,
     ) {
         init {
             require(requestTimeoutMillis in 1..REQUEST_TIMEOUT_MILLIS)

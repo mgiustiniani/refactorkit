@@ -496,6 +496,36 @@ both `expectedDocumentVersion` and `expectedDocumentSha256`.
 A mismatch returns `kotlin.draftAuthorityStale`. Match the reply to the current
 buffer identity again before using its results.
 
+### Kotlin draft diagnostics
+
+Discover `kotlinImmutableEditorOverlayDiagnostics` and
+`kotlinTestDraftDiagnostics` on `intelligence.query`. Send
+`kind: "diagnostics"`, `languageId: "kotlin"`, the bound Java context,
+active Kotlin lease, expected saved snapshot and index generation, and the
+workspace-relative Kotlin `path`. Provide that one Kotlin document in
+`sourceAuthority.kind: "immutable-editor-overlay"`, with its full buffer
+text, `expectedDocumentVersion`, and `expectedDocumentSha256`. The request
+is document-wide and needs no cursor. A version or digest mismatch returns
+`kotlin.draftAuthorityStale` before analysis.
+
+A ready response with `providerId: "kotlin-k2-draft-assist-v1"` and
+`coverage: "compiler-diagnostics"` echoes the path and the overlay
+attestation. Each `items` entry carries severity, code, message, location
+and `locationPrecision`. Locations use zero-based UTF-16 and an exclusive
+end. `exact-range` uses both K2 endpoints. `line-only` retains the compiler's
+reported point when its end is unavailable. The response reports `total`,
+`returned`, and `truncated`. If the `limit` cuts off results,
+`truncated: true` and `complete: false` indicate partial coverage. A complete
+result with `items: []` clears diagnostics only for that attested version
+and digest. Match the response to the current buffer before updating
+markers or clearing them.
+
+TEST retains the owning classpath and reports `sourceSetKind: "test"`
+with the same `javaEvidence` values as TEST completion and hover. MAIN
+analysis uses its own source set and classpath. Both project files and
+build outputs stay intact. A compiler error outside the selected draft
+returns `kotlin.draftDiagnosticsScopeIncomplete`.
+
 ### Kotlin Add Missing Import
 
 Discover `kotlinTestDraftAddMissingImport` independently for saved Kotlin TEST
