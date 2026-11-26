@@ -38,6 +38,7 @@ sealed interface MixedKotlinReadResult {
         val javaPaths: Set<Path>,
         val javaOutputHash: String?,
         val javaEvidence: MixedKotlinJavaEvidence,
+        val kotlinBinaries: KotlinReferenceBinaries? = null,
     ) : MixedKotlinReadResult
 
     data class Refused(val code: String, val message: String) : MixedKotlinReadResult
@@ -50,6 +51,7 @@ object MixedKotlinReadService {
         path: Path,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
+        captureReferenceBinaries: Boolean = false,
     ): MixedKotlinReadResult {
         if (cancellation.isCancellationRequested()) return cancelled()
         val snapshot = context.snapshot
@@ -114,6 +116,32 @@ object MixedKotlinReadService {
         )
         val kotlinSnapshot = KotlinJvmBuildModelIntegration.attach(scoped, toolchain)
         val compiler = KotlinCompilerDiagnostics(toolchain)
+        val evaluatedModuleName = if (provider == "gradle-effective-v1") {
+            sourceSet.attributes["kotlin.moduleName"]
+        } else module.attributes["java.maven.artifactId"]
+        val referenceModuleName = evaluatedModuleName?.takeIf {
+            captureReferenceBinaries && it.matches(Regex("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"))
+        }
+        var kotlinBinaries: KotlinReferenceBinaries? = null
+        fun compileKotlin(javaClasspath: List<Path>): KotlinCompilerDiagnosticsResult {
+            if (referenceModuleName == null) {
+                return if (javaClasspath.isEmpty()) compiler.analyze(kotlinSnapshot)
+                    else compiler.analyzeWithAdditionalClasspath(kotlinSnapshot, javaClasspath)
+            }
+            return compiler.analyzeWithAdditionalClasspathAndCompiledOutput(
+                kotlinSnapshot, javaClasspath, referenceModuleName,
+            ) { output ->
+                val kotlinOutput = sourceSet.attributes["kotlin.outputDirectory"]
+                val ownedOutputs = sourceSet.outputDirectories
+                    .filter { provider == "maven-effective-v1" || org.refactorkit.core.ProtocolPath.serialize(it) == kotlinOutput }
+                    .map { workspace.resolve(it).normalize() }.toSet()
+                val mainArtifact = module.attributes["gradle.mainArtifact"]?.takeIf(String::isNotBlank)
+                    ?.let { workspace.resolve(it).normalize() }?.takeIf { it.startsWith(workspace) }
+                kotlinBinaries = KotlinReferenceBinaries(
+                    provider, module.id, ownedOutputs, mainArtifact, MixedKotlinReferences.fingerprints(output),
+                )
+            }
+        }
         if (javaSources.isEmpty()) {
             val visibleRoots = environment.sourceRoots + kotlinEnvironment.sourceRoots
             val visibleJava = snapshot.files.any { file ->
@@ -123,12 +151,14 @@ object MixedKotlinReadService {
             if (visibleJava || workspaceInputs) {
                 return unavailable("The selected source set has Java or workspace inputs without owned Java compilation evidence")
             }
-            val result = compiler.analyze(kotlinSnapshot)
+            val result = compileKotlin(emptyList())
             if (cancellation.isCancellationRequested()) return cancelled()
             if (result.attestation.snapshotHash != kotlinSnapshot.hash) {
                 return unavailable("The Kotlin compiler returned no scope-bound evidence")
             }
-            return MixedKotlinReadResult.Available(result, emptySet(), null, MixedKotlinJavaEvidence.NO_JAVA_SOURCES)
+            return MixedKotlinReadResult.Available(
+                result, emptySet(), null, MixedKotlinJavaEvidence.NO_JAVA_SOURCES, kotlinBinaries,
+            )
         }
         var result: KotlinCompilerDiagnosticsResult? = null
         var binaryCollision = false
@@ -136,7 +166,7 @@ object MixedKotlinReadService {
             if (!cancellation.isCancellationRequested()) {
                 binaryCollision = hasJavaClassCollision(javaJar, compilerSet.classpathEntries, workspace)
                 if (!binaryCollision) {
-                    result = compiler.analyzeWithAdditionalClasspath(kotlinSnapshot, listOf(javaJar))
+                    result = compileKotlin(listOf(javaJar))
                 }
             }
         }
@@ -153,7 +183,7 @@ object MixedKotlinReadService {
             ?: return unavailable("The Kotlin compiler returned no scope-bound evidence")
         return MixedKotlinReadResult.Available(
             captured, javaSources.map { it.path }.toSet(), (java as JavaEphemeralCompilationResult.Available).outputHash,
-            MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES,
+            MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES, kotlinBinaries,
         )
     }
 

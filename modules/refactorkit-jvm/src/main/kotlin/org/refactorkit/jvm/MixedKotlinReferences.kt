@@ -1,0 +1,177 @@
+package org.refactorkit.jvm
+
+import org.refactorkit.core.BuildModelStatus
+import org.refactorkit.core.DependencyScope
+import org.refactorkit.core.Diagnostic
+import org.refactorkit.core.ProtocolPath
+import org.refactorkit.core.SemanticCancellationToken
+import org.refactorkit.core.SourceLocation
+import org.refactorkit.core.SourceSetKind
+import org.refactorkit.core.Symbol
+import org.refactorkit.core.TextEdits
+import org.refactorkit.core.owningBuildSourceRoots
+import org.refactorkit.java.JavaBoundContext
+import org.refactorkit.java.JavaContextClasspathEntry
+import org.refactorkit.java.JavaEffectiveProjectContextProvider
+import org.refactorkit.java.JdtJavaJvmIdentity
+import org.refactorkit.java.JdtJavaJvmIdentityKind
+import org.refactorkit.java.JdtJavaSemanticEvidence
+import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.jar.JarFile
+import java.util.zip.ZipFile
+
+data class KotlinReferenceBinaries(
+    val providerId: String,
+    val moduleId: String,
+    val outputDirectories: Set<Path>,
+    val mainArtifact: Path?,
+    val classes: Map<String, String>,
+)
+
+data class MixedKotlinReferenceResult(val declaration: SourceLocation, val uses: List<SourceLocation>)
+
+/** Reuse only compiler-resolved locations and require binary origin before adding a Java consumer. */
+object MixedKotlinReferences {
+    private const val MAX_CLASSES = 512
+    private const val MAX_CLASS_BYTES = 2 * 1024 * 1024
+    private const val MAX_OUTPUT_BYTES = 32 * 1024 * 1024L
+    private const val MAX_CLASSPATH = 128
+    private const val MAX_JAR_ENTRIES = 50_000
+    private val JVM_BINARY_NAME = Regex("[A-Za-z_$][A-Za-z_0-9$]*(\\.[A-Za-z_$][A-Za-z_0-9$]*)*")
+
+    fun fingerprints(output: Path): Map<String, String> = runCatching {
+        var total = 0L
+        Files.walk(output).use { paths ->
+            val files = paths.filter { it.fileName.toString().endsWith(".class") }.limit(MAX_CLASSES + 1L).toList()
+            require(files.size <= MAX_CLASSES)
+            files.associate { file ->
+                require(Files.isRegularFile(file, NOFOLLOW_LINKS) && file.toRealPath() == file)
+                val size = Files.size(file)
+                total += size
+                require(size in 1..MAX_CLASS_BYTES.toLong() && total <= MAX_OUTPUT_BYTES)
+                ProtocolPath.serialize(output.relativize(file)) to Files.newInputStream(file, NOFOLLOW_LINKS).use(::hashClass)
+            }
+        }
+    }.getOrDefault(emptyMap())
+
+    fun find(
+        context: JavaBoundContext,
+        cursor: SourceLocation,
+        evidence: MixedKotlinReadResult.Available,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        cancellation: SemanticCancellationToken,
+    ): MixedKotlinReferenceResult? {
+        if (compiler.symbolFailure != null || compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return null
+        fun contains(location: SourceLocation) = location.path == cursor.path &&
+            cursor.range.start >= location.range.start && cursor.range.start < location.range.end
+        val selectedUses = compiler.usages.filter { contains(it.location) }.map { it.targetId }.toSet()
+        val target = compiler.symbols?.symbols.orEmpty().singleOrNull { it.id in selectedUses || contains(it.location) }
+            ?: return null
+        val kotlinUses = compiler.usages.filter { it.targetId == target.id }.map { it.location }
+        val javaUses = javaConsumers(context, target, compiler, evidence.kotlinBinaries, cancellation)
+        return MixedKotlinReferenceResult(target.location, (kotlinUses + javaUses).distinct())
+    }
+
+    private fun javaConsumers(
+        context: JavaBoundContext,
+        target: Symbol,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        binaries: KotlinReferenceBinaries?,
+        cancellation: SemanticCancellationToken,
+    ): List<SourceLocation> {
+        if (binaries == null) return emptyList()
+        val declaration = compiler.declarations[target.id] ?: return emptyList()
+        if (!JVM_BINARY_NAME.matches(declaration.jvmOwner)) return emptyList()
+        val classEntry = declaration.jvmOwner.replace('.', '/') + ".class"
+        val expected = binaries.classes[classEntry] ?: return emptyList()
+        val identity = when (target.kind) {
+            Symbol.Kind.FUNCTION, Symbol.Kind.CONSTRUCTOR -> {
+                if (declaration.jvmName.isEmpty() || declaration.jvmDescriptor.isEmpty()) return emptyList()
+                JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, declaration.jvmOwner, declaration.jvmName, declaration.jvmDescriptor)
+            }
+            Symbol.Kind.CLASS, Symbol.Kind.OBJECT, Symbol.Kind.INTERFACE, Symbol.Kind.ENUM, Symbol.Kind.ANNOTATION ->
+                JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.TYPE, declaration.jvmOwner, "", "L${classEntry.removeSuffix(".class")};")
+            else -> return emptyList()
+        }
+        val snapshot = context.snapshot
+        val sources = snapshot.files.filter { it.languageId == "java" }.associateBy { it.path }
+        val qualified = mutableMapOf<String, Boolean>()
+        return buildList {
+            for (use in context.view.analysis?.analysis?.bindingUses.orEmpty()) {
+                if (cancellation.isCancellationRequested()) return emptyList()
+                if (use.jvmIdentity != identity || !use.isKotlinBinaryOwner || use.isImport || use.recovered ||
+                    use.evidence != JdtJavaSemanticEvidence.JDT_BINDING
+                ) continue
+                val source = sources[use.path] ?: continue
+                val owner = snapshot.owningBuildSourceRoots(use.path).singleOrNull {
+                    it.providerId == binaries.providerId && it.modelStatus == BuildModelStatus.AVAILABLE &&
+                        it.sourceSet.kind == SourceSetKind.MAIN && !it.generated
+                } ?: continue
+                val key = JavaEffectiveProjectContextProvider.key(owner.providerId, owner.module.id, owner.sourceSet.id)
+                if (!qualified.getOrPut(key) {
+                        val environment = context.view.environments[key]
+                        environment != null && sameClass(context, environment.compileClasspath, owner.module.id, binaries, classEntry, expected)
+                    }
+                ) continue
+                val exact = runCatching {
+                    val start = TextEdits.offsetOf(source.content, use.sourceRange.start)
+                    val end = TextEdits.offsetOf(source.content, use.sourceRange.end)
+                    source.content.substring(start, end) == use.simpleName
+                }.getOrDefault(false)
+                if (exact) add(SourceLocation(use.path, use.sourceRange))
+            }
+        }
+    }
+
+    private fun sameClass(
+        context: JavaBoundContext,
+        entries: List<JavaContextClasspathEntry>,
+        observerModule: String,
+        binaries: KotlinReferenceBinaries,
+        classEntry: String,
+        expected: String,
+    ): Boolean = runCatching {
+        val workspace = context.snapshot.workspace.root
+        val classpath = entries.distinctBy { workspace.resolve(it.path).normalize() }
+        if (classpath.size > MAX_CLASSPATH) return false
+        val candidates = classpath.mapNotNull { entry ->
+            val root = workspace.resolve(entry.path).normalize()
+            val hash = classHash(root, classEntry) ?: return@mapNotNull null
+            entry to hash
+        }
+        val (entry, hash) = candidates.singleOrNull() ?: return false
+        val root = workspace.resolve(entry.path).normalize()
+        entry.moduleId == binaries.moduleId &&
+            (observerModule == binaries.moduleId || entry.dependencyScope == DependencyScope.COMPILE) &&
+            (root in binaries.outputDirectories || root == binaries.mainArtifact) && hash == expected
+    }.getOrDefault(false)
+
+    private fun classHash(root: Path, name: String): String? {
+        if (!Files.exists(root, NOFOLLOW_LINKS)) return null
+        require(!Files.isSymbolicLink(root))
+        if (Files.isDirectory(root, NOFOLLOW_LINKS)) {
+            val file = root.resolve(name)
+            if (!Files.exists(file, NOFOLLOW_LINKS)) return null
+            require(Files.isRegularFile(file, NOFOLLOW_LINKS) && file.toRealPath() == file)
+            return Files.newInputStream(file, NOFOLLOW_LINKS).use(::hashClass)
+        }
+        require(Files.isRegularFile(root, NOFOLLOW_LINKS) && root.fileName.toString().endsWith(".jar", ignoreCase = true))
+        return JarFile(root.toFile(), false, ZipFile.OPEN_READ, Runtime.Version.parse("21")).use { jar ->
+            val entry = jar.getJarEntry(name) ?: return null
+            require(root.toRealPath() == root && !jar.isMultiRelease && jar.size() <= MAX_JAR_ENTRIES)
+            require(jar.entries().asSequence().count { it.name == name } == 1)
+            jar.getInputStream(entry).use(::hashClass)
+        }
+    }
+
+    private fun hashClass(input: InputStream): String {
+        val bytes = input.readNBytes(MAX_CLASS_BYTES + 1)
+        require(bytes.isNotEmpty() && bytes.size <= MAX_CLASS_BYTES)
+        return MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    }
+}

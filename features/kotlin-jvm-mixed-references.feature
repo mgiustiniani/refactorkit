@@ -1,0 +1,14 @@
+@functional-requirement @partial
+Feature: Find compiler-backed references to a saved Kotlin declaration
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-references-report-exact-qualified-java-and-kotlin-usages
+  Scenario Outline: Saved Kotlin references report exact qualified Java and Kotlin usages
+    Given a saved Kotlin reference reactor with "<layout>"
+    When the daemon requests bounded references at the Kotlin declaration
+    Then the references report "<coverage>" with exact UTF-16 ranges and no source changes
+
+    Examples:
+      | layout                 | coverage                   |
+      | Gradle reactor         | Gradle Java and Kotlin     |
+      | Maven reactor          | Maven Java and Kotlin      |
+      | Gradle stale producer  | Kotlin source set only     |

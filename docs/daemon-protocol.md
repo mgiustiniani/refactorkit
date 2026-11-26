@@ -192,6 +192,21 @@ source set may belong to one module of an evaluated Gradle or Maven reactor.
 Cross-module Kotlin callers of Java, generated sources, script hosts and
 editor drafts require further qualification.
 
+When `intelligence.query.features.mixedJvmReferences` is true, the same
+saved Kotlin cursor and context can use `kind: "references"`. The target
+must be one Kotlin declaration resolved by K2. Set `includeDeclaration`
+to control whether the declaration is included and `limit` to bound the
+sorted response. The result includes compiler-proven uses from the selected
+Kotlin source set and exact Java bindings in saved main sources. A Java binding
+is included only when its unique classpath origin is the owning Maven output
+or evaluated Gradle output/project JAR, and its class bytes match a fresh
+Kotlin compilation. Missing, stale and ambiguous origins omit Java ranges.
+
+This response always reports `completeness: "partial"` and `complete: false`.
+`total` counts the proven locations before the requested limit. Other Kotlin
+source sets, Java imports, unqualified usages and external consumers are
+outside this result. It supplies navigation ranges and cannot authorize rename.
+
 Java `hover` returns the exact selected range, binding-derived Java
 signature, qualified identity, bounded Javadoc and warning-derived completeness.
 Java `references` uses the same authority, accepts `includeDeclaration`

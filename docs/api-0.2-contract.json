@@ -419,6 +419,7 @@
           "javaSavedSnapshotDefinition": true,
           "mixedJvmJavaContext": true,
           "kotlinDefinitionToolchain": true,
+          "mixedJvmReferences": true,
           "typeDefinitionAtPosition": true,
           "javaSavedSnapshotTypeDefinition": true,
           "javaImmutableEditorOverlayTypeDefinition": true,

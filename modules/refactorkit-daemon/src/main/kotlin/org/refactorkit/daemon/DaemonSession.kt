@@ -83,6 +83,7 @@ import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JavaBoundReadResult
 import org.refactorkit.jvm.MixedKotlinReadResult
 import org.refactorkit.jvm.MixedKotlinReadService
+import org.refactorkit.jvm.MixedKotlinReferences
 import org.refactorkit.java.JavaChangeSignaturePlanner
 import org.refactorkit.java.JavaCreateMavenModulePlanner
 import org.refactorkit.java.JavaCreateGradleModulePlanner
@@ -637,8 +638,8 @@ class DaemonSession(
         val p = params ?: missing("params")
         if (p.string("kind") == "entryPoints") return javaEntryPointQuery(p, cancellation)
         if ("javaContext" in p) {
-            return if (p.string("languageId") == "kotlin" && p.string("kind") == "definition") {
-                mixedKotlinDefinition(p, cancellation)
+            return if (p.string("languageId") == "kotlin" && p.string("kind") in setOf("definition", "references")) {
+                mixedKotlinNavigation(p, cancellation)
             } else javaContextQuery(p, cancellation)
         }
         val requestId = p.string("requestId") ?: missing("requestId")
@@ -1490,12 +1491,25 @@ class DaemonSession(
         })
     }
 
-    private fun mixedKotlinDefinition(params: JsonObject, cancellation: SemanticCancellationToken): JsonElement {
+    private fun mixedKotlinNavigation(params: JsonObject, cancellation: SemanticCancellationToken): JsonElement {
         val requestId = params.string("requestId") ?: missing("requestId")
-        val kind = "definition"
+        val kind = params.string("kind") ?: missing("kind")
+        val references = kind == "references"
+        val limit = params.string("limit")?.toIntOrNull()
+            ?: if (references && "limit" in params) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "references limit must be an integer")
+            else ProtocolLimits.MAX_REFERENCE_RESULTS
+        if (references && limit !in 1..ProtocolLimits.MAX_REFERENCE_RESULTS) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "references limit is outside the supported range")
+        }
+        val includeDeclaration = if (references) {
+            params.string("includeDeclaration")?.toBooleanStrictOrNull()
+                ?: if ("includeDeclaration" in params) throw JsonRpcException(
+                    JsonRpcErrorCodes.INVALID_PARAMS, "includeDeclaration must be boolean",
+                ) else true
+        } else false
         if (requestId.isBlank() || requestId.length > ProtocolLimits.MAX_DIAGNOSTICS_REQUEST_ID_CHARS ||
             params.string("priority") !in setOf(null, "interactive", "normal", "background")
-        ) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Mixed Kotlin definition request is invalid")
+        ) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Mixed Kotlin navigation request is invalid")
         val index = workspaceIndex.snapshot() ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
         fun refuse(code: String, message: String) = intelligenceRefusal(requestId, kind, index, code, message)
         if ((params.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")) != index.snapshotHash) {
@@ -1508,7 +1522,7 @@ class DaemonSession(
             return refuse("intelligence.semanticLeaseStale", "Kotlin semantic lease is missing or stale")
         }
         if (params["sourceAuthority"] != buildJsonObject { put("kind", "saved-snapshot") }) {
-            return refuse("intelligence.definitionSavedSnapshotRequired", "Mixed Kotlin definition requires saved-snapshot source authority")
+            return refuse("intelligence.${kind}SavedSnapshotRequired", "Mixed Kotlin navigation requires saved-snapshot source authority")
         }
         val path = protocolRelativePath(params.string("path") ?: missing("path"))
         val source = index.sources.singleOrNull { it.languageId == "kotlin" && it.path.normalize() == path }
@@ -1517,15 +1531,21 @@ class DaemonSession(
         val line = position.string("line")?.toIntOrNull() ?: missing("position.line")
         val character = position.string("character")?.toIntOrNull() ?: missing("position.character")
         if (line < 0 || character < 0) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS,
-            "definition position must be non-negative")
+            "$kind position must be non-negative")
         val point = SourcePosition(line, character)
         val cursor = SourceLocation(path, SourceRange(point, point))
         val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
-            MixedKotlinReadService.analyze(context, path, toolchain, cancellation)
+            val evidence = MixedKotlinReadService.analyze(context, path, toolchain, cancellation, captureReferenceBinaries = references)
+            val available = evidence as? MixedKotlinReadResult.Available
+            val compiler = available?.compiler as? KotlinCompilerDiagnosticsResult.Available
+            val usages = if (references && available != null && compiler != null) {
+                MixedKotlinReferences.find(context, cursor, available, compiler, cancellation)
+            } else null
+            evidence to usages
         }
         if (read is JavaBoundReadResult.Refused) return refuse(read.code, read.message)
         val bound = read as JavaBoundReadResult.Available
-        val evidence = bound.value
+        val (evidence, usages) = bound.value
         if (evidence is MixedKotlinReadResult.Refused) return refuse(evidence.code, evidence.message)
         evidence as MixedKotlinReadResult.Available
         val compiler = when (val result = evidence.compiler) {
@@ -1534,18 +1554,31 @@ class DaemonSession(
             is KotlinCompilerDiagnosticsResult.Error -> return refuse(result.failure.code ?: "kotlin.usagesUnavailable", result.failure.message)
         }
         if (cancellation.isCancellationRequested()) return refuse("intelligence.cancelled", "Interactive semantic query was cancelled")
-        val target = MixedKotlinReadService.definition(bound.context, cursor, evidence, compiler)
+        if (references && usages == null) {
+            return refuse("kotlin.mixedReferencesUnqualified", "No unique compiler-proven saved Kotlin declaration exists at this position")
+        }
+        val target = usages?.declaration ?: MixedKotlinReadService.definition(bound.context, cursor, evidence, compiler)
             ?: return refuse("kotlin.mixedDefinitionUnqualified", "No unique compiler-proven saved declaration exists at this Kotlin position")
         return buildJsonObject {
             put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", kind)
             put("snapshotHash", index.snapshotHash); put("indexGeneration", index.generation)
             put("providerId", "kotlin-k2-fir-usages-v1"); put("backend", KotlinCompilerDiagnostics.SYMBOL_BACKEND)
-            put("evidence", "compiler"); put("completeness", "semantic")
+            put("evidence", "compiler"); put("completeness", if (references) "partial" else "semantic")
             put("provenanceHash", MixedKotlinReadService.provenance(bound.context, evidence, target))
             put("contextHash", bound.context.view.contextHash); put("contextSchemaVersion", bound.context.contextSchemaVersion)
             put("platformIdentities", JsonArray(bound.context.view.sdk.map { JsonPrimitive(it.identitySha256) }))
             put("providerSnapshotHash", compiler.attestation.snapshotHash)
-            put("locations", buildJsonArray { add(intelligenceLocationToJson(target)) })
+            if (usages == null) {
+                put("locations", buildJsonArray { add(intelligenceLocationToJson(target)) })
+            } else {
+                val all = (usages.uses + listOfNotNull(target.takeIf { includeDeclaration })).distinct().sortedWith(compareBy(
+                    { ProtocolPath.serialize(it.path) }, { it.range.start }, { it.range.end },
+                ))
+                val returned = all.take(limit)
+                put("total", all.size); put("returned", returned.size); put("truncated", returned.size < all.size)
+                put("complete", false); put("warningCount", 1)
+                put("references", buildJsonArray { returned.forEach { add(intelligenceLocationToJson(it)) } })
+            }
             put("sourceAuthority", buildJsonObject {
                 put("kind", "saved-snapshot"); put("path", ProtocolPath.serialize(source.path))
                 put("contentSha256", source.contentSha256)
@@ -4706,6 +4739,7 @@ class DaemonSession(
                     "definitionAtPosition" to true,
                     "javaSavedSnapshotDefinition" to true,
                     "kotlinDefinitionToolchain" to true,
+                    "mixedJvmReferences" to true,
                     "mixedJvmJavaContext" to true,
                     "typeDefinitionAtPosition" to true,
                     "javaSavedSnapshotTypeDefinition" to true,
