@@ -5500,6 +5500,7 @@ class DaemonSession(
                     "kotlinImmutableEditorOverlaySignatureHelp" to true,
                     "kotlinImmutableEditorOverlayDiagnostics" to true,
                     "kotlinTestDraftDiagnostics" to true,
+                    "kotlinDraftSameSourceSetOverlayDocuments" to true,
                     "kotlinDraftOpenCallSignatureHelp" to true,
                     "kotlinDraftReceiverCompletion" to true,
                     "kotlinDraftJvmBindingHover" to true,

@@ -63,10 +63,11 @@ object KotlinDraftAssist {
         cancellation: SemanticCancellationToken,
         analyze: (ProjectSnapshot) -> MixedKotlinReadResult,
     ): KotlinDraftAssistResult {
-        if (overlay.documents.singleOrNull()?.path != path) {
-            return refused("kotlin.draftDiagnosticsScopeUnavailable", "Draft diagnostics require the selected Kotlin document")
+        if (overlay.document(path) == null) {
+            return refused("kotlin.draftDocumentMissing", "Draft diagnostics require the selected Kotlin document")
         }
         if (cancellation.isCancellationRequested()) return cancelled()
+        scopeRefusal(overlay, path)?.let { return it }
         val mixed = when (val read = analyze(overlay.providerSnapshot)) {
             is MixedKotlinReadResult.Refused -> return refused(read.code, read.message)
             is MixedKotlinReadResult.Available -> read
@@ -107,6 +108,7 @@ object KotlinDraftAssist {
         analyze: (ProjectSnapshot) -> MixedKotlinReadResult,
     ): KotlinDraftAssistResult {
         val document = overlay.document(path) ?: return refused("kotlin.draftDocumentMissing", "The selected Kotlin buffer is required")
+        scopeRefusal(overlay, path)?.let { return it }
         val text = document.content
         val line = text.splitToSequence('\n').drop(point.line).firstOrNull()?.removeSuffix("\r")
             ?: return shapeUnavailable()
@@ -155,8 +157,8 @@ object KotlinDraftAssist {
                     val repaired = text.replaceRange(lineStart + slot.range.first, lineStart + slot.range.last + 1, "kotlin.TODO()")
                     val catalogue = compile(withSource(project, path, repaired)) ?: return compilationUnavailable()
                     val functions = catalogue.symbols?.symbols.orEmpty().filter {
-                        it.kind == Symbol.Kind.FUNCTION && it.name.startsWith(name.value) &&
-                            it.location.path == path && it.name.matches(identifier)
+                        it.kind == Symbol.Kind.FUNCTION && it.name.startsWith(name.value) && it.name.matches(identifier) &&
+                            overlay.document(it.location.path) != null
                     }.groupBy(Symbol::name)
                     val replacement = SourceRange(SourcePosition(point.line, name.range.first), point)
                     val entries = buildList {
@@ -208,6 +210,10 @@ object KotlinDraftAssist {
         val provenance = hash(listOf(contextHash, overlay.baseSnapshotHash, overlay.overlayHash, kind.name, path.toString(), point.toString()) + proofs)
         return KotlinDraftAssistResult.Ready(payload, provenance, testJavaEvidence)
     }
+
+    private fun scopeRefusal(overlay: ImmutableEditorOverlay, selected: Path): KotlinDraftAssistResult.Refused? =
+        MixedKotlinReadService.draftScopeRefusal(overlay.providerSnapshot, selected, overlay.documents.map { it.path }.toSet())
+            ?.let { refused(it.code, it.message) }
 
     private fun hash(values: List<String>): String = MessageDigest.getInstance("SHA-256")
         .digest(values.joinToString("\u0000").toByteArray(Charsets.UTF_8))

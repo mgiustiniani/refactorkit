@@ -100,3 +100,18 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-diagnostics |
       | Maven        | truncated        |
       | Gradle multi | stale            |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-drafts-share-an-attested-source-set
+  Scenario Outline: Kotlin drafts share an attested source set
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon evaluates two Kotlin drafts with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case            |
+      | Maven        | multi-main      |
+      | Gradle multi | multi-main      |
+      | Maven        | multi-test      |
+      | Gradle multi | multi-test      |
+      | Maven        | multi-main-scope |
+      | Gradle multi | multi-test-scope |

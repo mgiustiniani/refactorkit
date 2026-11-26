@@ -450,7 +450,8 @@ compares that identity to its current buffers before presenting the result.
 Stale workspace, context, index or lease requests return a typed refusal.
 
 For an unqualified call with simple positional arguments, completion replaces
-a prefix using candidates declared in the edited Kotlin file. Closed-call
+a prefix using candidates declared in the edited Kotlin documents qualified by
+the advertised overlay scope. Closed-call
 signature help reports the active argument and exact parameter-label spans
 for a K2-resolved function with explicit simple types. Hover on such a
 function reports its signature and exact name range.
@@ -502,7 +503,7 @@ Discover `kotlinImmutableEditorOverlayDiagnostics` and
 `kotlinTestDraftDiagnostics` on `intelligence.query`. Send
 `kind: "diagnostics"`, `languageId: "kotlin"`, the bound Java context,
 active Kotlin lease, expected saved snapshot and index generation, and the
-workspace-relative Kotlin `path`. Provide that one Kotlin document in
+workspace-relative Kotlin `path`. Include the selected Kotlin document in
 `sourceAuthority.kind: "immutable-editor-overlay"`, with its full buffer
 text, `expectedDocumentVersion`, and `expectedDocumentSha256`. The request
 is document-wide and needs no cursor. A version or digest mismatch returns
@@ -525,6 +526,24 @@ with the same `javaEvidence` values as TEST completion and hover. MAIN
 analysis uses its own source set and classpath. Both project files and
 build outputs stay intact. A compiler error outside the selected draft
 returns `kotlin.draftDiagnosticsScopeIncomplete`.
+
+### Kotlin drafts in the same source set
+
+Discover `kotlinDraftSameSourceSetOverlayDocuments` together with the
+advertised completion, hover, or diagnostics capability. Send the selected
+document and the other unsaved Kotlin files in the same
+`sourceAuthority.documents` array. Each carries its own full text, path
+and version. Each must be an existing non-generated `.kt` file owned by
+the selected Kotlin module and source set. A cross-scope document
+returns `kotlin.draftSourceSetScopeUnavailable` in MAIN or
+`kotlin.testDraftScopeUnavailable` in TEST.
+
+Completion can use declarations from the other overlay files once K2
+confirms the call in the selected document. Hover can report an unsaved
+signature from another file. Diagnostics use all submitted files and
+return markers for the selected path. Use the returned versions and
+SHA-256 digests of every document to decide whether a response still
+matches the current editor state.
 
 ### Kotlin Add Missing Import
 

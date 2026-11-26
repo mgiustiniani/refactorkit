@@ -4,6 +4,7 @@ import org.refactorkit.core.BuildModelStatus
 import org.refactorkit.core.BuildSourceSet
 import org.refactorkit.core.DependencyScope
 import org.refactorkit.core.Diagnostic
+import org.refactorkit.core.DiagnosticLocationPrecision
 import org.refactorkit.core.Module
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.SemanticCancellationToken
@@ -113,6 +114,27 @@ object MixedKotlinReadService {
         captureReferenceBinaries = false, upstreamCursor = cursor,
     ).takeUnless { it is MixedKotlinReadResult.Refused && it.code == KotlinUpstreamJavaDefinition.NOT_APPLICABLE }
 
+    internal fun draftScopeRefusal(
+        saved: ProjectSnapshot,
+        selected: Path,
+        documents: Set<Path>,
+    ): MixedKotlinReadResult.Refused? {
+        fun owner(path: Path) = saved.owningBuildSourceRoots(path).singleOrNull {
+            it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID &&
+                it.modelStatus == BuildModelStatus.AVAILABLE && !it.generated
+        }
+        val target = owner(selected)
+        if (target != null && selected in documents && documents.all { document ->
+                document.toString().endsWith(".kt") && owner(document)?.let {
+                    it.module.id == target.module.id && it.sourceSet.id == target.sourceSet.id
+                } == true
+            }
+        ) return null
+        val code = if (isOwnedTestSource(saved, selected)) "kotlin.testDraftScopeUnavailable"
+        else "kotlin.draftSourceSetScopeUnavailable"
+        return MixedKotlinReadResult.Refused(code, "Every draft document must belong to the selected Kotlin module and source set")
+    }
+
     fun analyzeDraft(
         context: JavaBoundContext,
         draft: ProjectSnapshot,
@@ -175,14 +197,9 @@ object MixedKotlinReadService {
         if (testRead && snapshot !== context.snapshot && testEditorDocuments == null) {
             return unavailable("This Kotlin query requires a qualified MAIN source set")
         }
-        if (testRead && testEditorDocuments != null &&
-            (path !in testEditorDocuments || testEditorDocuments.any { document ->
-                context.snapshot.owningBuildSourceRoots(document).singleOrNull {
-                    it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && !it.generated
-                }?.let { it.module.id == kotlinOwner.module.id && it.sourceSet.id == kotlinOwner.sourceSet.id } != true
-            })
-        ) return MixedKotlinReadResult.Refused("kotlin.testDraftScopeUnavailable",
-            "Every draft document must belong to the same qualified Kotlin TEST source set")
+        if (testEditorDocuments != null) {
+            draftScopeRefusal(context.snapshot, path, testEditorDocuments)?.let { return it }
+        }
         val expectedKind = if (testRead) SourceSetKind.TEST else SourceSetKind.MAIN
         val javaSet = when {
             sourceSet.kind == expectedKind -> sourceSet
@@ -381,7 +398,7 @@ object MixedKotlinReadService {
                     )
                 }
                 kotlinBeforeJava(scoped, kotlinSnapshot, compiler, ownOutputs, compilerSet.classpathEntries, cancellation,
-                    ::compileKotlin, captureReferenceBinaries,
+                    ::compileKotlin, captureReferenceBinaries, captureDraftDiagnosticRanges,
                 )?.let {
                     return if (it is MixedKotlinReadResult.Available) it.copy(
                         importScope = importScope, kotlinBinaries = kotlinBinaries, testReferenceEvidence = testReferenceEvidence,
@@ -464,6 +481,7 @@ object MixedKotlinReadService {
         cancellation: SemanticCancellationToken,
         compileKotlin: (List<Path>) -> KotlinCompilerDiagnosticsResult,
         captureReferenceBinaries: Boolean,
+        captureDraftDiagnosticRanges: Boolean,
     ): MixedKotlinReadResult? {
         val workspace = snapshot.workspace.root
         val module = snapshot.modules.single()
@@ -494,7 +512,9 @@ object MixedKotlinReadService {
         val errors = kotlin.diagnostics.filter { it.severity == Diagnostic.Severity.ERROR }
         if (errors.isNotEmpty()) {
             val unresolved = setOf("KOTLIN_UNRESOLVED_REFERENCE", "KOTLIN_UNRESOLVED_IMPORT")
-            val proven = if (errors.any { it.code in unresolved }) {
+            val typeMismatch = "KOTLIN_TYPE_MISMATCH"
+            val initializerMismatch = "KOTLIN_INITIALIZER_TYPE_MISMATCH"
+            val proven = if (errors.any { it.code in unresolved || captureDraftDiagnosticRanges && it.code == typeMismatch }) {
                 val javaPaths = snapshot.files.filter { it.languageId == "java" }.map { it.path }
                 if (javaPaths.isEmpty() || javaPaths.size > 256) return null
                 val javaSnapshot = snapshot.copy(modules = listOf(module.copy(
@@ -528,10 +548,14 @@ object MixedKotlinReadService {
             } else kotlin
             val persistentErrors = proven.diagnostics.filter { it.severity == Diagnostic.Severity.ERROR }
             val kotlinPaths = kotlinSnapshot.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet()
-            val supportedCodes = unresolved + "KOTLIN_INITIALIZER_TYPE_MISMATCH"
+            val supportedCodes = unresolved + initializerMismatch
+            val initializerLocations = persistentErrors.filter { it.code == initializerMismatch }.mapNotNull { it.location }.toSet()
             // Java source visibility can resolve provisional errors. Every returned error needs original evidence.
+            // Allow the paired K2 type mismatch only at a confirmed initializer range in an editor draft.
             if (persistentErrors.isEmpty() || persistentErrors.any {
-                    it !in errors || it.location?.path !in kotlinPaths || it.code !in supportedCodes
+                    val pairedTypeMismatch = captureDraftDiagnosticRanges && it.code == typeMismatch &&
+                        it.locationPrecision == DiagnosticLocationPrecision.EXACT_RANGE && it.location?.let(initializerLocations::contains) == true
+                    it !in errors || it.location?.path !in kotlinPaths || it.code !in supportedCodes && !pairedTypeMismatch
                 }
             ) return null
             return MixedKotlinReadResult.Available(proven, emptySet(), null, MixedKotlinJavaEvidence.KOTLIN_ERRORS_BEFORE_JAVA)
