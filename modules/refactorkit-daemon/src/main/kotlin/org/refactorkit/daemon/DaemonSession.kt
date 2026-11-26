@@ -3031,7 +3031,9 @@ class DaemonSession(
             put("managedWriteAuthority", JsonPrimitive("managed-stable"))
             put("contextHash", JsonPrimitive(bound.context.view.contextHash))
             val proof = checkNotNull(plan.authorityLease).attributes
-            proof[KotlinSavedOrganizeImports.TEST_EVIDENCE_ATTRIBUTE]?.let {
+            val testEvidence = if (formatting) KotlinSavedFormatDocument.TEST_EVIDENCE_ATTRIBUTE
+            else KotlinSavedOrganizeImports.TEST_EVIDENCE_ATTRIBUTE
+            proof[testEvidence]?.let {
                 put("sourceSetKind", JsonPrimitive("test"))
                 put("javaEvidence", JsonPrimitive(it))
             }
@@ -5477,6 +5479,7 @@ class DaemonSession(
                 KotlinSavedOrganizeImports.TEST_PREVIEW_CAPABILITY to true,
                 KotlinSavedOrganizeImports.REBIND_CAPABILITY to true,
                 KotlinSavedFormatDocument.PREVIEW_CAPABILITY to true,
+                KotlinSavedFormatDocument.TEST_PREVIEW_CAPABILITY to true,
                 KotlinSavedFormatDocument.REBIND_CAPABILITY to true,
                 KotlinSavedTopLevelFunctionMove.PREVIEW_CAPABILITY to true,
                 KotlinSavedTopLevelFunctionMove.LOCAL_JAVA_CAPABILITY to true,
@@ -5503,6 +5506,7 @@ class DaemonSession(
                 KotlinSavedOrganizeImports.APPLY_CAPABILITY to true,
                 KotlinSavedOrganizeImports.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedFormatDocument.APPLY_CAPABILITY to true,
+                KotlinSavedFormatDocument.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedTopLevelFunctionMove.APPLY_CAPABILITY to true,
                 KotlinSavedPrivateFunctionSafeDelete.APPLY_CAPABILITY to true,
                 KotlinSavedPrivateFunctionSafeDelete.TEST_APPLY_CAPABILITY to true,
@@ -5516,6 +5520,7 @@ class DaemonSession(
                     KotlinVerifiedRollbackDiagnostics.CAPABILITY to true,
                     KotlinSavedPrivateFunctionSafeDelete.TEST_ROLLBACK_CAPABILITY to true,
                     KotlinSavedOrganizeImports.TEST_ROLLBACK_CAPABILITY to true,
+                    KotlinSavedFormatDocument.TEST_ROLLBACK_CAPABILITY to true,
                 )),
             DaemonMethodCapability(
                 "java.importExternalClass",

@@ -232,3 +232,18 @@ Business Need: Apply a snapshot-bound Kotlin import layout to retained directive
       | Gradle multi | test-organize-warm  |
       | Maven        | test-organize-drift |
       | Gradle multi | test-organize-drift |
+
+  @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-test-format-preserves-contents-and-test-scope
+  Scenario Outline: Saved Kotlin TEST format preserves contents and TEST scope
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon formats a saved Kotlin TEST document with "<evidence>" evidence
+    Then the Kotlin format Apply and rollback preserve the expected workspace bytes
+
+    Examples:
+      | build        | evidence          |
+      | Maven        | test-format-cold  |
+      | Gradle multi | test-format-cold  |
+      | Maven        | test-format-warm  |
+      | Gradle multi | test-format-warm  |
+      | Maven        | test-format-drift |
+      | Gradle multi | test-format-drift |

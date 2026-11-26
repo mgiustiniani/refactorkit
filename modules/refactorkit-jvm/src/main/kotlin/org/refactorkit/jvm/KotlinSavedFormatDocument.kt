@@ -41,6 +41,10 @@ object KotlinSavedFormatDocument {
     const val PREVIEW_CAPABILITY = "kotlinSavedFormatDocument"
     const val REBIND_CAPABILITY = "kotlinSavedFormatDocumentLeaseRebind"
     const val APPLY_CAPABILITY = "kotlinSavedFormatDocumentVerifiedApply"
+    const val TEST_PREVIEW_CAPABILITY = "kotlinSavedTestFormatDocument"
+    const val TEST_APPLY_CAPABILITY = "kotlinSavedTestFormatDocumentVerifiedApply"
+    const val TEST_ROLLBACK_CAPABILITY = "kotlinSavedTestFormatDocumentRollbackDiagnostics"
+    const val TEST_EVIDENCE_ATTRIBUTE = "kotlinFormatDocumentTestSourceEvidence"
     const val LEASE_KIND = "kotlin-saved-format-document-v1"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedFormatDocumentToolchain"
     private const val FORMATTER_ID = "ktlint-cli-1.5.0"
@@ -77,12 +81,19 @@ object KotlinSavedFormatDocument {
         if (!verifiedFormatter(formatterJar)) return refuse(
             "kotlin.formatDocumentFormatterUnverified", "Provide the qualified KtLint 1.5.0 JAR with the expected SHA-256",
         )
-        fun analyze(candidate: ProjectSnapshot, token: SemanticCancellationToken): KotlinCompilerDiagnosticsResult.Available? {
+        val testScope = MixedKotlinReadService.isOwnedTestSource(snapshot, path)
+        val testDocument = setOf(path).takeIf { testScope }
+        fun analyze(candidate: ProjectSnapshot, token: SemanticCancellationToken): Compilation? {
             context.authority.requireCurrent()
-            val bound = MixedKotlinReadService.analyzeDraft(context, candidate, path, toolchain, token)
+            val bound = MixedKotlinReadService.analyzeDraft(context, candidate, path, toolchain, token,
+                testEditorDocuments = testDocument)
             context.authority.requireCurrent()
-            return ((bound as? MixedKotlinReadResult.Available)?.compiler as? KotlinCompilerDiagnosticsResult.Available)
-                ?.takeIf { proof -> proof.attestation.process != null && proof.diagnostics.none { it.severity == Diagnostic.Severity.ERROR } }
+            val available = bound as? MixedKotlinReadResult.Available ?: return null
+            val compiler = (available.compiler as? KotlinCompilerDiagnosticsResult.Available)
+                ?.takeIf { it.attestation.process != null && it.diagnostics.none { issue -> issue.severity == Diagnostic.Severity.ERROR } }
+                ?: return null
+            if (testScope && (available.testMainClasses == null || compiler.attestation.ephemeralClasspathHash.isBlank())) return null
+            return Compilation(compiler, available.javaEvidence.takeIf { testScope })
         }
         val before = analyze(snapshot, cancellation) ?: return refuse(
             "kotlin.formatDocumentEvidenceUnavailable", "K2 could not validate the saved Kotlin source",
@@ -96,7 +107,7 @@ object KotlinSavedFormatDocument {
         val range = TextEdits.rangeForOffset(source.content, 0, source.content.length)
         val edit = WorkspaceEdit(listOf(FileEdit.Modify(path, listOf(TextEdit(range, formatted)))))
         val staged = WorkspaceEditSimulator.apply(snapshot, edit)
-        val after = analyze(staged, cancellation) ?: return refuse(
+        val after = analyze(staged, cancellation)?.takeIf { it.sameTestClasspath(before) } ?: return refuse(
             "kotlin.formatDocumentEvidenceUnavailable", "K2 could not validate the proposed Kotlin layout",
         )
 
@@ -112,26 +123,41 @@ object KotlinSavedFormatDocument {
                 TOOLCHAIN_ATTRIBUTE to toolchain.provenance.projectionHash,
                 "kotlinFormatterId" to FORMATTER_ID, "kotlinFormatterSha256" to FORMATTER_SHA256,
                 "kotlinFormatterStylePath" to ProtocolPath.serialize(style.path), "kotlinFormatterStyleSha256" to style.digest,
-            ),
+            ) + (before.testEvidence?.let {
+                mapOf(TEST_EVIDENCE_ATTRIBUTE to it.protocolId) +
+                    KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(snapshot, before.compiler.diagnostics.isEmpty())
+            } ?: emptyMap()),
         )
         val gate = DiagnosticsGate.authoritative(LEASE_KIND, AuthoritativeDiagnosticsProvider { candidate ->
             fun exactInputs() = candidate.hash in setOf(snapshot.hash, staged.hash) &&
                 style(candidate, path) == style && verifiedFormatter(formatterJar)
             check(exactInputs()) { "kotlin.formatDocumentEvidenceChanged: source, formatter or style changed after preview" }
-            val evidence = checkNotNull(analyze(candidate, SemanticCancellationToken.NONE)) {
+            val evidence = checkNotNull(analyze(candidate, SemanticCancellationToken.NONE)?.takeIf {
+                it.sameTestClasspath(before) && (before.testEvidence == null ||
+                    candidate.hash != snapshot.hash || before.compiler.diagnostics.isNotEmpty() || it.compiler.diagnostics.isEmpty())
+            }) {
                 "kotlin.formatDocumentEvidenceChanged: the candidate no longer has K2 evidence"
             }
             check(exactInputs()) { "kotlin.formatDocumentEvidenceChanged: formatter or style changed during verification" }
-            AuthoritativeDiagnosticsEvaluation(candidate, evidence.diagnostics)
+            AuthoritativeDiagnosticsEvaluation(candidate, evidence.compiler.diagnostics)
         })
         return PatchPlan(
             operation = "formatFile", status = PatchStatus.PREVIEW, snapshotHash = snapshot.hash, confidence = 1.0,
             requiresUserApproval = true, summary = "Format saved Kotlin document with KtLint and verified Kotlin syntax",
             affectedFiles = edit.affectedFiles(), workspaceEdit = edit, riskLevel = RiskLevel.LOW,
             evidence = RefactoringEvidence.NATIVE_AST, authorityLease = lease,
-            diagnosticsBefore = before.diagnostics, diagnosticsAfterPreview = after.diagnostics,
+            diagnosticsBefore = before.compiler.diagnostics, diagnosticsAfterPreview = after.compiler.diagnostics,
             warnings = listOf("Kotlin formatting style is bound to ${ProtocolPath.serialize(style.path)}"),
         ) to gate
+    }
+
+    private data class Compilation(
+        val compiler: KotlinCompilerDiagnosticsResult.Available,
+        val testEvidence: MixedKotlinJavaEvidence?,
+    ) {
+        fun sameTestClasspath(baseline: Compilation): Boolean =
+            baseline.testEvidence == null || testEvidence == baseline.testEvidence &&
+                compiler.attestation.ephemeralClasspathHash == baseline.compiler.attestation.ephemeralClasspathHash
     }
 
     private data class Style(val path: Path, val digest: String, val indentSize: Int, val finalNewline: Boolean)

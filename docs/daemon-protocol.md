@@ -948,6 +948,16 @@ survives Kotlin stop/start in the same daemon with identical snapshot,
 context and toolchain. The gate checks K2, formatter and style under lock.
 `patch.rollback` uses the transaction ID to restore original bytes.
 
+For saved Kotlin TEST, discover `kotlinSavedTestFormatDocument` on
+`refactor.preview` and `kotlinSavedTestFormatDocumentVerifiedApply` on
+`refactor.apply`. The same request returns `sourceSetKind: "test"` and
+`javaEvidence` with either `saved-main-source-classes` or
+`attested-main-output`. The K2 preview and Apply gate require the same
+isolated TEST classpath and the same verified MAIN class image. The
+formatter attestation and lease rebind have the same wire shape as MAIN.
+Discover `kotlinSavedTestFormatDocumentRollbackDiagnostics` on
+`patch.rollback` for diagnostics backed by the verified pre-image.
+
 Style acquisition includes the workspace root for Maven and Gradle and
 captured reactor POM directories.
 [ARC42](arc42/appendix-requirements.adoc) owns integrated qualification.
