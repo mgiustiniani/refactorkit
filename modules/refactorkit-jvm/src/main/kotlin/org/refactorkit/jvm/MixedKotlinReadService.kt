@@ -1,6 +1,7 @@
 package org.refactorkit.jvm
 
 import org.refactorkit.core.BuildModelStatus
+import org.refactorkit.core.BuildSourceSet
 import org.refactorkit.core.DependencyScope
 import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.Module
@@ -61,6 +62,21 @@ sealed interface MixedKotlinReadResult {
 
 /** Bind Kotlin reads to Java classes compiled from the same saved source set. */
 object MixedKotlinReadService {
+    internal fun isOwnedTestSource(snapshot: ProjectSnapshot, path: Path): Boolean {
+        val owner = snapshot.owningBuildSourceRoots(path).singleOrNull {
+            it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && it.modelStatus == BuildModelStatus.AVAILABLE && !it.generated
+        } ?: return false
+        val provider = owner.module.attributes["baseModelProvider"] ?: return false
+        val module = snapshot.buildModels.singleOrNull { it.providerId == provider && it.status == BuildModelStatus.AVAILABLE }
+            ?.modules?.singleOrNull { it.id == owner.module.attributes["baseModuleId"] } ?: return false
+        val set = module.sourceSets.singleOrNull { it.id == owner.sourceSet.id } ?: return false
+        return isTestSourceSet(provider, set)
+    }
+
+    private fun isTestSourceSet(provider: String, set: BuildSourceSet): Boolean =
+        set.kind == SourceSetKind.TEST || provider == "maven-effective-v1" &&
+            set.kind == SourceSetKind.CUSTOM && set.attributes["visibility"] == "test"
+
     fun analyze(
         context: JavaBoundContext,
         path: Path,
@@ -147,9 +163,7 @@ object MixedKotlinReadService {
             ?: return unavailable("The selected Kotlin source has no base JVM module")
         val sourceSet = module.sourceSets.singleOrNull { it.id == kotlinOwner.sourceSet.id }
             ?: return unavailable("The selected Kotlin source has no base JVM source set")
-        val testRead = sourceSet.kind == SourceSetKind.TEST ||
-            provider == "maven-effective-v1" && sourceSet.kind == SourceSetKind.CUSTOM &&
-                sourceSet.attributes["visibility"] == "test"
+        val testRead = isTestSourceSet(provider, sourceSet)
         if (testRead && upstreamCursor != null) return MixedKotlinReadResult.Refused(
             KotlinUpstreamJavaDefinition.NOT_APPLICABLE, "Upstream definition applies to MAIN",
         )

@@ -19,3 +19,18 @@ Feature: Safely delete a saved, unused file-private Kotlin top-level function
       | Gradle multi | direct Kotlin call |
       | Maven        | callable reference |
       | Gradle multi | callable reference |
+
+  @REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-test-safe-delete-verifies-a-file-private-function
+  Scenario Outline: Saved Kotlin TEST Safe Delete verifies a file private function
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon safely deletes the saved Kotlin private function with "<consumer>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | consumer               |
+      | Maven        | test-delete-cold       |
+      | Gradle multi | test-delete-cold       |
+      | Maven        | test-delete-warm       |
+      | Gradle multi | test-delete-warm       |
+      | Maven        | test-delete-referenced |
+      | Gradle multi | test-delete-referenced |

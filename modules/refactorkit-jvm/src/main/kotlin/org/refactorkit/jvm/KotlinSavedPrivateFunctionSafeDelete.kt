@@ -34,6 +34,10 @@ object KotlinSavedPrivateFunctionSafeDelete {
     const val PREVIEW_CAPABILITY = "kotlinSavedPrivateFunctionSafeDelete"
     const val REBIND_CAPABILITY = "kotlinSavedPrivateFunctionSafeDeleteLeaseRebind"
     const val APPLY_CAPABILITY = "kotlinSavedPrivateFunctionSafeDeleteVerifiedApply"
+    const val TEST_PREVIEW_CAPABILITY = "kotlinSavedTestPrivateFunctionSafeDelete"
+    const val TEST_APPLY_CAPABILITY = "kotlinSavedTestPrivateFunctionSafeDeleteVerifiedApply"
+    const val TEST_ROLLBACK_CAPABILITY = "kotlinSavedTestPrivateFunctionSafeDeleteRollbackDiagnostics"
+    const val TEST_EVIDENCE_ATTRIBUTE = "kotlinSafeDeleteTestSourceEvidence"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedPrivateFunctionSafeDeleteToolchain"
     const val LEASE_KIND = "kotlin-saved-private-function-safe-delete-v1"
     private const val MAX_INSPECTED_CHARACTERS = 16L * 1024 * 1024
@@ -57,19 +61,30 @@ object KotlinSavedPrivateFunctionSafeDelete {
         val source = saved.files.singleOrNull { it.path == path && it.languageId == "kotlin" && it.path.toString().endsWith(".kt") }
             ?: return refuse("kotlin.safeDeleteSavedSourceRequired", "Safe Delete requires a saved Kotlin source file")
 
-        fun analyze(snapshot: ProjectSnapshot, token: SemanticCancellationToken): KotlinSavedJvmCompiler.Evaluation<KotlinCompilerDiagnosticsResult.Available?> {
+        val testScope = MixedKotlinReadService.isOwnedTestSource(saved, path)
+        fun analyze(snapshot: ProjectSnapshot, token: SemanticCancellationToken): Compilation {
+            if (testScope) {
+                context.authority.requireCurrent()
+                val bound = MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, token,
+                    testEditorDocuments = setOf(path),
+                ) as? MixedKotlinReadResult.Available
+                context.authority.requireCurrent()
+                val compiler = (bound?.compiler as? KotlinCompilerDiagnosticsResult.Available)
+                    ?.takeIf { bound?.testMainClasses != null && isComplete(it) }
+                val classpath = compiler?.attestation?.ephemeralClasspathHash?.takeIf(String::isNotBlank)
+                return Compilation(compiler?.takeIf { classpath != null }, classpath, bound?.javaEvidence)
+            }
             val projected = KotlinSavedJvmCompiler.withoutOwnOutputs(snapshot)
-            return KotlinSavedJvmCompiler.evaluate(context, projected, path, toolchain, token) { adapter ->
+            val main = KotlinSavedJvmCompiler.evaluate(context, projected, path, toolchain, token) { adapter ->
                 var cleanJava = false
                 val evidence = adapter.compilerDiagnosticsWithOutput(projected) { kotlinOutput ->
                     cleanJava = JdtJavaSemanticAnalyzer().analyze(projected, token, listOf(kotlinOutput)).warnings.isEmpty()
                 } as? KotlinCompilerDiagnosticsResult.Available
                 evidence?.takeIf {
-                    cleanJava && it.attestation.snapshotHash == projected.hash && it.attestation.process != null &&
-                        it.symbols != null && it.symbolFailure == null &&
-                        it.diagnostics.none { diagnostic -> diagnostic.severity == Diagnostic.Severity.ERROR }
+                    cleanJava && it.attestation.snapshotHash == projected.hash && isComplete(it)
                 }
             }
+            return Compilation(main.value, main.javaOutputHash)
         }
 
         fun previewEvidence(snapshot: ProjectSnapshot) = try {
@@ -80,6 +95,7 @@ object KotlinSavedPrivateFunctionSafeDelete {
         }
         val before = previewEvidence(saved) ?: return incomplete()
         val compiler = before.value ?: return incomplete()
+        val cleanRollback = testScope && compiler.diagnostics.isEmpty()
         val selected = compiler.symbols?.symbols.orEmpty().singleOrNull {
             it.kind == Symbol.Kind.FUNCTION && it.location.path == path &&
                 cursor >= it.location.range.start && cursor < it.location.range.end
@@ -97,7 +113,7 @@ object KotlinSavedPrivateFunctionSafeDelete {
         if (compiler.usages.any { it.targetId == selected.id }) {
             return refuse("kotlin.safeDeleteReferencesExist", "The private Kotlin function has compiler-proven usages")
         }
-        if (!completeNames(saved, compiler, selected.name, cancellation)) return incomplete()
+        if (!completeNames(saved, compiler, selected.name, path.takeIf { testScope }, cancellation)) return incomplete()
 
         val edit = WorkspaceEdit(listOf(FileEdit.Modify(path, listOf(TextEdit(range, "")))))
         val staged = WorkspaceEditSimulator.apply(saved, edit)
@@ -118,7 +134,7 @@ object KotlinSavedPrivateFunctionSafeDelete {
         val survivingBindings = runCatching { bindings(compiler, ::survivor) }.getOrElse { return incomplete() }
         val after = previewEvidence(staged) ?: return incomplete()
         val verified = after.value ?: return incomplete()
-        if (after.javaOutputHash != before.javaOutputHash ||
+        if (!after.sameClasspath(before) ||
             verified.declarations.containsKey(selected.id) || bindings(verified) { it } != survivingBindings
         ) return incomplete()
 
@@ -134,7 +150,9 @@ object KotlinSavedPrivateFunctionSafeDelete {
                 TOOLCHAIN_ATTRIBUTE to toolchain.provenance.projectionHash,
                 "javaContextHash" to context.view.contextHash,
                 "javaContextSchemaVersion" to context.contextSchemaVersion,
-            ),
+            ) + (before.testJavaEvidence?.let {
+                mapOf(TEST_EVIDENCE_ATTRIBUTE to it.protocolId) + KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved, cleanRollback)
+            } ?: emptyMap()),
         )
         val gate = DiagnosticsGate.authoritative(LEASE_KIND, AuthoritativeDiagnosticsProvider { candidate ->
             val expected = when (candidate.hash) {
@@ -144,8 +162,10 @@ object KotlinSavedPrivateFunctionSafeDelete {
             }
             val replay = analyze(candidate, SemanticCancellationToken.NONE)
             val observation = checkNotNull(replay.value) { "kotlin.safeDeleteEvidenceChanged: compiler evidence is incomplete" }
-            check(replay.javaOutputHash == before.javaOutputHash && bindings(observation) { it } == expected) {
-                "kotlin.safeDeleteEvidenceChanged: compiler bindings differ from the reviewed images"
+            check(replay.sameClasspath(before) && bindings(observation) { it } == expected &&
+                (!cleanRollback || candidate.hash != saved.hash || observation.diagnostics.isEmpty())
+            ) {
+                "kotlin.safeDeleteEvidenceChanged: compiler evidence differs from the reviewed images"
             }
             AuthoritativeDiagnosticsEvaluation(candidate, observation.diagnostics)
         })
@@ -158,16 +178,32 @@ object KotlinSavedPrivateFunctionSafeDelete {
         ) to gate
     }
 
+    private data class Compilation(
+        val value: KotlinCompilerDiagnosticsResult.Available?,
+        val javaOutputHash: String?,
+        val testJavaEvidence: MixedKotlinJavaEvidence? = null,
+    ) {
+        fun sameClasspath(other: Compilation) =
+            javaOutputHash == other.javaOutputHash && testJavaEvidence == other.testJavaEvidence
+    }
+
+    private fun isComplete(compiler: KotlinCompilerDiagnosticsResult.Available): Boolean =
+        compiler.attestation.process != null && compiler.symbols != null && compiler.symbolFailure == null &&
+            compiler.diagnostics.none { it.severity == Diagnostic.Severity.ERROR }
+
     private fun completeNames(
         snapshot: ProjectSnapshot,
         compiler: KotlinCompilerDiagnosticsResult.Available,
         name: String,
+        testFile: Path?,
         cancellation: SemanticCancellationToken,
     ): Boolean {
         val known = (compiler.symbols?.symbols.orEmpty().map { it.location } + compiler.usages.map { it.location }).toSet()
         val token = Regex("(?<![\\p{L}\\p{M}\\p{N}_])" + Regex.escape(name) + "(?![\\p{L}\\p{M}\\p{N}_])")
         var inspected = 0L
         for (file in snapshot.trackedFiles) {
+            // Other saved Kotlin source files cannot call a top-level private declaration.
+            if (testFile != null && file.path != testFile && file.languageId == "kotlin" && file.path.toString().endsWith(".kt")) continue
             inspected += file.content.length
             if (inspected > MAX_INSPECTED_CHARACTERS || cancellation.isCancellationRequested()) return false
             for (match in token.findAll(file.content)) {

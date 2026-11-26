@@ -85,6 +85,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-imports-unique-types-from-the-selected-compile-scope or " +
         "@REQ-KOTLIN-MOVE-FUNCTION-001#saved-daemon-move-verifies-a-top-level-function-and-its-consumers or " +
         "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-verifies-a-private-function-and-its-consumers or " +
+        "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-test-safe-delete-verifies-a-file-private-function or " +
         "@REQ-KOTLIN-EXTRACT-VARIABLE-001#saved-kotlin-extract-variable-verifies-a-local-initializer or " +
         "@REQ-KOTLIN-INLINE-VARIABLE-001#saved-kotlin-inline-variable-verifies-one-local-read or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-authorizes-only-a-closed-private-function-rename or " +
@@ -451,6 +452,10 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon safely deletes the saved Kotlin private function with {string} evidence")
     fun safeDeleteSavedFunction(consumerKind: String) {
+        if (consumerKind.startsWith("test-delete-")) {
+            savedKotlinTestReads(consumerKind)
+            return
+        }
         val source = root.resolve(path)
         val declaration = "private fun archived(): Int = 7"
         val base = Files.readString(source).trimEnd()
@@ -1102,6 +1107,7 @@ class KotlinDraftAssistSteps {
         val ownedReferences = case.startsWith("test-owned-references-")
         val testEditor = case.startsWith("editor-test-")
         val testRename = case.startsWith("test-rename-")
+        val testDelete = case.startsWith("test-delete-")
         val testNavigation = case.startsWith("test-navigation-")
         val testImport = case.startsWith("test-import-")
         val ambiguousImport = case == "test-import-ambiguous"
@@ -1110,7 +1116,9 @@ class KotlinDraftAssistSteps {
         val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven", "test-references-cold",
             "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
             "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused")
-        if (withoutOutputs || testRename && !case.endsWith("-warm")) prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
+        if (withoutOutputs || (testRename || testDelete) && !case.endsWith("-warm")) {
+            prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
+        }
         val module = if (maven) "app" else "lib"
         val namespace = if (maven) "pkg" else "fixture"
         val owner = if (maven) "Runner" else "Helper"
@@ -1230,6 +1238,20 @@ class KotlinDraftAssistSteps {
             Files.writeString(root.resolve(mainCaller),
                 "package $namespace\nprivate fun ownedSeed() = \"main\"\nfun callMain() = ownedSeed()\n")
         }
+        val unused = "private fun ownedUnused(): String = Greeter.message() + fixture.testonly.TestOnly.token()"
+        if (testDelete) {
+            val uses = if (case.endsWith("-referenced")) """
+                private fun ownedCalled(): String = Greeter.message()
+                fun direct() = ownedCalled()
+                private fun ownedReferenced(): String = Greeter.message()
+                private val callback = ::ownedReferenced
+            """.trimIndent() + "\n" else ""
+            Files.writeString(root.resolve(testPath), "package $namespace\n$unused\n$line\n$uses")
+            Files.writeString(root.resolve(testPath).resolveSibling("SeparateTest.kt"),
+                "package $namespace\nprivate fun ownedUnused() = \"test-peer\"\nfun callOther() = ownedUnused()\n")
+            Files.writeString(root.resolve(mainCaller),
+                "package $namespace\nprivate fun ownedUnused() = \"main\"\nfun callMain() = ownedUnused()\n")
+        }
         val queriedPath = when (case) {
             "isolation", "main-isolated-error" -> "$mainPath/Isolation.kt".also { source ->
                 Files.writeString(root.resolve(source), "package $namespace\nimport fixture.testonly.TestOnly\nfun leak(): String = TestOnly.token()\n")
@@ -1247,6 +1269,10 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon(repository?.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
+            if (testDelete) {
+                verifyKotlinTestDelete(daemon, start, authority, testPath, unused, case)
+                return@withSavedRefactoringDaemon
+            }
             if (testRename) {
                 verifyKotlinTestRename(daemon, start, authority, testPath, renameLines, case)
                 return@withSavedRefactoringDaemon
@@ -1439,6 +1465,77 @@ class KotlinDraftAssistSteps {
             }
         }
         if (withoutOutputs) Files.walk(root).use { paths ->
+            assertFalse(paths.anyMatch { it.toString().endsWith(".class") || it.toString().endsWith(".kotlin_module") })
+        }
+    }
+
+    private fun verifyKotlinTestDelete(
+        daemon: DaemonSession,
+        start: () -> JsonObject,
+        authority: JsonObject,
+        path: String,
+        unused: String,
+        mode: String,
+    ) {
+        fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+        val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+        for ((method, flag) in listOf("refactor.preview" to "kotlinSavedTestPrivateFunctionSafeDelete",
+            "refactor.apply" to "kotlinSavedTestPrivateFunctionSafeDeleteVerifiedApply")) {
+            val flags = methods.single { it["name"] == JsonPrimitive(method) }.getValue("features").jsonObject
+            assertEquals(JsonPrimitive(true), flags[flag])
+        }
+        val source = root.resolve(path)
+        val original = Files.readString(source)
+        val lines = original.lines()
+        fun previewRequest(name: String, auth: JsonObject): JsonObject {
+            val line = lines.indexOfFirst { "private fun $name(" in it }
+            return JsonObject(auth + buildJsonObject {
+                put("operation", "safeDelete"); put("languageId", "kotlin")
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                put("kotlinSafeDeletePosition", buildJsonObject {
+                    put("path", path); put("position", position(lines[line].indexOf(name), line))
+                })
+            })
+        }
+        val journal = root.resolve(".refactorkit/transactions")
+        if (mode.endsWith("-referenced")) {
+            for ((name, code) in listOf("ownedCalled" to "kotlin.safeDeleteReferencesExist",
+                "ownedReferenced" to "kotlin.safeDeleteCallableReferenceUnsupported")) {
+                val refused = runCatching { call("refactor.preview", previewRequest(name, authority)) }
+                    .exceptionOrNull() as? JsonRpcException
+                assertEquals(JsonPrimitive(code), refused?.data?.jsonObject?.get("refusalCode"), refused.toString())
+            }
+            assertEquals(before, images())
+            assertFalse(Files.exists(journal))
+            return
+        }
+        val plan = call("refactor.preview", previewRequest("ownedUnused", authority))
+        val cold = mode != "test-delete-warm"
+        assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
+        assertEquals(JsonPrimitive("test"), plan["sourceSetKind"])
+        assertEquals(JsonPrimitive(if (cold) "saved-main-source-classes" else "attested-main-output"), plan["javaEvidence"])
+        assertEquals(listOf(JsonPrimitive(path)), plan.getValue("affectedFiles").jsonArray.toList())
+        assertEquals(before, images())
+        assertFalse(Files.exists(journal))
+        val planId = "planId" to plan.getValue("planId")
+        assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+        val stale = runCatching { call("refactor.apply", JsonObject(authority + planId)) }
+            .exceptionOrNull() as? JsonRpcException
+        assertEquals(JsonPrimitive("kotlin.safeDeleteAuthorityStale"), stale?.data?.jsonObject?.get("refusalCode"))
+        assertFalse(Files.exists(journal))
+        val renewed = start()
+        assertEquals(authority["javaContext"], renewed["javaContext"])
+        val applied = call("refactor.apply", JsonObject(renewed + planId))
+        assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
+        assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
+        assertEquals(original.replaceFirst(unused, ""), Files.readString(source))
+        assertEquals(before - setOf(Path.of(path)), images() - setOf(Path.of(path)))
+        val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+        assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
+        assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
+        assertEquals(before, images())
+        savedRefactoringRolledBack = true
+        if (cold) Files.walk(root).use { paths ->
             assertFalse(paths.anyMatch { it.toString().endsWith(".class") || it.toString().endsWith(".kotlin_module") })
         }
     }

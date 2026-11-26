@@ -2975,7 +2975,9 @@ class DaemonSession(
         return JsonObject(planToJson(plan, providerName = "refactorkit-kotlin") + mapOf(
             "managedWriteAuthority" to JsonPrimitive("managed-stable"),
             "contextHash" to JsonPrimitive(bound.context.view.contextHash),
-        ))
+        ) + (plan.authorityLease?.attributes?.get(KotlinSavedPrivateFunctionSafeDelete.TEST_EVIDENCE_ATTRIBUTE)?.let {
+            mapOf("sourceSetKind" to JsonPrimitive("test"), "javaEvidence" to JsonPrimitive(it))
+        } ?: emptyMap()))
     }
 
     private fun kotlinSavedDocumentPreview(
@@ -5475,6 +5477,7 @@ class DaemonSession(
                 KotlinSavedTopLevelFunctionMove.LOCAL_JAVA_CAPABILITY to true,
                 KotlinSavedTopLevelFunctionMove.REBIND_CAPABILITY to true,
                 KotlinSavedPrivateFunctionSafeDelete.PREVIEW_CAPABILITY to true,
+                KotlinSavedPrivateFunctionSafeDelete.TEST_PREVIEW_CAPABILITY to true,
                 KotlinSavedPrivateFunctionSafeDelete.REBIND_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.PREVIEW_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.REBIND_CAPABILITY to true,
@@ -5496,13 +5499,17 @@ class DaemonSession(
                 KotlinSavedFormatDocument.APPLY_CAPABILITY to true,
                 KotlinSavedTopLevelFunctionMove.APPLY_CAPABILITY to true,
                 KotlinSavedPrivateFunctionSafeDelete.APPLY_CAPABILITY to true,
+                KotlinSavedPrivateFunctionSafeDelete.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.APPLY_CAPABILITY to true,
                 KotlinSavedLocalInitializerInlineVariable.APPLY_CAPABILITY to true,
             )),
             DaemonMethodCapability("refactor.discard", "beta-contract", false, false),
             DaemonMethodCapability("patch.recover", "experimental", false, true),
             DaemonMethodCapability("patch.rollback", "beta-contract", true, true,
-                features = mapOf(KotlinVerifiedRollbackDiagnostics.CAPABILITY to true)),
+                features = mapOf(
+                    KotlinVerifiedRollbackDiagnostics.CAPABILITY to true,
+                    KotlinSavedPrivateFunctionSafeDelete.TEST_ROLLBACK_CAPABILITY to true,
+                )),
             DaemonMethodCapability(
                 "java.importExternalClass",
                 "experimental",

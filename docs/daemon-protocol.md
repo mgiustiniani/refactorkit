@@ -693,6 +693,20 @@ integrated qualification record for `REQ-KOTLIN-MOVE-FUNCTION-001`.
 Discover `kotlinSavedPrivateFunctionSafeDelete` and
 `kotlinSavedPrivateFunctionSafeDeleteLeaseRebind` on `refactor.preview`, and
 `kotlinSavedPrivateFunctionSafeDeleteVerifiedApply` on `refactor.apply`.
+
+For a function in the owning Kotlin TEST source set, discover
+`kotlinSavedTestPrivateFunctionSafeDelete` on `refactor.preview` and
+`kotlinSavedTestPrivateFunctionSafeDeleteVerifiedApply` on `refactor.apply`.
+The preview reports `sourceSetKind: "test"` and `javaEvidence`. K2 checks the
+TEST classpath against attested MAIN classes, building disposable MAIN classes
+before the first build. Direct calls and callable references refuse the
+deletion. Independent Kotlin functions with the same name in other files
+stay outside the edit. Apply verifies the same classpath and surviving
+bindings under the transaction lock with the existing lease rebind and rollback.
+Discover `kotlinSavedTestPrivateFunctionSafeDeleteRollbackDiagnostics` on
+`patch.rollback` for diagnostics attested against a clean restored pre-image.
+If the original compiler result was not clean or other inputs changed, the
+file rollback can succeed while reporting unavailable diagnostic authority.
 Send the expected saved snapshot, current index generation, active Kotlin
 lease, and evaluated Maven or synchronized Gradle `javaContext` with this
 request.
