@@ -3494,6 +3494,17 @@ The IDE accepted four scenarios and 40 steps before the first build with AppImag
 Same-source-set import regressions passed in Maven MAIN and Gradle TEST.
 The IDE accepted four Maven and Gradle scenarios and 40 steps before the first build with AppImage `0cd0c46a` on X11 (`run-W7PZx2`) and KWin Wayland (`run-5HjVhG`). Both backends verified all 226 files, the ready, refused, and restored action sequence, editor-buffer insertion and Undo, saved-state preservation, and clean shutdown.
 
+|[[kotlin-main-dependency-draft-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Navigate from a call in a Kotlin MAIN consumer draft to a public member in its direct Kotlin MAIN dependency draft.
+|IDE and daemon consumers with immutable app and library overlays and evaluated Maven or Gradle contexts.
+|K2 matches the consumer call to a single library declaration by JVM owner, member name, and descriptor. The location selects the name in the captured library buffer, which is attested alongside the consumer buffer.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-the-direct-main-dependency`
+|Discover `kotlinDraftMainDependencyDefinition`. A ready result has `definitionOrigin: "upstream-kotlin-draft"`, one location and a callable `jvmIdentity`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `0d1078397e536c66a8c72ea121e67709e110405b61dcd71b019ab866354f1e49` passed two Cucumber examples and offline Maven and Gradle packaged replays before the first build on JDK 21. The saved import, parameter, return type and constructor regression passed on both providers.
+|Both providers returned UTF-16 positions `(3,33)`, `(5,33)`, and `(3,33)` as the declaration moved and returned in the library buffer. The callable identity remained stable. The replays verified the version and digest of both buffers, refused stale authority, a missing or omitted declaration, and unrelated overlays, and preserved all sources and absent build outputs. All 226 runtime files were verified.
+The IDE accepted four scenarios and 40 steps before the first build on X11 (`run-cp9WXC`) and KWin Wayland (`run-JHDSlR`) with AppImage `847adb8a`. The IDE navigated to both draft ranges, refused the removed target, preserved the saved sources, and shut down cleanly. Each backend verified all 226 runtime files.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.
