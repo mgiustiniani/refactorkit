@@ -38,6 +38,9 @@ object KotlinSavedReorderParameters {
     const val ADD_REBIND_CAPABILITY = "kotlinSavedAddIntParameterLeaseRebind"
     const val ADD_APPLY_CAPABILITY = "kotlinSavedAddIntParameterVerifiedApply"
     const val ADD_TARGET_FEATURE = "addIntParameterTargets"
+    const val TEST_ADD_TARGET_FEATURE = "addTestIntParameterTargets"
+    const val TEST_ADD_PREVIEW_CAPABILITY = "kotlinSavedTestAddIntParameter"
+    const val TEST_ADD_APPLY_CAPABILITY = "kotlinSavedTestAddIntParameterVerifiedApply"
     const val ADD_TOOLCHAIN_ATTRIBUTE = "kotlinSavedAddIntParameterToolchain"
     const val ADD_LEASE_KIND = "kotlin-saved-add-int-parameter-v1"
     const val ADD_STALE_CODE = "kotlin.addIntParameterAuthorityStale"
@@ -60,7 +63,6 @@ object KotlinSavedReorderParameters {
         val compilation = authority.previewEvidence(context.snapshot) ?: evidenceUnavailable()
         val compiler = compilation.value ?: evidenceUnavailable()
         val target = resolveTarget(context.snapshot, path, cursor, compiler)
-        if (compilation.testEvidence != null && target.parameters.size != 2) unsupported()
         val ordered = target.parameters.mapIndexed { ordinal, parameter ->
             Parameter(parameter.symbol.name, ordinal, parameter.symbol.location.range)
         }
@@ -129,9 +131,6 @@ object KotlinSavedReorderParameters {
     ): Pair<PatchPlan, DiagnosticsGate> {
         requireKotlinFile(path)
         val saved = context.snapshot
-        if (MixedKotlinReadService.isOwnedTestSource(saved, path)) {
-            refuse("kotlin.addIntParameterTargetUnsupported", "Select a saved private Kotlin MAIN function with one Int parameter")
-        }
         if (!Regex(NAME).matches(name) || name.length > 63 || name.all { it == '_' }) {
             refuse("kotlin.addIntParameterNameInvalid", "Choose a plain Kotlin parameter name")
         }
@@ -179,7 +178,9 @@ object KotlinSavedReorderParameters {
         val (lease, gate) = authority.authorize(ADD_OPERATION, ADD_LEASE_KIND, ADD_TOOLCHAIN_ATTRIBUTE, staged, edit, before,
             verifiesBefore = { KotlinSavedMethodAuthority.sameCompilerEvidence(it, compiler) },
             verifiesAfter = { KotlinSavedMethodAuthority.sameCompilerEvidence(it, transformed) },
-            additionalAttributes = KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved, compiler.diagnostics.isEmpty()),
+            additionalAttributes = if (before.testEvidence == null) {
+                KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved, compiler.diagnostics.isEmpty())
+            } else emptyMap(),
         )
         return PatchPlan(
             operation = ADD_OPERATION, status = PatchStatus.PREVIEW, snapshotHash = saved.hash, confidence = 1.0,

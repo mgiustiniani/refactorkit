@@ -5549,7 +5549,8 @@ class DaemonSession(
             DaemonMethodCapability(
                 KotlinSavedReorderParameters.PARAMETERS_METHOD, "beta-contract", true, false,
                 mapOf("savedCursor" to true, "declaredParameterOrder" to true, "semanticLease" to true,
-                    KotlinSavedReorderParameters.TEST_PARAMETERS_FEATURE to true, KotlinSavedReorderParameters.ADD_TARGET_FEATURE to true),
+                    KotlinSavedReorderParameters.TEST_PARAMETERS_FEATURE to true, KotlinSavedReorderParameters.ADD_TARGET_FEATURE to true,
+                    KotlinSavedReorderParameters.TEST_ADD_TARGET_FEATURE to true),
             ),
             DaemonMethodCapability(
                 "kotlin.symbols", "experimental", true, false,
@@ -5590,6 +5591,7 @@ class DaemonSession(
                 KotlinSavedReorderParameters.TEST_PREVIEW_CAPABILITY to true,
                 KotlinSavedReorderParameters.REBIND_CAPABILITY to true,
                 KotlinSavedReorderParameters.ADD_PREVIEW_CAPABILITY to true,
+                KotlinSavedReorderParameters.TEST_ADD_PREVIEW_CAPABILITY to true,
                 KotlinSavedReorderParameters.ADD_REBIND_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.PREVIEW_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.TEST_PREVIEW_CAPABILITY to true,
@@ -5622,6 +5624,7 @@ class DaemonSession(
                 KotlinSavedReorderParameters.APPLY_CAPABILITY to true,
                 KotlinSavedReorderParameters.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedReorderParameters.ADD_APPLY_CAPABILITY to true,
+                KotlinSavedReorderParameters.TEST_ADD_APPLY_CAPABILITY to true,
                 KotlinSavedInlineMethod.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.APPLY_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.TEST_APPLY_CAPABILITY to true,

@@ -790,7 +790,7 @@ isolated TEST classpath and the bound MAIN class image.
 Saved Kotlin/JVM Change Signature Add Parameter
 
 Discover `addIntParameterTargets` on `kotlin.changeSignatureParameters`
-for a saved private top-level Kotlin MAIN function with one explicit
+for a saved private top-level Kotlin function with one explicit
 `Int` parameter and an `Int` return. Use the same read request and
 authority as Reorder Parameters. The reader takes no `arguments` and
 returns one exact parameter name, ordinal zero, type `kotlin.Int`, and
@@ -813,6 +813,14 @@ decimal Int literal or an immutable local read. A name collision,
 an unproven reference or an outdated authority refuses before writing.
 The same plan ID can rebind to a renewed Kotlin lease. Apply verifies
 under lock and rollback uses the Apply transaction ID.
+
+For owning TEST, discover `addTestIntParameterTargets` on the read method,
+`kotlinSavedTestAddIntParameter` on `refactor.preview` and
+`kotlinSavedTestAddIntParameterVerifiedApply` on `refactor.apply`.
+The reader still takes no `arguments`. Read and preview carry
+`sourceSetKind: "test"` and `javaEvidence` on the same isolated TEST
+classpath as Reorder Parameters. The signed Int domain and lease rebind
+are the same for both source sets.
 
 Saved Kotlin/JVM Extract Method
 

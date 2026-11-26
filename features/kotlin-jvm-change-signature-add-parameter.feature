@@ -18,3 +18,18 @@ Feature: Append an Int parameter to a saved private Kotlin function
       | Gradle multi | reference |
       | Maven        | drift     |
       | Gradle multi | drift     |
+
+  @REQ-KOTLIN-CHANGE-SIGNATURE-005#saved-kotlin-test-add-int-parameter-preserves-test-bindings
+  Scenario Outline: Saved Kotlin TEST add Int parameter preserves TEST bindings
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon adds a saved Kotlin integer parameter with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                |
+      | Maven        | test-add-cold       |
+      | Gradle multi | test-add-cold       |
+      | Maven        | test-add-warm       |
+      | Gradle multi | test-add-warm       |
+      | Maven        | test-add-collision  |
+      | Gradle multi | test-add-reference  |
