@@ -1316,9 +1316,15 @@ publishes partial semantic results.
 Check `kotlin.testSource.features.savedJvmTestIdentity` in the method catalogue
 from `server.capabilities`. Maven and Gradle supply the test identity and
 execution results. The daemon resolves saved declarations in the selected
-effective TEST source set. The initial scope supports a mixed Java/Kotlin MAIN
-with an isolated Kotlin TEST. A Java helper sourced in that same TEST currently
-returns `kotlin.testReadScopeUnavailable`, including when its output is present.
+effective TEST source set. The `mixedJavaTestOutputs` feature on
+`kotlin.testSource` adds a Kotlin TEST that calls Java from the same TEST.
+After an explicit build, the daemon recompiles the saved Java TEST sources in a
+disposable overlay with the selected SDK's javac, annotation processing
+disabled, and the attested TEST classpath. It compares the reconstructed
+classes byte for byte with the unique owned outputs before passing only the
+verified Java classes to K2. This scope covers ordinary javac output with
+default debug information or full debug information. Java TEST sources that
+depend on Kotlin TEST bytecode require a separate scope.
 
 Send `requestId`, `expectedSnapshotHash`, `semanticLease`, and the same bound
 `javaContext` object as saved Kotlin navigation. Pass the exact `providerId`,
@@ -1341,8 +1347,11 @@ class was absent after complete Kotlin declaration analysis. A consumer can
 then try Java resolution in the same build-tool scope. Keep
 `kotlin.testSourceMethodAmbiguous`, `kotlin.testSourceIdentityUnsupported`,
 `kotlin.testSourceOwnerUnavailable`, `kotlin.testSourceUnavailable`, stale
-lease, and stale context or snapshot as refusals. Compiler or source-set
-failures can also return their own typed refusal. See
+lease, and stale context or snapshot as refusals. In a mixed TEST,
+`kotlin.testJavaOutputsUnavailable` covers absent or unproven Java TEST output
+or classpath, `kotlin.testJavaBinaryStale` covers a failed byte comparison or
+drift, and `kotlin.testJavaBinaryAmbiguous` covers competing class origins.
+Compiler or source-set failures can also return their own typed refusal. See
 [ARC42](arc42/appendix-requirements.adoc#kotlin-jvm-test-source) for qualification.
 
 ## Experimental TypeScript/JavaScript semantic session
