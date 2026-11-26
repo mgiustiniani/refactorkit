@@ -187,3 +187,14 @@ Business Need: Apply a snapshot-bound Kotlin import layout to retained directive
       | Maven        | root style   |
       | Gradle multi | root style   |
       | Gradle multi | module style |
+
+  @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-format-preserves-comments-and-literal-content
+  Scenario Outline: Saved Kotlin format preserves comments and literal content
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon formats a saved Kotlin document using the reactor root style
+    Then the Kotlin format Apply and rollback preserve the expected workspace bytes
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle multi |

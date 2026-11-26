@@ -65,6 +65,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-local-rename-preserves-lexical-binding or " +
         "@REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-organize-imports-retains-alias-wildcard-and-style or " +
         "@REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-imports-bind-the-reactor-root-editorconfig or " +
+        "@REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-format-preserves-comments-and-literal-content or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-composite-resync-retains-parent-owned-artifacts-after-run or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-selected-context-retains-build-tree-project-path-across-compilation or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#aggregate-gradle-context-exports-the-evaluated-build-tree-project-path or " +
@@ -652,6 +653,116 @@ class KotlinDraftAssistSteps {
 
     @Then("managed import organization preserves the expected bindings and workspace bytes")
     fun verifyOrganizeImports() {
+        assertEquals(before, images())
+    }
+
+    @When("the daemon formats a saved Kotlin document using the reactor root style")
+    fun formatSavedKotlin() {
+        val formatter = requireNotNull(System.getenv("REFACTORKIT_KOTLIN_FORMATTER_JAR"))
+        val file = root.resolve(path)
+        val packageLine = Files.readAllLines(file).first()
+        val java = if (maven) "Runner" else "Helper"
+        val indentSize = if (maven) 2 else 4
+        val indent = " ".repeat(indentSize)
+        val line = indent + indent
+        val comment = "// Preserve this comment with text."
+        val raw = "\"\"\"left\n        literal  spacing\n  right\"\"\""
+        val original = "$packageLine\n\nobject Greeter{\n@JvmStatic fun message(): String{\n    $comment\n" +
+            "      val value= $raw\n return $java.fromJava() + value\n}\n}\n"
+        val expected = "$packageLine\n\nobject Greeter {\n${indent}@JvmStatic fun message(): String {\n$line$comment\n" +
+            "${line}val value = $raw\n${line}return $java.fromJava() + value\n$indent}\n}\n"
+        Files.writeString(file, original)
+        Files.writeString(root.resolve(".editorconfig"),
+            "root = true\n\n[*.kt]\nindent_style = space\nindent_size = $indentSize\nend_of_line = lf\n")
+        before = images()
+        val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
+        DaemonSession().use { daemon ->
+            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+            fun refused(method: String, args: JsonObject, code: String) {
+                val result = runCatching { call(method, args) }
+                val failure = result.exceptionOrNull() as? JsonRpcException ?: error("Expected a refusal from $method")
+                assertEquals(JsonPrimitive(code), failure.data?.jsonObject?.get("refusalCode"), failure.message)
+            }
+            val opened = call("project.open", buildJsonObject {
+                put("root", root.toString())
+                if (maven) put("mavenRepository", setting("MAVEN_REPOSITORY"))
+            })
+            if (!maven) {
+                val sync = call("project.sync", buildJsonObject {
+                    put("buildSystem", "gradle")
+                    put("allowBuildExecution", true)
+                    put("expectedSnapshotHash", opened.getValue("snapshotHash"))
+                    put("gradleExecutable", setting("GRADLE"))
+                    put("gradleUserHome", Files.createDirectory(temp.resolve("gradle-format-home")).toString())
+                    put("sdkHome", compiler.getValue("jdkHome"))
+                })
+                assertEquals(JsonPrimitive("synchronized"), sync["status"], sync.toString())
+            }
+            fun start(): JsonObject {
+                val semantic = call("kotlin.semantic.start", compiler)
+                val snap = semantic.getValue("snapshotHash")
+                val context = call("project.context.aggregate", buildJsonObject {
+                    put("sdkHome", compiler.getValue("jdkHome"))
+                    put("expectedSnapshotHash", snap)
+                })
+                assertEquals(JsonPrimitive("available"), context["status"], context.toString())
+                return buildJsonObject {
+                    put("expectedSnapshotHash", snap)
+                    put("expectedIndexGeneration", call("index.status").getValue("generation"))
+                    put("semanticLease", semantic.getValue("semanticLease"))
+                    put("javaContext", buildJsonObject {
+                        put("sdkHome", compiler.getValue("jdkHome"))
+                        put("expectedContextHash", context.getValue("contextHash"))
+                        put("contextSchemaVersion", context.getValue("schemaVersion"))
+                    })
+                }
+            }
+            val originalAuthority = start()
+            fun request(jar: String, source: String = "saved-snapshot") = JsonObject(originalAuthority + buildJsonObject {
+                put("languageId", "kotlin")
+                put("operation", "formatFile")
+                put("sourceAuthority", buildJsonObject { put("kind", source) })
+                put("arguments", buildJsonObject { put("file", path); put("formatterJar", jar) })
+            })
+            val unknown = Files.writeString(temp.resolve("unverified.jar"), "not the qualified artifact")
+            refused("refactor.preview", request(unknown.toString()), "kotlin.formatDocumentFormatterUnverified")
+            refused("refactor.preview", request(formatter, "immutable-editor-overlay"), "kotlin.formatDocumentSavedSourceRequired")
+            val plan = call("refactor.preview", request(formatter))
+            assertEquals(JsonPrimitive("PREVIEW"), plan["status"])
+            assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
+            val attestation = plan.getValue("formatter").jsonObject
+            assertEquals(JsonPrimitive("ktlint-cli-1.5.0"), attestation["id"])
+            assertEquals(JsonPrimitive(".editorconfig"), attestation["stylePath"])
+            assertEquals(before, images())
+            val journal = root.resolve(".refactorkit/transactions")
+            assertFalse(Files.exists(journal))
+            val planId = "planId" to plan.getValue("planId")
+            assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+            refused("refactor.apply", JsonObject(originalAuthority + planId), "kotlin.formatDocumentAuthorityStale")
+            assertFalse(Files.exists(journal))
+            val resumed = start()
+            assertEquals(originalAuthority["javaContext"], resumed["javaContext"])
+            assertEquals(originalAuthority["expectedSnapshotHash"], resumed["expectedSnapshotHash"])
+            assertTrue(originalAuthority["semanticLease"] != resumed["semanticLease"])
+            assertTrue(originalAuthority["expectedIndexGeneration"] != resumed["expectedIndexGeneration"])
+            val applied = call("refactor.apply", JsonObject(resumed + planId))
+            assertEquals(JsonPrimitive("applied"), applied["status"])
+            assertTrue(applied.getValue("diagnostics").jsonArray.none { it.jsonObject["severity"] == JsonPrimitive("error") })
+            assertEquals(expected, Files.readString(file))
+            val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+            assertEquals(JsonPrimitive("rolledBack"), rollback["status"])
+            val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+                .associateBy { it.getValue("name").jsonPrimitive.content }
+            val previewFeatures = methods.getValue("refactor.preview").getValue("features").jsonObject
+            assertEquals(JsonPrimitive(true), previewFeatures["kotlinSavedFormatDocument"])
+            assertEquals(JsonPrimitive(true), previewFeatures["kotlinSavedFormatDocumentLeaseRebind"])
+            assertEquals(JsonPrimitive(true),
+                methods.getValue("refactor.apply").getValue("features").jsonObject["kotlinSavedFormatDocumentVerifiedApply"])
+        }
+    }
+
+    @Then("the Kotlin format Apply and rollback preserve the expected workspace bytes")
+    fun verifyKotlinFormatRollback() {
         assertEquals(before, images())
     }
 

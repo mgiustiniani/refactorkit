@@ -87,6 +87,7 @@ import org.refactorkit.jvm.KotlinDraftAssist
 import org.refactorkit.jvm.KotlinDraftAssistKind
 import org.refactorkit.jvm.KotlinDraftAssistPayload
 import org.refactorkit.jvm.KotlinDraftAssistResult
+import org.refactorkit.jvm.KotlinSavedFormatDocument
 import org.refactorkit.jvm.KotlinSavedOrganizeImports
 import org.refactorkit.jvm.KotlinSavedPrivateRename
 import org.refactorkit.jvm.KotlinSavedPrivateRenameResult
@@ -2651,18 +2652,30 @@ class DaemonSession(
         ))
     }
 
-    private fun kotlinSavedOrganizeImportsPreview(p: JsonObject, cancellation: SemanticCancellationToken): JsonElement {
+    private fun kotlinSavedDocumentPreview(
+        p: JsonObject, operation: String, cancellation: SemanticCancellationToken,
+    ): JsonElement {
+        val formatting = operation == "formatFile"
+        val family = if (formatting) "kotlin.formatDocument" else "kotlin.organizeImports"
         fun refuse(code: String, message: String): Nothing = throw JsonRpcException(
             JsonRpcErrorCodes.PLAN_REFUSED, message, buildJsonObject { put("refusalCode", code) },
         )
         if ((p["sourceAuthority"] as? JsonObject) != JsonObject(mapOf("kind" to JsonPrimitive("saved-snapshot")))) {
-            refuse("kotlin.organizeImportsSavedSourceRequired", "Kotlin organize imports requires exact saved-source authority")
+            refuse("${family}SavedSourceRequired", "Kotlin document operations require exact saved-source authority")
         }
         val arguments = p["arguments"] as? JsonObject ?: missing("arguments")
         val file = (arguments["file"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
-        if (arguments.keys != setOf("file") || file == null) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin organize imports requires arguments.file")
+        val keys = if (formatting) setOf("file", "formatterJar") else setOf("file")
+        if (arguments.keys != keys || file == null) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin $operation requires ${keys.sorted().joinToString()}")
         }
+        val formatter = if (formatting) {
+            val jar = (arguments["formatterJar"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
+                ?: missing("arguments.formatterJar")
+            runCatching { Paths.get(jar) }.getOrElse {
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid formatter JAR path")
+            }
+        } else null
         val path = protocolRelativePath(file)
         val expected = p.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")
         val generation = p.string("expectedIndexGeneration")?.toLongOrNull() ?: missing("expectedIndexGeneration")
@@ -2671,24 +2684,34 @@ class DaemonSession(
             workspaceIndex.snapshot()?.let { it.snapshotHash == expected && it.generation == generation } == true &&
                 lease == kotlinSemanticLease
         val toolchain = kotlinToolchain
-        if (toolchain == null || !currentAuthority()) refuse("kotlin.organizeImportsAuthorityStale", "Saved Kotlin import authority is stale")
+        if (toolchain == null || !currentAuthority()) refuse("${family}AuthorityStale", "Saved Kotlin document authority is stale")
         val root = workspaceRoot ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
         val result = JavaBoundContext.read(javaContextRequest(p), { scanWorkspace(root) }, cancellation) { context ->
-            KotlinSavedOrganizeImports.preview(context, path, kotlinAdapter, toolchain, cancellation)
+            if (formatter == null) KotlinSavedOrganizeImports.preview(context, path, kotlinAdapter, toolchain, cancellation)
+            else KotlinSavedFormatDocument.preview(context, path, formatter, toolchain, cancellation)
         }
         if (result is JavaBoundReadResult.Refused) refuse(result.code, result.message)
         val bound = result as JavaBoundReadResult.Available
         val (plan, gate) = bound.value
-        if (plan.status == PatchStatus.REFUSED) refuse(plan.refusalCode ?: "kotlin.organizeImportsEvidenceUnavailable", plan.summary)
-        if (!currentAuthority()) refuse("kotlin.organizeImportsAuthorityStale", "Saved Kotlin import authority changed during preview")
+        if (plan.status == PatchStatus.REFUSED) refuse(plan.refusalCode ?: "${family}EvidenceUnavailable", plan.summary)
+        if (!currentAuthority()) refuse("${family}AuthorityStale", "Saved Kotlin document authority changed during preview")
         pendingPlans.insert(plan.id, PendingPlan(
             plan, languageId = "kotlin", semanticLease = lease, indexGeneration = generation,
             diagnosticsGate = checkNotNull(gate),
         ))
-        return JsonObject(planToJson(plan, providerName = "refactorkit-kotlin") + mapOf(
-            "managedWriteAuthority" to JsonPrimitive("managed-stable"),
-            "contextHash" to JsonPrimitive(bound.context.view.contextHash),
-        ))
+        return JsonObject(planToJson(plan, providerName = "refactorkit-kotlin") + buildMap {
+            put("managedWriteAuthority", JsonPrimitive("managed-stable"))
+            put("contextHash", JsonPrimitive(bound.context.view.contextHash))
+            if (formatting) {
+                val proof = checkNotNull(plan.authorityLease).attributes
+                put("formatter", buildJsonObject {
+                    put("id", proof.getValue("kotlinFormatterId"))
+                    put("sha256", proof.getValue("kotlinFormatterSha256"))
+                    put("stylePath", proof.getValue("kotlinFormatterStylePath"))
+                    put("styleSha256", proof.getValue("kotlinFormatterStyleSha256"))
+                })
+            }
+        })
     }
 
     private fun refactorPreview(params: JsonObject?, cancellation: SemanticCancellationToken): JsonElement {
@@ -2696,9 +2719,9 @@ class DaemonSession(
         val operation = p.string("operation") ?: missing("operation")
         var symbol = p.string("symbol")
         val requestedLanguage = p.string("languageId") ?: "java"
-        if (requestedLanguage == "kotlin" && operation == "organizeImports" &&
-            ("javaContext" in p || "sourceAuthority" in p)
-        ) return kotlinSavedOrganizeImportsPreview(p, cancellation)
+        if (requestedLanguage == "kotlin" && (operation == "formatFile" ||
+            operation == "organizeImports" && ("javaContext" in p || "sourceAuthority" in p))
+        ) return kotlinSavedDocumentPreview(p, operation, cancellation)
         if ("kotlinRenamePosition" in p) {
             if (operation != "renameSymbol" || requestedLanguage != "kotlin") {
                 throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "kotlinRenamePosition requires Kotlin renameSymbol")
@@ -3516,8 +3539,10 @@ class DaemonSession(
         }
         val cursorToolchain = plan.authorityLease?.attributes?.get(KotlinSavedPrivateRename.TOOLCHAIN_ATTRIBUTE)
         val savedKotlinImports = plan.authorityLease?.kind == KotlinSavedOrganizeImports.LEASE_KIND
+        val savedKotlinFormat = plan.authorityLease?.kind == KotlinSavedFormatDocument.LEASE_KIND
         val boundKotlinToolchain = cursorToolchain
             ?: plan.authorityLease?.attributes?.get(KotlinSavedOrganizeImports.TOOLCHAIN_ATTRIBUTE)
+            ?: plan.authorityLease?.attributes?.get(KotlinSavedFormatDocument.TOOLCHAIN_ATTRIBUTE)
         if (pending.languageId == "kotlin") {
             val lease = values.string("semanticLease") ?: missing("semanticLease")
             val generation = values.string("expectedIndexGeneration")?.toLongOrNull()
@@ -3528,7 +3553,11 @@ class DaemonSession(
                     index?.generation != generation || index.snapshotHash != plan.snapshotHash ||
                     values.string("expectedSnapshotHash") != plan.snapshotHash
                 ) {
-                    val code = if (savedKotlinImports) "kotlin.organizeImportsAuthorityStale" else "kotlin.renameAuthorityStale"
+                    val code = when {
+                        savedKotlinImports -> "kotlin.organizeImportsAuthorityStale"
+                        savedKotlinFormat -> "kotlin.formatDocumentAuthorityStale"
+                        else -> "kotlin.renameAuthorityStale"
+                    }
                     throw JsonRpcException(JsonRpcErrorCodes.PLAN_VALIDATION_FAILED, "Saved Kotlin mutation authority is stale",
                         buildJsonObject { put("refusalCode", code) })
                 }
@@ -3577,7 +3606,7 @@ class DaemonSession(
                     when (pending.languageId) {
                         "java" -> if (plan.authorityLease?.attributes?.containsKey("javaContextHash") == true)
                             applyDiagnosticsGate.provider?.invoke(refreshed).orEmpty() else adapter.diagnostics(refreshed)
-                        "kotlin" -> if (cursorToolchain != null || savedKotlinImports) {
+                        "kotlin" -> if (boundKotlinToolchain != null) {
                             checkNotNull(result.authoritativeDiagnostics)
                         } else applyDiagnosticsGate.provider?.invoke(refreshed).orEmpty()
                         else -> emptyList()
@@ -5059,6 +5088,8 @@ class DaemonSession(
                 KotlinSavedPrivateRename.LOCAL_VARIABLE_CAPABILITY to true,
                 KotlinSavedOrganizeImports.PREVIEW_CAPABILITY to true,
                 KotlinSavedOrganizeImports.REBIND_CAPABILITY to true,
+                KotlinSavedFormatDocument.PREVIEW_CAPABILITY to true,
+                KotlinSavedFormatDocument.REBIND_CAPABILITY to true,
             )),
             DaemonMethodCapability("c.preview", "experimental", true, false),
             DaemonMethodCapability("refactor.editor.preview", "experimental", true, false, mapOf("sdkAuthority" to true,"immutableEditorOverlay" to true,"versionedDocumentChanges" to true,"fileRename" to true,"renderedDiff" to true,"retainedPlanHash" to true,"apply" to false,"exactEditorCursorSelection" to true,"durableEditorMutationMode" to true,"qualifiedDirtyApply" to true)),
@@ -5071,6 +5102,7 @@ class DaemonSession(
             DaemonMethodCapability("refactor.apply", "beta-contract", true, true, mapOf(
                 "kotlinSavedPrivateRenameVerifiedApply" to true,
                 KotlinSavedOrganizeImports.APPLY_CAPABILITY to true,
+                KotlinSavedFormatDocument.APPLY_CAPABILITY to true,
             )),
             DaemonMethodCapability("refactor.discard", "beta-contract", false, false),
             DaemonMethodCapability("patch.recover", "experimental", false, true),

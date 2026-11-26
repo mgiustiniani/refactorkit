@@ -376,6 +376,51 @@ belongs to the preview. For planning refusals, `error.data.refusalCode` distingu
 `kotlin.organizeImportsShapeUnsupported`.
 [ARC42](arc42/appendix-requirements.adoc) owns integrated qualification.
 
+Saved Kotlin/JVM Format Document
+
+Discover `refactor.preview.features.kotlinSavedFormatDocument` and
+`refactor.preview.features.kotlinSavedFormatDocumentLeaseRebind`.
+Use `refactor.preview` with `operation: "formatFile"`, `languageId: "kotlin"`,
+`sourceAuthority: {"kind": "saved-snapshot"}` and
+`arguments: {"file": "<relative .kt>", "formatterJar": "<absolute JAR path>"}`.
+Supply the saved snapshot hash, Kotlin semantic lease, index generation and
+the evaluated Maven or synchronized Gradle `javaContext`.
+
+The caller provisions the official standalone KtLint 1.5.0 JAR separately
+from the RefactorKit runtime. Its SHA-256 is
+`a27854622198800f50971a049dcdba38f2105d47e7e7258786c7d28045c5735d`.
+The daemon verifies the JAR and runs it on an isolated copy.
+[Upstream KtLint release](https://github.com/ktlint/ktlint/releases/tag/1.5.0)
+
+The qualified profile uses a single captured ancestor `.editorconfig`,
+a single `[*.kt]` section, `indent_style = space`, `indent_size` of 2,
+4 or 8 and `end_of_line = lf`. Optional keys include
+`insert_final_newline` (default true), `charset = utf-8`,
+`ktlint_code_style = ktlint_official` and `ij_kotlin_imports_layout`
+(for Organize Imports). The bounded KtLint rules apply indentation,
+trailing whitespace, final newline, and operator, brace and comma spacing.
+A separate Kotlin PSI comparison requires identical parsed structure,
+non-layout tokens, comments and complete string literals. It refuses
+changes to comment text, raw strings or other content. K2 checks both
+versions in the same JVM context.
+
+A successful preview returns `managedWriteAuthority: "managed-stable"`,
+`planId`, the usual preview diagnostics and a `formatter` object with
+`id`, `sha256`, `stylePath` and `styleSha256`. Enable Apply when
+`refactor.apply.features.kotlinSavedFormatDocumentVerifiedApply` is true.
+Apply uses the same plan, snapshot and context, plus the current Kotlin
+lease and index generation. When the rebind flag is true, the same plan
+survives Kotlin stop/start in the same daemon with identical snapshot,
+context and toolchain. The gate checks K2, formatter and style under lock.
+`patch.rollback` uses the transaction ID to restore original bytes.
+
+Style acquisition includes the workspace root for Maven and Gradle and
+captured reactor POM directories. Organize Imports still refuses unresolved
+Java-field identity, for example `Stamp.EPOCH`, with
+`kotlin.usageExternalFieldUnsupported`. The qualified import fixture uses
+the compiler-bound `Stamp.ofEpochSecond(0L)` call.
+[ARC42](arc42/appendix-requirements.adoc) owns integrated qualification.
+
 Java `hover` returns the exact selected range, binding-derived Java
 signature, qualified identity, bounded Javadoc and warning-derived completeness.
 Java `references` uses the same authority, accepts `includeDeclaration`
