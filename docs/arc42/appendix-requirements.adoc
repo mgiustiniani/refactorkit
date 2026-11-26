@@ -3515,6 +3515,17 @@ The IDE accepted four scenarios and 40 steps before the first build on X11 (`run
 |`@partial`. Linux candidate `c2d87f45377b102b6f83ffe18f73ab385cc07c44050a75ca9c38852bc4aefef1` passed two Cucumber examples and Maven and Gradle packaged replays before the first build on JDK 21. The direct dependency definition regression passed on both providers.
 |The replay attested one-buffer and two-buffer navigation after moving the declarations by two lines. It refused stale versions, hashes, a removed target, and a saved target outside the captured buffers. All 226 runtime files were compared. The IDE accepted four scenarios and 40 steps in AppImage `28e8338a` on X11 (`run-kv8d3F`) and KWin Wayland (`run-QLrGQ4`) with no writes or residual processes.
 
+|[[kotlin-test-same-source-set-draft-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Navigate from a Kotlin TEST draft call to a top-level function in a captured buffer of the owning TEST source set.
+|IDE and daemon consumers with immutable overlays and evaluated Maven CUSTOM test or Gradle TEST contexts.
+|The compiler uses the isolated TEST classpath and attested MAIN classes. The definition preserves the callable identity and targets only an attested TEST draft.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-owning-test-source-set`
+|Discover `kotlinTestDraftSameSourceSetDefinition`. The result adds `sourceSetKind: "test"` and `javaEvidence` to the same-source-set definition. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `c8bb12edf7c757193646e8325b2dc81aee2f9544cfd28edcebd27385a0718d03` passed four Cucumber examples and four packaged Maven and Gradle replays on JDK 21. Before the build the result attested `saved-main-source-classes`. After the build it attested `attested-main-output`. The MAIN same-source-set and direct-dependency definition regressions passed on both providers.
+|Both providers verified one-buffer and two-buffer targets, UTF-16 offsets, a TEST-only dependency, a Java MAIN call, and shifted declaration ranges. They refused the removed or uncaptured target, stale authority, and an overlay containing a MAIN document. All 226 runtime files were verified and the replays preserved the saved project and outputs.
+The IDE accepted four scenarios and 40 steps in AppImage `a5774c24` on X11 (`run-aP5UBC`) and KWin Wayland (`run-eQXuVz`). It verified Maven and Gradle before and after the MAIN build, all 226 runtime files per backend, exact ranges and authority, the scope and removed-target refusals, and clean shutdown. The MAIN regression passed on the same AppImage and runtime on X11 (`run-ooiuFa`).
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.
