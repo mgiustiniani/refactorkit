@@ -3389,7 +3389,17 @@ The reconciled source set covers twenty-eight feature documents, 60 repository-u
 |`project.context.aggregate` and `project.context.v7` with `includeGradleKotlinSourceOwnership`. See link:../api-0.2-project-context-request-schema.json[the request schema].
 |link:../../features/java-gradle-kotlin-compiler-ownership.feature[Gradle Kotlin ownership feature]
 |`@partial`. Two daemon examples passed on Gradle 8.10.2 and JDK 21. The Linux x86-64 RefactorKit 0.8.0 candidate has SHA-256 `d4915f4f29979f7a9ab1d3487ab9362532bc33fb6c94cff7a1ff873fd36af4e6`.
-|The IDE integration reported four passing AppImage scenarios and 40 passing steps across Maven and Gradle on X11 and KWin Wayland. Gradle used a custom Kotlin root declared in the build and attested by the evaluated model. Both build tools stopped in Kotlin source at an inline call, then at a Java callback, and exercised Run Kotlin to Cursor. The temporary breakpoint stayed out of the persistent breakpoint list. The runs preserved sources and shut down cleanly.
+|The IDE integration reported four passing AppImage scenarios and 40 passing steps across Maven and Gradle on X11 and KWin Wayland. Gradle used a custom Kotlin root declared in the build and attested by the evaluated model. Both build tools stopped in Kotlin source at an inline call, then at a Java callback, and exercised Run Kotlin to Cursor. The temporary breakpoint stayed out of the persistent breakpoint list. The runs preserved sources and shut down cleanly. A separate Debug test acceptance on the same candidate passed four AppImage scenarios and 40 steps across both build tools and display backends. The worker stopped in the selected Kotlin JUnit method, exposed a local value, and stopped in the Java callback. The report contained only the selected method. Gradle used an attested custom TEST root. Sources were preserved and workers exited cleanly.
+
+|[[kotlin-jvm-test-source]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Resolve a saved Kotlin TEST declaration from the JVM identity supplied by test discovery or a report.
+|IDE and daemon consumers using the effective Maven or Gradle test scope.
+|Resolve the exact top-level class and ordinary zero-argument void method in the owning Kotlin TEST scope with source ranges and digests. Refuse missing owner, unqualified or ambiguous identity, and stale authority.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-source-resolves-a-jvm-report-identity`
+|Read-only `kotlin.testSource` with JUnit discovery and results owned by the build tool. See link:../daemon-protocol.md#open-a-saved-kotlin-jvm-test-source[the daemon protocol].
+|link:../../features/kotlin-jvm-mixed-references.feature[Kotlin JVM mixed reads feature]
+|`@partial`. The Story covers Maven and Gradle saved Kotlin TEST with an explicit source set.
+|The scenario checks UTF-16 and digest, class-only navigation, overload refusal and exact resolution, absent-class fallback signal, and stale or incorrect authority.
 
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
