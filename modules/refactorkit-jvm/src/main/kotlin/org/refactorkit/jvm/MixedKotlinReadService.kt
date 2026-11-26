@@ -62,12 +62,14 @@ object MixedKotlinReadService {
         cancellation: SemanticCancellationToken,
         captureLocalVariables: Boolean = false,
         captureExternalJavaFields: Boolean = false,
+        namedDiagnostics: Boolean = false,
     ): MixedKotlinReadResult {
         val saved = context.snapshot
         require(draft.workspace == saved.workspace && draft.buildModels == saved.buildModels &&
             draft.classpathEvidence == saved.classpathEvidence) { "Draft must preserve the bound project context" }
         return analyzeSnapshot(context, draft, path, toolchain, cancellation, captureReferenceBinaries = false,
-            captureLocalVariables = captureLocalVariables, captureExternalJavaFields = captureExternalJavaFields)
+            captureLocalVariables = captureLocalVariables, captureExternalJavaFields = captureExternalJavaFields,
+            namedDiagnostics = namedDiagnostics)
     }
 
     private fun analyzeSnapshot(
@@ -79,6 +81,7 @@ object MixedKotlinReadService {
         captureReferenceBinaries: Boolean,
         captureLocalVariables: Boolean = false,
         captureExternalJavaFields: Boolean = false,
+        namedDiagnostics: Boolean = false,
     ): MixedKotlinReadResult {
         if (cancellation.isCancellationRequested()) return cancelled()
         val kotlinOwner = snapshot.owningBuildSourceRoots(path).singleOrNull {
@@ -151,6 +154,7 @@ object MixedKotlinReadService {
         var kotlinBinaries: KotlinReferenceBinaries? = null
         fun compileKotlin(javaClasspath: List<Path>): KotlinCompilerDiagnosticsResult {
             if (referenceModuleName == null) {
+                if (namedDiagnostics) return compiler.analyzeWithNamedDiagnostics(kotlinSnapshot, javaClasspath)
                 return if (javaClasspath.isEmpty()) compiler.analyze(kotlinSnapshot)
                     else compiler.analyzeWithAdditionalClasspath(kotlinSnapshot, javaClasspath)
             }

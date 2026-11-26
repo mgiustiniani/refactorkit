@@ -22,3 +22,14 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | build  |
       | Gradle |
       | Maven  |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import
+  Scenario Outline: Draft Kotlin adds only a unique compiler-proven import
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon checks the missing Kotlin import in an immutable draft
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

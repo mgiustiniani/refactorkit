@@ -646,7 +646,7 @@ class DaemonSession(
         val p = params ?: missing("params")
         if (p.string("kind") == "entryPoints") return javaEntryPointQuery(p, cancellation)
         if ("javaContext" in p) {
-            if (p.string("languageId") == "kotlin" && p.string("kind") in setOf("completion", "hover", "signatureHelp") &&
+            if (p.string("languageId") == "kotlin" && p.string("kind") in setOf("completion", "hover", "signatureHelp", "quickFix") &&
                 (p["sourceAuthority"] as? JsonObject)?.string("kind") == "immutable-editor-overlay"
             ) return kotlinDraftAssistQuery(p, cancellation)
             return if (p.string("languageId") == "kotlin" && p.string("kind") in setOf("definition", "references")) {
@@ -1538,13 +1538,23 @@ class DaemonSession(
             "completion" -> KotlinDraftAssistKind.COMPLETION
             "hover" -> KotlinDraftAssistKind.HOVER
             "signatureHelp" -> KotlinDraftAssistKind.SIGNATURE_HELP
+            "quickFix" -> KotlinDraftAssistKind.ADD_MISSING_IMPORT
             else -> error("Unexpected Kotlin draft query")
         }
         val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
             val overlay = parseIntelligenceOverlay(params.getValue("sourceAuthority").jsonObject, context.snapshot, "kotlin")
-            val assist = KotlinDraftAssist.query(
-                overlay, operation, path, SourcePosition(line, character), limit, context.view.contextHash, cancellation,
-            ) { snapshot -> MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, cancellation) }
+            val quickFix = operation == KotlinDraftAssistKind.ADD_MISSING_IMPORT
+            val stale = quickFix && !matchesKotlinQuickFixDocument(params, overlay, path)
+            val assist = if (stale) {
+                KotlinDraftAssistResult.Refused("kotlin.draftAuthorityStale", "The selected Kotlin document version or hash is stale")
+            } else {
+                KotlinDraftAssist.query(
+                    overlay, operation, path, SourcePosition(line, character), limit, context.view.contextHash, cancellation,
+                    quickFixContext = context.takeIf { quickFix },
+                ) { snapshot ->
+                    MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, cancellation, namedDiagnostics = quickFix)
+                }
+            }
             overlay to assist
         }
         if (read is JavaBoundReadResult.Refused) return refuse(read.code, read.message)
@@ -1560,6 +1570,17 @@ class DaemonSession(
             put("evidence", "compiler"); put("provenanceHash", assist.provenanceHash)
             put("sourceAuthority", overlaySourceAuthority(overlay))
             when (val payload = assist.payload) {
+                is KotlinDraftAssistPayload.AddMissingImport -> put("actions", buildJsonArray { add(buildJsonObject {
+                    put("id", "kotlin.addMissingImport")
+                    put("title", "Import ${payload.qualifiedName}")
+                    put("qualifiedName", payload.qualifiedName)
+                    put("writeAuthority", "editor-buffer")
+                    put("path", ProtocolPath.serialize(payload.path))
+                    put("edit", buildJsonObject {
+                        put("range", rangeToJson(payload.edit.range))
+                        put("newText", payload.edit.newText)
+                    })
+                }) })
                 is KotlinDraftAssistPayload.Completion -> {
                     put("incomplete", true)
                     put("items", buildJsonArray { payload.items.forEach { item -> add(buildJsonObject {
@@ -1587,6 +1608,14 @@ class DaemonSession(
                 }
             }
         }
+    }
+
+    private fun matchesKotlinQuickFixDocument(params: JsonObject, overlay: ImmutableEditorOverlay, path: Path): Boolean {
+        val version = (params["expectedDocumentVersion"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.longOrNull
+            ?.takeIf { it >= 0 } ?: missing("expectedDocumentVersion")
+        val hash = (params["expectedDocumentSha256"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
+            ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: missing("expectedDocumentSha256")
+        return overlay.authority(path)?.let { it.version == version && it.contentSha256 == hash } == true
     }
 
     private fun mixedKotlinNavigation(params: JsonObject, cancellation: SemanticCancellationToken): JsonElement {
@@ -5000,6 +5029,7 @@ class DaemonSession(
                     "kotlinDraftOpenCallSignatureHelp" to true,
                     "kotlinDraftReceiverCompletion" to true,
                     "kotlinDraftJvmBindingHover" to true,
+                    "kotlinDraftAddMissingImport" to true,
                     "mixedJvmJavaContext" to true,
                     "typeDefinitionAtPosition" to true,
                     "javaSavedSnapshotTypeDefinition" to true,

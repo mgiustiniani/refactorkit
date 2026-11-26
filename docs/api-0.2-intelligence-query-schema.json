@@ -47,6 +47,9 @@
       "$ref": "#/$defs/signatureHelp"
     },
     {
+      "$ref": "#/$defs/kotlinQuickFix"
+    },
+    {
       "$ref": "#/$defs/refused"
     },
     {
@@ -1701,6 +1704,123 @@
             },
             "sourceAuthority": {
               "type": "object"
+            }
+          }
+        }
+      ]
+    },
+    "kotlinQuickFix": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/base"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schemaVersion",
+            "requestId",
+            "status",
+            "kind",
+            "snapshotHash",
+            "providerSnapshotHash",
+            "indexGeneration",
+            "providerId",
+            "backend",
+            "evidence",
+            "provenanceHash",
+            "sourceAuthority",
+            "contextHash",
+            "actions"
+          ],
+          "properties": {
+            "schemaVersion": {},
+            "requestId": {},
+            "snapshotHash": {},
+            "indexGeneration": {},
+            "status": {
+              "const": "ready"
+            },
+            "kind": {
+              "const": "quickFix"
+            },
+            "providerSnapshotHash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "providerId": {
+              "const": "kotlin-k2-draft-assist-v1"
+            },
+            "backend": {
+              "type": "string"
+            },
+            "evidence": {
+              "const": "compiler"
+            },
+            "contextHash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "provenanceHash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "sourceAuthority": {
+              "$ref": "#/$defs/javaEditorOverlayAuthority"
+            },
+            "actions": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "title",
+                  "qualifiedName",
+                  "writeAuthority",
+                  "path",
+                  "edit"
+                ],
+                "properties": {
+                  "id": {
+                    "const": "kotlin.addMissingImport"
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "qualifiedName": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z_0-9]*(\\.[A-Za-z_][A-Za-z_0-9]*)+$"
+                  },
+                  "writeAuthority": {
+                    "const": "editor-buffer"
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "edit": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "range",
+                      "newText"
+                    ],
+                    "properties": {
+                      "range": {
+                        "$ref": "#/$defs/location/properties/range"
+                      },
+                      "newText": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         }

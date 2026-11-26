@@ -11,14 +11,23 @@ import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceRange
 import org.refactorkit.core.Symbol
+import org.refactorkit.core.TextEdit
 import org.refactorkit.core.TextEdits
+import org.refactorkit.java.JavaBoundContext
+import java.lang.module.ModuleDescriptor
+import java.net.URI
+import java.nio.file.FileSystems
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.jar.JarFile
 
-enum class KotlinDraftAssistKind { COMPLETION, HOVER, SIGNATURE_HELP }
+enum class KotlinDraftAssistKind { COMPLETION, HOVER, SIGNATURE_HELP, ADD_MISSING_IMPORT }
 
 sealed interface KotlinDraftAssistPayload {
+    data class AddMissingImport(val path: Path, val qualifiedName: String, val edit: TextEdit) : KotlinDraftAssistPayload
     data class Completion(val items: List<SemanticCompletionItem>) : KotlinDraftAssistPayload
     data class Hover(val range: SourceRange, val signature: String) : KotlinDraftAssistPayload
     data class SignatureHelp(val signature: SemanticSignature, val activeParameter: Int?) : KotlinDraftAssistPayload
@@ -35,6 +44,9 @@ object KotlinDraftAssist {
     private const val MAX_PROBES = 4
     private const val MAX_LINE_LENGTH = 4096
     private const val MAX_HEADER_LENGTH = 512
+    private const val MAX_IMPORT_SOURCE_CHARACTERS = 16L * 1024 * 1024
+    private const val MAX_IMPORT_CATALOG_ENTRIES = 500_000
+    private const val MAX_IMPORT_CLASSPATH = 128
     private const val IDENTIFIER = "[A-Za-z_][A-Za-z_0-9]*"
     private const val TYPE = "[A-Za-z_][A-Za-z_0-9.]*\\??"
     private val argument = Regex("""(?:"[^"\\]*"|[+-]?\d{1,19}|true|false|null)""")
@@ -42,6 +54,9 @@ object KotlinDraftAssist {
     private val openCall = Regex("""(?<![\w.@])($IDENTIFIER)[ \t]*\(([ \t]*(?:${argument.pattern}[ \t]*,[ \t]*){0,7})$""")
     private val receiverSlot = Regex("""(?<![\w.@])$IDENTIFIER\.($IDENTIFIER|)$""")
     private val identifier = Regex(IDENTIFIER)
+    private val missingImportProperty = Regex("""[ 	]*(?:private[ 	]+)?(?:val|var)[ 	]+$IDENTIFIER[ 	]*:[ 	]*($IDENTIFIER)\??[ 	]*(?:=.*)?""")
+    private val qualifiedJvmType = Regex("""$IDENTIFIER(?:\.$IDENTIFIER)+""")
+    private val packageDirective = Regex("""package[ 	]+$IDENTIFIER(?:\.$IDENTIFIER)*[ 	]*""")
     private val parameter = Regex("""$IDENTIFIER[ \t]*:[ \t]*$TYPE""")
     private val header = Regex("""($IDENTIFIER)[ \t]*\(([ \t]*(?:${parameter.pattern}(?:[ \t]*,[ \t]*${parameter.pattern}){0,7})?[ \t]*)\)[ \t]*:[ \t]*($TYPE)(?=[ \t\r\n={;]|$)""")
 
@@ -53,6 +68,7 @@ object KotlinDraftAssist {
         limit: Int,
         contextHash: String,
         cancellation: SemanticCancellationToken,
+        quickFixContext: JavaBoundContext? = null,
         analyze: (ProjectSnapshot) -> MixedKotlinReadResult,
     ): KotlinDraftAssistResult {
         val document = overlay.document(path) ?: return refused("kotlin.draftDocumentMissing", "The selected Kotlin buffer is required")
@@ -79,6 +95,15 @@ object KotlinDraftAssist {
         }
         val project = overlay.providerSnapshot
         val payload = when (kind) {
+            KotlinDraftAssistKind.ADD_MISSING_IMPORT -> {
+                try {
+                    missingImport(project, path, point, line, offset, text, requireNotNull(quickFixContext), cancellation, analyze, ::compile)
+                        ?: return if (cancellation.isCancellationRequested()) cancelled()
+                        else refused("kotlin.missingImportUnavailable", "A single compiler-proven import cannot be proposed for this draft")
+                } catch (refusal: MissingImportRefusal) {
+                    return refused(refusal.code, refusal.message.orEmpty())
+                }
+            }
             KotlinDraftAssistKind.COMPLETION -> {
                 val slot = call.findAll(line).singleOrNull { match ->
                     val name = requireNotNull(match.groups[1])
@@ -149,6 +174,130 @@ object KotlinDraftAssist {
         ).joinToString("") { "%02x".format(it) }
         return KotlinDraftAssistResult.Ready(payload, hash)
     }
+
+    private fun missingImport(
+        project: ProjectSnapshot,
+        path: Path,
+        point: SourcePosition,
+        line: String,
+        offset: Int,
+        text: String,
+        context: JavaBoundContext,
+        cancellation: SemanticCancellationToken,
+        analyze: (ProjectSnapshot) -> MixedKotlinReadResult,
+        compile: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult.Available?,
+    ): KotlinDraftAssistPayload.AddMissingImport? {
+        val type = missingImportProperty.matchEntire(line)?.groups?.get(1) ?: return null
+        if (point.character !in type.range.first..(type.range.last + 1)) return null
+        val headerEnd = text.indexOf('\n')
+        if (headerEnd < 0 || !packageDirective.matches(text.substring(0, headerEnd).removeSuffix("\r"))) return null
+        val start = SourcePosition(point.line, type.range.first)
+        val observed = (analyze(project) as? MixedKotlinReadResult.Available)?.compiler
+            as? KotlinCompilerDiagnosticsResult.Available ?: return null
+        val error = observed.diagnostics.filter { it.severity == Diagnostic.Severity.ERROR }.singleOrNull() ?: return null
+        val location = error.location ?: return null
+        if (observed.attestation.process == null || error.code != "KOTLIN_UNRESOLVED_REFERENCE" ||
+            location.path != path || location.range.start != start) return null
+
+        val simpleName = type.value
+        val typeOffset = offset - point.character + type.range.first
+        val use = Regex("(?<![\\p{L}\\p{N}_\\$])" + simpleName + "(?![\\p{L}\\p{N}_\\$])")
+        // An occurrence in other source can denote a declaration or competing import.
+        // This narrow cell makes no uniqueness claim in that case.
+        var inspectedCharacters = 0L
+        for (file in project.files) {
+            inspectedCharacters += file.content.length
+            if (inspectedCharacters > MAX_IMPORT_SOURCE_CHARACTERS || cancellation.isCancellationRequested()) return null
+            if (use.findAll(file.content).any { file.path != path || it.range.first != typeOffset }) {
+                throw MissingImportRefusal("kotlin.missingImportAmbiguous", "The selected name also occurs elsewhere in the qualified sources")
+            }
+        }
+        val candidates = missingImportPlatformCandidates(context, simpleName, cancellation) ?: return null
+        if (candidates.size > 1) {
+            throw MissingImportRefusal("kotlin.missingImportAmbiguous", "The selected name has multiple qualified JVM candidates")
+        }
+        val owner = candidates.singleOrNull()?.takeIf { it.exportedPlatformType }?.name ?: return null
+        val eol = if (headerEnd > 0 && text[headerEnd - 1] == '\r') "\r\n" else "\n"
+        val insertion = SourcePosition(1, 0)
+        val edit = TextEdit(SourceRange(insertion, insertion), "${eol}import $owner$eol")
+        val corrected = TextEdits.apply(text, listOf(edit))
+        val qualified = text.replaceRange(typeOffset, typeOffset + simpleName.length, owner)
+        val repaired = compile(withSource(project, path, corrected)) ?: return null
+        val control = compile(withSource(project, path, qualified)) ?: return null
+        val repairedLocation = SourcePosition(point.line + 2, type.range.first)
+        val controlLocation = SourcePosition(point.line, type.range.first + owner.length - simpleName.length)
+        fun binds(result: KotlinCompilerDiagnosticsResult.Available, location: SourcePosition) =
+            result.externalTypeUsages.any { it.location.path == path && it.location.range.start == location && it.jvmBinaryName == owner }
+        if (!binds(repaired, repairedLocation) || !binds(control, controlLocation)) return null
+        // The qualified control resolves the same reference without changing import scope.
+        val repairedTypes = repaired.externalTypeUsages.filterNot {
+            it.location.path == path && it.location.range.start.line == 2 && it.jvmBinaryName == owner
+        }
+        if (repairedTypes.map { it.location.path to it.jvmBinaryName } != control.externalTypeUsages.map { it.location.path to it.jvmBinaryName } ||
+            repaired.usages.map { it.location.path to it.targetId } != control.usages.map { it.location.path to it.targetId } ||
+            repaired.externalCallableUsages.map { listOf(it.location.path, it.jvmOwner, it.callableName, it.jvmDescriptor) } !=
+            control.externalCallableUsages.map { listOf(it.location.path, it.jvmOwner, it.callableName, it.jvmDescriptor) }
+        ) return null
+        return KotlinDraftAssistPayload.AddMissingImport(path, owner, edit)
+    }
+
+    private data class ImportCandidate(val name: String, val exportedPlatformType: Boolean)
+    private class MissingImportRefusal(val code: String, message: String) : RuntimeException(message)
+
+    private fun missingImportPlatformCandidates(
+        context: JavaBoundContext,
+        name: String,
+        cancellation: SemanticCancellationToken,
+    ): List<ImportCandidate>? = runCatching {
+        val platform = context.view.sdk.map { it.platformHome }.distinct().single()
+        val classFile = "$name.class"
+        val candidates = mutableListOf<ImportCandidate>()
+        var inspectedEntries = 0
+        fun budget() {
+            check(++inspectedEntries <= MAX_IMPORT_CATALOG_ENTRIES && !cancellation.isCancellationRequested())
+        }
+        FileSystems.newFileSystem(URI.create("jrt:/"), mapOf("java.home" to platform.toString())).use { image ->
+            val modules = image.getPath("/modules")
+            Files.walk(modules).use { entries ->
+                val iterator = entries.iterator()
+                while (iterator.hasNext() && candidates.size < 2) {
+                    val entry = iterator.next()
+                    budget()
+                    val relative = modules.relativize(entry)
+                    if (relative.nameCount < 3 || entry.fileName?.toString() != classFile) continue
+                    val module = relative.getName(0).toString()
+                    val binary = relative.subpath(1, relative.nameCount).joinToString(".").removeSuffix(".class")
+                    if (!qualifiedJvmType.matches(binary)) continue
+                    val descriptor = Files.newInputStream(modules.resolve("$module/module-info.class")).use(ModuleDescriptor::read)
+                    val exported = descriptor.exports().any { !it.isQualified && it.source() == binary.substringBeforeLast('.') }
+                    candidates += ImportCandidate(binary, exported)
+                }
+            }
+        }
+        if (candidates.size != 1) return@runCatching candidates
+        val root = context.snapshot.workspace.root
+        val models = context.view.buildModels
+        val outputs = models.flatMap { it.modules }.flatMap { it.sourceSets }
+            .flatMap { it.outputDirectories }.map { root.resolve(it).normalize() }.toSet()
+        val dependencies = context.view.environments.values.flatMap { it.classpathEntries }
+            .map { root.resolve(it).normalize() }.distinct().filterNot { it in outputs }
+        check(dependencies.size <= MAX_IMPORT_CLASSPATH)
+        for (dependency in dependencies) {
+            check(Files.isRegularFile(dependency, LinkOption.NOFOLLOW_LINKS) && dependency.fileName.toString().endsWith(".jar"))
+            JarFile(dependency.toFile(), false).use { archive ->
+                val entries = archive.entries()
+                while (entries.hasMoreElements()) {
+                    budget()
+                    val entry = entries.nextElement()
+                    if (!entry.isDirectory && entry.name.substringAfterLast('/') == classFile) {
+                        candidates += ImportCandidate(entry.name, false)
+                        return@runCatching candidates
+                    }
+                }
+            }
+        }
+        candidates
+    }.getOrNull()
 
     private fun closedSignature(
         project: ProjectSnapshot,

@@ -230,6 +230,11 @@ class KotlinCompilerDiagnostics private constructor(
         return analyzeInternal(snapshot, emptyList(), null, namedDiagnostics = true, javaSources = javaSources)
     }
 
+    fun analyzeWithNamedDiagnostics(
+        snapshot: ProjectSnapshot,
+        additionalClasspath: List<Path>,
+    ): KotlinCompilerDiagnosticsResult = analyzeInternal(snapshot, additionalClasspath, null, namedDiagnostics = true)
+
     /** Adds hash-bound ephemeral JVM classes without changing the declared project classpath. */
     fun analyzeWithAdditionalClasspath(
         snapshot: ProjectSnapshot,

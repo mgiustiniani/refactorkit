@@ -258,6 +258,35 @@ Named arguments, general receiver chains and enumeration of binary JVM
 members are outside this qualification. Requests are read-only and carry
 no authority to apply edits.
 
+### Kotlin Add Missing Import
+
+Discover `intelligence.query.features.kotlinDraftAddMissingImport`. Send
+`kind: "quickFix"` and `languageId: "kotlin"` with the draft query fields
+above. Also send `expectedDocumentVersion` (a nonnegative integer) and
+`expectedDocumentSha256` (the SHA-256 of the selected buffer's UTF-8 bytes).
+The daemon compares both against the supplied immutable overlay.
+`kotlin.draftAuthorityStale` indicates a mismatch. The editor compares the
+response's overlay, version and content hash with the current buffers before
+displaying and again before applying the action.
+
+The first scope is a single K2 unresolved reference at an unqualified
+property type in a saved Kotlin source with an unsaved overlay. The proposed
+type must be an exported top-level class in the selected JDK. The provider
+checks for same-name JVM binaries in the qualified platform and captured
+classpath and refuses competing occurrences in the source snapshot with
+`kotlin.missingImportAmbiguous`. It compiles the corrected draft and a
+fully-qualified control and verifies the exact K2 binding in both.
+`kotlin.missingImportUnavailable` covers unsupported shapes, candidate
+evidence gaps and failed compiler proof.
+
+Ready responses use `providerId: "kotlin-k2-draft-assist-v1"` and return one
+entry in `actions` with `id: "kotlin.addMissingImport"`, `title`,
+`qualifiedName`, `path`, `writeAuthority: "editor-buffer"`, and
+`edit: {range, newText}`. The range is zero-based UTF-16 in the original
+buffer. The client applies the insertion to that buffer and controls saving.
+The daemon creates neither a plan nor a transaction. [ARC42 building-block
+view](arc42/05-building-block-view.adoc) owns the shared JVM composition.
+
 Saved Kotlin private-function rename is discovered on
 `refactor.preview.features.kotlinSavedPrivateCursorRename`. It uses the
 evaluated Maven or synchronized Gradle context and the active K2 lease.

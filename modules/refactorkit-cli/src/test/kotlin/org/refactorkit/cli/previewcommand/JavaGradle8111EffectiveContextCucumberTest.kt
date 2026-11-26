@@ -62,6 +62,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#returned-kotlin-reference-paths-carry-saved-content-hashes or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-authorizes-only-a-closed-private-function-rename or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#managed-kotlin-apply-reports-the-transaction-compiler-attestation or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-parameter-rename-updates-proven-named-labels or " +
@@ -148,7 +149,10 @@ class KotlinDraftAssistSteps {
     @When("the daemon inspects open calls, a receiver and JVM references in Kotlin drafts")
     fun queryExtended() = runQueries(extended = true)
 
-    private fun runQueries(extended: Boolean) {
+    @When("the daemon checks the missing Kotlin import in an immutable draft")
+    fun missingImport() = runQueries(extended = false, quickFix = true)
+
+    private fun runQueries(extended: Boolean, quickFix: Boolean = false) {
         val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
         DaemonSession().use { daemon ->
             fun call(method: String, params: JsonObject) = daemon.dispatch(method, params).jsonObject
@@ -187,6 +191,48 @@ class KotlinDraftAssistSteps {
                         put("path", path); put("version", version); put("content", text)
                     }) })
                 })
+            }
+            if (quickFix) {
+                fun missingType(name: String, version: Int): Pair<JsonObject, String> {
+                    val text = Files.readString(root.resolve(path)).trimEnd() + "\n\nprivate val sample: $name? = null\n"
+                    val row = text.trimEnd().lines().lastIndex
+                    val column = text.lines()[row].indexOf(name)
+                    return JsonObject(request("quickFix", text, column, version, row) + mapOf(
+                        "expectedDocumentVersion" to JsonPrimitive(version),
+                        "expectedDocumentSha256" to JsonPrimitive(sha(text.toByteArray())),
+                    )) to text
+                }
+                val (request, text) = missingType("LocalDate", 31)
+                val proposed = call("intelligence.query", request)
+                assertEquals(JsonPrimitive(true), capability.getValue("features").jsonObject["kotlinDraftAddMissingImport"])
+                assertEquals(JsonPrimitive(false), capability["writesWorkspace"])
+                assertEquals(JsonPrimitive("ready"), proposed["status"], proposed.toString())
+                assertEquals(JsonPrimitive("compiler"), proposed["evidence"])
+                assertEquals(expectedContext, proposed["contextHash"])
+                val document = proposed.getValue("sourceAuthority").jsonObject.getValue("documents").jsonArray.single().jsonObject
+                assertEquals(JsonPrimitive(31), document["version"])
+                assertEquals(JsonPrimitive(sha(text.toByteArray())), document["contentSha256"])
+                val action = proposed.getValue("actions").jsonArray.single().jsonObject
+                assertEquals(JsonPrimitive("kotlin.addMissingImport"), action["id"])
+                assertEquals(JsonPrimitive("java.time.LocalDate"), action["qualifiedName"])
+                assertEquals(JsonPrimitive("editor-buffer"), action["writeAuthority"])
+                assertEquals(JsonPrimitive(path), action["path"])
+                val edit = action.getValue("edit").jsonObject
+                assertEquals(buildJsonObject { put("start", position(0, 1)); put("end", position(0, 1)) }, edit["range"])
+                assertEquals(JsonPrimitive("\nimport java.time.LocalDate\n"), edit["newText"])
+                assertFalse("planId" in proposed || "transactionId" in proposed)
+                val (collision, _) = missingType("Date", 32)
+                val negative = listOf(
+                    collision to "kotlin.missingImportAmbiguous",
+                    JsonObject(request + ("expectedDocumentVersion" to JsonPrimitive(30))) to "kotlin.draftAuthorityStale",
+                    JsonObject(request + ("expectedDocumentSha256" to JsonPrimitive("0".repeat(64)))) to "kotlin.draftAuthorityStale",
+                )
+                for ((probe, code) in negative) {
+                    val result = call("intelligence.query", probe)
+                    assertEquals(JsonPrimitive(code), result.getValue("error").jsonObject["code"], result.toString())
+                    assertFalse("actions" in result)
+                }
+                return
             }
             val line = draft.lines()[3]
             if (extended) {
@@ -264,6 +310,9 @@ class KotlinDraftAssistSteps {
 
     @Then("the extended assistance uses exact compiler evidence and preserves the workspace")
     fun verifyExtension() {
+        assertEquals(before, images())
+        assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+        if (extension.isEmpty()) return
         val features = capability.getValue("features").jsonObject
         for (name in listOf("kotlinDraftOpenCallSignatureHelp", "kotlinDraftReceiverCompletion", "kotlinDraftJvmBindingHover")) {
             assertEquals(JsonPrimitive(true), features[name], name)
