@@ -2879,7 +2879,9 @@ class DaemonSession(
             "managedWriteAuthority" to JsonPrimitive("managed-stable"),
             "contextHash" to JsonPrimitive(bound.context.view.contextHash),
             "provenRenameTokenCount" to JsonPrimitive(result.editedTokens),
-        ))
+        ) + (result.testJavaEvidence?.let {
+            mapOf("sourceSetKind" to JsonPrimitive("test"), "javaEvidence" to JsonPrimitive(it.protocolId))
+        } ?: emptyMap()))
     }
 
     private fun kotlinSavedSelectionMutationPreview(
@@ -5458,6 +5460,7 @@ class DaemonSession(
             DaemonMethodCapability("typescript.refactorings", "additive-api-0.2", true, false),
             DaemonMethodCapability("refactor.preview", "beta-contract", true, false, mapOf(
                 KotlinSavedPrivateRename.CAPABILITY to true, KotlinSavedPrivateRename.REBIND_CAPABILITY to true,
+                KotlinSavedPrivateRename.TEST_CAPABILITY to true,
                 KotlinSavedPrivateRename.PARAMETER_CAPABILITY to true,
                 KotlinSavedPrivateRename.LOCAL_VARIABLE_CAPABILITY to true,
                 KotlinSavedOrganizeImports.PREVIEW_CAPABILITY to true,
@@ -5484,6 +5487,7 @@ class DaemonSession(
             DaemonMethodCapability("refactor.editor.transactions","experimental",true,false,mapOf("durableDiscovery" to true)),
             DaemonMethodCapability("refactor.apply", "beta-contract", true, true, mapOf(
                 "kotlinSavedPrivateRenameVerifiedApply" to true,
+                KotlinSavedPrivateRename.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedOrganizeImports.APPLY_CAPABILITY to true,
                 KotlinSavedFormatDocument.APPLY_CAPABILITY to true,
                 KotlinSavedTopLevelFunctionMove.APPLY_CAPABILITY to true,

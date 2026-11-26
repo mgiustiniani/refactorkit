@@ -31,13 +31,20 @@ import java.nio.file.Path
 import java.security.MessageDigest
 
 sealed interface KotlinSavedPrivateRenameResult {
-    data class Ready(val plan: PatchPlan, val diagnosticsGate: DiagnosticsGate, val editedTokens: Int) : KotlinSavedPrivateRenameResult
+    data class Ready(
+        val plan: PatchPlan,
+        val diagnosticsGate: DiagnosticsGate,
+        val editedTokens: Int,
+        val testJavaEvidence: MixedKotlinJavaEvidence?,
+    ) : KotlinSavedPrivateRenameResult
     data class Refused(val code: String, val message: String) : KotlinSavedPrivateRenameResult
 }
 
 /** Snapshot-bound managed rename of file-private Kotlin functions, value parameters and local variables. */
 object KotlinSavedPrivateRename {
     const val CAPABILITY = "kotlinSavedPrivateCursorRename"
+    const val TEST_CAPABILITY = "kotlinSavedTestPrivateCursorRename"
+    const val TEST_APPLY_CAPABILITY = "kotlinSavedTestPrivateRenameVerifiedApply"
     const val LOCAL_VARIABLE_CAPABILITY = "kotlinSavedLocalVariableCursorRename"
     const val PARAMETER_CAPABILITY = "kotlinSavedParameterCursorRename"
     const val REBIND_CAPABILITY = "kotlinSavedPrivateRenameLeaseRebind"
@@ -70,11 +77,16 @@ object KotlinSavedPrivateRename {
             "kotlin.renameTargetInvalid", "Choose a non-keyword Kotlin identifier",
         )
         val catalogue = compile(context, before, path, toolchain, cancellation) ?: return unavailable()
-        val indexed = selectedSymbol(catalogue, path, cursor)
+        val testScope = catalogue.testScope
+        val bindingPath = path.takeIf { testScope != null }
+        val indexed = selectedSymbol(catalogue.compiler, path, cursor)
+        if (testScope != null && indexed?.kind != Symbol.Kind.FUNCTION) return refused(
+            "kotlin.renameTestTargetUnsupported", "Select a file-private top-level function or its direct call in saved Kotlin TEST",
+        )
         val captureLocalVariables = indexed == null
         val compiler = if (captureLocalVariables) {
-            compile(context, before, path, toolchain, cancellation, captureLocalVariables = true) ?: return unavailable()
-        } else catalogue
+            compile(context, before, path, toolchain, cancellation, captureLocalVariables = true)?.compiler ?: return unavailable()
+        } else catalogue.compiler
         val selection = indexed ?: selectedSymbol(compiler, path, cursor) ?: return unsupported()
         if (selection.kind !in setOf(Symbol.Kind.FUNCTION, Symbol.Kind.PARAMETER, Symbol.Kind.VARIABLE)) return unsupported()
         val evidence = compiler.declarations[selection.id] ?: return unavailable()
@@ -101,13 +113,13 @@ object KotlinSavedPrivateRename {
         if (oldName == newName) return refused("kotlin.renameNoChange", "Kotlin rename target is unchanged")
         val newToken = token(newName)
         val oldToken = token(oldName)
-        if (before.trackedFiles.any { newToken.containsMatchIn(it.content) }) return refused(
-            "kotlin.renameConflict", "The new Kotlin name already occurs in a tracked input",
-        )
+        val nameCollision = if (bindingPath != null) newToken.containsMatchIn(text)
+        else before.trackedFiles.any { newToken.containsMatchIn(it.content) }
+        if (nameCollision) return refused("kotlin.renameConflict", "The new Kotlin name already occurs in an input of the rename scope")
         if (before.trackedFiles.any { !isKotlinSource(it.languageId, it.path) && oldToken.containsMatchIn(it.content) }) {
             return refused("kotlin.renameCrossLanguageIncomplete", "A tracked input outside Kotlin contains a potential consumer")
         }
-        val oldBindings = bindings(before, compiler, oldName) ?: return incomplete()
+        val oldBindings = bindings(before, compiler, oldName, bindingPath) ?: return incomplete()
         val locations = oldBindings.filterValues { it == selection.id }.keys
         val usages = locations - selection.location
         if (selection.location !in locations || usages.any { it.path != path } ||
@@ -127,7 +139,8 @@ object KotlinSavedPrivateRename {
             return SourceLocation(path, TextEdits.rangeForOffset(stagedText, offset + preceding * (newName.length - oldName.length), length))
         }
 
-        val after = compile(context, staged, path, toolchain, cancellation, captureLocalVariables) ?: return unavailable()
+        val after = compile(context, staged, path, toolchain, cancellation, captureLocalVariables)
+            ?.takeIf { it.testScope == testScope }?.compiler ?: return unavailable()
         val renamedLocation = moved(selection.location, newName.length)
         val renamed = after.symbols?.symbols?.singleOrNull {
             it.kind == selection.kind && it.name == newName && it.location == renamedLocation
@@ -140,10 +153,12 @@ object KotlinSavedPrivateRename {
         ) return incomplete()
         val expectedOld = oldBindings.filterValues { it != selection.id }.mapKeys { moved(it.key, oldName.length) }
         val expectedNew = sorted.associate { moved(it, newName.length) to renamed.id }
-        if (bindings(staged, after, oldName) != expectedOld || bindings(staged, after, newName) != expectedNew) return incomplete()
+        if (bindings(staged, after, oldName, bindingPath) != expectedOld || bindings(staged, after, newName, bindingPath) != expectedNew) return incomplete()
 
         val editHash = WorkspaceEditIdentity.sha256(edit)
-        val evidenceHash = sha256(listOf(context.view.contextHash, before.hash, staged.hash, selection.id.value, editHash))
+        val evidenceHash = sha256(listOfNotNull(
+            context.view.contextHash, before.hash, staged.hash, selection.id.value, editHash, testScope?.mainClasspathHash,
+        ))
         val lease = OperationAuthorityLease(
             kind = GATE, operation = OPERATION, snapshotHash = before.hash, evidenceHash = evidenceHash,
             workspaceEditSha256 = editHash, requiredClasspathEvidence = before.classpathEvidence.distinctBy { it.path.normalize() to it.kind },
@@ -156,9 +171,10 @@ object KotlinSavedPrivateRename {
         val gate = DiagnosticsGate.authoritative(GATE, AuthoritativeDiagnosticsProvider { candidate ->
             context.authority.requireCurrent()
             val replay = compile(context, candidate, path, toolchain, SemanticCancellationToken.NONE, captureLocalVariables)
+                ?.takeIf { it.testScope == testScope }?.compiler
             val proven = replay != null && when (candidate.hash) {
-                before.hash -> bindings(candidate, replay, oldName) == oldBindings && bindings(candidate, replay, newName) == emptyMap<SourceLocation, SymbolId>()
-                staged.hash -> bindings(candidate, replay, oldName) == expectedOld && bindings(candidate, replay, newName) == expectedNew
+                before.hash -> bindings(candidate, replay, oldName, bindingPath) == oldBindings && bindings(candidate, replay, newName, bindingPath) == emptyMap<SourceLocation, SymbolId>()
+                staged.hash -> bindings(candidate, replay, oldName, bindingPath) == expectedOld && bindings(candidate, replay, newName, bindingPath) == expectedNew
                 else -> false
             }
             context.authority.requireCurrent()
@@ -172,8 +188,11 @@ object KotlinSavedPrivateRename {
             requiresUserApproval = true, summary = "Rename private Kotlin ${selection.kind.name.lowercase()} '$oldName' to '$newName' across ${sorted.size} proven tokens.",
             workspaceEdit = edit, affectedFiles = edit.affectedFiles(), riskLevel = RiskLevel.MEDIUM,
             evidence = RefactoringEvidence.NATIVE_AST, authorityLease = lease,
-        ), gate, sorted.size)
+        ), gate, sorted.size, testScope?.javaEvidence)
     }
+
+    private data class TestScope(val javaEvidence: MixedKotlinJavaEvidence, val mainClasspathHash: String)
+    private data class Compilation(val compiler: KotlinCompilerDiagnosticsResult.Available, val testScope: TestScope?)
 
     private fun compile(
         context: JavaBoundContext,
@@ -182,17 +201,22 @@ object KotlinSavedPrivateRename {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
         captureLocalVariables: Boolean = false,
-    ): KotlinCompilerDiagnosticsResult.Available? {
+    ): Compilation? {
         if (snapshot.workspace != context.snapshot.workspace || snapshot.buildModels != context.snapshot.buildModels ||
             snapshot.classpathEvidence != context.snapshot.classpathEvidence
         ) return null
-        val result = MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, cancellation, captureLocalVariables)
-            as? MixedKotlinReadResult.Available
-        val compiler = result?.compiler as? KotlinCompilerDiagnosticsResult.Available ?: return null
-        return compiler.takeIf {
-            it.attestation.process != null && it.symbols != null && it.symbolFailure == null &&
-                it.diagnostics.none { diagnostic -> diagnostic.severity == Diagnostic.Severity.ERROR }
+        val result = MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, cancellation,
+            captureLocalVariables, testEditorDocuments = setOf(path),
+        ) as? MixedKotlinReadResult.Available ?: return null
+        val compiler = result.compiler as? KotlinCompilerDiagnosticsResult.Available ?: return null
+        if (compiler.attestation.process == null || compiler.symbols == null || compiler.symbolFailure != null ||
+            compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }
+        ) return null
+        val testScope = if (result.testMainClasses == null) null else {
+            val classpath = compiler.attestation.ephemeralClasspathHash.takeIf(String::isNotBlank) ?: return null
+            TestScope(result.javaEvidence, classpath)
         }
+        return Compilation(compiler, testScope)
     }
 
     private fun selectedSymbol(
@@ -226,13 +250,15 @@ object KotlinSavedPrivateRename {
     }
 
     private fun bindings(
-        snapshot: ProjectSnapshot, compiler: KotlinCompilerDiagnosticsResult.Available, name: String,
+        snapshot: ProjectSnapshot, compiler: KotlinCompilerDiagnosticsResult.Available, name: String, bindingPath: Path?,
     ): Map<SourceLocation, SymbolId>? {
         val known = (compiler.symbols?.symbols.orEmpty().filter { it.name == name }.map { it.location to it.id } +
             compiler.usages.map { it.location to it.targetId }).groupBy({ it.first }, { it.second })
         val token = token(name)
         val result = mutableMapOf<SourceLocation, SymbolId>()
-        for (source in snapshot.files.filter { isKotlinSource(it.languageId, it.path) }) {
+        // A proven top-level private function cannot have a Kotlin consumer outside its own file.
+        for (source in snapshot.files.filter { isKotlinSource(it.languageId, it.path) &&
+            (bindingPath == null || it.path == bindingPath) }) {
             for (match in token.findAll(source.content)) {
                 val location = SourceLocation(source.path, TextEdits.rangeForOffset(source.content, match.range.first, name.length))
                 result[location] = known[location]?.distinct()?.singleOrNull() ?: return null

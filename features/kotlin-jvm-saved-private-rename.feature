@@ -50,3 +50,18 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | build  |
       | Gradle |
       | Maven  |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-authorizes-a-file-private-function-rename
+  Scenario Outline: Saved Kotlin TEST cursor authorizes a file private function rename
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When a saved Kotlin function rename is requested with "<consumer>"
+    Then only the compiler-closed rename can apply and roll back exactly
+
+    Examples:
+      | build        | consumer           |
+      | Maven        | test-rename-cold   |
+      | Gradle multi | test-rename-cold   |
+      | Maven        | test-rename-warm   |
+      | Gradle multi | test-rename-warm   |
+      | Maven        | test-rename-opaque |
+      | Gradle multi | test-rename-opaque |

@@ -88,6 +88,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-EXTRACT-VARIABLE-001#saved-kotlin-extract-variable-verifies-a-local-initializer or " +
         "@REQ-KOTLIN-INLINE-VARIABLE-001#saved-kotlin-inline-variable-verifies-one-local-read or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-authorizes-only-a-closed-private-function-rename or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-authorizes-a-file-private-function-rename or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#managed-kotlin-apply-reports-the-transaction-compiler-attestation or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-parameter-rename-updates-proven-named-labels or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-local-rename-preserves-lexical-binding or " +
@@ -1099,6 +1100,7 @@ class KotlinDraftAssistSteps {
         val testReferences = case.startsWith("test-references-")
         val ownedReferences = case.startsWith("test-owned-references-")
         val testEditor = case.startsWith("editor-test-")
+        val testRename = case.startsWith("test-rename-")
         val testNavigation = case.startsWith("test-navigation-")
         val testImport = case.startsWith("test-import-")
         val ambiguousImport = case == "test-import-ambiguous"
@@ -1107,7 +1109,7 @@ class KotlinDraftAssistSteps {
         val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven", "test-references-cold",
             "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
             "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused")
-        if (withoutOutputs) prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
+        if (withoutOutputs || testRename && case != "test-rename-warm") prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
         val module = if (maven) "app" else "lib"
         val namespace = if (maven) "pkg" else "fixture"
         val owner = if (maven) "Runner" else "Helper"
@@ -1215,6 +1217,18 @@ class KotlinDraftAssistSteps {
             Files.writeString(root.resolve(navigationDest), implementations.joinToString("\n", postfix = "\n"))
             Files.writeString(root.resolve(mainCaller), "package decoy\ninterface Port\nclass MainCandidate : Port\n")
         }
+        val renameLines = listOf("package $namespace",
+            "private fun ownedSeed(): String = Greeter.message() + fixture.testonly.TestOnly.token()",
+            "private object Peer { fun ownedSeed(): String = \"same-name\" }",
+            "fun callTest(): String = /* 😀 */ ownedSeed() + Peer.ownedSeed()")
+        if (testRename) {
+            val opaque = if (case.endsWith("-opaque")) "private val opaque = ::ownedSeed\n" else ""
+            Files.writeString(root.resolve(testPath), renameLines.joinToString("\n", postfix = "\n") + opaque)
+            Files.writeString(root.resolve(testPath).resolveSibling("SeparateTest.kt"),
+                "package $namespace\nprivate fun ownedSeed() = \"other-test\"\nfun callOtherTest() = ownedSeed()\n")
+            Files.writeString(root.resolve(mainCaller),
+                "package $namespace\nprivate fun ownedSeed() = \"main\"\nfun callMain() = ownedSeed()\n")
+        }
         val queriedPath = when (case) {
             "isolation", "main-isolated-error" -> "$mainPath/Isolation.kt".also { source ->
                 Files.writeString(root.resolve(source), "package $namespace\nimport fixture.testonly.TestOnly\nfun leak(): String = TestOnly.token()\n")
@@ -1232,6 +1246,10 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon(repository?.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
+            if (testRename) {
+                verifyKotlinTestRename(daemon, start, authority, testPath, renameLines, case)
+                return@withSavedRefactoringDaemon
+            }
             if (testNavigation) {
                 verifyKotlinTestStructure(daemon, authority, testPath, navigationDest, navigationLines,
                     implementations, withoutOutputs, case.endsWith("-refused"))
@@ -1420,6 +1438,77 @@ class KotlinDraftAssistSteps {
             }
         }
         if (withoutOutputs) Files.walk(root).use { paths ->
+            assertFalse(paths.anyMatch { it.toString().endsWith(".class") || it.toString().endsWith(".kotlin_module") })
+        }
+    }
+
+    private fun verifyKotlinTestRename(
+        daemon: DaemonSession,
+        start: () -> JsonObject,
+        authority: JsonObject,
+        path: String,
+        lines: List<String>,
+        mode: String,
+    ) {
+        fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+        val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+        for ((method, flag) in listOf("refactor.preview" to "kotlinSavedTestPrivateCursorRename",
+            "refactor.apply" to "kotlinSavedTestPrivateRenameVerifiedApply")) {
+            val flags = methods.single { it["name"] == JsonPrimitive(method) }.getValue("features").jsonObject
+            assertEquals(JsonPrimitive(true), flags[flag])
+        }
+        val cold = mode != "test-rename-warm"
+        val caretLine = if (cold) 3 else 1
+        fun request(current: JsonObject) = JsonObject(current + buildJsonObject {
+            put("operation", "renameSymbol"); put("languageId", "kotlin")
+            put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+            put("kotlinRenamePosition", buildJsonObject {
+                put("path", path); put("position", position(lines[caretLine].indexOf("ownedSeed"), caretLine))
+            })
+            put("arguments", buildJsonObject { put("newName", "renamedTestSeed") })
+        })
+        val journal = root.resolve(".refactorkit/transactions")
+        val source = root.resolve(path)
+        val original = Files.readString(source)
+        if (mode.endsWith("-opaque")) {
+            val failure = runCatching { call("refactor.preview", request(authority)) }.exceptionOrNull() as? JsonRpcException
+            assertEquals(JsonPrimitive("kotlin.renameReferenceCompletenessUnavailable"), failure?.data?.jsonObject?.get("refusalCode"))
+            assertFalse(Files.exists(journal))
+            return
+        }
+        val initial = call("refactor.preview", request(authority))
+        assertEquals(JsonPrimitive("PREVIEW"), initial["status"], initial.toString())
+        assertEquals(JsonPrimitive("managed-stable"), initial["managedWriteAuthority"])
+        assertEquals(JsonPrimitive("test"), initial["sourceSetKind"])
+        assertEquals(JsonPrimitive(if (cold) "saved-main-source-classes" else "attested-main-output"), initial["javaEvidence"])
+        assertEquals(JsonPrimitive(2), initial["provenRenameTokenCount"])
+        assertEquals(listOf(JsonPrimitive(path)), initial.getValue("affectedFiles").jsonArray.toList())
+        assertEquals(before, images())
+        assertFalse(Files.exists(journal))
+        val changed = "$original\n"
+        Files.writeString(source, changed)
+        val drifted = runCatching { call("refactor.apply",
+            JsonObject(authority + ("planId" to initial.getValue("planId")))) }.exceptionOrNull() as? JsonRpcException
+        assertTrue(drifted?.data?.jsonObject?.get("refusalCode") != null)
+        assertEquals(changed, Files.readString(source))
+        assertFalse(Files.exists(journal))
+        Files.writeString(source, original)
+        call("kotlin.semantic.stop")
+
+        val revived = start()
+        val plan = call("refactor.preview", request(revived))
+        assertEquals(JsonPrimitive("PREVIEW"), plan["status"])
+        val applied = call("refactor.apply", JsonObject(revived + ("planId" to plan.getValue("planId"))))
+        assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
+        assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
+        val expected = original.replace("private fun ownedSeed(", "private fun renamedTestSeed(")
+            .replace("*/ ownedSeed() +", "*/ renamedTestSeed() +")
+        assertEquals(expected, Files.readString(source))
+        assertEquals(before - Path.of(path), images() - Path.of(path))
+        val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+        assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
+        assertEquals(before, images())
+        if (cold) Files.walk(root).use { paths ->
             assertFalse(paths.anyMatch { it.toString().endsWith(".class") || it.toString().endsWith(".kotlin_module") })
         }
     }
@@ -1835,6 +1924,10 @@ class KotlinDraftAssistSteps {
 
     @When("a saved Kotlin function rename is requested with {string}")
     fun renameFromSavedCursor(consumer: String) {
+        if (consumer.startsWith("test-rename-")) {
+            savedKotlinTestReads(consumer)
+            return
+        }
         val packageLine = Files.readAllLines(root.resolve(path)).first()
         val java = if (maven) "Runner" else "Main"
         val source = root.resolve(path)

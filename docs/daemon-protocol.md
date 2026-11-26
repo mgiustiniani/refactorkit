@@ -582,6 +582,18 @@ tokens, public declarations, unsupported Kotlin name occurrences and
 potential consumers in other tracked inputs produce a refusal. Untracked
 external reflection and general Kotlin mutation are outside this row.
 
+For Kotlin TEST, discover `kotlinSavedTestPrivateCursorRename` on
+`refactor.preview` and `kotlinSavedTestPrivateRenameVerifiedApply` on
+`refactor.apply`. The same saved-cursor request targets a plain top-level
+`private fun` or its direct call in the same owned TEST file. Preview reports
+`sourceSetKind: "test"` and `javaEvidence`. Maven CUSTOM test and Gradle TEST
+use the evaluated TEST classpath and the same module's attested MAIN classes,
+built temporarily from saved MAIN before the first build. The gate rechecks
+the same MAIN classpath and exact file-local bindings under the apply lock.
+Kotlin names in other files can survive as independent declarations or uses.
+Unsupported target shapes, unresolved references and stale evidence refuse
+the operation. The transaction uses the existing byte-exact rollback.
+
 With `refactor.preview.features.kotlinSavedParameterCursorRename`, the
 same request selects a value parameter of a plain, private top-level
 function. K2 binds the declaration, body references and named Kotlin
