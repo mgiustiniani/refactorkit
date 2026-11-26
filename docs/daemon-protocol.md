@@ -149,6 +149,27 @@ Other archive layouts and ambiguous bytecode retain a typed refusal.
 The response keeps the Java binding provider and includes the producer, compiler
 and binary evidence in `provenanceHash`. The opt-in applies to this read-only
 query.
+For saved Kotlin sources that call Java, discover
+`features.mixedJvmJavaContext: true` on both `intelligence.query` and
+`kotlin.diagnostics`. Open the project, synchronize Gradle when applicable,
+start `kotlin.semantic.start` with the explicit compiler toolchain and then
+obtain `project.context.aggregate` for the returned snapshot hash. Send that
+hash, the Kotlin `semanticLease`, the workspace-relative Kotlin `path`, and
+`javaContext` with `sdkHome`, `expectedContextHash` and `contextSchemaVersion`
+on either request. Definition additionally uses `kind: "definition"`,
+`languageId: "kotlin"`, `sourceAuthority: {"kind":"saved-snapshot"}` and the
+zero-based UTF-16 position.
+
+This read compiles the selected main source set's Java sources in a disposable
+overlay with annotation processing disabled and passes that evidence to K2.
+The definition response joins a compiler-resolved JVM identity to one
+source declaration. Diagnostics return `contextHash`,
+`providerSnapshotHash` and `ephemeralClasspathHash`. A `ready` response can
+include compiler errors from the saved Kotlin source. The selected main
+source set may belong to one module of an evaluated Gradle or Maven reactor.
+Cross-module Kotlin callers of Java, generated sources, script hosts and
+editor drafts require further qualification.
+
 Java `hover` returns the exact selected range, binding-derived Java
 signature, qualified identity, bounded Javadoc and warning-derived completeness.
 Java `references` uses the same authority, accepts `includeDeclaration`

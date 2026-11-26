@@ -79,6 +79,10 @@ import org.refactorkit.core.SourceRange
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolId
 import org.refactorkit.core.TransactionLog
+import org.refactorkit.java.JavaBoundContext
+import org.refactorkit.java.JavaBoundReadResult
+import org.refactorkit.jvm.MixedKotlinReadResult
+import org.refactorkit.jvm.MixedKotlinReadService
 import org.refactorkit.java.JavaChangeSignaturePlanner
 import org.refactorkit.java.JavaCreateMavenModulePlanner
 import org.refactorkit.java.JavaCreateGradleModulePlanner
@@ -244,7 +248,7 @@ class DaemonSession(
         "typescript.semantic.stop" -> typeScriptSemanticStop(params)
         "kotlin.semantic.start" -> kotlinSemanticStart(params)
         "kotlin.semantic.stop" -> kotlinSemanticStop()
-        "kotlin.diagnostics" -> kotlinDiagnostics(params)
+        "kotlin.diagnostics" -> kotlinDiagnostics(params, cancellation)
         "kotlin.symbols" -> kotlinSymbols(params)
         "kotlin.definition" -> kotlinDefinition(params)
         TypeScriptDiagnosticsProtocol.METHOD -> diagnosticsV2(params)
@@ -632,7 +636,11 @@ class DaemonSession(
     ): JsonElement {
         val p = params ?: missing("params")
         if (p.string("kind") == "entryPoints") return javaEntryPointQuery(p, cancellation)
-        if ("javaContext" in p) return javaContextQuery(p, cancellation)
+        if ("javaContext" in p) {
+            return if (p.string("languageId") == "kotlin" && p.string("kind") == "definition") {
+                mixedKotlinDefinition(p, cancellation)
+            } else javaContextQuery(p, cancellation)
+        }
         val requestId = p.string("requestId") ?: missing("requestId")
         if (requestId.isBlank() || requestId.length > ProtocolLimits.MAX_DIAGNOSTICS_REQUEST_ID_CHARS) {
             throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "requestId is invalid")
@@ -1480,6 +1488,70 @@ class DaemonSession(
         put("cache", buildJsonObject {
             put("entries", cache.entries); put("hits", cache.hits); put("misses", cache.misses)
         })
+    }
+
+    private fun mixedKotlinDefinition(params: JsonObject, cancellation: SemanticCancellationToken): JsonElement {
+        val requestId = params.string("requestId") ?: missing("requestId")
+        val kind = "definition"
+        if (requestId.isBlank() || requestId.length > ProtocolLimits.MAX_DIAGNOSTICS_REQUEST_ID_CHARS ||
+            params.string("priority") !in setOf(null, "interactive", "normal", "background")
+        ) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Mixed Kotlin definition request is invalid")
+        val index = workspaceIndex.snapshot() ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
+        fun refuse(code: String, message: String) = intelligenceRefusal(requestId, kind, index, code, message)
+        if ((params.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")) != index.snapshotHash) {
+            return refuse("intelligence.snapshotStale", "Expected Kotlin snapshot is stale")
+        }
+        val root = workspaceRoot ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
+        val toolchain = kotlinToolchain
+        val lease = params.string("semanticLease") ?: missing("semanticLease")
+        if (toolchain == null || lease != kotlinSemanticLease) {
+            return refuse("intelligence.semanticLeaseStale", "Kotlin semantic lease is missing or stale")
+        }
+        if (params["sourceAuthority"] != buildJsonObject { put("kind", "saved-snapshot") }) {
+            return refuse("intelligence.definitionSavedSnapshotRequired", "Mixed Kotlin definition requires saved-snapshot source authority")
+        }
+        val path = protocolRelativePath(params.string("path") ?: missing("path"))
+        val source = index.sources.singleOrNull { it.languageId == "kotlin" && it.path.normalize() == path }
+            ?: return refuse("kotlin.usageSourceMissing", "The selected path is not a saved Kotlin source")
+        val position = params["position"] as? JsonObject ?: missing("position")
+        val line = position.string("line")?.toIntOrNull() ?: missing("position.line")
+        val character = position.string("character")?.toIntOrNull() ?: missing("position.character")
+        if (line < 0 || character < 0) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS,
+            "definition position must be non-negative")
+        val point = SourcePosition(line, character)
+        val cursor = SourceLocation(path, SourceRange(point, point))
+        val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
+            MixedKotlinReadService.analyze(context, path, toolchain, cancellation)
+        }
+        if (read is JavaBoundReadResult.Refused) return refuse(read.code, read.message)
+        val bound = read as JavaBoundReadResult.Available
+        val evidence = bound.value
+        if (evidence is MixedKotlinReadResult.Refused) return refuse(evidence.code, evidence.message)
+        evidence as MixedKotlinReadResult.Available
+        val compiler = when (val result = evidence.compiler) {
+            is KotlinCompilerDiagnosticsResult.Available -> result
+            is KotlinCompilerDiagnosticsResult.Refused -> return refuse(result.reason.code ?: "kotlin.usagesUnavailable", result.reason.message)
+            is KotlinCompilerDiagnosticsResult.Error -> return refuse(result.failure.code ?: "kotlin.usagesUnavailable", result.failure.message)
+        }
+        if (cancellation.isCancellationRequested()) return refuse("intelligence.cancelled", "Interactive semantic query was cancelled")
+        val target = MixedKotlinReadService.definition(bound.context, cursor, evidence, compiler)
+            ?: return refuse("kotlin.mixedDefinitionUnqualified", "No unique compiler-proven saved declaration exists at this Kotlin position")
+        return buildJsonObject {
+            put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", kind)
+            put("snapshotHash", index.snapshotHash); put("indexGeneration", index.generation)
+            put("providerId", "kotlin-k2-fir-usages-v1"); put("backend", KotlinCompilerDiagnostics.SYMBOL_BACKEND)
+            put("evidence", "compiler"); put("completeness", "semantic")
+            put("provenanceHash", MixedKotlinReadService.provenance(bound.context, evidence, target))
+            put("contextHash", bound.context.view.contextHash); put("contextSchemaVersion", bound.context.contextSchemaVersion)
+            put("platformIdentities", JsonArray(bound.context.view.sdk.map { JsonPrimitive(it.identitySha256) }))
+            put("providerSnapshotHash", compiler.attestation.snapshotHash)
+            put("locations", buildJsonArray { add(intelligenceLocationToJson(target)) })
+            put("sourceAuthority", buildJsonObject {
+                put("kind", "saved-snapshot"); put("path", ProtocolPath.serialize(source.path))
+                put("contentSha256", source.contentSha256)
+            })
+            put("cache", buildJsonObject { put("entries", 1); put("hits", 0); put("misses", 1) })
+        }
     }
 
     private fun kotlinUsageNavigation(
@@ -3692,7 +3764,7 @@ class DaemonSession(
         return buildJsonObject { put("languageId", "kotlin"); put("stopped", stopped) }
     }
 
-    private fun kotlinDiagnostics(params: JsonObject?): JsonElement {
+    private fun kotlinDiagnostics(params: JsonObject?, cancellation: SemanticCancellationToken): JsonElement {
         val p = params ?: missing("params")
         val current = requireSnapshot()
         val requestId = p.string("requestId") ?: missing("requestId")
@@ -3701,10 +3773,28 @@ class DaemonSession(
         if (expected != current.hash) return kotlinDiagnosticsRefusal(
             requestId, requestedLease, current.hash, "kotlin.diagnosticsSnapshotStale", "Expected Kotlin snapshot is stale",
         )
-        if (kotlinToolchain == null || requestedLease != kotlinSemanticLease) return kotlinDiagnosticsRefusal(
+        val toolchain = kotlinToolchain
+        if (toolchain == null || requestedLease != kotlinSemanticLease) return kotlinDiagnosticsRefusal(
             requestId, requestedLease, current.hash, "kotlin.diagnosticsSessionStale", "Kotlin semantic lease is missing or stale",
         )
-        val result = kotlinAdapter.compilerDiagnostics(current)
+        var mixedContextHash: String? = null
+        val result = if ("javaContext" in p) {
+            val path = protocolRelativePath(p.string("path") ?: missing("path"))
+            val root = current.workspace.root
+            when (val read = JavaBoundContext.read(javaContextRequest(p), { scanWorkspace(root) }, cancellation) { context ->
+                MixedKotlinReadService.analyze(context, path, toolchain, cancellation)
+            }) {
+                is JavaBoundReadResult.Refused -> return kotlinDiagnosticsRefusal(requestId, requestedLease, current.hash, read.code, read.message)
+                is JavaBoundReadResult.Available -> when (val mixed = read.value) {
+                    is MixedKotlinReadResult.Refused ->
+                        return kotlinDiagnosticsRefusal(requestId, requestedLease, current.hash, mixed.code, mixed.message)
+                    is MixedKotlinReadResult.Available -> {
+                        mixedContextHash = read.context.view.contextHash
+                        mixed.compiler
+                    }
+                }
+            }
+        } else kotlinAdapter.compilerDiagnostics(current)
         val status = when (result) {
             is KotlinCompilerDiagnosticsResult.Available -> "ready"
             is KotlinCompilerDiagnosticsResult.Refused -> "refused"
@@ -3717,6 +3807,11 @@ class DaemonSession(
             put("status", status)
             put("semanticLease", requestedLease)
             put("snapshotHash", current.hash)
+            mixedContextHash?.let { hash ->
+                put("contextHash", hash)
+                put("providerSnapshotHash", result.attestation.snapshotHash)
+                put("ephemeralClasspathHash", result.attestation.ephemeralClasspathHash)
+            }
             put("backend", result.attestation.backend)
             put("toolchainProjectionHash", result.attestation.toolchainProjectionHash)
             put("buildProjectionHash", result.attestation.buildProjectionHash)
@@ -4610,6 +4705,7 @@ class DaemonSession(
                     "definitionAtPosition" to true,
                     "javaSavedSnapshotDefinition" to true,
                     "kotlinDefinitionToolchain" to true,
+                    "mixedJvmJavaContext" to true,
                     "typeDefinitionAtPosition" to true,
                     "javaSavedSnapshotTypeDefinition" to true,
                     "javaImmutableEditorOverlayTypeDefinition" to true,
@@ -4677,7 +4773,7 @@ class DaemonSession(
             DaemonMethodCapability("kotlin.semantic.stop", "experimental", true, false),
             DaemonMethodCapability(
                 "kotlin.diagnostics", "experimental", true, false,
-                mapOf("compilerBacked" to true, "semanticLease" to true, "processAttestation" to true),
+                mapOf("compilerBacked" to true, "semanticLease" to true, "processAttestation" to true, "mixedJvmJavaContext" to true),
             ),
             DaemonMethodCapability(
                 "kotlin.symbols", "experimental", true, false,

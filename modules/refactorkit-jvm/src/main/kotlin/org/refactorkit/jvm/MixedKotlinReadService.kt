@@ -1,0 +1,182 @@
+package org.refactorkit.jvm
+
+import org.refactorkit.core.BuildModelStatus
+import org.refactorkit.core.Diagnostic
+import org.refactorkit.core.Module
+import org.refactorkit.core.SemanticCancellationToken
+import org.refactorkit.core.SourceLocation
+import org.refactorkit.core.SourceSetKind
+import org.refactorkit.core.owningBuildSourceRoots
+import org.refactorkit.java.JavaBoundContext
+import org.refactorkit.java.JavaEffectiveProjectContextProvider
+import org.refactorkit.java.JdtJavaJvmIdentity
+import org.refactorkit.java.JdtJavaJvmIdentityKind
+import org.refactorkit.java.JdtJavaSemanticEvidence
+import org.refactorkit.kotlin.KotlinCompilerDiagnostics
+import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
+import org.refactorkit.kotlin.KotlinJvmBuildModelIntegration
+import org.refactorkit.kotlin.KotlinJvmBuildModelProjector
+import org.refactorkit.kotlin.KotlinSemanticToolchain
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.security.MessageDigest
+import java.util.jar.JarFile
+import java.util.zip.ZipFile
+
+sealed interface MixedKotlinReadResult {
+    data class Available(
+        val compiler: KotlinCompilerDiagnosticsResult,
+        val javaPaths: Set<Path>,
+        val javaOutputHash: String,
+    ) : MixedKotlinReadResult
+
+    data class Refused(val code: String, val message: String) : MixedKotlinReadResult
+}
+
+/** Bind Kotlin reads to Java classes compiled from the same saved source set. */
+object MixedKotlinReadService {
+    fun analyze(
+        context: JavaBoundContext,
+        path: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): MixedKotlinReadResult {
+        if (cancellation.isCancellationRequested()) return cancelled()
+        val snapshot = context.snapshot
+        val kotlinOwner = snapshot.owningBuildSourceRoots(path).singleOrNull {
+            it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID &&
+                it.modelStatus == BuildModelStatus.AVAILABLE && !it.generated
+        } ?: return unavailable("The selected Kotlin source has no unique qualified JVM source-set owner")
+        if (!path.toString().endsWith(".kt") || snapshot.files.none { it.path == path && it.languageId == "kotlin" }) {
+            return unavailable("Mixed JVM reads require a saved Kotlin source")
+        }
+        val provider = kotlinOwner.module.attributes["baseModelProvider"]
+            ?.takeIf { it in setOf("gradle-effective-v1", "maven-effective-v1") }
+            ?: return unavailable("Mixed JVM reads require an evaluated Gradle or effective Maven context")
+        val model = snapshot.buildModels.singleOrNull { it.providerId == provider && it.status == BuildModelStatus.AVAILABLE }
+            ?: return unavailable("The base JVM build model is unavailable")
+        val module = model.modules.singleOrNull { it.id == kotlinOwner.module.attributes["baseModuleId"] }
+            ?: return unavailable("The selected Kotlin source has no base JVM module")
+        val sourceSet = module.sourceSets.singleOrNull { it.id == kotlinOwner.sourceSet.id }
+            ?: return unavailable("The selected Kotlin source has no base JVM source set")
+        val javaSet = when {
+            sourceSet.kind == SourceSetKind.MAIN -> sourceSet
+            provider == "maven-effective-v1" && sourceSet.kind == SourceSetKind.CUSTOM &&
+                sourceSet.attributes["visibility"] == "main" -> module.sourceSets.singleOrNull {
+                    it.kind == SourceSetKind.MAIN && it.outputDirectories.isNotEmpty() &&
+                        it.outputDirectories.toSet() == sourceSet.outputDirectories.toSet()
+                }
+            else -> null
+        } ?: return unavailable("Mixed JVM reads require main source sets with the same owned compiler outputs")
+        val environment = context.view.environments[JavaEffectiveProjectContextProvider.key(provider, module.id, javaSet.id)]
+            ?: return unavailable("The selected Kotlin source has no bound Java compiler environment")
+        val kotlinEnvironment = context.view.environments[JavaEffectiveProjectContextProvider.key(provider, module.id, sourceSet.id)]
+            ?: return unavailable("The selected Kotlin source has no bound Kotlin compiler classpath")
+        if (environment.sourceLevel !in 8..21 || environment.sourceLevel != kotlinEnvironment.sourceLevel ||
+            context.view.sdk.none { it.platformHome == toolchain.jdkHome }) {
+            return unavailable("The Java compiler environment is incompatible with the Kotlin toolchain")
+        }
+
+        val javaSources = snapshot.files.filter { file ->
+            file.languageId == "java" && javaSet.sourceRoots.any(file.path::startsWith) &&
+                environment.sourceRoots.any(file.path::startsWith)
+        }
+        val kotlinSources = snapshot.files.filter { file ->
+            file.languageId == "kotlin" && file.path.toString().endsWith(".kt") &&
+                kotlinOwner.sourceSet.sourceRoots.any(file.path::startsWith)
+        }
+        if (javaSources.isEmpty() ||
+            (javaSources + kotlinSources).any { file ->
+                (javaSet.generatedSourceRoots + sourceSet.generatedSourceRoots).any(file.path::startsWith)
+            }
+        ) return unavailable("Mixed JVM reads require owned, non-generated Java and Kotlin sources")
+
+        val workspace = snapshot.workspace.root
+        val ownOutputs = sourceSet.outputDirectories.map { workspace.resolve(it).normalize() }.toSet()
+        val compilerSet = sourceSet.copy(
+            classpathEntries = kotlinEnvironment.classpathEntries.filterNot { workspace.resolve(it).normalize() in ownOutputs },
+        )
+        if (compilerSet.classpathEntries.size > 128) return unavailable("The Kotlin compiler classpath exceeds the read limit")
+        val javaModule = Module(module.id, workspace.resolve(module.root), javaSet.sourceRoots, environment.classpathEntries,
+            languageSettings = mapOf("java.sourceLevel" to environment.sourceLevel.toString()))
+        val scoped = snapshot.copy(
+            files = javaSources + kotlinSources, modules = listOf(javaModule),
+            buildModels = listOf(model.copy(modules = listOf(module.copy(sourceSets = listOf(compilerSet))))),
+        )
+        val kotlinSnapshot = KotlinJvmBuildModelIntegration.attach(scoped, toolchain)
+        var result: KotlinCompilerDiagnosticsResult? = null
+        var binaryCollision = false
+        val java = JavaEphemeralCompiler().compile(scoped) { javaJar ->
+            if (!cancellation.isCancellationRequested()) {
+                binaryCollision = hasJavaClassCollision(javaJar, compilerSet.classpathEntries, workspace)
+                if (!binaryCollision) {
+                    result = KotlinCompilerDiagnostics(toolchain).analyzeWithAdditionalClasspath(kotlinSnapshot, listOf(javaJar))
+                }
+            }
+        }
+        if (cancellation.isCancellationRequested()) return cancelled()
+        if (java is JavaEphemeralCompilationResult.Refused) return MixedKotlinReadResult.Refused(java.code, java.message)
+        if (binaryCollision) return MixedKotlinReadResult.Refused(
+            "kotlin.mixedJavaBinaryAmbiguous", "A Java class compiled in the saved source set also exists on the Kotlin classpath",
+        )
+        val captured = result?.takeIf { it.attestation.snapshotHash == kotlinSnapshot.hash }
+            ?: return unavailable("The Kotlin compiler returned no scope-bound evidence")
+        return MixedKotlinReadResult.Available(
+            captured, javaSources.map { it.path }.toSet(), (java as JavaEphemeralCompilationResult.Available).outputHash,
+        )
+    }
+
+    private fun hasJavaClassCollision(javaJar: Path, classpath: List<Path>, workspace: Path): Boolean {
+        val classes = JarFile(javaJar.toFile(), false).use { jar ->
+            jar.entries().asSequence().map { it.name }.toList()
+        }
+        return classpath.distinct().any { entry ->
+            val path = workspace.resolve(entry).normalize()
+            if (path.startsWith(workspace) || !Files.isRegularFile(path, NOFOLLOW_LINKS) ||
+                !path.fileName.toString().endsWith(".jar", ignoreCase = true)
+            ) return@any false
+            JarFile(path.toFile(), false, ZipFile.OPEN_READ, Runtime.Version.parse("21")).use { jar ->
+                classes.any { jar.getJarEntry(it) != null }
+            }
+        }
+    }
+
+    fun definition(
+        context: JavaBoundContext,
+        cursor: SourceLocation,
+        evidence: MixedKotlinReadResult.Available,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+    ): SourceLocation? {
+        if (compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR } || compiler.symbolFailure != null) return null
+        fun contains(location: SourceLocation) = location.path == cursor.path &&
+            cursor.range.start >= location.range.start && cursor.range.start < location.range.end
+        val javaIdentities = buildSet {
+            compiler.externalTypeUsages.filter { contains(it.location) }.forEach { usage ->
+                add(JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.TYPE, usage.jvmBinaryName, "",
+                    "L${usage.jvmBinaryName.replace('.', '/')};"))
+            }
+            compiler.externalCallableUsages.filter { it.jvmDescriptor.isNotEmpty() && contains(it.location) }.forEach { usage ->
+                add(JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, usage.jvmOwner, usage.callableName, usage.jvmDescriptor))
+            }
+        }
+        val javaDeclarations = context.view.analysis?.analysis?.symbols.orEmpty().filter {
+            it.path in evidence.javaPaths && !it.recovered && it.evidence == JdtJavaSemanticEvidence.JDT_BINDING &&
+                it.jvmIdentity in javaIdentities
+        }.map { SourceLocation(it.path, it.sourceRange) }
+        val kotlinIds = compiler.usages.filter { contains(it.location) }.map { it.targetId }.toSet()
+        val kotlinDeclarations = compiler.symbols?.symbols.orEmpty()
+            .filter { it.id in kotlinIds || contains(it.location) }.map { it.location }
+        return (javaDeclarations + kotlinDeclarations).distinct().singleOrNull()
+    }
+
+    fun provenance(context: JavaBoundContext, evidence: MixedKotlinReadResult.Available, location: SourceLocation): String =
+        MessageDigest.getInstance("SHA-256").digest(listOf(
+            context.view.contextHash, context.snapshot.hash, evidence.javaOutputHash, evidence.compiler.attestation.snapshotHash,
+            evidence.compiler.attestation.toolchainProjectionHash, evidence.compiler.attestation.buildProjectionHash,
+            location.path, location.range,
+        ).joinToString("\u0000").toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+    private fun unavailable(message: String) = MixedKotlinReadResult.Refused("kotlin.mixedContextUnavailable", message)
+    private fun cancelled() = MixedKotlinReadResult.Refused("intelligence.cancelled", "Interactive semantic query was cancelled")
+}

@@ -417,6 +417,7 @@
           "immutableEditorOverlaySignatureHelp": true,
           "definitionAtPosition": true,
           "javaSavedSnapshotDefinition": true,
+          "mixedJvmJavaContext": true,
           "kotlinDefinitionToolchain": true,
           "typeDefinitionAtPosition": true,
           "javaSavedSnapshotTypeDefinition": true,
@@ -546,7 +547,8 @@
         "features": {
           "compilerBacked": true,
           "semanticLease": true,
-          "processAttestation": true
+          "processAttestation": true,
+          "mixedJvmJavaContext": true
         }
       },
       {
