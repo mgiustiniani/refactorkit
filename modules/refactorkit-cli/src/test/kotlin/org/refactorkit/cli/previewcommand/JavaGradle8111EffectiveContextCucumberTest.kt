@@ -1504,7 +1504,7 @@ class KotlinDraftAssistSteps {
         val expected = original.replace("private fun ownedSeed(", "private fun renamedTestSeed(")
             .replace("*/ ownedSeed() +", "*/ renamedTestSeed() +")
         assertEquals(expected, Files.readString(source))
-        assertEquals(before - Path.of(path), images() - Path.of(path))
+        assertEquals(before - setOf(Path.of(path)), images() - setOf(Path.of(path)))
         val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
         assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
         assertEquals(before, images())
