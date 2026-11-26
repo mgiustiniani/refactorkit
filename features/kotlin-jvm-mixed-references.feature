@@ -93,3 +93,18 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | Gradle multi | ambiguous |
       | Maven        | stale     |
       | Gradle multi | stale     |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-reads-preserve-the-main-classpath-boundary
+  Scenario Outline: Saved Kotlin TEST reads preserve the MAIN classpath boundary
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case      |
+      | Maven        | warm      |
+      | Gradle multi | warm      |
+      | Maven        | cold      |
+      | Gradle multi | cold      |
+      | Maven        | isolation |
+      | Gradle multi | isolation |

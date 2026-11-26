@@ -69,6 +69,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-type-hierarchy-reports-bound-relations or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-call-hierarchy-reports-exact-callers-and-sites or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-definition-binds-a-declared-upstream-java-method or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-reads-preserve-the-main-classpath-boundary or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
@@ -1080,6 +1081,116 @@ class KotlinDraftAssistSteps {
                 })
             }, local.getValue("locations").jsonArray.single())
             Files.walk(root).use { entries -> assertFalse(entries.anyMatch { it.toString().endsWith(".class") }) }
+        }
+    }
+
+    @When("the daemon qualifies saved Kotlin TEST reads with {string} evidence")
+    fun savedKotlinTestReads(case: String) {
+        if (case == "cold") prepareSavedKotlinCycle()
+        val module = if (maven) "app" else "lib"
+        val namespace = if (maven) "pkg" else "fixture"
+        val owner = if (maven) "Runner" else "Helper"
+        val dependencySource = Files.writeString(temp.resolve("TestOnly.java"),
+            "package fixture.testonly; public final class TestOnly { public static String token() { return \"test\"; } }")
+        val classes = Files.createDirectory(temp.resolve("dependency-classes"))
+        assertEquals(0, requireNotNull(ToolProvider.getSystemJavaCompiler())
+            .run(null, null, null, "-d", classes.toString(), dependencySource.toString()))
+        val repository = if (maven) {
+            val target = Files.createDirectory(temp.resolve("test-maven-repository"))
+            val offline = Path.of(setting("MAVEN_REPOSITORY"))
+            Files.walk(offline).use { entries ->
+                entries.filter(Files::isRegularFile).forEach { source ->
+                    val copy = target.resolve(offline.relativize(source))
+                    Files.createDirectories(copy.parent)
+                    Files.copy(source, copy)
+                }
+            }
+            target
+        } else null
+        val artifact = repository?.let {
+            val directory = Files.createDirectories(it.resolve("fixture/testonly/test-only/1"))
+            val coordinates = "<groupId>fixture.testonly</groupId><artifactId>test-only</artifactId><version>1</version>"
+            Files.writeString(directory.resolve("test-only-1.pom"), "<project><modelVersion>4.0.0</modelVersion>$coordinates</project>")
+            val descriptor = root.resolve("$module/pom.xml")
+            val testExecution = """
+                <execution><id>kotlin-test</id><phase>process-test-sources</phase>
+                <goals><goal>test-compile</goal></goals><configuration><sourceDirs>
+                <sourceDir>${'$'}{project.basedir}/src/test/kotlin</sourceDir>
+                </sourceDirs></configuration></execution>
+            """.trimIndent()
+            Files.writeString(descriptor, Files.readString(descriptor)
+                .replace("</dependencies>", "<dependency>$coordinates<scope>test</scope></dependency></dependencies>")
+                .replace("</executions>", "$testExecution</executions>"))
+            directory.resolve("test-only-1.jar")
+        } ?: temp.resolve("test-only.jar").also { jar ->
+            Files.writeString(root.resolve("$module/build.gradle"),
+                "\ndependencies { testImplementation files(${JsonPrimitive(jar.toString())}) }\n", StandardOpenOption.APPEND)
+        }
+        JarOutputStream(Files.newOutputStream(artifact)).use { jar ->
+            val entry = "fixture/testonly/TestOnly.class"
+            jar.putNextEntry(JarEntry(entry))
+            Files.copy(classes.resolve(entry), jar)
+            jar.closeEntry()
+        }
+        val testPath = "$module/src/test/kotlin/$namespace/Probe.kt"
+        Files.createDirectories(root.resolve(testPath).parent)
+        val line = "fun fromTest(): String = /* 😀 */ $owner.fromJava() + fixture.testonly.TestOnly.token()"
+        Files.writeString(root.resolve(testPath), "package $namespace\n$line\n")
+        val queriedPath = if (case == "isolation") {
+            "$module/src/main/kotlin/$namespace/Isolation.kt".also { source ->
+                Files.writeString(root.resolve(source), "package $namespace\nfun leak(): String = fixture.testonly.TestOnly.token()\n")
+            }
+        } else testPath
+        before = images()
+        withSavedRefactoringDaemon(repository?.toString()) { daemon, start ->
+            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+            val authority = start()
+            val request = JsonObject(authority + mapOf("requestId" to JsonPrimitive("test-diagnostics"), "path" to JsonPrimitive(queriedPath)))
+            val diagnostics = call("kotlin.diagnostics", request)
+            val capabilities = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+            for (method in listOf("kotlin.diagnostics", "intelligence.query")) {
+                val flags = capabilities.single { it["name"] == JsonPrimitive(method) }.getValue("features").jsonObject
+                assertEquals(JsonPrimitive(true), flags["mixedJvmTestSourceSets"])
+            }
+            if (case == "isolation") {
+                assertEquals(JsonPrimitive("ready"), diagnostics["status"], diagnostics.toString())
+                assertFalse("sourceSetKind" in diagnostics)
+                assertTrue(diagnostics.getValue("diagnostics").jsonArray.any {
+                    val item = it.jsonObject
+                    item["file"] == JsonPrimitive(queriedPath) && item["severity"] == JsonPrimitive("error") &&
+                        "Unresolved reference" in item.getValue("message").jsonPrimitive.content
+                }, diagnostics.toString())
+                return@withSavedRefactoringDaemon
+            }
+            val definition = call("intelligence.query", JsonObject(request + buildJsonObject {
+                put("requestId", "test-definition")
+                put("kind", "definition"); put("languageId", "kotlin")
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                put("position", position(line.indexOf("fromJava"), 1))
+            }))
+            if (case == "cold") {
+                assertEquals(JsonPrimitive("refused"), diagnostics["status"], diagnostics.toString())
+                assertEquals(JsonPrimitive("kotlin.testMainOutputsUnavailable"), diagnostics["failure"]?.jsonObject?.get("code"))
+                assertEquals(JsonPrimitive("refused"), definition["status"], definition.toString())
+                assertEquals(JsonPrimitive("kotlin.testMainOutputsUnavailable"), definition["error"]?.jsonObject?.get("code"))
+            } else {
+                assertEquals(JsonPrimitive("ready"), diagnostics["status"], diagnostics.toString())
+                assertEquals(JsonPrimitive("test"), diagnostics["sourceSetKind"])
+                assertEquals(JsonPrimitive("attested-main-output"), diagnostics["javaEvidence"])
+                assertTrue(diagnostics.getValue("diagnostics").jsonArray.isEmpty(), diagnostics.toString())
+                assertEquals(JsonPrimitive("ready"), definition["status"], definition.toString())
+                assertEquals(JsonPrimitive("test"), definition["sourceSetKind"])
+                val javaPath = "$module/src/main/java/$namespace/$owner.java"
+                val javaLines = Files.readAllLines(root.resolve(javaPath))
+                val row = javaLines.indexOfFirst { "static String fromJava" in it }
+                val column = javaLines[row].indexOf("fromJava")
+                assertEquals(buildJsonObject {
+                    put("path", javaPath)
+                    put("range", buildJsonObject { put("start", position(column, row)); put("end", position(column + 8, row)) })
+                }, definition.getValue("locations").jsonArray.single())
+                assertEquals(JsonPrimitive(sha(Files.readAllBytes(root.resolve(javaPath)))),
+                    definition.getValue("definitionContentSha256").jsonObject[javaPath])
+            }
         }
     }
 

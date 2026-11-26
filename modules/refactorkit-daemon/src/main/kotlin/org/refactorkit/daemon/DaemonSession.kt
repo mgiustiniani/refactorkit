@@ -1761,10 +1761,12 @@ class DaemonSession(
         val target = usages?.declaration ?: upstream?.location ?: projectedLocalDefinition
             ?: MixedKotlinReadService.definition(bound.context, cursor, evidence, compiler)
             ?: return refuse("kotlin.mixedDefinitionUnqualified", "No unique compiler-proven saved declaration exists at this Kotlin position")
-        val definitionDigest = if (upstream != null) {
+        val testScope = evidence.testMainClasses != null
+        val definitionDigest = if (upstream != null || testScope) {
             index.sources.singleOrNull { it.path.normalize() == target.path.normalize() }
                 ?.contentSha256 ?: return refuse(
-                "kotlin.upstreamDefinitionUnavailable", "The Java destination is absent from the attested saved index",
+                if (testScope) "kotlin.testReadScopeUnavailable" else "kotlin.upstreamDefinitionUnavailable",
+                "The definition destination is absent from the attested saved index",
             )
         } else null
         val allReferences = usages?.let {
@@ -1794,11 +1796,12 @@ class DaemonSession(
             put("providerSnapshotHash", compiler.attestation.snapshotHash)
             if (usages == null) {
                 put("locations", buildJsonArray { add(intelligenceLocationToJson(target)) })
+                if (testScope) put("sourceSetKind", "test")
+                if (definitionDigest != null) put("definitionContentSha256", buildJsonObject {
+                    put(ProtocolPath.serialize(target.path), definitionDigest)
+                })
                 if (upstream != null) {
                     put("definitionOrigin", "upstream-java-source")
-                    put("definitionContentSha256", buildJsonObject {
-                        put(ProtocolPath.serialize(target.path), requireNotNull(definitionDigest))
-                    })
                     put("jvmIdentity", buildJsonObject {
                         put("kind", "callable")
                         put("ownerBinaryName", upstream.identity.ownerBinaryName)
@@ -4428,6 +4431,7 @@ class DaemonSession(
                 put("contextHash", hash)
                 put("providerSnapshotHash", result.attestation.snapshotHash)
                 put("javaEvidence", evidence.javaEvidence.protocolId)
+                if (evidence.testMainClasses != null) put("sourceSetKind", "test")
                 result.attestation.ephemeralClasspathHash.takeIf(String::isNotEmpty)?.let { put("ephemeralClasspathHash", it) }
             }
             put("backend", result.attestation.backend)
@@ -5335,6 +5339,7 @@ class DaemonSession(
                     "kotlinDraftAddMissingImport" to true,
                     "kotlinDraftAddMissingImportJarAndWorkspaceTypes" to true,
                     "mixedJvmJavaContext" to true,
+                    "mixedJvmTestSourceSets" to true,
                     "typeDefinitionAtPosition" to true,
                     "javaSavedSnapshotTypeDefinition" to true,
                     "javaImmutableEditorOverlayTypeDefinition" to true,
@@ -5405,7 +5410,8 @@ class DaemonSession(
             DaemonMethodCapability("kotlin.semantic.stop", "experimental", true, false),
             DaemonMethodCapability(
                 "kotlin.diagnostics", "experimental", true, false,
-                mapOf("compilerBacked" to true, "semanticLease" to true, "processAttestation" to true, "mixedJvmJavaContext" to true),
+                mapOf("compilerBacked" to true, "semanticLease" to true, "processAttestation" to true,
+                    "mixedJvmJavaContext" to true, "mixedJvmTestSourceSets" to true),
             ),
             DaemonMethodCapability(
                 "kotlin.symbols", "experimental", true, false,

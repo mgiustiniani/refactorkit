@@ -193,6 +193,30 @@ response can include compiler errors from the saved Kotlin source. The selected 
 source set may belong to one module of an evaluated Gradle or Maven reactor.
 Generated sources, script hosts and editor drafts require separate qualification.
 
+Saved Kotlin/JVM TEST diagnostic and definition reads
+
+Discover `mixedJvmTestSourceSets` on both `kotlin.diagnostics` and
+`intelligence.query`. Use the existing saved Kotlin path, semantic lease,
+snapshot and evaluated Maven or synchronized Gradle `javaContext`. Use
+`kind: "definition"` and a saved UTF-16 cursor for F12. The selected source
+may belong to a Gradle TEST source set or an explicitly configured Maven
+Kotlin test compilation with the same outputs as the standard Java TEST set.
+
+The read worker takes dependencies from the evaluated TEST classpath and
+a temporary, fingerprint-checked copy of the same module's MAIN classes.
+An ordinary test-only dependency stays outside MAIN diagnostic analysis.
+A ready TEST result contains `sourceSetKind: "test"`. Diagnostics also
+reports `javaEvidence: "attested-main-output"` and the temporary classpath
+hash. Definition returns `locations` and `definitionContentSha256` keyed
+by the saved destination path. The Java MAIN declaration needs both an exact
+JDT binding and a class owner present in the captured MAIN image.
+
+Before MAIN compilation, `kotlin.testMainOutputsUnavailable` refuses both
+queries. The caller can build MAIN and reacquire its saved authority before
+retrying. The daemon creates its compiler images in a temporary directory.
+This slice covers saved Kotlin TEST sources with non-generated Java MAIN
+and regular external test dependencies.
+
 Discover saved Kotlin-to-upstream-Java method definitions through
 `intelligence.query.features.kotlinSavedUpstreamJavaDefinition`. Send the
 same Kotlin `kind: "definition"` query with the saved cursor and evaluated

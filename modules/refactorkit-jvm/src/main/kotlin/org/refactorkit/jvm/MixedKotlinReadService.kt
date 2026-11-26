@@ -29,6 +29,7 @@ import java.util.zip.ZipFile
 
 enum class MixedKotlinJavaEvidence(val protocolId: String) {
     NO_JAVA_SOURCES("no-java-sources"),
+    ATTESTED_MAIN_OUTPUT("attested-main-output"),
     SAVED_SOURCE_CLASSES("saved-source-classes"),
     CHECKED_JAVA_CONSUMER("checked-java-consumer"),
     KOTLIN_ERRORS_BEFORE_JAVA("kotlin-errors-before-java"),
@@ -49,6 +50,7 @@ sealed interface MixedKotlinReadResult {
         val kotlinBinaries: KotlinReferenceBinaries? = null,
         val importScope: KotlinImportCompileScope? = null,
         val upstreamDefinition: KotlinUpstreamDefinition? = null,
+        val testMainClasses: Set<String>? = null,
     ) : MixedKotlinReadResult
 
     data class Refused(val code: String, val message: String) : MixedKotlinReadResult
@@ -140,15 +142,25 @@ object MixedKotlinReadService {
             ?: return unavailable("The selected Kotlin source has no base JVM module")
         val sourceSet = module.sourceSets.singleOrNull { it.id == kotlinOwner.sourceSet.id }
             ?: return unavailable("The selected Kotlin source has no base JVM source set")
-        val javaSet = when {
-            sourceSet.kind == SourceSetKind.MAIN -> sourceSet
+        val testRead = sourceSet.kind == SourceSetKind.TEST ||
             provider == "maven-effective-v1" && sourceSet.kind == SourceSetKind.CUSTOM &&
-                sourceSet.attributes["visibility"] == "main" -> module.sourceSets.singleOrNull {
-                    it.kind == SourceSetKind.MAIN && it.outputDirectories.isNotEmpty() &&
+                sourceSet.attributes["visibility"] == "test"
+        if (testRead && upstreamCursor != null) return MixedKotlinReadResult.Refused(
+            KotlinUpstreamJavaDefinition.NOT_APPLICABLE, "Upstream definition applies to MAIN",
+        )
+        if (testRead && (snapshot !== context.snapshot || captureReferenceBinaries || savedNavigation != null)) {
+            return unavailable("This Kotlin query requires a qualified MAIN source set")
+        }
+        val expectedKind = if (testRead) SourceSetKind.TEST else SourceSetKind.MAIN
+        val javaSet = when {
+            sourceSet.kind == expectedKind -> sourceSet
+            provider == "maven-effective-v1" && sourceSet.kind == SourceSetKind.CUSTOM &&
+                sourceSet.attributes["visibility"] == (if (testRead) "test" else "main") -> module.sourceSets.singleOrNull {
+                    it.kind == expectedKind && it.outputDirectories.isNotEmpty() &&
                         it.outputDirectories.toSet() == sourceSet.outputDirectories.toSet()
                 }
             else -> null
-        } ?: return unavailable("Mixed JVM reads require main source sets with the same owned compiler outputs")
+        } ?: return unavailable("Mixed JVM reads require qualified Kotlin and Java source sets with the same owned compiler outputs")
         val environment = context.view.environments[JavaEffectiveProjectContextProvider.key(provider, module.id, javaSet.id)]
             ?: return unavailable("The selected Kotlin source has no bound Java compiler environment")
         val kotlinEnvironment = context.view.environments[JavaEffectiveProjectContextProvider.key(provider, module.id, sourceSet.id)]
@@ -157,6 +169,11 @@ object MixedKotlinReadService {
             context.view.sdk.none { it.platformHome == toolchain.jdkHome }) {
             return unavailable("The Java compiler environment is incompatible with the Kotlin toolchain")
         }
+
+        if (testRead) return KotlinTestSourceReads.analyze(
+            context, model, module, sourceSet, javaSet, kotlinOwner.sourceSet.sourceRoots,
+            kotlinEnvironment, toolchain, cancellation,
+        )
 
         val includeUpstream = captureImportScope || upstreamCursor != null
         val compileScopes = setOf(DependencyScope.COMPILE, DependencyScope.PROVIDED, DependencyScope.SYSTEM)
@@ -460,13 +477,14 @@ object MixedKotlinReadService {
         cursor: SourceLocation,
         evidence: MixedKotlinReadResult.Available,
         compiler: KotlinCompilerDiagnosticsResult.Available,
-    ): SourceLocation? = definition(context, cursor, evidence.javaPaths, compiler)
+    ): SourceLocation? = definition(context, cursor, evidence.javaPaths, compiler, evidence.testMainClasses)
 
     internal fun definition(
         context: JavaBoundContext,
         cursor: SourceLocation,
         javaPaths: Set<Path>,
         compiler: KotlinCompilerDiagnosticsResult.Available,
+        mainClasses: Set<String>? = null,
     ): SourceLocation? {
         if (compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR } || compiler.symbolFailure != null) return null
         fun contains(location: SourceLocation) = location.path == cursor.path &&
@@ -482,7 +500,7 @@ object MixedKotlinReadService {
         }
         val javaDeclarations = context.view.analysis?.analysis?.symbols.orEmpty().filter {
             it.path in javaPaths && !it.recovered && it.evidence == JdtJavaSemanticEvidence.JDT_BINDING &&
-                it.jvmIdentity in javaIdentities
+                it.jvmIdentity in javaIdentities && (mainClasses == null || it.jvmIdentity?.ownerBinaryName in mainClasses)
         }.map { SourceLocation(it.path, it.sourceRange) }
         val kotlinIds = compiler.usages.filter { contains(it.location) }.map { it.targetId }.toSet()
         val kotlinDeclarations = compiler.symbols?.symbols.orEmpty()
