@@ -1316,7 +1316,9 @@ publishes partial semantic results.
 Check `kotlin.testSource.features.savedJvmTestIdentity` in the method catalogue
 from `server.capabilities`. Maven and Gradle supply the test identity and
 execution results. The daemon resolves saved declarations in the selected
-effective TEST source set.
+effective TEST source set. The initial scope supports a mixed Java/Kotlin MAIN
+with an isolated Kotlin TEST. A Java helper sourced in that same TEST currently
+returns `kotlin.testReadScopeUnavailable`, including when its output is present.
 
 Send `requestId`, `expectedSnapshotHash`, `semanticLease`, and the same bound
 `javaContext` object as saved Kotlin navigation. Pass the exact `providerId`,
