@@ -116,6 +116,11 @@ object KotlinDraftAssist {
         val text = overlay.document(path)?.content ?: return null
         val line = text.splitToSequence('\n').drop(point.line).firstOrNull()?.removeSuffix("\r") ?: return null
         if (point.character > line.length || line.length > MAX_LINE_LENGTH) return null
+        if (kind == KotlinDraftAssistKind.ADD_MISSING_IMPORT) {
+            return KotlinDownstreamPublicTypeRename.draftImport(
+                context, overlay, path, missingImportSite(line, point, text), toolchain, cancellation,
+            )
+        }
         if (kind == KotlinDraftAssistKind.HOVER || kind == KotlinDraftAssistKind.SIGNATURE_HELP) {
             val call = if (kind == KotlinDraftAssistKind.SIGNATURE_HELP) memberCallSlot(text, line, point) else null
             return KotlinDownstreamPublicTypeRename.draftCallAssist(
@@ -207,7 +212,7 @@ object KotlinDraftAssist {
             KotlinDraftAssistKind.ADD_MISSING_IMPORT -> {
                 try {
                     missingImport(
-                        overlay, path, point, line, offset, text, requireNotNull(quickFixContext), cancellation, analyze, ::compile,
+                        overlay, path, point, line, text, requireNotNull(quickFixContext), cancellation, analyze, ::compile,
                     )
                         ?: return if (cancellation.isCancellationRequested()) cancelled()
                         else refused("kotlin.missingImportUnavailable", "A single compiler-proven import cannot be proposed for this draft")
@@ -296,18 +301,13 @@ object KotlinDraftAssist {
         path: Path,
         point: SourcePosition,
         line: String,
-        offset: Int,
         text: String,
         context: JavaBoundContext,
         cancellation: SemanticCancellationToken,
         analyze: (ProjectSnapshot) -> MixedKotlinReadResult,
         compile: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult.Available?,
     ): KotlinDraftAssistPayload.AddMissingImport? {
-        val type = missingImportProperty.matchEntire(line)?.groups?.get(1) ?: return null
-        if (point.character !in type.range.first..(type.range.last + 1)) return null
-        val headerEnd = text.indexOf('\n')
-        if (headerEnd < 0 || !packageDirective.matches(text.substring(0, headerEnd).removeSuffix("\r"))) return null
-        val start = SourcePosition(point.line, type.range.first)
+        val site = missingImportSite(line, point, text) ?: return null
         val project = overlay.providerSnapshot
         val initial = analyze(project)
         if (initial is MixedKotlinReadResult.Refused && initial.code == "kotlin.mixedJavaBinaryAmbiguous") {
@@ -316,17 +316,11 @@ object KotlinDraftAssist {
         val evidence = initial as? MixedKotlinReadResult.Available ?: return null
         val observed = evidence.compiler as? KotlinCompilerDiagnosticsResult.Available ?: return null
         val scope = evidence.importScope ?: return null
-        val error = observed.diagnostics.filter { it.severity == Diagnostic.Severity.ERROR }.singleOrNull() ?: return null
-        val location = error.location ?: return null
-        if (observed.attestation.process == null || error.code != "KOTLIN_UNRESOLVED_REFERENCE" ||
-            location.path != path || location.range.start != start) return null
+        if (!unresolvedImportType(observed, path, site)) return null
 
-        val simpleName = type.value
-        val typeOffset = offset - point.character + type.range.first
-        val typeEnd = typeOffset + simpleName.length
         val companionDraftPaths = overlay.documents.map { it.path }.toSet() - path
-        val found = KotlinImportCatalog.find(project, path, typeOffset, simpleName, context, scope, companionDraftPaths, cancellation) {
-            compile(withSource(project, path, text.replaceRange(typeOffset, typeEnd, KotlinImportCatalog.NEUTRAL_TYPE)))
+        val found = KotlinImportCatalog.find(project, path, site.offset, site.name, context, scope, companionDraftPaths, cancellation) {
+            compile(withSource(project, path, site.replaceType(text, KotlinImportCatalog.NEUTRAL_TYPE)))
         }
         val candidate = when (found) {
             is KotlinImportCandidateResult.Unique -> found.candidate
@@ -334,16 +328,55 @@ object KotlinDraftAssist {
                 throw MissingImportRefusal("kotlin.missingImportAmbiguous", "The selected name has multiple qualified JVM candidates")
             KotlinImportCandidateResult.Unavailable -> return null
         }
+        return proveImport(path, text, site, candidate) { draft -> compile(withSource(project, path, draft)) }
+    }
+
+    internal data class MissingImportSite(
+        val name: String,
+        val start: SourcePosition,
+        val offset: Int,
+        val eol: String,
+    ) {
+        fun replaceType(text: String, replacement: String): String = text.replaceRange(offset, offset + name.length, replacement)
+    }
+
+    private fun missingImportSite(line: String, point: SourcePosition, text: String): MissingImportSite? {
+        val type = missingImportProperty.matchEntire(line)?.groups?.get(1) ?: return null
+        if (point.character !in type.range.first..(type.range.last + 1)) return null
+        val headerEnd = text.indexOf('\n')
+        if (headerEnd < 0 || !packageDirective.matches(text.substring(0, headerEnd).removeSuffix("\r"))) return null
+        val eol = if (text[headerEnd - 1] == '\r') "\r\n" else "\n"
+        val start = SourcePosition(point.line, type.range.first)
+        return MissingImportSite(type.value, start, TextEdits.offsetOf(text, start), eol)
+    }
+
+    internal fun unresolvedImportType(
+        observed: KotlinCompilerDiagnosticsResult.Available,
+        path: Path,
+        site: MissingImportSite,
+    ): Boolean {
+        val error = observed.diagnostics.filter { it.severity == Diagnostic.Severity.ERROR }.singleOrNull() ?: return false
+        val location = error.location ?: return false
+        return observed.attestation.process != null && error.code == "KOTLIN_UNRESOLVED_REFERENCE" &&
+            location.path == path && location.range.start == site.start
+    }
+
+    internal fun proveImport(
+        path: Path,
+        text: String,
+        site: MissingImportSite,
+        candidate: KotlinImportCandidate,
+        compile: (String) -> KotlinCompilerDiagnosticsResult.Available?,
+    ): KotlinDraftAssistPayload.AddMissingImport? {
         val owner = candidate.qualifiedName
-        val eol = if (headerEnd > 0 && text[headerEnd - 1] == '\r') "\r\n" else "\n"
         val insertion = SourcePosition(1, 0)
-        val edit = TextEdit(SourceRange(insertion, insertion), "${eol}import $owner$eol")
+        val edit = TextEdit(SourceRange(insertion, insertion), "${site.eol}import $owner${site.eol}")
         val corrected = TextEdits.apply(text, listOf(edit))
-        val qualified = text.replaceRange(typeOffset, typeEnd, owner)
-        val repaired = compile(withSource(project, path, corrected)) ?: return null
-        val control = compile(withSource(project, path, qualified)) ?: return null
-        val repairedLocation = SourcePosition(point.line + 2, type.range.first)
-        val controlLocation = SourcePosition(point.line, type.range.first + owner.length - simpleName.length)
+        val qualified = site.replaceType(text, owner)
+        val repaired = compile(corrected) ?: return null
+        val control = compile(qualified) ?: return null
+        val repairedLocation = site.start.copy(line = site.start.line + 2)
+        val controlLocation = site.start.copy(character = site.start.character + owner.length - site.name.length)
         fun binds(result: KotlinCompilerDiagnosticsResult.Available, location: SourcePosition): Boolean =
             candidate.kotlinSymbol?.let { id ->
                 result.usages.any { it.location.path == path && it.location.range.start == location && it.targetId == id }

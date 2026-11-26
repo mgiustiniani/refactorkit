@@ -432,6 +432,7 @@
           "kotlinDraftMainDependencyCompletion": true,
           "kotlinDraftMainDependencyHover": true,
           "kotlinDraftMainDependencySignatureHelp": true,
+          "kotlinDraftMainDependencyAddMissingImport": true,
           "kotlinImmutableEditorOverlaySignatureHelp": true,
           "kotlinDraftOpenCallSignatureHelp": true,
           "kotlinDraftReceiverCompletion": true,

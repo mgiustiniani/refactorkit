@@ -191,3 +191,14 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | build        |
       | Maven        |
       | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-missing-import-uses-the-direct-main-dependency
+  Scenario Outline: Kotlin draft missing import uses the direct MAIN dependency
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon proves a missing import from its direct MAIN dependency draft
+    Then the dependency draft import preserves the saved workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

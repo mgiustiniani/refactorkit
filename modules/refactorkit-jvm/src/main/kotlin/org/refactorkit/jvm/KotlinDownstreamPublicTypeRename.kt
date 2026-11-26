@@ -293,6 +293,85 @@ internal object KotlinDownstreamPublicTypeRename {
         }
     }
 
+    fun draftImport(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        path: Path,
+        site: KotlinDraftAssist.MissingImportSite?,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): KotlinDraftAssistResult? {
+        val documents = overlay.documents.map { it.path }.toSet()
+        val pair = draftPair(context, overlay.providerSnapshot, path, documents) ?: return null
+        val unavailable = KotlinDraftAssistResult.Refused(
+            "kotlin.missingImportUnavailable", "A single compiler-proven import from the dependency draft cannot be proposed",
+        )
+        val ambiguous = KotlinDraftAssistResult.Refused(
+            "kotlin.missingImportAmbiguous", "The selected name has competing JVM candidates in the dependency or consumer",
+        )
+        if (site == null) return unavailable
+        val text = overlay.document(path)?.content ?: return null
+        val compiler = KotlinCompilerDiagnostics(toolchain).withDraftDiagnosticRanges()
+        val standardLibrary = compiler.semanticStandardLibrary() ?: return unavailable
+        val sourceSet = pair.application.buildModels.single { it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID }
+            .modules.single().sourceSets.single()
+        val sources = pair.application.files.groupBy { it.languageId }
+        val kotlinPaths = sources["kotlin"].orEmpty().map { it.path }.toSet()
+        val javaSources = sources["java"].orEmpty()
+        // This projection compiles the consumer Kotlin independently of Java. A Java source
+        // mentioning the name needs a separate source binding proof before the edit.
+        if (javaSources.any { site.name in it.content }) return unavailable
+        val scope = KotlinImportCompileScope(emptySet(), kotlinPaths, sourceSet.classpathEntries + listOf(standardLibrary))
+        var response: KotlinDraftAssistResult = unavailable
+        compiler.compileLibrary(pair.library, cancellation) { jar, classes, catalogue ->
+            val matchingClasses = classes.filter { it.substringAfterLast('.') == site.name }
+            if (matchingClasses.isEmpty()) return@compileLibrary
+            if (matchingClasses.size > 1 || matchingClasses.any(pair::competingClass)) {
+                response = ambiguous
+                return@compileLibrary
+            }
+            val owner = matchingClasses.single()
+            val declaration = catalogue.symbols?.symbols.orEmpty().singleOrNull { symbol ->
+                val evidence = catalogue.declarations[symbol.id]
+                symbol.kind == Symbol.Kind.CLASS && symbol.name == site.name && symbol.location.path in documents &&
+                    evidence?.jvmOwner == owner && evidence.isTopLevelDeclaration &&
+                    evidence.visibility == KotlinDeclarationVisibility.PUBLIC
+            } ?: return@compileLibrary
+            if (classes.any(pair::competingClass)) return@compileLibrary
+            val initial = compiler.analyzeWithAdditionalClasspath(pair.application, listOf(jar))
+                as? KotlinCompilerDiagnosticsResult.Available ?: return@compileLibrary
+            if (!KotlinDraftAssist.unresolvedImportType(initial, path, site)) return@compileLibrary
+            val proofs = mutableListOf(initial.attestation.snapshotHash, initial.attestation.ephemeralClasspathHash)
+            fun compile(draft: String): KotlinCompilerDiagnosticsResult.Available? {
+                if (cancellation.isCancellationRequested()) return null
+                return compiler.analyzeWithAdditionalClasspath(KotlinDraftAssist.withSource(pair.application, path, draft), listOf(jar))
+                    .clean()?.also { proofs += it.attestation.snapshotHash }
+            }
+            val found = KotlinImportCatalog.find(pair.application, path, site.offset, site.name, context, scope,
+                (documents intersect kotlinPaths) - path, cancellation, upstreamTypes = mapOf(owner to true)) {
+                compile(site.replaceType(text, KotlinImportCatalog.NEUTRAL_TYPE))
+            }
+            if (found == KotlinImportCandidateResult.Ambiguous) {
+                response = ambiguous
+                return@compileLibrary
+            }
+            val candidate = (found as? KotlinImportCandidateResult.Unique)?.candidate
+                ?.takeIf { it.qualifiedName == owner && it.kotlinSymbol == null } ?: return@compileLibrary
+            val action = KotlinDraftAssist.proveImport(path, text, site, candidate, ::compile) ?: return@compileLibrary
+            response = KotlinDraftAssistResult.Ready(
+                action,
+                KotlinDraftAssist.hash(listOf(context.view.contextHash, overlay.baseSnapshotHash, overlay.overlayHash,
+                    "quickFix", path.toString(), declaration.location.toString(), toolchain.provenance.projectionHash) + proofs),
+                null,
+                pair.scope,
+            )
+        }
+        if (cancellation.isCancellationRequested()) return KotlinDraftAssistResult.Refused(
+            "intelligence.cancelled", "Interactive semantic query was cancelled",
+        )
+        return response
+    }
+
     private fun draftPair(
         context: JavaBoundContext,
         draft: ProjectSnapshot,

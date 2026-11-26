@@ -613,6 +613,20 @@ descriptor is unchanged. An unsupported or ambiguous call returns
 `kotlin.draftShapeUnsupported`. Both operations attest the overlay and return
 `draftMainDependencyScope`.
 
+Discover `kotlinDraftMainDependencyAddMissingImport` for `kind: "quickFix"`
+with the same dependency overlay. The selected consumer version and digest
+are required. This cell supports a public top-level class declared in a
+library buffer, used as an unresolved type in a simple Kotlin property
+declaration in the consumer. K2 verifies the imported and fully qualified
+forms against the same library image and compares the other references.
+The response includes `draftMainDependencyScope` and one
+`kotlin.addMissingImport` action with `writeAuthority: "editor-buffer"`.
+For LF, the empty range at zero-based `(1,0)` can insert
+`"\nimport pkg.DraftOnlyPayload\n"`. The action uses
+the attested overlay versions and hashes. A removed or unproven type
+returns `kotlin.missingImportUnavailable`. Competing candidates return
+`kotlin.missingImportAmbiguous`.
+
 Discover `kotlinDraftSameSourceSetOverlayDocuments` together with the
 advertised completion, hover, or diagnostics capability. Send the selected
 document and the other unsaved Kotlin files in the same

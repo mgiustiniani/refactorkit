@@ -1601,11 +1601,11 @@ class DaemonSession(
                         overlay, operation, path, checkNotNull(point), limit, context.view.contextHash, cancellation,
                         quickFixContext = context.takeIf { quickFix }, analyze = analyzer,
                     )
-                    if (quickFix) MixedKotlinReadService.withDraftImportAnalyzer(context, path, toolchain, cancellation, documents, ::query)
-                    else {
-                        KotlinDraftAssist.mainDependencyAssist(context, overlay, operation, path, checkNotNull(point), limit,
-                            toolchain, cancellation, documentAuthorityVerified = verifyDocument) ?: query(::analyze)
-                    }
+                    KotlinDraftAssist.mainDependencyAssist(context, overlay, operation, path, checkNotNull(point), limit,
+                        toolchain, cancellation, documentAuthorityVerified = verifyDocument)
+                        ?: if (quickFix) {
+                            MixedKotlinReadService.withDraftImportAnalyzer(context, path, toolchain, cancellation, documents, ::query)
+                        } else query(::analyze)
                 }
             }
             overlay to assist
@@ -5610,6 +5610,7 @@ class DaemonSession(
                     "kotlinDraftMainDependencyCompletion" to true,
                     "kotlinDraftMainDependencyHover" to true,
                     "kotlinDraftMainDependencySignatureHelp" to true,
+                    "kotlinDraftMainDependencyAddMissingImport" to true,
                     "kotlinDraftSameSourceSetOverlaySignatureHelp" to true,
                     "kotlinDraftSameSourceSetOverlayAddMissingImport" to true,
                     "kotlinTestDraftSameSourceSetOverlayAddMissingImport" to true,

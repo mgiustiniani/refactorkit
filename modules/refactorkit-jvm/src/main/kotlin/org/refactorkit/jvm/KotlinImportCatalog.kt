@@ -57,12 +57,14 @@ internal object KotlinImportCatalog {
         scope: KotlinImportCompileScope,
         companionDraftPaths: Set<Path>,
         cancellation: SemanticCancellationToken,
+        upstreamTypes: Map<String, Boolean> = emptyMap(),
         neutralCompile: () -> KotlinCompilerDiagnosticsResult.Available?,
     ): KotlinImportCandidateResult {
         val testMainTypes = scope.testMainTypes
-        val binaries = binaryMatches(context, scope.externalClasspath, name, cancellation, publicOnly = testMainTypes != null)
+        val binaries = binaryMatches(context, scope.externalClasspath, name, cancellation,
+            publicOnly = testMainTypes != null || upstreamTypes.isNotEmpty())
             ?: return KotlinImportCandidateResult.Unavailable
-        val mainMatches = testMainTypes.orEmpty().filterKeys { it.substringAfterLast('.') == name }
+        val mainMatches = (testMainTypes.orEmpty() + upstreamTypes).filterKeys { it.substringAfterLast('.') == name }
         val binaryCount = binaries.matches + mainMatches.size
         if (binaryCount > 1) return KotlinImportCandidateResult.Ambiguous
 
