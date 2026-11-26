@@ -297,6 +297,7 @@
         "features": {
           "typedSchemaV7": true,
           "gradleBuildTreeProjectPath": true,
+          "gradleKotlinSourceOwnership": true,
           "providerQualifiedSourceAssociation": true,
           "sourceSetKindSelection": true,
           "mavenFailsafeExecutionMetadata": true,
@@ -331,6 +332,7 @@
           "typedSchemaV3": true,
           "aggregateGradleCompositeBuildIdentity": true,
           "gradleBuildTreeProjectPath": true,
+          "gradleKotlinSourceOwnership": true,
           "requiresExplicitGradleSync": true,
           "snapshotBound": true,
           "readOnly": true

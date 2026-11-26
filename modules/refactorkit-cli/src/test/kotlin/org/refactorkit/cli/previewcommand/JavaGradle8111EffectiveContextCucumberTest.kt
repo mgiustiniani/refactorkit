@@ -63,7 +63,8 @@ import org.junit.platform.suite.api.Suite
 @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "org.refactorkit.cli.previewcommand")
 @ConfigurationParameter(
     key = FILTER_TAGS_PROPERTY_NAME,
-    value = "@REQ-JAVA-GRADLE-KOTLIN-OWNERSHIP-001#saved-kotlin-diagnostics-use-the-evaluated-gradle-kotlin-roots or " +
+    value = "@REQ-JAVA-GRADLE-KOTLIN-OWNERSHIP-001#evaluated-gradle-context-attests-kotlin-debug-source-roots or " +
+        "@REQ-JAVA-GRADLE-KOTLIN-OWNERSHIP-001#saved-kotlin-diagnostics-use-the-evaluated-gradle-kotlin-roots or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-jvm-reads-bind-kotlin-to-java-compiler-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#bound-kotlin-reads-select-compiler-evidence-without-java-sources or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-reads-support-an-uncompiled-java-consumer or " +

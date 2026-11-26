@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -39,6 +40,7 @@ import org.refactorkit.core.PatchStatus
 import org.refactorkit.core.PendingPlanStore
 import org.refactorkit.core.PlanId
 import org.refactorkit.core.ProjectSnapshot
+import org.refactorkit.core.BuildSourceSet
 import org.refactorkit.core.ProtocolLimits
 import org.refactorkit.core.ProtocolPath
 import org.refactorkit.core.RiskLevel
@@ -2539,6 +2541,14 @@ class DaemonSession(
             else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS,
                 "includeGradleBuildTreeProjectPaths must be a boolean")
         }
+        val supportsGradleKotlinSourceOwnership = aggregate ||
+            (responseSchemaVersion == "java-project-context-v7" && !includeMavenTestJvmSelection)
+        val includeGradleKotlinSourceOwnership = supportsGradleKotlinSourceOwnership && when (p["includeGradleKotlinSourceOwnership"]) {
+            null, JsonPrimitive(false) -> false
+            JsonPrimitive(true) -> true
+            else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS,
+                "includeGradleKotlinSourceOwnership must be a boolean")
+        }
         val request = try {
             val fields = setOf("expectedSnapshotHash", "sdkHome", "providerId", "moduleId", "sourceSetId", "sourceSetKind",
                 "sourceRelativePath", "symbol", "expectedContextHash", "requiredFacts")
@@ -2546,7 +2556,10 @@ class DaemonSession(
             val acceptedFields = if (supportsGradleBuildTreeProjectPaths) {
                 contextFields + "includeGradleBuildTreeProjectPaths"
             } else contextFields
-            require(p.keys.all { it in acceptedFields }) {
+            val supportedFields = if (supportsGradleKotlinSourceOwnership) {
+                acceptedFields + "includeGradleKotlinSourceOwnership"
+            } else acceptedFields
+            require(p.keys.all { it in supportedFields }) {
                 if (aggregate) "project.context.aggregate contains unsupported parameters"
                 else "project.context contains unsupported parameters"
             }
@@ -2634,10 +2647,13 @@ class DaemonSession(
                 "The requested project-context schema cannot represent opens, uses, or provides directives",
             )
         } else result
-        return encodeJavaProjectContext(
+        val encoded = encodeJavaProjectContext(
             response, PROTOCOL_JSON, schemaVersion, includeGradleBuildTreeProjectPaths,
             includeMavenTestJvmSelection = includeMavenTestJvmSelection,
         )
+        return if (includeGradleKotlinSourceOwnership && response is org.refactorkit.java.JavaProjectContextResolution.Available) {
+            withGradleKotlinSourceOwnership(encoded.jsonObject, response.view)
+        } else encoded
     }
 
     private inline fun <T> withSourceCaptureRefusal(action: () -> T): T = try {
@@ -5422,7 +5438,7 @@ class DaemonSession(
             DaemonMethodCapability(
                 "project.context.v7", "experimental", true, false,
                 mapOf("typedSchemaV7" to true, "providerQualifiedSourceAssociation" to true,
-                    "gradleBuildTreeProjectPath" to true,
+                    "gradleBuildTreeProjectPath" to true, "gradleKotlinSourceOwnership" to true,
                     "sourceSetKindSelection" to true, "mavenFailsafeExecutionMetadata" to true,
                     "mavenTestJvmSettings" to true, "testJvmSettingsAreSourceSetBound" to true,
                     "explicitOriginsOnly" to true,
@@ -5439,7 +5455,7 @@ class DaemonSession(
             DaemonMethodCapability(
                 "project.context.aggregate", "experimental", true, false,
                 mapOf("typedSchemaV3" to true, "aggregateGradleCompositeBuildIdentity" to true,
-                    "gradleBuildTreeProjectPath" to true,
+                    "gradleBuildTreeProjectPath" to true, "gradleKotlinSourceOwnership" to true,
                     "requiresExplicitGradleSync" to true, "snapshotBound" to true, "readOnly" to true),
             ),
             DaemonMethodCapability(
@@ -5793,5 +5809,51 @@ class DaemonSession(
                 ),
             ),
         )
+    }
+}
+
+private fun withGradleKotlinSourceOwnership(
+    context: JsonObject,
+    view: org.refactorkit.java.JavaProjectContextView,
+): JsonObject {
+    val ownershipByModule = view.buildModels
+        .filter { it.providerId == "gradle-effective-v1" }
+        .flatMap { it.modules }
+        .associate { module ->
+            module.id to module.sourceSets.mapNotNull { set ->
+                set.gradleKotlinSourceOwnership()?.let { set.id to it }
+            }.toMap()
+        }
+    val modules = context.getValue("modules").jsonArray.map { element ->
+        val module = element.jsonObject
+        if (module.getValue("providerId").jsonPrimitive.content != "gradle-effective-v1") return@map module
+        val ownership = ownershipByModule[module.getValue("id").jsonPrimitive.content].orEmpty()
+        if (ownership.isEmpty()) return@map module
+        val sourceSets = module.getValue("sourceSets").jsonArray.map { row ->
+            val sourceSet = row.jsonObject
+            val evidence = ownership[sourceSet.getValue("id").jsonPrimitive.content]
+            if (evidence == null) sourceSet else JsonObject(sourceSet + ("kotlinSourceOwnership" to evidence))
+        }
+        JsonObject(module + ("sourceSets" to JsonArray(sourceSets)))
+    }
+    return JsonObject(context + ("modules" to JsonArray(modules)))
+}
+
+private fun BuildSourceSet.gradleKotlinSourceOwnership(): JsonObject? {
+    if (attributes["kotlin.compilerEvidenceAvailability"] != "complete") return null
+    val count = attributes["kotlin.sourceRoot.count"]?.toIntOrNull() ?: return null
+    if (count !in 1..ProtocolLimits.MAX_BUILD_ROOTS_PER_SOURCE_SET) return null
+    val sourceRoots = (0 until count).map { index ->
+        attributes["kotlin.sourceRoot.$index"] ?: return null
+    }
+    val output = attributes["kotlin.outputDirectory"] ?: return null
+    val task = attributes["kotlin.compileTaskPath"] ?: return null
+    return buildJsonObject {
+        put("availability", "complete")
+        put("origin", "gradle-evaluated-kotlin-source-directory-set")
+        put("pluginId", "org.jetbrains.kotlin.jvm")
+        put("compileTaskPath", task)
+        put("outputDirectory", output)
+        put("sourceRoots", JsonArray(sourceRoots.map(::JsonPrimitive)))
     }
 }

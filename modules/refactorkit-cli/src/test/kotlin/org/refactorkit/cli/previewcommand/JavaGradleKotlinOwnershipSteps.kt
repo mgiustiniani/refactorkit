@@ -4,8 +4,15 @@ import io.cucumber.java.After
 import io.cucumber.java.en.Given
 import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.refactorkit.core.BuildSourceSet
 import org.refactorkit.core.SemanticCancellationToken
+import org.refactorkit.daemon.DaemonSession
 import org.refactorkit.java.JavaGradleContextSession
 import org.refactorkit.java.GradleJavaSyncRequest
 import org.refactorkit.java.GradleJavaSyncResult
@@ -23,6 +30,8 @@ class JavaGradleKotlinOwnershipSteps {
     private lateinit var root: Path
     private lateinit var main: BuildSourceSet
     private lateinit var expectedInputs: Map<Path, String>
+    private lateinit var daemon: DaemonSession
+    private lateinit var contextParams: JsonObject
 
     @Given("an evaluated Gradle compiler fixture is {string}")
     fun setUp(kind: String) {
@@ -32,6 +41,16 @@ class JavaGradleKotlinOwnershipSteps {
         val sources = when (kind) {
             "Java Kotlin" -> listOf("settings.gradle", "build.gradle", "src/main/java/fixture/Main.java", "src/main/kotlin/fixture/Greeter.kt")
                 .associateWith { Files.readString(input.resolve(it)) }
+            "custom Kotlin debug roots" -> mapOf(
+                "settings.gradle" to Files.readString(input.resolve("settings.gradle")),
+                "build.gradle" to Files.readString(input.resolve("build.gradle")) + """
+                    kotlin.sourceSets.named('main') { kotlin.setSrcDirs(['src/main/kotlin', 'app-code/kotlin']) }
+                    kotlin.sourceSets.named('test') { kotlin.setSrcDirs(['spec-code/kotlin']) }
+                """.trimIndent().let { "\n$it" } + "\n",
+                "src/main/java/fixture/Main.java" to Files.readString(input.resolve("src/main/java/fixture/Main.java")),
+                "app-code/kotlin/fixture/Greeter.kt" to Files.readString(input.resolve("src/main/kotlin/fixture/Greeter.kt")),
+                "spec-code/kotlin/fixture/SampleTest.kt" to "package fixture; fun testFixture() = 42\n",
+            )
             "Java only" -> mapOf(
                 "settings.gradle" to "rootProject.name = 'java-only'\n",
                 "build.gradle" to "plugins { id 'java' }\njava { toolchain { languageVersion = JavaLanguageVersion.of(21) } }\n",
@@ -87,8 +106,90 @@ class JavaGradleKotlinOwnershipSteps {
         expectedInputs.forEach { (path, bytes) -> assertEquals(bytes, Files.readString(path), path.toString()) }
     }
 
+    @When("the daemon explicitly synchronizes the Gradle compiler fixture")
+    fun synchronizeDaemon() {
+        daemon = DaemonSession()
+        val sdk = requireNotNull(System.getenv("REFACTORKIT_IDE_KOTLIN_GRADLE_JDK"))
+        val executable = requireNotNull(System.getenv("REFACTORKIT_IDE_KOTLIN_GRADLE_EXECUTABLE"))
+        val opened = daemon.dispatch("project.open", buildJsonObject { put("root", root.toString()) }).jsonObject
+        val synced = daemon.dispatch("project.sync", buildJsonObject {
+            put("buildSystem", "gradle")
+            put("expectedSnapshotHash", opened.getValue("snapshotHash"))
+            put("sdkHome", sdk)
+            put("gradleExecutable", executable)
+            put("gradleUserHome", Files.createDirectory(fixture.resolve("gradle-home")).toString())
+            put("allowBuildExecution", true)
+        }).jsonObject
+        assertEquals("synchronized", synced.getValue("status").jsonPrimitive.content, synced.toString())
+        contextParams = buildJsonObject {
+            put("expectedSnapshotHash", synced.getValue("snapshotHash"))
+            put("sdkHome", sdk)
+        }
+    }
+
+    @Then("the opted-in Gradle context exposes {string} without changing Java source-set ownership")
+    fun verifyDebugContext(outcome: String) {
+        val methods = daemon.dispatch("server.capabilities", null).jsonObject.getValue("methods").jsonArray.map { it.jsonObject }
+        val aggregate = "project.context.aggregate"
+        val v7 = "project.context.v7"
+        for (method in listOf(aggregate, v7)) {
+            val features = methods.single { it.getValue("name").jsonPrimitive.content == method }.getValue("features").jsonObject
+            assertEquals("true", features.getValue("gradleKotlinSourceOwnership").jsonPrimitive.content)
+        }
+        val option = "includeGradleKotlinSourceOwnership"
+        val field = "kotlinSourceOwnership"
+        val legacy = daemon.dispatch(aggregate, contextParams).jsonObject
+        val optedIn = daemon.dispatch(aggregate, buildJsonObject {
+            contextParams.forEach { (key, value) -> put(key, value) }
+            put(option, true)
+        }).jsonObject
+        assertEquals("available", legacy.getValue("status").jsonPrimitive.content, legacy.toString())
+        assertEquals("available", optedIn.getValue("status").jsonPrimitive.content, optedIn.toString())
+        val module = optedIn.getValue("modules").jsonArray.single().jsonObject
+        val sourceSets = module.getValue("sourceSets").jsonArray.map { it.jsonObject }.associateBy { it.getValue("id").jsonPrimitive.content }
+        val legacySets = legacy.getValue("modules").jsonArray.single().jsonObject.getValue("sourceSets").jsonArray.map { it.jsonObject }
+        assertEquals(legacySets, sourceSets.values.map { JsonObject(it - field) })
+        assertEquals(legacy.getValue("contextHash"), optedIn.getValue("contextHash"))
+        when (outcome) {
+            "MAIN and TEST ownership" -> {
+                for ((id, expectedRoots) in mapOf(
+                    "main" to setOf("src/main/kotlin", "app-code/kotlin"),
+                    "test" to setOf("spec-code/kotlin"),
+                )) {
+                    val row = sourceSets.getValue(id)
+                    val proof = row.getValue(field).jsonObject
+                    assertEquals("complete", proof.getValue("availability").jsonPrimitive.content)
+                    assertEquals("gradle-evaluated-kotlin-source-directory-set", proof.getValue("origin").jsonPrimitive.content)
+                    assertEquals("org.jetbrains.kotlin.jvm", proof.getValue("pluginId").jsonPrimitive.content)
+                    assertEquals(if (id == "main") ":compileKotlin" else ":compileTestKotlin", proof.getValue("compileTaskPath").jsonPrimitive.content)
+                    assertEquals("build/classes/kotlin/$id", proof.getValue("outputDirectory").jsonPrimitive.content)
+                    assertEquals(expectedRoots, proof.getValue("sourceRoots").jsonArray.map { it.jsonPrimitive.content }.toSet())
+                    val javaRoots = row.getValue("sourceRoots").jsonArray.map { it.jsonPrimitive.content }.toSet()
+                    assertTrue("src/$id/java" in javaRoots)
+                    assertTrue(javaRoots.intersect(expectedRoots).isEmpty())
+                    val selected = daemon.dispatch(v7, buildJsonObject {
+                        contextParams.forEach { (key, value) -> put(key, value) }
+                        put("providerId", module.getValue("providerId"))
+                        put("moduleId", module.getValue("id"))
+                        put("sourceSetId", id)
+                        put(option, true)
+                    }).jsonObject
+                    assertEquals("available", selected.getValue("status").jsonPrimitive.content, selected.toString())
+                    val selectedSet = selected.getValue("modules").jsonArray.single().jsonObject.getValue("sourceSets").jsonArray
+                        .map { it.jsonObject }.single { it.getValue("id").jsonPrimitive.content == id }
+                    assertEquals(proof, selectedSet.getValue(field))
+                }
+            }
+            "no Kotlin ownership" -> assertTrue(sourceSets.values.none { field in it })
+            else -> error(outcome)
+        }
+        expectedInputs.forEach { (path, bytes) -> assertEquals(bytes, Files.readString(path), path.toString()) }
+        assertFalse(Files.exists(root.resolve("build/classes")))
+    }
+
     @After
     fun close() {
+        if (::daemon.isInitialized) daemon.close()
         if (::fixture.isInitialized) fixture.toFile().deleteRecursively()
     }
 }

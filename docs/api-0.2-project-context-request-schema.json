@@ -17,6 +17,10 @@
       "type": "boolean",
       "description": "Opt in to the evaluated composite project path on project.context.aggregate, provider-qualified project.context, or project.context.v7 when that method advertises gradleBuildTreeProjectPath. True on project.context requires providerId. Omission and false preserve the default response shape."
     },
+    "includeGradleKotlinSourceOwnership": {
+      "type": "boolean",
+      "description": "Opt in to evaluated Kotlin JVM source ownership after explicit project.sync on project.context.aggregate or project.context.v7 when the method advertises gradleKotlinSourceOwnership. Omission and false preserve the default response shape."
+    },
     "expectedContextHash": {
       "type": "string",
       "pattern": "^[a-f0-9]{64}$"

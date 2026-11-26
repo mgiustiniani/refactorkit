@@ -12,6 +12,17 @@ Feature: Evaluated Kotlin compiler ownership in Gradle
       | Java Kotlin  | owned Kotlin compiler inputs |
       | Java only    | Java compiler inputs only    |
 
+  @REQ-JAVA-GRADLE-KOTLIN-OWNERSHIP-001#evaluated-gradle-context-attests-kotlin-debug-source-roots
+  Scenario Outline: Evaluated Gradle context attests Kotlin debug source roots
+    Given an evaluated Gradle compiler fixture is "<project>"
+    When the daemon explicitly synchronizes the Gradle compiler fixture
+    Then the opted-in Gradle context exposes "<outcome>" without changing Java source-set ownership
+
+    Examples:
+      | project                   | outcome                  |
+      | custom Kotlin debug roots | MAIN and TEST ownership  |
+      | Java only                 | no Kotlin ownership      |
+
   @REQ-JAVA-KOTLIN-DEFINITION-002#saved-java-definition-follows-the-exact-compiled-kotlin-declaration
   Scenario Outline: Saved Java definition follows the exact compiled Kotlin declaration
     Given the daemon advertises optional Kotlin definition tooling before opening a project

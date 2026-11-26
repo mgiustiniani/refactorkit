@@ -437,6 +437,26 @@
           },
           "maxItems": 1024
         },
+        "kotlinSourceOwnership": {
+          "type": "object",
+          "description": "Optional Kotlin JVM compiler source ownership attested by the evaluated Gradle model for the enclosing module and source set. Present only on opt-in and complete evidence. It shares the response snapshotHash and contextHash. Existing Java source roots and evidence retain their meanings. Gradle may include directories shared with Java; consumers looking for Kotlin sources should select .kt files.",
+          "additionalProperties": false,
+          "required": ["availability", "origin", "pluginId", "compileTaskPath", "outputDirectory", "sourceRoots"],
+          "properties": {
+            "availability": { "const": "complete" },
+            "origin": { "const": "gradle-evaluated-kotlin-source-directory-set" },
+            "pluginId": { "const": "org.jetbrains.kotlin.jvm" },
+            "compileTaskPath": { "type": "string", "pattern": "^:", "maxLength": 512 },
+            "outputDirectory": { "type": "string", "description": "Workspace-relative evaluated Kotlin compile destination." },
+            "sourceRoots": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 256,
+              "uniqueItems": true,
+              "items": { "type": "string", "description": "Workspace-relative evaluated Kotlin compiler input directory." }
+            }
+          }
+        },
         "sourceRootEvidence": {
           "type": "array",
           "items": {
