@@ -822,6 +822,35 @@ The reader still takes no `arguments`. Read and preview carry
 classpath as Reorder Parameters. The signed Int domain and lease rebind
 are the same for both source sets.
 
+Saved Kotlin/JVM Change Signature Remove Parameter
+
+Discover `removeIntParameterTargets` on `kotlin.changeSignatureParameters`,
+`kotlinSavedRemoveIntParameter` and `kotlinSavedRemoveIntParameterLeaseRebind`
+on `refactor.preview`, and `kotlinSavedRemoveIntParameterVerifiedApply`
+on `refactor.apply`. The shared reader takes no `arguments`, returns
+declared parameter order and UTF-16 name ranges, and includes targets
+shared with the other Change Signature operations. Remove Parameter
+qualifies two explicit `Int` parameters on a saved private top-level
+Kotlin function returning `Int` in the owning MAIN source set.
+
+Send `operation: "changeSignature.removeParameter"`, `languageId: "kotlin"`,
+the same `kotlinChangeSignaturePosition` and saved-snapshot authority as
+Reorder Parameters, and `arguments: {"name":"ignored"}` using the exact
+declared name. The selected parameter may be first or second. K2 proves
+the descriptor change from `(II)I` to `(I)I` and the retained bindings.
+Direct positional and named calls lose only the selected argument and
+its separator. Named calls retain their surviving label and argument
+bytes even when the source lists labels in a different order.
+
+The initial cell accepts signed decimal Int literals and direct reads of
+plain initialized local `val` declarations. A parameter read in the body
+returns `kotlin.removeIntParameterUsedInBody`. Unproven evaluation returns
+`kotlin.removeIntParameterEvaluationOrderUnproven`. A callable reference
+to the selected function or incomplete reference evidence returns
+`kotlin.reorderParametersReferencesIncomplete`. Apply rechecks K2 evidence
+under lock and can reuse the approved plan ID with a renewed lease for
+the same authority. Rollback restores the original file by transaction ID.
+
 Saved Kotlin/JVM Extract Method
 
 Discover `kotlinSavedExtractMethodIntExpression` and

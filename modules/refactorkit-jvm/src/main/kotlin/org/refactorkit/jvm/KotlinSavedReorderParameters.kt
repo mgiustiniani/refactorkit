@@ -23,7 +23,7 @@ import org.refactorkit.kotlin.KotlinDeclarationVisibility
 import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Path
 
-/** Reorders a pair of explicit Int parameters only after proving every affected argument binding. */
+/** Changes explicit Int parameters only after proving every affected argument binding. */
 object KotlinSavedReorderParameters {
     const val OPERATION = "changeSignature.reorderParameters"
     const val PARAMETERS_METHOD = "kotlin.changeSignatureParameters"
@@ -44,6 +44,14 @@ object KotlinSavedReorderParameters {
     const val ADD_TOOLCHAIN_ATTRIBUTE = "kotlinSavedAddIntParameterToolchain"
     const val ADD_LEASE_KIND = "kotlin-saved-add-int-parameter-v1"
     const val ADD_STALE_CODE = "kotlin.addIntParameterAuthorityStale"
+    const val REMOVE_OPERATION = "changeSignature.removeParameter"
+    const val REMOVE_PREVIEW_CAPABILITY = "kotlinSavedRemoveIntParameter"
+    const val REMOVE_REBIND_CAPABILITY = "kotlinSavedRemoveIntParameterLeaseRebind"
+    const val REMOVE_APPLY_CAPABILITY = "kotlinSavedRemoveIntParameterVerifiedApply"
+    const val REMOVE_TARGET_FEATURE = "removeIntParameterTargets"
+    const val REMOVE_TOOLCHAIN_ATTRIBUTE = "kotlinSavedRemoveIntParameterToolchain"
+    const val REMOVE_LEASE_KIND = "kotlin-saved-remove-int-parameter-v1"
+    const val REMOVE_STALE_CODE = "kotlin.removeIntParameterAuthorityStale"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedReorderIntParametersToolchain"
     const val LEASE_KIND = "kotlin-saved-reorder-int-parameters-v1"
     const val STALE_CODE = "kotlin.reorderParametersAuthorityStale"
@@ -172,7 +180,7 @@ object KotlinSavedReorderParameters {
         if (!after.sameClasspath(before) || beforeDeclaration.jvmOwner != afterDeclaration.jvmOwner ||
             beforeDeclaration.jvmName != afterDeclaration.jvmName || newNames != listOf(oldParameter.name, name) ||
             expectedCalls != stagedCalls.associate { it.callee to it.bindings } ||
-            !preservesAdditionBindings(compiler, transformed, projection, identities, added.id)
+            !preservesInsertionBindings(compiler, transformed, projection, identities, added.id)
         ) refuse("kotlin.addIntParameterBindingChanged", "K2 could not prove every existing argument and reference survives the new parameter")
 
         val (lease, gate) = authority.authorize(ADD_OPERATION, ADD_LEASE_KIND, ADD_TOOLCHAIN_ATTRIBUTE, staged, edit, before,
@@ -190,6 +198,95 @@ object KotlinSavedReorderParameters {
             evidence = RefactoringEvidence.NATIVE_AST,
         ) to gate
     }
+
+    fun previewRemoval(
+        context: JavaBoundContext,
+        path: Path,
+        cursor: SourcePosition,
+        name: String,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): Pair<PatchPlan, DiagnosticsGate> {
+        requireKotlinFile(path)
+        val saved = context.snapshot
+        if (MixedKotlinReadService.isOwnedTestSource(saved, path)) {
+            refuse("kotlin.removeIntParameterTargetUnsupported", "Remove Parameter requires an owned Kotlin MAIN source")
+        }
+        val authority = KotlinSavedLocalInitializerAuthority(context, path, toolchain, cancellation)
+        val before = authority.previewEvidence(saved) ?: evidenceUnavailable()
+        val compiler = before.value ?: evidenceUnavailable()
+        val target = resolveTarget(saved, path, cursor, compiler, requiredArity = 2)
+        val removedIndex = target.parameters.indexOfFirst { it.symbol.name == name }
+        if (removedIndex < 0) {
+            refuse("kotlin.removeIntParameterNameUnknown", "Choose one of the declared parameter names")
+        }
+        val removed = target.parameters[removedIndex].symbol
+        val retained = target.parameters[1 - removedIndex].symbol
+        val declaration = compiler.declarations.getValue(target.function.id)
+        val body = declaration.bodyRange ?: evidenceUnavailable()
+        if (compiler.usages.any {
+                it.targetId == removed.id && it.location.path == path &&
+                    it.location.range.start >= body.start && it.location.range.end <= body.end
+            }) {
+            refuse("kotlin.removeIntParameterUsedInBody", "The selected parameter is used in the function body")
+        }
+        val beforeCalls = calls(saved, target, compiler, cancellation, signed = true, requirePlainLocals = true) {
+            refuse("kotlin.removeIntParameterEvaluationOrderUnproven", "Argument evaluation is not proven side-effect free")
+        }
+        if (beforeCalls.isEmpty()) referenceUnavailable()
+        val discarded = beforeCalls.map { call -> call.operands.single { it.parameterName == name } }
+        val deletions = (listOf(removedItemRange(target.parameters.map(ParameterSite::chunk), removedIndex)) +
+            beforeCalls.map { call ->
+                val index = call.operands.indexOfFirst { it.parameterName == name }
+                removedItemRange(call.operands.map { it.argumentStart..it.range.last }, index)
+            }).sortedBy(IntRange::first)
+        val edit = WorkspaceEdit(listOf(FileEdit.Modify(path, deletions.map {
+            TextEdit(TextEdits.rangeForOffset(target.text, it.first, it.count()), "")
+        })))
+        val staged = WorkspaceEditSimulator.apply(saved, edit)
+        val after = authority.previewEvidence(staged) ?: evidenceUnavailable()
+        val transformed = after.value ?: evidenceUnavailable()
+
+        // Project the surviving staged symbols and usages back onto their original ranges.
+        val stagedText = staged.files.single { it.path == path }.content
+        var deletedLength = 0
+        val inverseInsertions = deletions.map { range ->
+            Insertion(range.first - deletedLength, target.text.substring(range)).also { deletedLength += range.count() }
+        }
+        val projection = InsertionProjection(path, stagedText, target.text, inverseInsertions)
+        val nameOffset = TextEdits.offsetOf(target.text, target.function.location.range.start)
+        val stagedNameOffset = nameOffset - deletions.filter { it.last < nameOffset }.sumOf { it.count() }
+        val stagedCursor = TextEdits.rangeForOffset(stagedText, stagedNameOffset, 0).start
+        val stagedTarget = resolveTarget(staged, path, stagedCursor, transformed, requiredArity = 1)
+        val stagedParameter = stagedTarget.parameters.single().symbol
+        val stagedDeclaration = transformed.declarations.getValue(stagedTarget.function.id)
+        val expectedCalls = beforeCalls.associate { it.callee to (it.bindings - name) }
+        val stagedCalls = calls(staged, stagedTarget, transformed, cancellation, signed = true)
+        val actualCalls = stagedCalls.associate { projection.location(it.callee) to it.bindings }
+        val identities = mapOf(stagedTarget.function.id to target.function.id, stagedParameter.id to retained.id)
+        if (!after.sameClasspath(before) || declaration.jvmOwner != stagedDeclaration.jvmOwner ||
+            declaration.jvmName != stagedDeclaration.jvmName || stagedParameter.name != retained.name ||
+            expectedCalls != actualCalls ||
+            !preservesInsertionBindings(transformed, compiler, projection, identities, removed.id, discarded.map { it.location }.toSet())
+        ) refuse("kotlin.removeIntParameterBindingChanged", "K2 could not prove all retained arguments and references are unchanged")
+
+        val (lease, gate) = authority.authorize(REMOVE_OPERATION, REMOVE_LEASE_KIND, REMOVE_TOOLCHAIN_ATTRIBUTE, staged, edit, before,
+            verifiesBefore = { KotlinSavedMethodAuthority.sameCompilerEvidence(it, compiler) },
+            verifiesAfter = { KotlinSavedMethodAuthority.sameCompilerEvidence(it, transformed) },
+            additionalAttributes = KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved, compiler.diagnostics.isEmpty()),
+        )
+        return PatchPlan(
+            operation = REMOVE_OPERATION, status = PatchStatus.PREVIEW, snapshotHash = saved.hash, confidence = 1.0,
+            requiresUserApproval = true, summary = "Remove unused Int parameter '$name' from '${target.function.name}'.",
+            affectedFiles = edit.affectedFiles(), workspaceEdit = edit, authorityLease = lease,
+            diagnosticsBefore = compiler.diagnostics, diagnosticsAfterPreview = transformed.diagnostics,
+            evidence = RefactoringEvidence.NATIVE_AST,
+        ) to gate
+    }
+
+    private fun removedItemRange(items: List<IntRange>, index: Int): IntRange =
+        if (index == 0) items.first().first until items.last().first
+        else (items.first().last + 1)..items.last().last
 
     private data class Insertion(val offset: Int, val text: String)
 
@@ -222,18 +319,21 @@ object KotlinSavedReorderParameters {
         }
     }
 
-    private fun preservesAdditionBindings(
+    private fun preservesInsertionBindings(
         before: KotlinCompilerDiagnosticsResult.Available,
         after: KotlinCompilerDiagnosticsResult.Available,
         projection: InsertionProjection,
         identities: Map<SymbolId, SymbolId>,
         added: SymbolId,
+        discardedOperands: Set<SourceLocation> = emptySet(),
     ): Boolean {
         fun mapped(id: SymbolId) = identities[id] ?: id
         val symbols = before.symbols?.symbols.orEmpty().map { it.copy(id = mapped(it.id), location = projection.location(it.location)) }
         if (symbols.toSet() != after.symbols?.symbols.orEmpty().filter { it.id != added }.toSet()) return false
         val usages = before.usages.map { it.copy(targetId = mapped(it.targetId), location = projection.location(it.location)) }
-        val retainedUses = after.usages.filterNot { it.targetId == added && projection.inserted(it.location) }
+        val retainedUses = after.usages.filterNot {
+            projection.inserted(it.location) && (it.targetId == added || it.location in discardedOperands)
+        }
         return usages.toSet() == retainedUses.toSet() &&
             before.externalTypeUsages.map { it.copy(location = projection.location(it.location)) }.toSet() ==
                 after.externalTypeUsages.filterNot { it.jvmBinaryName == "kotlin.Int" && projection.inserted(it.location) }.toSet() &&
@@ -302,6 +402,8 @@ object KotlinSavedReorderParameters {
         compiler: KotlinCompilerDiagnosticsResult.Available,
         cancellation: SemanticCancellationToken,
         signed: Boolean = false,
+        requirePlainLocals: Boolean = false,
+        onUnknownEvaluation: () -> Nothing = ::evaluationUnproven,
     ): List<Call> {
         val references = compiler.callableReferences
         if (references == null || references.any { it.targetId == target.function.id || it.targetId == null }) referenceUnavailable()
@@ -319,7 +421,7 @@ object KotlinSavedReorderParameters {
             val grammar = if (signed) {
                 if (arity == 1) SIGNED_SINGLE_ARGUMENT else SIGNED_ARGUMENTS
             } else ARGUMENTS
-            val argumentList = grammar.matchAt(target.text, end) ?: evaluationUnproven()
+            val argumentList = grammar.matchAt(target.text, end) ?: onUnknownEvaluation()
             val groups = if (arity == 1) listOf(1) else listOf(1, 3)
             val names = groups.map { argumentList.groups[it]?.value }
             val positional = names.all { it == null }
@@ -332,11 +434,15 @@ object KotlinSavedReorderParameters {
                 val operandRange = TextEdits.rangeForOffset(target.text, value.range.first, value.value.length)
                 val location = SourceLocation(target.function.location.path, operandRange)
                 val local = if ((if (signed) SIGNED_DECIMAL else DECIMAL).matches(value.value)) null else {
-                    val bound = usages[location]?.singleOrNull()?.targetId?.let(symbols::get) ?: evaluationUnproven()
-                    if (bound.kind != Symbol.Kind.VARIABLE || bound.location.path != location.path) evaluationUnproven()
+                    val bound = usages[location]?.singleOrNull()?.targetId?.let(symbols::get) ?: onUnknownEvaluation()
+                    if (bound.kind != Symbol.Kind.VARIABLE || bound.location.path != location.path) onUnknownEvaluation()
                     val nameStart = TextEdits.offsetOf(target.text, bound.location.range.start)
                     val lineStart = target.text.lastIndexOf('\n', nameStart - 1) + 1
-                    if (!LOCAL_VAL.matches(target.text.substring(lineStart, nameStart))) evaluationUnproven()
+                    if (!LOCAL_VAL.matches(target.text.substring(lineStart, nameStart))) onUnknownEvaluation()
+                    val nameEnd = TextEdits.offsetOf(target.text, bound.location.range.end)
+                    if (requirePlainLocals && PLAIN_LOCAL_INITIALIZER.matchAt(target.text, nameEnd) == null) {
+                        onUnknownEvaluation()
+                    }
                     bound.id
                 }
                 if (!positional) {
@@ -346,7 +452,8 @@ object KotlinSavedReorderParameters {
                     val labelLocation = SourceLocation(target.function.location.path, labelRange)
                     if (usages[labelLocation]?.singleOrNull()?.targetId != expected) referenceUnavailable()
                 }
-                Operand(value.range, location, ArgumentValue(value.value, local))
+                Operand(value.range, location, ArgumentValue(value.value, local), orderedNames[index],
+                    argumentList.groups[group]?.range?.first ?: value.range.first)
             }
             Call(usage.location, positional, operands, orderedNames.zip(operands.map(Operand::value)).toMap())
         }
@@ -367,7 +474,10 @@ object KotlinSavedReorderParameters {
     private data class ParameterSite(val symbol: Symbol, val chunk: IntRange)
     private data class Target(val function: Symbol, val text: String, val parameters: List<ParameterSite>, val parameterList: SourceRange)
     private data class ArgumentValue(val text: String, val local: SymbolId?)
-    private data class Operand(val range: IntRange, val location: SourceLocation, val value: ArgumentValue)
+    private data class Operand(
+        val range: IntRange, val location: SourceLocation, val value: ArgumentValue,
+        val parameterName: String, val argumentStart: Int,
+    )
     private data class Call(
         val callee: SourceLocation,
         val positional: Boolean,
@@ -424,6 +534,7 @@ object KotlinSavedReorderParameters {
     private const val SIGNED_INT = "-?$INT"
     private val SIGNED_DECIMAL = Regex(SIGNED_INT)
     private val LOCAL_VAL = Regex("[ \\t]*val[ \\t]+")
+    private val PLAIN_LOCAL_INITIALIZER = Regex("[ \t]*(?::[ \t]*(?:kotlin\\.)?Int[ \t]*)?=")
     private val SINGLE_PARAMETER = Regex("[ \\t]*\\([ \\t]*(($NAME)[ \\t]*:[ \\t]*Int)[ \\t]*\\)")
     private val PARAMETERS = Regex("[ \\t]*\\([ \\t]*(($NAME)[ \\t]*:[ \\t]*Int)[ \\t]*,[ \\t]*(($NAME)[ \\t]*:[ \\t]*Int)[ \\t]*\\)")
     private const val ARGUMENT = "(?:($NAME)[ \\t]*=[ \\t]*)?($NAME|$INT)"
