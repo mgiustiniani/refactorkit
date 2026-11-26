@@ -16,6 +16,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.refactorkit.core.JsonRpcException
 import org.refactorkit.daemon.DaemonSession
 import java.nio.file.Files
 import java.nio.file.Path
@@ -38,6 +39,7 @@ import org.junit.platform.suite.api.Suite
 @SelectClasspathResource("kotlin-jvm-saved-mixed-reads.feature")
 @SelectClasspathResource("kotlin-jvm-mixed-references.feature")
 @SelectClasspathResource("kotlin-jvm-draft-assist.feature")
+@SelectClasspathResource("kotlin-jvm-saved-private-rename.feature")
 @SelectClasspathResource("java-27-maven-semantic-analysis-refusal.feature")
 @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "org.refactorkit.cli.previewcommand")
 @ConfigurationParameter(
@@ -53,6 +55,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#returned-kotlin-reference-paths-carry-saved-content-hashes or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-authorizes-only-a-closed-private-function-rename or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-composite-resync-retains-parent-owned-artifacts-after-run or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-selected-context-retains-build-tree-project-path-across-compilation or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#aggregate-gradle-context-exports-the-evaluated-build-tree-project-path or " +
@@ -280,6 +283,147 @@ class KotlinDraftAssistSteps {
             jvm.getValue("contents").jsonArray.single().jsonObject["value"])
         assertEquals(before, images())
         assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+    }
+
+    @When("a saved Kotlin function rename is requested with {string}")
+    fun renameFromSavedCursor(consumer: String) {
+        val packageLine = Files.readAllLines(root.resolve(path)).first()
+        val java = if (maven) "Runner" else "Main"
+        val source = root.resolve(path)
+        val old = """
+            $packageLine
+            private fun hidden(): String = "kotlin"
+            private fun collision(): String = "occupied"
+            private object Other { fun hidden(): String = "other" }
+            object Greeter {
+                @JvmStatic fun message(): String {
+                    val marker = "😀"; return $java.fromJava() + hidden() + Other.hidden() + marker
+                }
+            }
+        """.trimIndent() + "\n"
+        val original = if (consumer == "callable ref") old + "private val opaque = ::hidden\n" else old
+        Files.writeString(source, original)
+        if (consumer == "opaque Java") {
+            val javaSource = root.resolve(if (maven) "app/src/main/java/pkg/Runner.java" else "src/main/java/fixture/Main.java")
+            Files.writeString(javaSource, Files.readString(javaSource).replace("static String fromJava()",
+                "static final String MEMBER = \"hidden\"; static String fromJava()"))
+        }
+        before = images()
+        val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
+        DaemonSession().use { daemon ->
+            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+            val capabilities = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+                .single { it["name"] == JsonPrimitive("refactor.preview") }
+            val opened = call("project.open", buildJsonObject {
+                put("root", root.toString())
+                if (maven) put("mavenRepository", setting("MAVEN_REPOSITORY"))
+            })
+            if (!maven) {
+                val sync = call("project.sync", buildJsonObject {
+                    put("buildSystem", "gradle")
+                    put("allowBuildExecution", true)
+                    put("expectedSnapshotHash", opened.getValue("snapshotHash"))
+                    put("gradleExecutable", setting("GRADLE"))
+                    put("gradleUserHome", Files.createDirectory(temp.resolve("gradle-rename-home")).toString())
+                    put("sdkHome", compiler.getValue("jdkHome"))
+                })
+                assertEquals(JsonPrimitive("synchronized"), sync["status"], sync.toString())
+            }
+            fun start(): JsonObject {
+                val started = call("kotlin.semantic.start", compiler)
+                val expected = started.getValue("snapshotHash")
+                val context = call("project.context.aggregate", buildJsonObject {
+                    put("sdkHome", compiler.getValue("jdkHome"))
+                    put("expectedSnapshotHash", expected)
+                })
+                assertEquals(JsonPrimitive("available"), context["status"], context.toString())
+                return buildJsonObject {
+                    put("expectedSnapshotHash", expected)
+                    put("semanticLease", started.getValue("semanticLease"))
+                    put("expectedIndexGeneration", call("index.status").getValue("generation"))
+                    put("javaContext", buildJsonObject {
+                        put("sdkHome", compiler.getValue("jdkHome"))
+                        put("expectedContextHash", context.getValue("contextHash"))
+                        put("contextSchemaVersion", context.getValue("schemaVersion"))
+                    })
+                }
+            }
+            val line = old.lines()[6]
+            val column = line.indexOf("hidden(") + 2
+            fun preview(authority: JsonObject, newName: String, mode: String = "saved-snapshot", caret: JsonObject = position(column, 6)) =
+                JsonObject(authority + buildJsonObject {
+                    put("operation", "renameSymbol")
+                    put("languageId", "kotlin")
+                    put("sourceAuthority", buildJsonObject { put("kind", mode) })
+                    put("kotlinRenamePosition", buildJsonObject { put("path", path); put("position", caret) })
+                    put("arguments", buildJsonObject { put("newName", newName) })
+                })
+            fun refusal(method: String, request: JsonObject): JsonRpcException {
+                val result = runCatching { call(method, request) }
+                return result.exceptionOrNull() as? JsonRpcException
+                    ?: error("Expected refusal for $method, observed ${result.getOrNull()}")
+            }
+            fun assertRefusal(code: String, request: JsonObject) {
+                val failure = refusal("refactor.preview", request)
+                assertEquals(JsonPrimitive(code), failure.data?.jsonObject?.get("refusalCode"), failure.toString())
+            }
+            val authority = start()
+            val journal = root.resolve(".refactorkit/transactions")
+            if (consumer != "closed") {
+                val reason = if (consumer == "opaque Java") "kotlin.renameCrossLanguageIncomplete"
+                    else "kotlin.renameReferenceCompletenessUnavailable"
+                assertRefusal(reason, preview(authority, "renamed"))
+                assertEquals(before, images())
+                assertFalse(Files.exists(journal))
+            } else {
+                assertEquals(JsonPrimitive(true), capabilities["features"]?.jsonObject?.get("kotlinSavedPrivateCursorRename"))
+                assertRefusal("kotlin.renameConflict", preview(authority, "collision"))
+                assertRefusal("kotlin.renameSavedSourceRequired", preview(authority, "renamed", "immutable-editor-overlay"))
+                assertRefusal("kotlin.renameVisibilityUnsupported",
+                    preview(authority, "renamed", caret = position(old.lines()[5].indexOf("message") + 1, 5)))
+                val plan = call("refactor.preview", preview(authority, "renamed"))
+                assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
+                assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
+                assertEquals(JsonPrimitive(2), plan["provenRenameTokenCount"])
+                assertEquals(listOf(JsonPrimitive(path)), plan.getValue("affectedFiles").jsonArray.toList())
+                assertEquals(before, images())
+                assertFalse(Files.exists(journal))
+                assertEquals(JsonPrimitive(true), capabilities["features"]?.jsonObject?.get("kotlinSavedPrivateRenameLeaseRebind"))
+                val planId = "planId" to plan.getValue("planId")
+                assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+                refusal("refactor.apply", JsonObject(authority + planId))
+                val resumed = start()
+                assertEquals(authority["expectedSnapshotHash"], resumed["expectedSnapshotHash"])
+                assertEquals(authority["javaContext"], resumed["javaContext"])
+                assertTrue(authority["semanticLease"] != resumed["semanticLease"])
+                assertTrue(authority["expectedIndexGeneration"] != resumed["expectedIndexGeneration"])
+                refusal("refactor.apply", JsonObject(authority + planId))
+                assertEquals(before, images())
+                assertFalse(Files.exists(journal))
+                val apply = call("refactor.apply", JsonObject(resumed + planId))
+                assertEquals(JsonPrimitive("applied"), apply["status"], apply.toString())
+                val expected = old.replace("private fun hidden(", "private fun renamed(")
+                    .replace("+ hidden() +", "+ renamed() +")
+                assertEquals(expected, Files.readString(source))
+                val rollback = call("patch.rollback", buildJsonObject { put("transactionId", apply.getValue("transactionId")) })
+                assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
+                assertEquals(before, images())
+                val retryAuthority = start()
+                val retry = call("refactor.preview", preview(retryAuthority, "renamed"))
+                val journalBefore = Files.list(journal).use { it.sorted().toList() }
+                val modified = original + "\n"
+                Files.writeString(source, modified)
+                refusal("refactor.apply", JsonObject(retryAuthority + ("planId" to retry.getValue("planId"))))
+                assertEquals(modified, Files.readString(source))
+                assertEquals(journalBefore, Files.list(journal).use { it.sorted().toList() })
+                Files.writeString(source, original)
+            }
+        }
+    }
+
+    @Then("only the compiler-closed rename can apply and roll back exactly")
+    fun verifySavedRename() {
+        assertEquals(before, images())
     }
 
     private fun position(column: Int, line: Int = 3) = buildJsonObject { put("line", line); put("character", column) }

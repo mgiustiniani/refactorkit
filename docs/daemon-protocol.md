@@ -258,6 +258,56 @@ Named arguments, general receiver chains and enumeration of binary JVM
 members are outside this qualification. Requests are read-only and carry
 no authority to apply edits.
 
+Saved Kotlin private-function rename is discovered on
+`refactor.preview.features.kotlinSavedPrivateCursorRename`. It uses the
+evaluated Maven or synchronized Gradle context and the active K2 lease.
+This section defines the wire contract. The [ARC42 building-block view](arc42/05-building-block-view.adoc)
+owns the shared JVM composition and transaction boundaries.
+
+```json
+{
+  "operation": "renameSymbol",
+  "languageId": "kotlin",
+  "sourceAuthority": {"kind": "saved-snapshot"},
+  "kotlinRenamePosition": {
+    "path": "src/main/kotlin/example/Greeter.kt",
+    "position": {"line": 2, "character": 15}
+  },
+  "arguments": {"newName": "messageForGuest"},
+  "expectedSnapshotHash": "<saved snapshot SHA-256>",
+  "expectedIndexGeneration": 7,
+  "semanticLease": "<current Kotlin lease>",
+  "javaContext": {
+    "sdkHome": "/opt/jdk-21",
+    "expectedContextHash": "<context SHA-256>",
+    "contextSchemaVersion": "java-project-context-v3"
+  }
+}
+```
+
+The zero-based UTF-16 cursor must point to a plain top-level `private fun`
+or its direct call in the same saved Kotlin file. The provider compares
+compiler bindings before and after the proposed changes, including
+unrelated declarations and calls with the same name. A successful preview
+returns a `planId`, `managedWriteAuthority: "managed-stable"`,
+`provenRenameTokenCount` and the bound `contextHash`. Existing new-name
+tokens, public declarations, unsupported Kotlin name occurrences and
+potential consumers in other tracked inputs produce a refusal. Untracked
+external reflection and general Kotlin mutation are outside this row.
+
+`refactor.apply` accepts the `planId`, the exact preview
+`expectedSnapshotHash` and `javaContext`, plus the active Kotlin
+`semanticLease` and current `expectedIndexGeneration` from `index.status`.
+The compiler binding gate runs again under the workspace lock.
+`kotlinSavedPrivateRenameLeaseRebind` indicates that stopping and restarting
+Kotlin in the same daemon preserves the pending plan on an identical saved
+snapshot, build context and compiler toolchain projection. On restart,
+fetch the current index generation and use the new lease with the original
+`planId`. A stopped or superseded lease cannot apply that plan. File or model
+changes require a new preview. Gradle synchronization can be reused for
+the identical context. After Apply, `patch.rollback` uses the returned
+`transactionId` to restore the original bytes and detects conflicting edits.
+
 Java `hover` returns the exact selected range, binding-derived Java
 signature, qualified identity, bounded Javadoc and warning-derived completeness.
 Java `references` uses the same authority, accepts `includeDeclaration`

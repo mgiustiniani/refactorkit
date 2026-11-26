@@ -592,7 +592,11 @@
         "name": "refactor.preview",
         "stability": "beta-contract",
         "requiresProject": true,
-        "writesWorkspace": false
+        "writesWorkspace": false,
+        "features": {
+          "kotlinSavedPrivateCursorRename": true,
+          "kotlinSavedPrivateRenameLeaseRebind": true
+        }
       },
       {
         "name": "c.preview",

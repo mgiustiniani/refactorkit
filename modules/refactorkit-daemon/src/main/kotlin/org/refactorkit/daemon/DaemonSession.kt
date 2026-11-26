@@ -87,6 +87,8 @@ import org.refactorkit.jvm.KotlinDraftAssist
 import org.refactorkit.jvm.KotlinDraftAssistKind
 import org.refactorkit.jvm.KotlinDraftAssistPayload
 import org.refactorkit.jvm.KotlinDraftAssistResult
+import org.refactorkit.jvm.KotlinSavedPrivateRename
+import org.refactorkit.jvm.KotlinSavedPrivateRenameResult
 import org.refactorkit.jvm.MixedKotlinReferences
 import org.refactorkit.java.JavaChangeSignaturePlanner
 import org.refactorkit.java.JavaCreateMavenModulePlanner
@@ -262,7 +264,7 @@ class DaemonSession(
         "symbol.references" -> symbolReferences(params)
         "diagnostics"       -> diagnostics(params)
         "typescript.refactorings" -> TypeScriptRefactoringProtocol.catalogue(requireSemanticAdapter(params?.string("languageId") ?: "typescript"))
-        "refactor.preview"  -> refactorPreview(params)
+        "refactor.preview"  -> refactorPreview(params, cancellation)
         "refactor.editor.preview" -> javaEditorPreview(params,cancellation)
         "refactor.editor.prepare", "refactor.editor.confirm", "refactor.editor.undo.prepare", "refactor.editor.undo.confirm", "refactor.editor.recover" -> javaEditorTransaction(method,params)
         "refactor.editor.transactions" -> { requireSnapshot();org.refactorkit.java.JavaEditorMutationProtocol.renderTransactions(javaEditorTransactionSession.transactions()) }
@@ -2600,11 +2602,65 @@ class DaemonSession(
         }
     }
 
-    private fun refactorPreview(params: JsonObject?): JsonElement {
+    private fun kotlinSavedPrivateRenamePreview(p: JsonObject, cancellation: SemanticCancellationToken): JsonElement {
+        fun refuse(code: String, message: String): Nothing = throw JsonRpcException(
+            JsonRpcErrorCodes.PLAN_REFUSED, message, buildJsonObject { put("refusalCode", code) },
+        )
+        if ((p["sourceAuthority"] as? JsonObject) != JsonObject(mapOf("kind" to JsonPrimitive("saved-snapshot")))) {
+            refuse("kotlin.renameSavedSourceRequired", "Kotlin cursor rename requires exact saved-source authority")
+        }
+        val selection = p["kotlinRenamePosition"] as? JsonObject ?: missing("kotlinRenamePosition")
+        val point = selection["position"] as? JsonObject ?: missing("kotlinRenamePosition.position")
+        val line = point.string("line")?.toIntOrNull()
+        val character = point.string("character")?.toIntOrNull()
+        if (selection.keys != setOf("path", "position") || point.keys != setOf("line", "character") ||
+            line == null || character == null || line < 0 || character < 0 || "symbol" in p || "javaSelection" in p
+        ) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Provide only a saved Kotlin path and UTF-16 cursor")
+        val path = protocolRelativePath(selection.string("path") ?: missing("kotlinRenamePosition.path"))
+        val arguments = p["arguments"] as? JsonObject ?: missing("arguments")
+        val newName = (arguments["newName"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
+        if (arguments.keys != setOf("newName") || newName == null) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved-cursor rename accepts only a string arguments.newName")
+        }
+        val expected = p.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")
+        val generation = p.string("expectedIndexGeneration")?.toLongOrNull() ?: missing("expectedIndexGeneration")
+        val lease = p.string("semanticLease") ?: missing("semanticLease")
+        fun currentAuthority() =
+            workspaceIndex.snapshot()?.let { it.snapshotHash == expected && it.generation == generation } == true &&
+                lease == kotlinSemanticLease
+        val toolchain = kotlinToolchain
+        if (toolchain == null || !currentAuthority()) refuse("kotlin.renameAuthorityStale", "Saved Kotlin rename authority is stale")
+        val root = workspaceRoot ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
+        val bound = JavaBoundContext.read(javaContextRequest(p), { scanWorkspace(root) }, cancellation) { context ->
+            KotlinSavedPrivateRename.preview(context, path, SourcePosition(line, character), newName, toolchain, cancellation)
+        }
+        if (bound is JavaBoundReadResult.Refused) refuse(bound.code, bound.message)
+        val result = (bound as JavaBoundReadResult.Available).value
+        if (result is KotlinSavedPrivateRenameResult.Refused) refuse(result.code, result.message)
+        if (!currentAuthority()) refuse("kotlin.renameAuthorityStale", "Saved Kotlin rename authority changed during preview")
+        result as KotlinSavedPrivateRenameResult.Ready
+        pendingPlans.insert(result.plan.id, PendingPlan(
+            result.plan, languageId = "kotlin", semanticLease = lease, indexGeneration = generation,
+            diagnosticsGate = result.diagnosticsGate,
+        ))
+        return JsonObject(planToJson(result.plan, providerName = "refactorkit-kotlin") + mapOf(
+            "managedWriteAuthority" to JsonPrimitive("managed-stable"),
+            "contextHash" to JsonPrimitive(bound.context.view.contextHash),
+            "provenRenameTokenCount" to JsonPrimitive(result.editedTokens),
+        ))
+    }
+
+    private fun refactorPreview(params: JsonObject?, cancellation: SemanticCancellationToken): JsonElement {
         val p = params ?: missing("params")
         val operation = p.string("operation") ?: missing("operation")
         var symbol = p.string("symbol")
         val requestedLanguage = p.string("languageId") ?: "java"
+        if ("kotlinRenamePosition" in p) {
+            if (operation != "renameSymbol" || requestedLanguage != "kotlin") {
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "kotlinRenamePosition requires Kotlin renameSymbol")
+            }
+            return kotlinSavedPrivateRenamePreview(p, cancellation)
+        }
         if (requestedLanguage == "java" && "sourceAuthority" in p) {
             val source = p["sourceAuthority"] as? JsonObject ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "sourceAuthority must be an object")
             val mode = source.string("kind") ?: missing("sourceAuthority.kind")
@@ -3418,7 +3474,17 @@ class DaemonSession(
             val lease = values.string("semanticLease") ?: missing("semanticLease")
             val generation = values.string("expectedIndexGeneration")?.toLongOrNull()
                 ?: missing("expectedIndexGeneration")
-            if (lease != pending.semanticLease || lease != kotlinSemanticLease ||
+            val cursorToolchain = plan.authorityLease?.attributes?.get(KotlinSavedPrivateRename.TOOLCHAIN_ATTRIBUTE)
+            if (cursorToolchain != null) {
+                val index = workspaceIndex.snapshot()
+                if (lease != kotlinSemanticLease || cursorToolchain != kotlinToolchain?.provenance?.projectionHash ||
+                    index?.generation != generation || index.snapshotHash != plan.snapshotHash ||
+                    values.string("expectedSnapshotHash") != plan.snapshotHash
+                ) {
+                    throw JsonRpcException(JsonRpcErrorCodes.PLAN_VALIDATION_FAILED, "Saved Kotlin rename authority is stale",
+                        buildJsonObject { put("refusalCode", "kotlin.renameAuthorityStale") })
+                }
+            } else if (lease != pending.semanticLease || lease != kotlinSemanticLease ||
                 generation != pending.indexGeneration || generation != workspaceIndex.snapshot()?.generation) {
                 pendingPlans.remove(planId)
                 throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "kotlin.renameAuthorityStale")
@@ -4937,7 +5003,9 @@ class DaemonSession(
                 mapOf("compilerBacked" to true, "opaqueSymbolId" to true, "semanticLease" to true),
             ),
             DaemonMethodCapability("typescript.refactorings", "additive-api-0.2", true, false),
-            DaemonMethodCapability("refactor.preview", "beta-contract", true, false),
+            DaemonMethodCapability("refactor.preview", "beta-contract", true, false, mapOf(
+                KotlinSavedPrivateRename.CAPABILITY to true, KotlinSavedPrivateRename.REBIND_CAPABILITY to true,
+            )),
             DaemonMethodCapability("c.preview", "experimental", true, false),
             DaemonMethodCapability("refactor.editor.preview", "experimental", true, false, mapOf("sdkAuthority" to true,"immutableEditorOverlay" to true,"versionedDocumentChanges" to true,"fileRename" to true,"renderedDiff" to true,"retainedPlanHash" to true,"apply" to false,"exactEditorCursorSelection" to true,"durableEditorMutationMode" to true,"qualifiedDirtyApply" to true)),
             DaemonMethodCapability("refactor.editor.prepare", "experimental", true, false, mapOf("editorOwnedEdits" to true,"planHashApproval" to true,"sdkAuthority" to true,"versionedDocuments" to true,"durableRecovery" to true,"qualifiedDirtyApply" to true)),
