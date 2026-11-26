@@ -511,6 +511,59 @@ owns the executable contract for `REQ-KOTLIN-EXTRACT-VARIABLE-001`.
 The [ARC42 crosscutting view](arc42/08-crosscutting-concepts.adoc) owns
 the shared transaction boundary.
 
+Saved Kotlin/JVM Inline Variable
+- `refactor.preview.features.kotlinSavedInlineVariableLocalInitializer`
+- `refactor.preview.features.kotlinSavedInlineVariableLocalInitializerLeaseRebind`
+- `refactor.apply.features.kotlinSavedInlineVariableLocalInitializerVerifiedApply`
+
+`refactor.preview` takes `operation: "inlineVariable"`, `languageId: "kotlin"`,
+`sourceAuthority: {"kind": "saved-snapshot"}` and
+`kotlinInlineVariablePosition: {"path": "<workspace-relative .kt>", "position": {"line": 0, "character": 0}}`.
+The cursor uses zero-based UTF-16 and points to the saved local declaration or
+its compiler-proven read. Operation arguments are empty. Send the current
+`expectedSnapshotHash`, `expectedIndexGeneration`, `semanticLease` and evaluated
+Maven or synchronized Gradle `javaContext`.
+
+
+
+```kotlin
+    val local = 2 + 3
+    val result = local * probe() + next()
+```
+
+becomes
+
+```kotlin
+    val result = (2 + 3) * probe() + next()
+```
+
+K2 must bind the initializer to primitive `Int.plus(Int)`. The proof
+requires one exact read of the local, in the next declaration on the
+eager left path of an unannotated local `val` in a named function body.
+The staged K2 proof rechecks the insertion, absence of the old declaration
+and preservation of the enclosing primitive arithmetic. The first slice
+covers a whole-line declaration and a plain decimal literal sum.
+Maven and Gradle qualifier fixtures retain calls to same-module Java.
+
+`kotlin.inlineVariableSelectionUnsupported` indicates a missing supported
+local binding. `kotlin.inlineVariableEvaluationOrderUnproven` covers an
+effectful initializer, a conditional or otherwise unproved evaluation
+path, or incomplete compiler evidence. `kotlin.inlineVariableUsageCountUnsupported`
+covers zero or multiple proven reads. `kotlin.inlineVariableAuthorityStale`
+covers an outdated snapshot, generation or lease. Refusals leave sources
+and journal untouched.
+
+The successful response carries one `modifyFile` in `structuredDiff`.
+Verified Apply accepts the same `planId` after Kotlin stop/start with the
+reviewed snapshot, context and toolchain. Apply and rollback each report
+one `modify` in `changedFiles`. Rollback uses the Apply transaction ID
+and restores source bytes.
+
+The [Inline Variable feature](../features/kotlin-jvm-inline-variable.feature)
+owns the executable contract for `REQ-KOTLIN-INLINE-VARIABLE-001`.
+The [ARC42 crosscutting view](arc42/08-crosscutting-concepts.adoc) owns
+the shared transaction boundary.
+
 Saved Kotlin/JVM Organize Imports
 
 Discover this row through `refactor.preview.features.kotlinSavedOrganizeImports`

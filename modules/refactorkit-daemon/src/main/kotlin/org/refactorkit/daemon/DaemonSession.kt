@@ -93,6 +93,7 @@ import org.refactorkit.jvm.KotlinSavedPrivateRename
 import org.refactorkit.jvm.KotlinSavedPrivateRenameResult
 import org.refactorkit.jvm.KotlinSavedTopLevelFunctionMove
 import org.refactorkit.jvm.KotlinSavedLocalInitializerExtractVariable
+import org.refactorkit.jvm.KotlinSavedLocalInitializerInlineVariable
 import org.refactorkit.jvm.KotlinSavedPrivateFunctionSafeDelete
 import org.refactorkit.jvm.MixedKotlinReferences
 import org.refactorkit.java.JavaChangeSignaturePlanner
@@ -2689,9 +2690,11 @@ class DaemonSession(
     ): JsonElement {
         val move = operation == "moveDeclaration"
         val extraction = operation == "extractVariable"
+        val inlineVariable = operation == "inlineVariable"
         val family = when {
             move -> "kotlin.move"
             extraction -> "kotlin.extractVariable"
+            inlineVariable -> "kotlin.inlineVariable"
             else -> "kotlin.safeDelete"
         }
         fun refuse(code: String, message: String): Nothing = throw JsonRpcException(
@@ -2739,7 +2742,7 @@ class DaemonSession(
             extraction && (arguments.keys != setOf("newName") || newName == null) ->
                 throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin Extract Variable requires arguments.newName")
             !move && !extraction && arguments.isNotEmpty() ->
-                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin Safe Delete accepts no operation arguments")
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin $operation accepts no operation arguments")
         }
         val expected = p.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")
         val generation = p.string("expectedIndexGeneration")?.toLongOrNull() ?: missing("expectedIndexGeneration")
@@ -2756,6 +2759,7 @@ class DaemonSession(
                     checkNotNull(risk), toolchain, cancellation)
                 extraction -> KotlinSavedLocalInitializerExtractVariable.preview(context, path, range, checkNotNull(newName),
                     toolchain, cancellation)
+                inlineVariable -> KotlinSavedLocalInitializerInlineVariable.preview(context, path, range.start, toolchain, cancellation)
                 else -> KotlinSavedPrivateFunctionSafeDelete.preview(context, path, range.start, toolchain, cancellation)
             }
         }
@@ -2845,6 +2849,7 @@ class DaemonSession(
             "kotlinMovePosition" to "moveDeclaration",
             "kotlinSafeDeletePosition" to "safeDelete",
             "kotlinExtractVariableRange" to "extractVariable",
+            "kotlinInlineVariablePosition" to "inlineVariable",
         ).filterKeys { it in p }
         if (savedSelections.isNotEmpty()) {
             val selected = savedSelections.entries.singleOrNull()
@@ -2853,7 +2858,12 @@ class DaemonSession(
             }
             return kotlinSavedSelectionMutationPreview(p, operation, selected.key, cancellation)
         }
-        if (requestedLanguage == "kotlin" && operation == "extractVariable") missing("kotlinExtractVariableRange")
+        if (requestedLanguage == "kotlin") {
+            when (operation) {
+                "extractVariable" -> missing("kotlinExtractVariableRange")
+                "inlineVariable" -> missing("kotlinInlineVariablePosition")
+            }
+        }
         if (requestedLanguage == "kotlin" && (operation == "formatFile" ||
             operation == "organizeImports" && ("javaContext" in p || "sourceAuthority" in p))
         ) return kotlinSavedDocumentPreview(p, operation, cancellation)
@@ -3676,6 +3686,7 @@ class DaemonSession(
         val savedKotlinImports = plan.authorityLease?.kind == KotlinSavedOrganizeImports.LEASE_KIND
         val savedKotlinFormat = plan.authorityLease?.kind == KotlinSavedFormatDocument.LEASE_KIND
         val savedKotlinMove = plan.authorityLease?.kind == KotlinSavedTopLevelFunctionMove.LEASE_KIND
+        val savedKotlinInline = plan.authorityLease?.kind == KotlinSavedLocalInitializerInlineVariable.LEASE_KIND
         val savedKotlinExtraction = plan.authorityLease?.kind == KotlinSavedLocalInitializerExtractVariable.LEASE_KIND
         val savedKotlinSafeDelete = plan.authorityLease?.kind == KotlinSavedPrivateFunctionSafeDelete.LEASE_KIND
         val boundKotlinToolchain = cursorToolchain
@@ -3684,6 +3695,7 @@ class DaemonSession(
             ?: plan.authorityLease?.attributes?.get(KotlinSavedTopLevelFunctionMove.TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedPrivateFunctionSafeDelete.TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedLocalInitializerExtractVariable.TOOLCHAIN_ATTRIBUTE)
+            ?: plan.authorityLease?.attributes?.get(KotlinSavedLocalInitializerInlineVariable.TOOLCHAIN_ATTRIBUTE)
         if (pending.languageId == "kotlin") {
             val lease = values.string("semanticLease") ?: missing("semanticLease")
             val generation = values.string("expectedIndexGeneration")?.toLongOrNull()
@@ -3700,6 +3712,7 @@ class DaemonSession(
                         savedKotlinMove -> "kotlin.moveAuthorityStale"
                         savedKotlinSafeDelete -> "kotlin.safeDeleteAuthorityStale"
                         savedKotlinExtraction -> KotlinSavedLocalInitializerExtractVariable.STALE_CODE
+                        savedKotlinInline -> KotlinSavedLocalInitializerInlineVariable.STALE_CODE
                         else -> "kotlin.renameAuthorityStale"
                     }
                     throw JsonRpcException(JsonRpcErrorCodes.PLAN_VALIDATION_FAILED, "Saved Kotlin mutation authority is stale",
@@ -5243,6 +5256,8 @@ class DaemonSession(
                 KotlinSavedPrivateFunctionSafeDelete.REBIND_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.PREVIEW_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.REBIND_CAPABILITY to true,
+                KotlinSavedLocalInitializerInlineVariable.PREVIEW_CAPABILITY to true,
+                KotlinSavedLocalInitializerInlineVariable.REBIND_CAPABILITY to true,
             )),
             DaemonMethodCapability("c.preview", "experimental", true, false),
             DaemonMethodCapability("refactor.editor.preview", "experimental", true, false, mapOf("sdkAuthority" to true,"immutableEditorOverlay" to true,"versionedDocumentChanges" to true,"fileRename" to true,"renderedDiff" to true,"retainedPlanHash" to true,"apply" to false,"exactEditorCursorSelection" to true,"durableEditorMutationMode" to true,"qualifiedDirtyApply" to true)),
@@ -5259,6 +5274,7 @@ class DaemonSession(
                 KotlinSavedTopLevelFunctionMove.APPLY_CAPABILITY to true,
                 KotlinSavedPrivateFunctionSafeDelete.APPLY_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.APPLY_CAPABILITY to true,
+                KotlinSavedLocalInitializerInlineVariable.APPLY_CAPABILITY to true,
             )),
             DaemonMethodCapability("refactor.discard", "beta-contract", false, false),
             DaemonMethodCapability("patch.recover", "experimental", false, true),

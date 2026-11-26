@@ -114,6 +114,7 @@ private class CompiledOutputConsumerException(cause: Throwable) : RuntimeExcepti
 data class KotlinCompilerInitializerExpression(
     val location: SourceLocation,
     val insertionPoint: SourcePosition?,
+    val isEagerReference: Boolean = false,
 )
 
 private data class ParsedKotlinSymbols(
@@ -967,9 +968,11 @@ class KotlinCompilerDiagnostics private constructor(
                     SYMBOL_IDENTITY.matches(owner) && JVM_NAME.matches(name) && JVM_FIELD_DESCRIPTOR.matches(descriptor)
                 }
             }
+            val eagerReference = targetIdentity.startsWith(INITIALIZER_REFERENCE_PREFIX)
+            val initializerPrefix = if (eagerReference) INITIALIZER_REFERENCE_PREFIX else INITIALIZER_EXPRESSION_PREFIX
             val initializerDeclaration = if (execution.captureInitializerExpressions &&
-                targetIdentity.startsWith(INITIALIZER_EXPRESSION_PREFIX)
-            ) targetIdentity.removePrefix(INITIALIZER_EXPRESSION_PREFIX).toIntOrNull()?.takeIf { it >= -1 } else null
+                targetIdentity.startsWith(initializerPrefix)
+            ) targetIdentity.removePrefix(initializerPrefix).toIntOrNull()?.takeIf { it >= if (eagerReference) 0 else -1 } else null
             if (targetId == null && externalTypeIdentity == null && externalCallableIdentity == null &&
                 externalFieldIdentity == null && initializerDeclaration == null
             ) {
@@ -1032,7 +1035,7 @@ class KotlinCompilerDiagnostics private constructor(
                             ?: throw SymbolPayloadException("kotlin.compilerUsageRangeInvalid")
                         position(source.content, declaration)
                     }
-                    initializerExpressions += KotlinCompilerInitializerExpression(location, insertion)
+                    initializerExpressions += KotlinCompilerInitializerExpression(location, insertion, eagerReference)
                 }
                 else -> externalCallables += KotlinCompilerExternalCallableUsage(
                     externalCallableIdentity!!.first,
@@ -1439,6 +1442,7 @@ class KotlinCompilerDiagnostics private constructor(
         private const val MAX_EPHEMERAL_CLASS_FILES = 10_000
         private const val MAX_EPHEMERAL_CLASS_BYTES = 128L * 1024L * 1024L
         private const val EXTERNAL_JVM_TYPE_PREFIX = "external-jvm-type-v1:"
+        private const val INITIALIZER_REFERENCE_PREFIX = "local-initializer-reference-v1:"
         private const val INITIALIZER_EXPRESSION_PREFIX = "local-initializer-expression-v1:"
         private const val EXTERNAL_JVM_FIELD_PREFIX = "external-jvm-field-v1:"
         private const val EXTERNAL_JVM_CALLABLE_PREFIX = "external-jvm-callable-v1:"

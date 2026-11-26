@@ -35,7 +35,6 @@ object KotlinSavedLocalInitializerExtractVariable {
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedExtractVariableLocalInitializerToolchain"
     const val LEASE_KIND = "kotlin-saved-extract-variable-local-initializer-v1"
     const val STALE_CODE = "kotlin.extractVariableAuthorityStale"
-    private const val CHANGED = "kotlin.extractVariableEvidenceChanged"
     private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]{0,63}")
     private val keywords = setOf(
         "as", "break", "class", "continue", "do", "else", "false", "for", "fun", "if", "in",
@@ -72,31 +71,11 @@ object KotlinSavedLocalInitializerExtractVariable {
         if (end <= start) return unsupported()
         val expression = source.content.substring(start, end)
 
-        fun analyze(snapshot: ProjectSnapshot, token: SemanticCancellationToken) =
-            KotlinSavedJvmCompiler.withoutOwnOutputs(snapshot).let { projected ->
-                KotlinSavedJvmCompiler.evaluate(context, projected, path, toolchain, token, captureInitializerExpressions = true) { adapter ->
-                    var javaQualified = false
-                    val result = adapter.compilerDiagnosticsWithOutput(projected) { kotlinOutput ->
-                        javaQualified = JdtJavaSemanticAnalyzer().analyze(projected, token, listOf(kotlinOutput)).warnings.isEmpty()
-                    } as? KotlinCompilerDiagnosticsResult.Available
-                    result?.takeIf {
-                        javaQualified && it.attestation.snapshotHash == projected.hash && it.attestation.process != null &&
-                            it.symbols != null && it.symbolFailure == null &&
-                            it.diagnostics.none { diagnostic -> diagnostic.severity == Diagnostic.Severity.ERROR }
-                    }
-                }
-            }
-        fun previewEvidence(snapshot: ProjectSnapshot) = try {
-            analyze(snapshot, cancellation)
-        } catch (failure: JavaContextAuthorityException) {
-            if (failure.code.startsWith("java.context.") || failure.code == "intelligence.cancelled") throw failure
-            null
-        }
-
-        val before = previewEvidence(saved) ?: return unproven()
+        val binding = KotlinSavedLocalInitializerAuthority(context, path, toolchain, cancellation)
+        val before = binding.previewEvidence(saved) ?: return unproven()
         val original = before.value ?: return unproven()
         val location = SourceLocation(path, range)
-        val proof = original.initializerExpressions.singleOrNull { it.location == location } ?: return unsupported()
+        val proof = original.initializerExpressions.singleOrNull { !it.isEagerReference && it.location == location } ?: return unsupported()
         val insertion = proof.insertionPoint ?: return unproven()
         val offset = TextEdits.offsetOf(source.content, insertion)
         val indent = source.content.substring(offset - insertion.character, offset)
@@ -118,42 +97,21 @@ object KotlinSavedLocalInitializerExtractVariable {
             val created = compiled.symbols?.symbols?.singleOrNull {
                 it.kind == Symbol.Kind.VARIABLE && it.name == newName && it.location == namePosition
             } ?: return false
-            return compiled.initializerExpressions.singleOrNull { it.location == initializer }?.insertionPoint == insertion &&
+            return compiled.initializerExpressions.singleOrNull { !it.isEagerReference && it.location == initializer }?.insertionPoint == insertion &&
                 compiled.usages.singleOrNull { it.location == replacement }?.targetId == created.id
         }
 
-        val after = previewEvidence(staged) ?: return unproven()
+        val after = binding.previewEvidence(staged) ?: return unproven()
         val transformed = after.value ?: return unproven()
         if (after.javaOutputHash != before.javaOutputHash || !verifiesExtraction(transformed)) return unproven()
 
-        val editHash = WorkspaceEditIdentity.sha256(edit)
-        val evidenceHash = MessageDigest.getInstance("SHA-256").digest(listOf(
-            context.view.contextHash, saved.hash, staged.hash, toolchain.provenance.projectionHash,
-            before.javaOutputHash.orEmpty(), editHash,
-        ).joinToString("\u0000").toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-        val lease = OperationAuthorityLease(
-            kind = LEASE_KIND, operation = "extractVariable", snapshotHash = saved.hash,
-            evidenceHash = evidenceHash, workspaceEditSha256 = editHash,
-            requiredClasspathEvidence = saved.classpathEvidence.distinctBy { it.path.normalize() to it.kind },
-            attributes = mapOf(
-                TOOLCHAIN_ATTRIBUTE to toolchain.provenance.projectionHash,
-                "javaContextHash" to context.view.contextHash,
-                "javaContextSchemaVersion" to context.contextSchemaVersion,
-            ),
+        val (lease, gate) = binding.authorize(
+            "extractVariable", LEASE_KIND, TOOLCHAIN_ATTRIBUTE, staged, edit, before.javaOutputHash,
+            verifiesBefore = { compiler ->
+                compiler.initializerExpressions.singleOrNull { !it.isEagerReference && it.location == location } == proof
+            },
+            verifiesAfter = ::verifiesExtraction,
         )
-        val gate = DiagnosticsGate.authoritative(LEASE_KIND, AuthoritativeDiagnosticsProvider { candidate ->
-            val replay = analyze(candidate, SemanticCancellationToken.NONE)
-            val compiled = checkNotNull(replay.value) { "$CHANGED: compiler evidence is incomplete" }
-            val verified = when (candidate.hash) {
-                saved.hash -> compiled.initializerExpressions.singleOrNull { it.location == location } == proof
-                staged.hash -> verifiesExtraction(compiled)
-                else -> false
-            }
-            check(verified && replay.javaOutputHash == before.javaOutputHash) {
-                "$CHANGED: the Kotlin initializer differs from the reviewed evidence"
-            }
-            AuthoritativeDiagnosticsEvaluation(candidate, compiled.diagnostics)
-        })
         return PatchPlan(
             operation = "extractVariable", status = PatchStatus.PREVIEW, snapshotHash = saved.hash, confidence = 1.0,
             summary = "Extract local Kotlin variable '$newName'.",
@@ -161,5 +119,78 @@ object KotlinSavedLocalInitializerExtractVariable {
             diagnosticsBefore = original.diagnostics, diagnosticsAfterPreview = transformed.diagnostics,
             evidence = RefactoringEvidence.NATIVE_AST,
         ) to gate
+    }
+}
+
+/** Keeps the same mixed-JVM snapshot and compiler proof bound through managed Apply. */
+internal class KotlinSavedLocalInitializerAuthority(
+    private val context: JavaBoundContext,
+    private val path: Path,
+    private val toolchain: KotlinSemanticToolchain,
+    private val cancellation: SemanticCancellationToken,
+) {
+    private fun analyze(snapshot: ProjectSnapshot, token: SemanticCancellationToken) =
+        KotlinSavedJvmCompiler.withoutOwnOutputs(snapshot).let { projected ->
+            KotlinSavedJvmCompiler.evaluate(context, projected, path, toolchain, token, captureInitializerExpressions = true) { adapter ->
+                var javaQualified = false
+                val result = adapter.compilerDiagnosticsWithOutput(projected) { kotlinOutput ->
+                    javaQualified = JdtJavaSemanticAnalyzer().analyze(projected, token, listOf(kotlinOutput)).warnings.isEmpty()
+                } as? KotlinCompilerDiagnosticsResult.Available
+                result?.takeIf {
+                    javaQualified && it.attestation.snapshotHash == projected.hash && it.attestation.process != null &&
+                        it.symbols != null && it.symbolFailure == null &&
+                        it.diagnostics.none { diagnostic -> diagnostic.severity == Diagnostic.Severity.ERROR }
+                }
+            }
+        }
+
+    fun previewEvidence(snapshot: ProjectSnapshot) = try {
+        analyze(snapshot, cancellation)
+    } catch (failure: JavaContextAuthorityException) {
+        if (failure.code.startsWith("java.context.") || failure.code == "intelligence.cancelled") throw failure
+        null
+    }
+
+    fun authorize(
+        operation: String,
+        leaseKind: String,
+        toolchainAttribute: String,
+        staged: ProjectSnapshot,
+        edit: WorkspaceEdit,
+        javaOutputHash: String?,
+        verifiesBefore: (KotlinCompilerDiagnosticsResult.Available) -> Boolean,
+        verifiesAfter: (KotlinCompilerDiagnosticsResult.Available) -> Boolean,
+    ): Pair<OperationAuthorityLease, DiagnosticsGate> {
+        val saved = context.snapshot
+        val editHash = WorkspaceEditIdentity.sha256(edit)
+        val evidenceHash = MessageDigest.getInstance("SHA-256").digest(listOf(
+            context.view.contextHash, saved.hash, staged.hash, toolchain.provenance.projectionHash,
+            javaOutputHash.orEmpty(), editHash,
+        ).joinToString("\u0000").toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        val lease = OperationAuthorityLease(
+            kind = leaseKind, operation = operation, snapshotHash = saved.hash,
+            evidenceHash = evidenceHash, workspaceEditSha256 = editHash,
+            requiredClasspathEvidence = saved.classpathEvidence.distinctBy { it.path.normalize() to it.kind },
+            attributes = mapOf(
+                toolchainAttribute to toolchain.provenance.projectionHash,
+                "javaContextHash" to context.view.contextHash,
+                "javaContextSchemaVersion" to context.contextSchemaVersion,
+            ),
+        )
+        val changed = "kotlin.${operation}EvidenceChanged"
+        val gate = DiagnosticsGate.authoritative(leaseKind, AuthoritativeDiagnosticsProvider { candidate ->
+            val replay = analyze(candidate, SemanticCancellationToken.NONE)
+            val compiled = checkNotNull(replay.value) { "$changed: compiler evidence is incomplete" }
+            val verified = when (candidate.hash) {
+                saved.hash -> verifiesBefore(compiled)
+                staged.hash -> verifiesAfter(compiled)
+                else -> false
+            }
+            check(verified && replay.javaOutputHash == javaOutputHash) {
+                "$changed: the Kotlin initializer differs from the reviewed evidence"
+            }
+            AuthoritativeDiagnosticsEvaluation(candidate, compiled.diagnostics)
+        })
+        return lease to gate
     }
 }

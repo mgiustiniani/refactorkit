@@ -422,20 +422,24 @@ final class KotlinCompilerUsageExtractor {
                     if (PsiTreeUtil.getParentOfType(expression, KtProperty.class, true) != property) continue;
                     if (!(expression instanceof KtBinaryExpression) &&
                         !(expression instanceof KtCallExpression) &&
-                        !(expression instanceof KtParenthesizedExpression)) continue;
+                        !(expression instanceof KtParenthesizedExpression) &&
+                        !(expression instanceof KtNameReferenceExpression)) continue;
                     String selection = expression.getText();
                     if (selection.isEmpty() || selection.length() > 256 || selection.indexOf('\n') >= 0) continue;
                     int start = expression.getTextRange().getStartOffset();
                     int end = expression.getTextRange().getEndOffset();
                     if (!ranges.add(start + ":" + end)) continue;
-                    if (usages.size() >= MAX_USAGES) throw failure("kotlin.usageLimitExceeded");
                     PsiElement block = property.getParent();
-                    boolean eligible = !property.isVar() && property.getAnnotationEntries().isEmpty() &&
+                    boolean directLocal = !property.isVar() && property.getAnnotationEntries().isEmpty() &&
                         block.getParent() instanceof KtNamedFunction &&
-                        ((KtNamedFunction) block.getParent()).getBodyExpression() == block &&
-                        literalIntAddition(expression, arithmetic) &&
+                        ((KtNamedFunction) block.getParent()).getBodyExpression() == block;
+                    boolean name = expression instanceof KtNameReferenceExpression;
+                    boolean eager = directLocal && (name || literalIntAddition(expression, arithmetic)) &&
                         isEagerLeftOperand(expression, initializer, arithmetic);
-                    String target = "local-initializer-expression-v1:" + (eligible ? declaration : -1);
+                    if (name && !eager) continue;
+                    if (usages.size() >= MAX_USAGES) throw failure("kotlin.usageLimitExceeded");
+                    String kind = name ? "local-initializer-reference-v1:" : "local-initializer-expression-v1:";
+                    String target = kind + (eager ? declaration : -1);
                     usages.add(new ExtractedUsage(path.toString(), target, selection, start, end));
                 }
             }
