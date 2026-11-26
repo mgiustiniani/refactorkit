@@ -3418,7 +3418,7 @@ The reconciled source set covers twenty-eight feature documents, 60 repository-u
 |`@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-int-to-long-preserves-existing-results`
 |`UC-KOTLIN-CHANGE-SIGNATURE`, `UC-APPLY-PATCH`, and `UC-ROLLBACK`.
 |`features/kotlin-jvm-change-signature-parameter-type.feature`
-|`@partial`. Kotlin MAIN in Maven and Gradle on JDK 21. See link:../daemon-protocol.md[the daemon protocol].
+|`@partial`. Maven and Gradle MAIN and owning Kotlin TEST on JDK 21. TEST covers temporary MAIN classes and compiled MAIN outputs. See link:../daemon-protocol.md[the daemon protocol].
 |Acceptance covers both return types, explicit caller conversion, range disclosure, unsupported bodies, effects, callable references, stale authority, and rollback.
 
 |REQ-KOTLIN-IMPORT-STYLE-001

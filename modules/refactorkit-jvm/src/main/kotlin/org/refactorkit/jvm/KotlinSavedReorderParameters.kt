@@ -62,6 +62,9 @@ object KotlinSavedReorderParameters {
     const val WIDEN_REBIND_CAPABILITY = "kotlinSavedChangeIntToLongParameterTypeLeaseRebind"
     const val WIDEN_APPLY_CAPABILITY = "kotlinSavedChangeIntToLongParameterTypeVerifiedApply"
     const val WIDEN_TARGET_FEATURE = "changeIntToLongParameterTargets"
+    const val TEST_WIDEN_TARGET_FEATURE = "changeTestIntToLongParameterTargets"
+    const val TEST_WIDEN_PREVIEW_CAPABILITY = "kotlinSavedTestChangeIntToLongParameterType"
+    const val TEST_WIDEN_APPLY_CAPABILITY = "kotlinSavedTestChangeIntToLongParameterTypeVerifiedApply"
     const val WIDEN_TOOLCHAIN_ATTRIBUTE = "kotlinSavedChangeIntToLongParameterTypeToolchain"
     const val WIDEN_LEASE_KIND = "kotlin-saved-change-int-to-long-parameter-type-v1"
     const val WIDEN_STALE_CODE = "kotlin.changeIntToLongParameterAuthorityStale"
@@ -306,9 +309,6 @@ object KotlinSavedReorderParameters {
     ): Pair<PatchPlan, DiagnosticsGate> {
         requireKotlinFile(path)
         val saved = context.snapshot
-        if (MixedKotlinReadService.isOwnedTestSource(saved, path)) {
-            refuse("kotlin.changeIntToLongParameterTargetUnsupported", "Change Parameter Type requires an owned Kotlin MAIN source")
-        }
         val authority = KotlinSavedLocalInitializerAuthority(context, path, toolchain, cancellation)
         val before = authority.previewEvidence(saved) ?: evidenceUnavailable()
         val compiler = before.value ?: evidenceUnavailable()
@@ -373,7 +373,9 @@ object KotlinSavedReorderParameters {
         val (lease, gate) = authority.authorize(WIDEN_OPERATION, WIDEN_LEASE_KIND, WIDEN_TOOLCHAIN_ATTRIBUTE, staged, edit, before,
             verifiesBefore = { KotlinSavedMethodAuthority.sameCompilerEvidence(it, compiler) },
             verifiesAfter = { KotlinSavedMethodAuthority.sameCompilerEvidence(it, transformed) },
-            additionalAttributes = KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved, compiler.diagnostics.isEmpty()),
+            additionalAttributes = if (before.testEvidence == null) {
+                KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved, compiler.diagnostics.isEmpty())
+            } else emptyMap(),
         )
         return PatchPlan(
             operation = WIDEN_OPERATION, status = PatchStatus.PREVIEW, snapshotHash = saved.hash, confidence = 1.0,

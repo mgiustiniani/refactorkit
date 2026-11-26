@@ -100,6 +100,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-preserves-other-callable-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-reorder-int-parameters-preserves-argument-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-test-reorder-int-parameters-preserves-test-bindings or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-int-to-long-preserves-test-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-int-to-long-preserves-existing-results or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-006#saved-kotlin-test-remove-int-parameter-preserves-test-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-006#saved-kotlin-remove-int-parameter-preserves-retained-arguments or " +
@@ -724,8 +725,19 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon widens a saved Kotlin integer parameter with {string} evidence")
     fun widenSavedKotlinParameter(mode: String) {
+        if (mode.startsWith("test-widen-")) return savedKotlinTestReads(mode)
         val source = root.resolve(path)
         val file = source.resolveSibling("Widening.kt")
+        Files.writeString(file, wideningFixture(Files.readAllLines(source).first(), mode))
+        before = images()
+        withSavedRefactoringDaemon { daemon, start -> verifyWidenParameter(file, mode, daemon, start(), start) }
+    }
+
+    private fun wideningMode(scope: String): String =
+        scope.removePrefix("test-widen-").removeSuffix("-cold").removeSuffix("-warm")
+
+    private fun wideningFixture(packageLine: String, scope: String, testOwner: String? = null): String {
+        val mode = wideningMode(scope)
         val returnType = if (mode == "long-body") "Long" else "Int"
         val body = when (mode) {
             "long-body" -> "value.toLong() * 2L"
@@ -733,113 +745,136 @@ class KotlinDraftAssistSteps {
             else -> "value * 2"
         }
         val positional = if (mode == "effects") "effect(7)" else "-2147483648"
-        val original = buildString {
-            appendLine(Files.readAllLines(source).first())
+        return buildString {
+            appendLine(packageLine)
+            if (testOwner != null) {
+                appendLine()
+                appendLine("import fixture.testonly.TestOnly as TestDependency")
+            }
             appendLine()
             appendLine("private fun widenForType(value: Int): $returnType = $body")
             appendLine("fun positional(): $returnType = /* 😀 */ widenForType($positional)")
             appendLine("fun named(): $returnType = widenForType(value  =  2147483647)")
+            if (testOwner != null) {
+                appendLine("fun dependency(): Boolean = $testOwner.fromJava().isNotEmpty() && TestDependency.token() == \"test\"")
+            }
             if (mode == "reference") appendLine("val reference = ::widenForType")
             if (mode == "effects") {
                 appendLine("private var trace = 0")
                 appendLine("private fun effect(input: Int): Int { trace += input; return input }")
             }
         }
-        Files.writeString(file, original)
-        before = images()
-        withSavedRefactoringDaemon { daemon, start ->
-            val authority = start()
-            val relative = root.relativize(file).joinToString("/")
-            val journal = root.resolve(".refactorkit/transactions")
-            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
-            val features = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
-                .associate { it.getValue("name").jsonPrimitive.content to it["features"]?.jsonObject }
-            val capability = "kotlinSavedChangeIntToLongParameterType"
-            assertEquals(JsonPrimitive(true), features["kotlin.changeSignatureParameters"]?.get("changeIntToLongParameterTargets"))
-            assertEquals(JsonPrimitive(true), features["refactor.preview"]?.get(capability))
-            assertEquals(JsonPrimitive(true), features["refactor.preview"]?.get("${capability}LeaseRebind"))
-            assertEquals(JsonPrimitive(true), features["refactor.apply"]?.get("${capability}VerifiedApply"))
-            val row = if (maven) 2 else 3
-            val selection = buildJsonObject {
-                put("languageId", "kotlin")
-                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
-                put("kotlinChangeSignaturePosition", buildJsonObject {
-                    put("path", relative)
-                    put("position", position(original.lines()[row].indexOf("widenForType"), row))
-                })
+    }
+
+    private fun verifyWidenParameter(
+        file: Path, scope: String, daemon: DaemonSession, authority: JsonObject, start: () -> JsonObject,
+    ) {
+        val test = scope.startsWith("test-widen-")
+        val mode = wideningMode(scope)
+        val original = Files.readString(file)
+        val returnType = if (mode == "long-body") "Long" else "Int"
+        val relative = root.relativize(file).joinToString("/")
+        val journal = root.resolve(".refactorkit/transactions")
+        fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+        val features = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+            .associate { it.getValue("name").jsonPrimitive.content to it["features"]?.jsonObject }
+        val capability = if (test) "kotlinSavedTestChangeIntToLongParameterType" else "kotlinSavedChangeIntToLongParameterType"
+        fun checkTestEvidence(result: JsonObject) {
+            if (test) {
+                val evidence = if (scope.endsWith("-warm")) "attested-main-output" else "saved-main-source-classes"
+                assertEquals(JsonPrimitive("test"), result["sourceSetKind"])
+                assertEquals(JsonPrimitive(evidence), result["javaEvidence"])
             }
-            val metadata = call("kotlin.changeSignatureParameters", JsonObject(authority + selection))
-            assertEquals(JsonPrimitive("ready"), metadata["status"], metadata.toString())
-            assertEquals(authority["expectedSnapshotHash"], metadata["snapshotHash"])
-            val parameter = metadata.getValue("parameters").jsonArray.single().jsonObject
-            assertEquals(JsonPrimitive("value"), parameter["name"])
-            assertEquals(JsonPrimitive("kotlin.Int"), parameter["type"])
-            assertEquals(JsonPrimitive(0), parameter["ordinal"])
-            val request = JsonObject(authority + selection + buildJsonObject {
-                put("operation", "changeSignature.changeParameterType")
-                put("arguments", buildJsonObject { put("name", "value"); put("type", "Long") })
-            })
-            fun refused(method: String, params: JsonObject, code: String) {
-                val failure = runCatching { call(method, params) }.exceptionOrNull() as? JsonRpcException
-                assertEquals(JsonPrimitive(code), failure?.data?.jsonObject?.get("refusalCode"), failure.toString())
-                assertFalse(Files.exists(journal))
-            }
-            val reason = when (mode) {
-                "body" -> "kotlin.changeIntToLongParameterBodyUnsupported"
-                "effects" -> "kotlin.changeIntToLongParameterArgumentUnproven"
-                "reference" -> "kotlin.reorderParametersReferencesIncomplete"
-                else -> null
-            }
-            if (reason != null) {
-                refused("refactor.preview", request, reason)
-                assertEquals(before, images())
-                return@withSavedRefactoringDaemon
-            }
-            val plan = call("refactor.preview", request)
-            assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
-            assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
-            val diff = plan.getValue("structuredDiff").jsonArray.single().jsonObject
-            assertEquals(JsonPrimitive("modifyFile"), diff["type"])
-            assertEquals(JsonPrimitive(relative), diff["path"])
-            val warnings = plan.getValue("warnings").jsonArray
-            if (returnType == "Int") {
-                assertTrue(warnings.single().jsonPrimitive.content.contains("-2147483648..2147483647"))
-                assertTrue(warnings.single().jsonPrimitive.content.contains("ArithmeticException"))
-            } else {
-                assertTrue(warnings.isEmpty())
-            }
-            assertEquals(before, images())
-            assertFalse(Files.exists(journal))
-            val id = "planId" to plan.getValue("planId")
-            if (mode == "drift") {
-                val changed = original.replace("value * 2", "value * 3")
-                Files.writeString(file, changed)
-                try {
-                    refused("refactor.apply", JsonObject(authority + id), "java.context.snapshotStale")
-                    assertEquals(changed, Files.readString(file))
-                } finally {
-                    Files.writeString(file, original)
-                }
-                return@withSavedRefactoringDaemon
-            }
-            assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
-            refused("refactor.apply", JsonObject(authority + id), "kotlin.changeIntToLongParameterAuthorityStale")
-            val renewed = start()
-            assertEquals(authority["javaContext"], renewed["javaContext"])
-            val applied = call("refactor.apply", JsonObject(renewed + id))
-            assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
-            assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
-            val expectedBody = if (returnType == "Int") "java.lang.Math.toIntExact(value) * 2" else "value * 2L"
-            val expected = original.replace("value: Int): $returnType = $body", "value: Long): $returnType = $expectedBody")
-                .replace("widenForType($positional)", "widenForType(($positional).toLong())")
-                .replace("value  =  2147483647", "value  =  (2147483647).toLong()")
-            assertEquals(expected, Files.readString(file))
-            val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
-            assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
-            assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
-            assertEquals(before, images())
-            savedRefactoringRolledBack = true
         }
+        assertEquals(JsonPrimitive(true), features["kotlin.changeSignatureParameters"]
+            ?.get(if (test) "changeTestIntToLongParameterTargets" else "changeIntToLongParameterTargets"))
+        assertEquals(JsonPrimitive(true), features["refactor.preview"]?.get(capability))
+        assertEquals(JsonPrimitive(true), features["refactor.preview"]?.get("kotlinSavedChangeIntToLongParameterTypeLeaseRebind"))
+        assertEquals(JsonPrimitive(true), features["refactor.apply"]?.get("${capability}VerifiedApply"))
+        val declarationRow = if (test) 4 else 2
+        val row = if (maven) declarationRow else declarationRow + 1
+        val selection = buildJsonObject {
+            put("languageId", "kotlin")
+            put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+            put("kotlinChangeSignaturePosition", buildJsonObject {
+                put("path", relative)
+                put("position", position(original.lines()[row].indexOf("widenForType"), row))
+            })
+        }
+        val metadata = call("kotlin.changeSignatureParameters", JsonObject(authority + selection))
+        assertEquals(JsonPrimitive("ready"), metadata["status"], metadata.toString())
+        assertEquals(authority["expectedSnapshotHash"], metadata["snapshotHash"])
+        checkTestEvidence(metadata)
+        val parameter = metadata.getValue("parameters").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("value"), parameter["name"])
+        assertEquals(JsonPrimitive("kotlin.Int"), parameter["type"])
+        assertEquals(JsonPrimitive(0), parameter["ordinal"])
+        val request = JsonObject(authority + selection + buildJsonObject {
+            put("operation", "changeSignature.changeParameterType")
+            put("arguments", buildJsonObject { put("name", "value"); put("type", "Long") })
+        })
+        fun refused(method: String, params: JsonObject, code: String) {
+            val failure = runCatching { call(method, params) }.exceptionOrNull() as? JsonRpcException
+            assertEquals(JsonPrimitive(code), failure?.data?.jsonObject?.get("refusalCode"), failure.toString())
+            assertFalse(Files.exists(journal))
+        }
+        val reason = when (mode) {
+            "body" -> "kotlin.changeIntToLongParameterBodyUnsupported"
+            "effects" -> "kotlin.changeIntToLongParameterArgumentUnproven"
+            "reference" -> "kotlin.reorderParametersReferencesIncomplete"
+            else -> null
+        }
+        if (reason != null) {
+            refused("refactor.preview", request, reason)
+            assertEquals(before, images())
+            return
+        }
+        val plan = call("refactor.preview", request)
+        assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
+        assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
+        checkTestEvidence(plan)
+        val diff = plan.getValue("structuredDiff").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("modifyFile"), diff["type"])
+        assertEquals(JsonPrimitive(relative), diff["path"])
+        val warnings = plan.getValue("warnings").jsonArray
+        if (returnType == "Int") {
+            assertTrue(warnings.single().jsonPrimitive.content.contains("-2147483648..2147483647"))
+            assertTrue(warnings.single().jsonPrimitive.content.contains("ArithmeticException"))
+        } else {
+            assertTrue(warnings.isEmpty())
+        }
+        assertEquals(before, images())
+        assertFalse(Files.exists(journal))
+        val id = "planId" to plan.getValue("planId")
+        if (mode == "drift") {
+            val changed = original.replace("value * 2", "value * 3")
+            Files.writeString(file, changed)
+            try {
+                refused("refactor.apply", JsonObject(authority + id), "java.context.snapshotStale")
+                assertEquals(changed, Files.readString(file))
+            } finally {
+                Files.writeString(file, original)
+            }
+            return
+        }
+        assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+        refused("refactor.apply", JsonObject(authority + id), "kotlin.changeIntToLongParameterAuthorityStale")
+        val renewed = start()
+        assertEquals(authority["javaContext"], renewed["javaContext"])
+        val applied = call("refactor.apply", JsonObject(renewed + id))
+        assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
+        assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
+        val expectedBody = if (returnType == "Int") "java.lang.Math.toIntExact(value) * 2" else "value * 2L"
+        val originalBody = if (returnType == "Int") "value * 2" else "value.toLong() * 2L"
+        val expected = original.replace("value: Int): $returnType = $originalBody", "value: Long): $returnType = $expectedBody")
+            .replace("widenForType(-2147483648)", "widenForType((-2147483648).toLong())")
+            .replace("value  =  2147483647", "value  =  (2147483647).toLong()")
+        assertEquals(expected, Files.readString(file))
+        val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+        assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
+        assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
+        assertEquals(before, images())
+        savedRefactoringRolledBack = true
     }
 
     @When("the daemon removes a saved Kotlin integer parameter with {string} evidence")
@@ -1865,6 +1900,7 @@ class KotlinDraftAssistSteps {
         val testReorder = case.startsWith("test-reorder-")
         val testAdd = case.startsWith("test-add-")
         val testRemove = case.startsWith("test-remove-")
+        val testWiden = case.startsWith("test-widen-")
         val testOrganize = case.startsWith("test-organize-")
         val testFormat = case.startsWith("test-format-")
         val extractMethod = case.startsWith("test-extract-method-")
@@ -1879,7 +1915,7 @@ class KotlinDraftAssistSteps {
         val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven", "test-references-cold",
             "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
             "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused")
-        if (withoutOutputs || (testRename || testDelete || testOrganize || testFormat || localInitializer || testMethod || testReorder || testAdd || testRemove) && !case.endsWith("-warm")) {
+        if (withoutOutputs || (testRename || testDelete || testOrganize || testFormat || localInitializer || testMethod || testReorder || testAdd || testRemove || testWiden) && !case.endsWith("-warm")) {
             prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
         }
         val module = if (maven) "app" else "lib"
@@ -2091,6 +2127,7 @@ class KotlinDraftAssistSteps {
         if (testReorder) Files.writeString(root.resolve(testPath), reorderFixture("package $namespace", case, owner))
         if (testAdd) Files.writeString(root.resolve(testPath), additionFixture("package $namespace", case, owner))
         if (testRemove) Files.writeString(root.resolve(testPath), removalFixture("package $namespace", case, owner))
+        if (testWiden) Files.writeString(root.resolve(testPath), wideningFixture("package $namespace", case, owner))
         val queriedPath = when (case) {
             "isolation", "main-isolated-error" -> "$mainPath/Isolation.kt".also { source ->
                 Files.writeString(root.resolve(source), "package $namespace\nimport fixture.testonly.TestOnly\nfun leak(): String = TestOnly.token()\n")
@@ -2108,6 +2145,10 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon(repository?.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
+            if (testWiden) {
+                verifyWidenParameter(root.resolve(testPath), case, daemon, authority, start)
+                return@withSavedRefactoringDaemon
+            }
             if (testRemove) {
                 verifyRemoveParameter(root.resolve(testPath), case, daemon, authority, start)
                 return@withSavedRefactoringDaemon

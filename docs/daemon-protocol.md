@@ -873,7 +873,7 @@ used by Reorder Parameters. It takes no `arguments` and returns an exact
 Send `operation: "changeSignature.changeParameterType"`, `languageId: "kotlin"`,
 the same saved cursor and authority, and `arguments: {"name":"value","type":"Long"}`.
 The initial scope is a private top-level function with one explicit `Int`
-parameter in the owning Kotlin MAIN source set. Direct positional and named
+parameter in the owning Kotlin MAIN or TEST source set. Direct positional and named
 calls from the same file keep their original argument bytes and labels,
 and each admitted Int literal or plain local Int read gains `.toLong()`.
 
@@ -894,6 +894,15 @@ required local or literal evidence returns
 `kotlin.changeIntToLongParameterArgumentUnproven`. Callable references
 and incomplete reference coverage use
 `kotlin.reorderParametersReferencesIncomplete`.
+
+For owning TEST, discover `changeTestIntToLongParameterTargets` on the
+reader, `kotlinSavedTestChangeIntToLongParameterType` on `refactor.preview`,
+and `kotlinSavedTestChangeIntToLongParameterTypeVerifiedApply` on
+`refactor.apply`. The request, lease rebind, numeric semantics, and rollback
+are the same. The read and preview carry `sourceSetKind: "test"` and
+`javaEvidence`, with `saved-main-source-classes` for temporary MAIN classes
+or `attested-main-output` for captured MAIN outputs. The proof uses the
+isolated TEST classpath and the bound MAIN class image.
 
 Saved Kotlin/JVM Extract Method
 
