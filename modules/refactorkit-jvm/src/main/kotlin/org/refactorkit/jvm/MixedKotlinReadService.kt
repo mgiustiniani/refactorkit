@@ -318,7 +318,7 @@ object MixedKotlinReadService {
         return MixedKotlinReadResult.Available(kotlin, emptySet(), checkedJava.outputHash, MixedKotlinJavaEvidence.CHECKED_JAVA_CONSUMER)
     }
 
-    private fun hasJavaClassCollision(javaJar: Path, classpath: List<Path>, workspace: Path): Boolean {
+    internal fun hasJavaClassCollision(javaJar: Path, classpath: List<Path>, workspace: Path): Boolean {
         val classes = JarFile(javaJar.toFile(), false).use { jar ->
             jar.entries().asSequence().map { it.name }.toList()
         }

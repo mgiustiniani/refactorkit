@@ -7,18 +7,15 @@ import org.refactorkit.core.DiagnosticsGate
 import org.refactorkit.core.OperationAuthorityLease
 import org.refactorkit.core.PatchPlan
 import org.refactorkit.core.PatchStatus
-import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.Symbol
+import org.refactorkit.core.SymbolId
 import org.refactorkit.core.WorkspaceEdit
 import org.refactorkit.core.WorkspaceEditIdentity
 import org.refactorkit.core.WorkspaceEditSimulator
 import org.refactorkit.java.JavaBoundContext
-import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerSymbolsResult
-import org.refactorkit.kotlin.KotlinJvmBuildModelProjector
-import org.refactorkit.kotlin.KotlinLanguageAdapter
 import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -27,6 +24,7 @@ import java.security.MessageDigest
 object KotlinSavedTopLevelFunctionMove {
     const val PREVIEW_CAPABILITY = "kotlinSavedTopLevelFunctionMove"
     const val REBIND_CAPABILITY = "kotlinSavedTopLevelFunctionMoveLeaseRebind"
+    const val LOCAL_JAVA_CAPABILITY = "kotlinSavedTopLevelFunctionMoveLocalJavaSource"
     const val APPLY_CAPABILITY = "kotlinSavedTopLevelFunctionMoveVerifiedApply"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedTopLevelFunctionMoveToolchain"
     const val LEASE_KIND = "kotlin-saved-top-level-function-move-v1"
@@ -52,26 +50,33 @@ object KotlinSavedTopLevelFunctionMove {
         if (context.view.sdk.none { it.platformHome == toolchain.jdkHome } ||
             !path.toString().endsWith(".kt") || saved.files.none { it.path.normalize() == path && it.languageId == "kotlin" }
         ) return refuse("kotlin.moveSavedSourceRequired", "Kotlin move requires a saved Kotlin source and the bound project SDK")
-        val compilerSnapshot = withoutOwnOutputs(saved)
-        val adapter = KotlinLanguageAdapter(KotlinCompilerDiagnostics(toolchain))
-        val symbols = when (val result = adapter.compilerSymbols(compilerSnapshot)) {
-            is KotlinCompilerSymbolsResult.Available -> result
-            is KotlinCompilerSymbolsResult.Refused -> return refuse(result.reason.code ?: "kotlin.moveEvidenceUnavailable", result.reason.message)
-            is KotlinCompilerSymbolsResult.Error -> return refuse(result.failure.code ?: "kotlin.moveEvidenceUnavailable", result.failure.message)
+        val compilerSnapshot = KotlinSavedJvmCompiler.withoutOwnOutputs(saved)
+        val evaluation = KotlinSavedJvmCompiler.evaluate(context, compilerSnapshot, path, toolchain, cancellation) { adapter ->
+            val symbols = when (val result = adapter.compilerSymbols(compilerSnapshot)) {
+                is KotlinCompilerSymbolsResult.Available -> result
+                is KotlinCompilerSymbolsResult.Refused ->
+                    return@evaluate refuse(result.reason.code ?: "kotlin.moveEvidenceUnavailable", result.reason.message).first to null
+                is KotlinCompilerSymbolsResult.Error ->
+                    return@evaluate refuse(result.failure.code ?: "kotlin.moveEvidenceUnavailable", result.failure.message).first to null
+            }
+            val target = symbols.index.symbols.singleOrNull {
+                it.kind == Symbol.Kind.FUNCTION && it.location.path.normalize() == path.normalize() &&
+                    cursor >= it.location.range.start && cursor < it.location.range.end &&
+                    symbols.declarations[it.id]?.isTopLevelFunction == true
+            } ?: return@evaluate refuse("kotlin.moveFunctionSelectionUnavailable",
+                "The saved cursor must select a unique top-level function declaration").first to null
+            KotlinJvmMoveDeclarationPlanner(adapter).preview(
+                compilerSnapshot, target.id, targetPackage, acceptExternalConsumerRisk,
+            ) to target.id
         }
-        val target = symbols.index.symbols.singleOrNull {
-            it.kind == Symbol.Kind.FUNCTION && it.location.path.normalize() == path.normalize() &&
-                cursor >= it.location.range.start && cursor < it.location.range.end &&
-                symbols.declarations[it.id]?.isTopLevelFunction == true
-        } ?: return refuse("kotlin.moveFunctionSelectionUnavailable", "The saved cursor must select a unique top-level function declaration")
-        val planner = KotlinJvmMoveDeclarationPlanner(adapter)
-        val plan = planner.preview(compilerSnapshot, target.id, targetPackage, acceptExternalConsumerRisk)
+        val (plan, selection) = evaluation.value
         if (plan.status == PatchStatus.REFUSED) return plan to null
         if (cancellation.isCancellationRequested()) return refuse("intelligence.cancelled", "Kotlin move preview was cancelled")
+        val targetId: SymbolId = checkNotNull(selection)
         val staged = WorkspaceEditSimulator.apply(saved, plan.workspaceEdit)
         val editHash = WorkspaceEditIdentity.sha256(plan.workspaceEdit)
-        val authorityParts = listOf(context.view.contextHash, saved.hash, compilerSnapshot.hash, staged.hash, editHash, target.id.value,
-            toolchain.provenance.projectionHash, path.toString(), cursor.toString())
+        val authorityParts = listOf(context.view.contextHash, saved.hash, compilerSnapshot.hash, staged.hash, editHash, targetId.value,
+            evaluation.javaOutputHash.orEmpty(), toolchain.provenance.projectionHash, path.toString(), cursor.toString())
         val evidenceHash = MessageDigest.getInstance("SHA-256").digest(authorityParts.joinToString("\u0000").toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
         val lease = OperationAuthorityLease(
@@ -86,17 +91,26 @@ object KotlinSavedTopLevelFunctionMove {
         )
         val gate = DiagnosticsGate.authoritative(LEASE_KIND, AuthoritativeDiagnosticsProvider { candidate ->
             context.authority.requireCurrent()
-            val diagnostics = when (candidate.hash) {
-                saved.hash -> {
-                    val verified = planner.preview(withoutOwnOutputs(candidate), target.id, targetPackage, acceptExternalConsumerRisk)
-                    check(verified.status == PatchStatus.PREVIEW && WorkspaceEditIdentity.sha256(verified.workspaceEdit) == editHash) {
+            check(candidate.hash == saved.hash || candidate.hash == staged.hash) {
+                "kotlin.moveEvidenceChanged: the workspace differs from the verified move images"
+            }
+            val projected = KotlinSavedJvmCompiler.withoutOwnOutputs(candidate)
+            val verified = KotlinSavedJvmCompiler.evaluate(context, projected, path, toolchain, SemanticCancellationToken.NONE) { adapter ->
+                val planner = KotlinJvmMoveDeclarationPlanner(adapter)
+                if (candidate.hash == staged.hash) {
+                    planner.diagnostics(projected)
+                } else {
+                    val fresh = planner.preview(projected, targetId, targetPackage, acceptExternalConsumerRisk)
+                    check(fresh.status == PatchStatus.PREVIEW && WorkspaceEditIdentity.sha256(fresh.workspaceEdit) == editHash) {
                         "kotlin.moveEvidenceChanged: the approved relocation no longer matches the compiler plan"
                     }
-                    verified.diagnosticsBefore
+                    fresh.diagnosticsBefore
                 }
-                staged.hash -> planner.diagnostics(withoutOwnOutputs(candidate))
-                else -> error("kotlin.moveEvidenceChanged: the workspace differs from the verified move images")
             }
+            check(verified.javaOutputHash == evaluation.javaOutputHash) {
+                "kotlin.moveEvidenceChanged: the classes compiled from saved Java sources changed"
+            }
+            val diagnostics = verified.value
             check(diagnostics.none { it.severity == Diagnostic.Severity.ERROR }) {
                 "kotlin.moveEvidenceChanged: the candidate no longer has clean mixed JVM diagnostics"
             }
@@ -104,28 +118,5 @@ object KotlinSavedTopLevelFunctionMove {
             AuthoritativeDiagnosticsEvaluation(candidate, diagnostics)
         })
         return plan.copy(snapshotHash = saved.hash, authorityLease = lease) to gate
-    }
-
-    private fun withoutOwnOutputs(snapshot: ProjectSnapshot): ProjectSnapshot {
-        val kotlinProvider = KotlinJvmBuildModelProjector.PROVIDER_ID
-        val kotlinModel = snapshot.buildModels.singleOrNull { it.providerId == kotlinProvider } ?: return snapshot
-        val root = snapshot.workspace.root
-        val ownOutputs = kotlinModel.modules.flatMap { it.sourceSets }.flatMap { it.outputDirectories }
-            .map { root.resolve(it).normalize() }.toSet()
-        fun externalInputs(paths: List<Path>) = paths.filterNot { root.resolve(it).normalize() in ownOutputs }
-        // K2 rebuilds the owned declarations from source. In Maven, the same directory
-        // also contains the Java-side view of Kotlin classes. JDT must see the fresh K2 output.
-        return snapshot.copy(buildModels = snapshot.buildModels.map { model ->
-            if (model.providerId !in setOf(kotlinProvider, "maven-effective-v1")) model else model.copy(
-                modules = model.modules.map { module ->
-                    module.copy(sourceSets = module.sourceSets.map { sourceSet ->
-                        sourceSet.copy(
-                            classpathEntries = externalInputs(sourceSet.classpathEntries),
-                            runtimeClasspathEntries = externalInputs(sourceSet.runtimeClasspathEntries),
-                        )
-                    })
-                },
-            )
-        })
     }
 }

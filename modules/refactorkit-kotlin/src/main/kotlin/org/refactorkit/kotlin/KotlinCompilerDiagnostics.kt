@@ -204,6 +204,10 @@ class KotlinCompilerDiagnostics private constructor(
         requestTimeoutMillis: Long,
         bridgeClass: Class<*>,
     ) : this(toolchain, ExecutionConfiguration(requestTimeoutMillis, bridgeClass))
+    /** Keep qualified disposable JVM inputs bound for every analysis by this instance. */
+    fun withEphemeralClasspath(classpath: List<Path>): KotlinCompilerDiagnostics =
+        KotlinCompilerDiagnostics(toolchain, execution.copy(ephemeralClasspath = classpath.toList()))
+
     fun analyze(snapshot: ProjectSnapshot): KotlinCompilerDiagnosticsResult = analyzeInternal(snapshot, emptyList(), null)
 
     /**
@@ -225,9 +229,17 @@ class KotlinCompilerDiagnostics private constructor(
      * Check whether named Kotlin diagnostics persist when K2 can resolve the selected saved Java source files.
      * The Java sources are read from the protected overlay and are never compiled into the workspace.
      */
-    fun analyzeWithJavaSources(snapshot: ProjectSnapshot, javaSources: List<Path>): KotlinCompilerDiagnosticsResult {
+    fun analyzeWithJavaSources(snapshot: ProjectSnapshot, javaSources: List<Path>): KotlinCompilerDiagnosticsResult =
+        analyzeWithJavaSourcesAndCompiledOutput(snapshot, javaSources, null)
+
+    /** Supplies bootstrap Kotlin classes while the overlay containing the Java sources is alive. */
+    fun analyzeWithJavaSourcesAndCompiledOutput(
+        snapshot: ProjectSnapshot,
+        javaSources: List<Path>,
+        consumer: ((Path) -> Unit)?,
+    ): KotlinCompilerDiagnosticsResult {
         require(javaSources.isNotEmpty() && javaSources.size <= 256)
-        return analyzeInternal(snapshot, emptyList(), null, namedDiagnostics = true, javaSources = javaSources)
+        return analyzeInternal(snapshot, emptyList(), consumer, namedDiagnostics = true, javaSources = javaSources)
     }
 
     fun analyzeWithNamedDiagnostics(
@@ -284,7 +296,7 @@ class KotlinCompilerDiagnostics private constructor(
             process = process,
             ephemeralClasspathHash = ephemeralClasspathHash,
         )
-        val ephemeralClasspath = runCatching { validateEphemeralClasspath(additionalClasspath) }.getOrElse {
+        val ephemeralClasspath = runCatching { validateEphemeralClasspath(execution.ephemeralClasspath + additionalClasspath) }.getOrElse {
             return refused("kotlin.ephemeralClasspathInvalid", "Ephemeral JVM classpath evidence is invalid", attestation())
         }
         ephemeralClasspathHash = hashEphemeralClasspath(ephemeralClasspath)
@@ -1361,6 +1373,7 @@ class KotlinCompilerDiagnostics private constructor(
         val bridgeClass: Class<*>,
         val captureLocalVariables: Boolean = false,
         val captureExternalJavaFields: Boolean = false,
+        val ephemeralClasspath: List<Path> = emptyList(),
     ) {
         init {
             require(requestTimeoutMillis in 1..REQUEST_TIMEOUT_MILLIS)

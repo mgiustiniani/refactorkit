@@ -192,6 +192,7 @@ Business Need: Move one compiler-proven public top-level Kotlin function as move
 
   @REQ-KOTLIN-MOVE-FUNCTION-001#saved-daemon-move-verifies-a-top-level-function-and-its-consumers @daemon-saved-move
   Scenario Outline: Saved daemon move verifies a top-level function and its consumers
+    A saved Kotlin file in the selected module resolves a call to local Java source throughout the move.
     Given a Kotlin draft assistance fixture on evaluated "<build>"
     When the daemon moves the saved top-level function with a "<consumer>" consumer
     Then the extended assistance uses exact compiler evidence and preserves the workspace

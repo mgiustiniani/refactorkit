@@ -331,13 +331,16 @@ class KotlinDraftAssistSteps {
         val consumerBefore = "package fixture.consumer\n\nimport fixture.pricing.price\n\n" +
             if (consumerKind == "callable reference") "val total: () -> Int = ::price\n"
             else "fun invoiceTotal(): Int = price() + 1\n"
-        val original = root.resolve(path)
-        Files.writeString(original, Files.readAllLines(original).first() +
-            "\nobject Greeter { @JvmStatic fun message(): String = \"java-kotlin\" }\n")
         fun write(file: String, text: String) {
             val target = root.resolve(file)
             Files.createDirectories(target.parent)
             Files.writeString(target, text)
+        }
+        if (!maven) {
+            val greeter = root.resolve(path)
+            Files.writeString(greeter, Files.readString(greeter).replace("Helper.fromJava()", "Bridge.fromJava()"))
+            write("lib/src/main/java/fixture/Bridge.java",
+                "package fixture; public final class Bridge { public static String fromJava() { return Helper.fromJava(); } }")
         }
         write(source, invoice)
         write(consumer, consumerBefore)
@@ -412,6 +415,7 @@ class KotlinDraftAssistSteps {
                 .associateBy { it.getValue("name").jsonPrimitive.content }
             val discovery = caps.getValue("refactor.preview").getValue("features").jsonObject
             assertEquals(JsonPrimitive(true), discovery["kotlinSavedTopLevelFunctionMove"])
+            assertEquals(JsonPrimitive(true), discovery["kotlinSavedTopLevelFunctionMoveLocalJavaSource"])
             assertEquals(JsonPrimitive(true), discovery["kotlinSavedTopLevelFunctionMoveLeaseRebind"])
             assertEquals(JsonPrimitive(true), caps.getValue("refactor.apply").getValue("features")
                 .jsonObject["kotlinSavedTopLevelFunctionMoveVerifiedApply"])

@@ -398,6 +398,14 @@ explicit imports. It checks old and new JVM identities and refuses known
 Java consumers and callable references. Public JVM identity changes require
 the caller to accept unknown external-consumer risk.
 
+`refactor.preview.features.kotlinSavedTopLevelFunctionMoveLocalJavaSource`
+qualifies an unrelated Kotlin caller of a Java main-source declaration in
+the same evaluated module. The move excludes local build outputs. K2 stages
+the selected Java sources in a read-only overlay so ECJ can compile them
+against fresh Kotlin classes, including when Java also calls Kotlin. The
+planner then runs with those disposable Java classes. Apply regenerates and
+checks the same Java class evidence for the reviewed source images.
+
 The review carries `managedWriteAuthority: "managed-stable"`.
 `affectedFiles` contains the source, destination, and edited consumer paths.
 `structuredDiff` includes one `renameFile` row with `path` and `newPath`.

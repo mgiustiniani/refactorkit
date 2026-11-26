@@ -5180,6 +5180,7 @@ class DaemonSession(
                 KotlinSavedFormatDocument.PREVIEW_CAPABILITY to true,
                 KotlinSavedFormatDocument.REBIND_CAPABILITY to true,
                 KotlinSavedTopLevelFunctionMove.PREVIEW_CAPABILITY to true,
+                KotlinSavedTopLevelFunctionMove.LOCAL_JAVA_CAPABILITY to true,
                 KotlinSavedTopLevelFunctionMove.REBIND_CAPABILITY to true,
             )),
             DaemonMethodCapability("c.preview", "experimental", true, false),
