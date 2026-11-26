@@ -283,6 +283,19 @@ class KotlinCompilerDiagnostics private constructor(
         return analyzeInternal(snapshot, emptyList(), consumer, namedDiagnostics = true, javaSources = javaSources)
     }
 
+    /** Bootstrap Java bindings from saved sources with the evaluated Kotlin compiler inputs. */
+    fun analyzeWithJavaSourcesAndCompiledOutput(
+        snapshot: ProjectSnapshot,
+        javaSources: List<Path>,
+        additionalClasspath: List<Path>,
+        moduleName: String,
+        consumer: (Path) -> Unit,
+    ): KotlinCompilerDiagnosticsResult {
+        require(javaSources.isNotEmpty() && javaSources.size <= 256)
+        require(moduleName.isNotBlank() && moduleName.length <= 128 && '\u0000' !in moduleName)
+        return analyzeInternal(snapshot, additionalClasspath, consumer, moduleName, namedDiagnostics = true, javaSources = javaSources)
+    }
+
     fun analyzeWithNamedDiagnostics(
         snapshot: ProjectSnapshot,
         additionalClasspath: List<Path>,

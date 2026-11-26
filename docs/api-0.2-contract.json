@@ -570,6 +570,7 @@
           "savedJvmTestIdentity": true,
           "mixedJavaTestOutputs": true,
           "javaCallsKotlinTestOutputs": true,
+          "reciprocalJavaKotlinTestOutputs": true,
           "exactUtf16Range": true,
           "contentSha256": true
         }

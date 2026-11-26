@@ -34,6 +34,7 @@ class KotlinSavedTestSourceSteps {
     private var maven = false
     private var mixed = false
     private var javaCallsKotlin = false
+    private var reciprocal = false
     private lateinit var kotlinApi: Path
     private lateinit var helper: Path
     private lateinit var helperOutput: Path
@@ -47,7 +48,8 @@ class KotlinSavedTestSourceSteps {
             .all { !System.getenv("REFACTORKIT_MIXED_JVM_$it").isNullOrBlank() },
             "Set the mixed JVM fixture, repository, compiler and JUnit paths to run native qualification")
         maven = build.startsWith("Maven")
-        javaCallsKotlin = build.endsWith("Java calls Kotlin")
+        reciprocal = build.endsWith("reciprocal TEST")
+        javaCallsKotlin = build.endsWith("Java calls Kotlin") || reciprocal
         mixed = build.endsWith("mixed TEST") || javaCallsKotlin
         if (javaCallsKotlin && maven) assumeTrue(!System.getenv("REFACTORKIT_MIXED_JVM_MAVEN").isNullOrBlank(),
             "Set the Maven executable to qualify the real TEST compiler output")
@@ -70,7 +72,7 @@ class KotlinSavedTestSourceSteps {
         testPath = "$testRoot/$pkg/CalculatorTest.kt"
         val test = root.resolve(testPath)
         Files.createDirectories(test.parent)
-        val expression = if (mixed && !javaCallsKotlin) "JavaTestSupport.answer()" else "6 * 7"
+        val expression = if (mixed && (!javaCallsKotlin || reciprocal)) "JavaTestSupport.answer()" else "6 * 7"
         Files.writeString(test, """
             package $pkg
             import org.junit.Test
@@ -181,6 +183,16 @@ class KotlinSavedTestSourceSteps {
                 Files.writeString(helper, saved)
             }
             mixedRefusals = listOf(withoutBinary, stale)
+            if (reciprocal) {
+                val existingMainOutput = root.resolve(if (maven) "app/target/classes" else "build/classes/java/main")
+                val foreign = existingMainOutput.resolve(className.substringBeforeLast('.').replace('.', '/') + "/JavaTestSupport.class")
+                Files.copy(helperOutput, foreign)
+                try {
+                    withRequest { lookup, params -> mixedRefusals += refusal(lookup(params)) }
+                } finally {
+                    Files.delete(foreign)
+                }
+            }
             if (javaCallsKotlin) {
                 val original = Files.readString(kotlinApi)
                 try {
@@ -209,6 +221,7 @@ class KotlinSavedTestSourceSteps {
             assertEquals("true", features.getValue("savedJvmTestIdentity").jsonPrimitive.content)
             if (mixed) assertEquals("true", features.getValue("mixedJavaTestOutputs").jsonPrimitive.content)
             if (javaCallsKotlin) assertEquals("true", features.getValue("javaCallsKotlinTestOutputs").jsonPrimitive.content)
+            if (reciprocal) assertEquals("true", features.getValue("reciprocalJavaKotlinTestOutputs").jsonPrimitive.content)
             val opened = call("project.open", buildJsonObject {
                 put("root", root.toString())
                 if (maven) put("mavenRepository", setting("MAVEN_REPOSITORY"))
@@ -275,8 +288,12 @@ class KotlinSavedTestSourceSteps {
             "kotlin.testSourceClassNotFound", "kotlin.testSourceOwnerUnavailable",
             "kotlin.testSourceLeaseStale", "java.context.contextStale"), refusals)
         if (mixed) {
-            val expected = listOf("kotlin.testJavaOutputsUnavailable", "kotlin.testJavaBinaryStale") +
-                if (javaCallsKotlin) listOf("kotlin.testKotlinBinaryStale") else emptyList()
+            val expected = buildList {
+                add("kotlin.testJavaOutputsUnavailable")
+                add("kotlin.testJavaBinaryStale")
+                if (reciprocal) add("kotlin.testJavaBinaryAmbiguous")
+                if (javaCallsKotlin) add("kotlin.testKotlinBinaryStale")
+            }
             assertEquals(expected, mixedRefusals)
         }
         assertEquals(before, images())
