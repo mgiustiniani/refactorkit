@@ -113,7 +113,7 @@ class KotlinMixedReferencesSteps {
         assertEquals(JsonPrimitive(true), capability.getValue("features").jsonObject["mixedJvmReferences"])
         val expected = buildList {
             add(location(kotlin, "fun localUse"))
-            when (coverage) {
+            when (coverage.removeSuffix(" with content hashes")) {
                 "Gradle Java and Kotlin" -> add(location("app/src/main/java/fixture/Main.java", "Greeter.message"))
                 "Maven Java and Kotlin" -> {
                     add(location("app/src/main/java/pkg/Runner.java", "Greeter.message"))
@@ -141,6 +141,19 @@ class KotlinMixedReferencesSteps {
         assertEquals(JsonPrimitive(expected.size + 1), limited["total"])
         assertEquals(JsonPrimitive(1), limited["returned"])
         assertEquals(JsonPrimitive(true), limited["truncated"])
+        if (coverage.endsWith(" with content hashes")) {
+            for (response in listOf(full, limited)) {
+                val paths = response.getValue("references").jsonArray.map {
+                    it.jsonObject.getValue("path").jsonPrimitive.content
+                }.toSet()
+                val expectedHashes = paths.associateWith { path ->
+                    val bytes = before.getValue(Path.of(path))
+                    JsonPrimitive(bytes.joinToString("") { "%02x".format(it) })
+                }
+                assertEquals(JsonObject(expectedHashes), response["referenceContentSha256"])
+            }
+            assertEquals(JsonPrimitive(true), capability.getValue("features").jsonObject["mixedJvmReferenceContentHashes"])
+        }
         assertEquals(before, images())
         assertFalse(Files.exists(workspace.resolve(".refactorkit/transactions")))
     }

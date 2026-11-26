@@ -1030,6 +1030,14 @@
               "type": "integer",
               "minimum": 0
             },
+            "referenceContentSha256": {
+              "type": "object",
+              "maxProperties": 1000,
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
             "references": {
               "type": "array",
               "maxItems": 1000,

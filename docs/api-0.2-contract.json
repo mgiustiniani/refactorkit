@@ -420,6 +420,7 @@
           "mixedJvmJavaContext": true,
           "kotlinDefinitionToolchain": true,
           "mixedJvmReferences": true,
+          "mixedJvmReferenceContentHashes": true,
           "typeDefinitionAtPosition": true,
           "javaSavedSnapshotTypeDefinition": true,
           "javaImmutableEditorOverlayTypeDefinition": true,

@@ -1559,6 +1559,22 @@ class DaemonSession(
         }
         val target = usages?.declaration ?: MixedKotlinReadService.definition(bound.context, cursor, evidence, compiler)
             ?: return refuse("kotlin.mixedDefinitionUnqualified", "No unique compiler-proven saved declaration exists at this Kotlin position")
+        val allReferences = usages?.let {
+            (it.uses + listOfNotNull(target.takeIf { includeDeclaration })).distinct().sortedWith(compareBy(
+                { ProtocolPath.serialize(it.path) }, { it.range.start }, { it.range.end },
+            ))
+        }.orEmpty()
+        val returnedReferences = if (usages == null) emptyList() else allReferences.take(limit)
+        val referenceHashes = if (usages != null) {
+            val sourcesByPath = index.sources.associateBy { it.path.normalize() }
+            val paths = returnedReferences.map { it.path.normalize() }.distinct()
+            JsonObject(paths.associate { path ->
+                val image = sourcesByPath[path] ?: return refuse(
+                    "kotlin.mixedReferenceSourceUnavailable", "A reference destination is absent from the attested saved snapshot",
+                )
+                ProtocolPath.serialize(path) to JsonPrimitive(image.contentSha256)
+            })
+        } else null
         return buildJsonObject {
             put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", kind)
             put("snapshotHash", index.snapshotHash); put("indexGeneration", index.generation)
@@ -1571,13 +1587,11 @@ class DaemonSession(
             if (usages == null) {
                 put("locations", buildJsonArray { add(intelligenceLocationToJson(target)) })
             } else {
-                val all = (usages.uses + listOfNotNull(target.takeIf { includeDeclaration })).distinct().sortedWith(compareBy(
-                    { ProtocolPath.serialize(it.path) }, { it.range.start }, { it.range.end },
-                ))
-                val returned = all.take(limit)
-                put("total", all.size); put("returned", returned.size); put("truncated", returned.size < all.size)
+                put("total", allReferences.size); put("returned", returnedReferences.size)
+                put("truncated", returnedReferences.size < allReferences.size)
                 put("complete", false); put("warningCount", 1)
-                put("references", buildJsonArray { returned.forEach { add(intelligenceLocationToJson(it)) } })
+                put("references", buildJsonArray { returnedReferences.forEach { add(intelligenceLocationToJson(it)) } })
+                put("referenceContentSha256", requireNotNull(referenceHashes))
             }
             put("sourceAuthority", buildJsonObject {
                 put("kind", "saved-snapshot"); put("path", ProtocolPath.serialize(source.path))
@@ -4740,6 +4754,7 @@ class DaemonSession(
                     "javaSavedSnapshotDefinition" to true,
                     "kotlinDefinitionToolchain" to true,
                     "mixedJvmReferences" to true,
+                    "mixedJvmReferenceContentHashes" to true,
                     "mixedJvmJavaContext" to true,
                     "typeDefinitionAtPosition" to true,
                     "javaSavedSnapshotTypeDefinition" to true,

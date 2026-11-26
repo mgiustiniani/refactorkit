@@ -202,6 +202,15 @@ is included only when its unique classpath origin is the owning Maven output
 or evaluated Gradle output/project JAR, and its class bytes match a fresh
 Kotlin compilation. Missing, stale and ambiguous origins omit Java ranges.
 
+When `intelligence.query.features.mixedJvmReferenceContentHashes` is true,
+a ready mixed references response includes `referenceContentSha256`. It is a
+map from the exact workspace-relative protocol paths in `references` to
+lowercase hexadecimal SHA-256 digests from the same saved snapshot.
+There is one entry per returned path, including the optional declaration.
+Results omitted by the limit do not add entries, and an empty result has
+an empty map. Consumers compare the digest to the file bytes before opening
+a returned range.
+
 This response always reports `completeness: "partial"` and `complete: false`.
 `total` counts the proven locations before the requested limit. Other Kotlin
 source sets, Java imports, unqualified usages and external consumers are

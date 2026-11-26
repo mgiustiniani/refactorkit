@@ -12,3 +12,9 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | Gradle reactor         | Gradle Java and Kotlin     |
       | Maven reactor          | Maven Java and Kotlin      |
       | Gradle stale producer  | Kotlin source set only     |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#returned-kotlin-reference-paths-carry-saved-content-hashes
+  Scenario: Returned Kotlin reference paths carry saved content hashes
+    Given a saved Kotlin reference reactor with "Maven reactor"
+    When the daemon requests bounded references at the Kotlin declaration
+    Then the references report "Maven Java and Kotlin with content hashes" with exact UTF-16 ranges and no source changes
