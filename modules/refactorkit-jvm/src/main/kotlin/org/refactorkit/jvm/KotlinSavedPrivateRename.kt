@@ -30,19 +30,23 @@ import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Path
 import java.security.MessageDigest
 
+enum class KotlinSavedPublicJvmTargetKind(val protocolId: String) { FUNCTION("function"), TYPE("type") }
+
 sealed interface KotlinSavedPrivateRenameResult {
     data class Ready(
         val plan: PatchPlan,
         val diagnosticsGate: DiagnosticsGate,
         val editedTokens: Int,
         val testJavaEvidence: MixedKotlinJavaEvidence?,
-        val publicJvm: Boolean = false,
+        val publicJvmTargetKind: KotlinSavedPublicJvmTargetKind? = null,
     ) : KotlinSavedPrivateRenameResult
     data class Refused(val code: String, val message: String) : KotlinSavedPrivateRenameResult
 }
 
 /** Snapshot-bound managed rename of file-private Kotlin functions, value parameters and local variables. */
 object KotlinSavedPrivateRename {
+    const val PUBLIC_JVM_TYPE_CAPABILITY = "kotlinSavedPublicJvmTypeCursorRename"
+    const val PUBLIC_JVM_TYPE_APPLY_CAPABILITY = "kotlinSavedPublicJvmTypeRenameVerifiedApply"
     const val PUBLIC_JVM_CAPABILITY = "kotlinSavedPublicJvmFunctionCursorRename"
     const val PUBLIC_JVM_APPLY_CAPABILITY = "kotlinSavedPublicJvmFunctionRenameVerifiedApply"
     const val CAPABILITY = "kotlinSavedPrivateCursorRename"
@@ -91,20 +95,25 @@ object KotlinSavedPrivateRename {
             compile(context, before, path, toolchain, cancellation, captureLocalVariables = true)?.compiler ?: return unavailable()
         } else catalogue.compiler
         val selection = indexed ?: selectedSymbol(compiler, path, cursor)
-        if (selection == null || selection.kind !in setOf(Symbol.Kind.FUNCTION, Symbol.Kind.PARAMETER, Symbol.Kind.VARIABLE)) {
+        val mainClass = selection?.kind == Symbol.Kind.CLASS && testScope == null
+        if (selection == null || (!mainClass && selection.kind !in setOf(Symbol.Kind.FUNCTION, Symbol.Kind.PARAMETER, Symbol.Kind.VARIABLE))) {
             return if (testScope == null) unsupported() else refused(
                 "kotlin.renameTestTargetUnsupported",
                 "Select a private top-level function, its value parameter, a simple local val or var, or a proven reference in saved Kotlin TEST",
             )
         }
         val evidence = compiler.declarations[selection.id] ?: return unavailable()
-        if (testScope == null && selection.kind == Symbol.Kind.FUNCTION && evidence.isTopLevelFunction &&
-            evidence.visibility == KotlinDeclarationVisibility.PUBLIC
-        ) {
-            return KotlinSavedPublicJvmFunctionRename.preview(
+        val publicJvmTarget = when (selection.kind) {
+            Symbol.Kind.CLASS -> evidence.isTopLevelDeclaration
+            Symbol.Kind.FUNCTION -> evidence.isTopLevelFunction
+            else -> false
+        }
+        if (testScope == null && publicJvmTarget && evidence.visibility == KotlinDeclarationVisibility.PUBLIC) {
+            return KotlinSavedPublicJvmRename.preview(
                 context, selection, evidence, newName, acceptExternalConsumerRisk, toolchain, cancellation,
             )
         }
+        if (selection.kind == Symbol.Kind.CLASS) return unsupported()
         if (evidence.visibility != KotlinDeclarationVisibility.PRIVATE) return refused(
             "kotlin.renameVisibilityUnsupported", "Saved-cursor rename requires a file-private Kotlin function or its value parameter",
         )

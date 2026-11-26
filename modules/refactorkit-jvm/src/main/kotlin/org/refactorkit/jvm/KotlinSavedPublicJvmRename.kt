@@ -25,8 +25,8 @@ import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Path
 import java.security.MessageDigest
 
-internal object KotlinSavedPublicJvmFunctionRename {
-    private const val GATE = "kotlin-saved-public-jvm-function-rename-v1"
+internal object KotlinSavedPublicJvmRename {
+    private const val GATE = "kotlin-saved-public-jvm-rename-v1"
     private const val OPERATION = "renameSymbol"
 
     fun preview(
@@ -38,10 +38,16 @@ internal object KotlinSavedPublicJvmFunctionRename {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
     ): KotlinSavedPrivateRenameResult {
-        if (!declaration.isTopLevelFunction || declaration.hasExtensionReceiver ||
-            declaration.isSuspendFunction || declaration.hasJvmNameEffect || declaration.jvmName != target.name ||
-            !declaration.jvmDescriptor.startsWith("(")
-        ) return incomplete()
+        val targetKind = when (target.kind) {
+            Symbol.Kind.CLASS -> if (declaration.isTopLevelDeclaration && '$' !in declaration.jvmOwner &&
+                declaration.jvmIdentity == declaration.jvmOwner && declaration.jvmDescriptor.isEmpty()
+            ) KotlinSavedPublicJvmTargetKind.TYPE else return incomplete()
+            Symbol.Kind.FUNCTION -> if (declaration.isTopLevelFunction && !declaration.hasExtensionReceiver &&
+                !declaration.isSuspendFunction && !declaration.hasJvmNameEffect && declaration.jvmName == target.name &&
+                declaration.jvmDescriptor.startsWith("(")
+            ) KotlinSavedPublicJvmTargetKind.FUNCTION else return incomplete()
+            else -> return incomplete()
+        }
         if (!acceptedRisk) return KotlinSavedPrivateRenameResult.Refused(
             "jvm.renameExternalConsumerApprovalRequired",
             "Public JVM rename requires explicit acceptance of unknown external-consumer risk",
@@ -51,20 +57,28 @@ internal object KotlinSavedPublicJvmFunctionRename {
         )
         val saved = context.snapshot
         val path = target.location.path
-        val identity = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, declaration.jvmOwner, target.name, declaration.jvmDescriptor)
+        val identity = when (targetKind) {
+            KotlinSavedPublicJvmTargetKind.TYPE -> typeIdentity(declaration.jvmOwner)
+            KotlinSavedPublicJvmTargetKind.FUNCTION ->
+                JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, declaration.jvmOwner, target.name, declaration.jvmDescriptor)
+        }
         fun prove(snapshot: ProjectSnapshot, member: JdtJavaJvmIdentity, token: SemanticCancellationToken):
-            KotlinJavaPublicTypeRenamePlanner.FunctionBindings? {
+            KotlinJavaPublicTypeRenamePlanner.SavedBindings? {
             val scoped = scopedMain(snapshot, path) ?: return null
             // K2 can bootstrap Java from source, but the rename catalogue needs stable binary JVM bindings.
             return KotlinSavedJvmCompiler.evaluate(context, scoped, path, toolchain, token) { adapter ->
-                KotlinJavaPublicTypeRenamePlanner(adapter).savedFunctionBindings(snapshot, scoped, member)
+                KotlinJavaPublicTypeRenamePlanner(adapter).savedBindings(snapshot, scoped, member)
             }.value
         }
 
         val before = prove(saved, identity, cancellation)?.takeIf { it.declaration == target.location } ?: return incomplete()
         val edit = before.edit(newName)
         val staged = WorkspaceEditSimulator.apply(saved, edit)
-        val renamedIdentity = identity.copy(memberName = newName)
+        val renamedIdentity = when (targetKind) {
+            KotlinSavedPublicJvmTargetKind.TYPE ->
+                typeIdentity(identity.ownerBinaryName.substringBeforeLast('.', "").let { if (it.isEmpty()) newName else "$it.$newName" })
+            KotlinSavedPublicJvmTargetKind.FUNCTION -> identity.copy(memberName = newName)
+        }
         val expected = before.relocate(saved, staged, target.name, newName)
         if (prove(staged, renamedIdentity, cancellation) != expected) return incomplete()
         if (cancellation.isCancellationRequested()) return KotlinSavedPrivateRenameResult.Refused(
@@ -100,11 +114,11 @@ internal object KotlinSavedPublicJvmFunctionRename {
         return KotlinSavedPrivateRenameResult.Ready(PatchPlan(
             operation = OPERATION, status = PatchStatus.PREVIEW, snapshotHash = saved.hash, confidence = 1.0,
             requiresUserApproval = true,
-            summary = "Rename public Kotlin JVM function '${target.name}' to '$newName' across ${before.locations.size} proven tokens.",
+            summary = "Rename public Kotlin JVM ${targetKind.protocolId} '${target.name}' to '$newName' across ${before.locations.size} proven tokens.",
             affectedFiles = edit.affectedFiles(), workspaceEdit = edit,
             warnings = listOf("Public JVM API rename: unknown external consumers were explicitly accepted for this preview."),
             riskLevel = RiskLevel.HIGH, evidence = RefactoringEvidence.NATIVE_AST, authorityLease = lease,
-        ), gate, before.locations.size, null, publicJvm = true)
+        ), gate, before.locations.size, null, publicJvmTargetKind = targetKind)
     }
 
     private fun scopedMain(snapshot: ProjectSnapshot, path: Path): ProjectSnapshot? {
@@ -163,8 +177,11 @@ internal object KotlinSavedPublicJvmFunctionRename {
         )
     }
 
+    private fun typeIdentity(owner: String) =
+        JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.TYPE, owner, "", "L${owner.replace('.', '/')};")
+
     private fun incomplete() = KotlinSavedPrivateRenameResult.Refused(
         "jvm.renameReferenceCompletenessUnavailable",
-        "Shared JVM rename requires an exact public top-level function binding and direct Kotlin and Java consumers in the same MAIN module",
+        "Shared JVM rename requires an exact public top-level declaration binding and direct Kotlin and Java consumers in the same MAIN module",
     )
 }

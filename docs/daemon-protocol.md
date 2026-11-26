@@ -671,7 +671,9 @@ Ask for explicit approval because callers outside the workspace may still
 refer to the old public name. A successful preview returns
 `renameScope: "public-jvm"`, the complete `affectedFiles` list,
 `structuredDiff` entries of type `modifyFile`, and a warning about external
-consumers. The existing private rename response has no `renameScope` field.
+consumers. Public previews identify the target with `renameTargetKind`.
+For function previews the value is `"function"`. The private response omits
+both public rename fields.
 
 The qualified cell requires a public, non-overloaded Kotlin function and
 direct Kotlin and Java calls in one effective Maven or synchronized Gradle
@@ -683,6 +685,18 @@ is read-only. Apply accepts a matching reissued Kotlin lease and rechecks
 both images under the transaction lock. `changedFiles` reports each modified
 path. Rollback restores the original bytes and checks the verified
 pre-image when reporting diagnostics.
+
+Discover public Kotlin class rename with
+`refactor.preview.features.kotlinSavedPublicJvmTypeCursorRename` and
+`refactor.apply.features.kotlinSavedPublicJvmTypeRenameVerifiedApply`.
+The same saved-cursor and consent request accepts a plain, public top-level
+class declaration or its direct Kotlin construction. The qualified cell
+covers no-argument constructions in Kotlin and Java in the owning MAIN
+module. Its preview reports `renameTargetKind: "type"` and modifies the
+declaration and callers in place. For example, `Models.kt` keeps its path
+when the class it declares is renamed. The daemon verifies the new JVM
+class and constructor identity and uses the same lease rebind, Apply and
+rollback contract.
 
 For Kotlin TEST, discover `kotlinSavedTestPrivateCursorRename` on
 `refactor.preview` and `kotlinSavedTestPrivateRenameVerifiedApply` on

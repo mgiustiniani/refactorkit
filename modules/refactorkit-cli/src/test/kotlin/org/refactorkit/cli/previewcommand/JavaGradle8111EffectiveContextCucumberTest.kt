@@ -123,6 +123,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-INLINE-VARIABLE-001#saved-kotlin-test-inline-variable-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-authorizes-only-a-closed-private-function-rename or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-authorizes-a-file-private-function-rename or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-type-rename-updates-java-and-kotlin-constructors or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-function-rename-updates-java-and-kotlin-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-parameters-and-local-variables or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-rename-rollback-reports-the-verified-restored-image or " +
@@ -3786,7 +3787,9 @@ class KotlinDraftAssistSteps {
 
     @When("a saved Kotlin function rename is requested with {string}")
     fun renameFromSavedCursor(consumer: String) {
-        if (consumer == "public JVM function") return publicJvmFunctionRename()
+        if (consumer == "public JVM function" || consumer == "public JVM type") {
+            return publicJvmRename(type = consumer == "public JVM type")
+        }
         if (consumer.startsWith("test-rename-")) {
             savedKotlinTestReads(consumer)
             return
@@ -4008,15 +4011,21 @@ class KotlinDraftAssistSteps {
         }
     }
 
-    private fun publicJvmFunctionRename() {
+    private fun publicJvmRename(type: Boolean) {
         val pkg = if (maven) "pkg" else "fixture"
         val javaName = if (maven) "Runner" else "Main"
         val javaRunner = if (maven) "app/src/main/java/pkg/Runner.java" else "src/main/java/fixture/Main.java"
         val java = javaRunner.substringBeforeLast('/') + "/JavaPublicCaller.java"
         val kotlinRoot = path.substringBeforeLast('/')
-        val declaration = "$kotlinRoot/PublicAnswers.kt"
+        val declaration = "$kotlinRoot/" + if (type) "Models.kt" else "PublicAnswers.kt"
         val caller = "$kotlinRoot/KotlinPublicCaller.kt"
-        val inputs = mapOf(
+        val oldName = if (type) "PublicAnswer" else "publicSeed"
+        val newName = if (type) "UpdatedAnswer" else "publicValue"
+        val inputs = if (type) mapOf(
+            declaration to "package $pkg\nclass PublicAnswer { fun value(): Int = 42 }\n",
+            caller to "package $pkg\nobject KotlinPublicCaller { @JvmStatic fun answer() = /* 😀 */ PublicAnswer().value() }\n",
+            java to "package $pkg; public class JavaPublicCaller { public static int answer() { return new PublicAnswer().value(); } }\n",
+        ) else mapOf(
             declaration to "package $pkg\npublic fun publicSeed(value: Int): Int = value + 1\n",
             caller to "package $pkg\nobject KotlinPublicCaller { @JvmStatic fun answer() = /* 😀 */ publicSeed(41) }\n",
             java to "package $pkg; public class JavaPublicCaller { public static int answer() { return PublicAnswersKt.publicSeed(41); } }\n",
@@ -4043,8 +4052,9 @@ class KotlinDraftAssistSteps {
                 val descriptor = methods.single { it["name"] == JsonPrimitive(method) }
                 assertEquals(JsonPrimitive(true), descriptor["features"]?.jsonObject?.get(feature))
             }
-            checkCapability("refactor.preview", "kotlinSavedPublicJvmFunctionCursorRename")
-            checkCapability("refactor.apply", "kotlinSavedPublicJvmFunctionRenameVerifiedApply")
+            val featureNoun = if (type) "Type" else "Function"
+            checkCapability("refactor.preview", "kotlinSavedPublicJvm${featureNoun}CursorRename")
+            checkCapability("refactor.apply", "kotlinSavedPublicJvm${featureNoun}RenameVerifiedApply")
             val opened = call("project.open", buildJsonObject {
                 put("root", root.toString())
                 if (maven) put("mavenRepository", setting("MAVEN_REPOSITORY"))
@@ -4085,10 +4095,10 @@ class KotlinDraftAssistSteps {
                 put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
                 put("kotlinRenamePosition", buildJsonObject {
                     put("path", selection)
-                    put("position", position(inputs.getValue(selection).lines()[1].indexOf("publicSeed") + 2, 1))
+                    put("position", position(inputs.getValue(selection).lines()[1].indexOf(oldName) + 2, 1))
                 })
                 put("arguments", buildJsonObject {
-                    put("newName", "publicValue")
+                    put("newName", newName)
                     risk?.let { put("acceptExternalConsumerRisk", it) }
                 })
             })
@@ -4106,6 +4116,7 @@ class KotlinDraftAssistSteps {
             val plan = call("refactor.preview", preview(authority, JsonPrimitive(true)))
             assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
             assertEquals(JsonPrimitive("public-jvm"), plan["renameScope"])
+            assertEquals(JsonPrimitive(if (type) "type" else "function"), plan["renameTargetKind"])
             assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
             assertEquals(JsonPrimitive(3), plan["provenRenameTokenCount"])
             assertEquals(inputs.keys.map(::JsonPrimitive).toSet(), plan.getValue("affectedFiles").jsonArray.toSet())
@@ -4129,7 +4140,7 @@ class KotlinDraftAssistSteps {
             assertEquals(inputs.keys.map(::JsonPrimitive).toSet(), appliedChanges.map { it["path"] }.toSet())
             assertTrue(appliedChanges.all { it["change"] == JsonPrimitive("modify") })
             inputs.forEach { (name, original) ->
-                assertEquals(original.replace("publicSeed", "publicValue"), Files.readString(root.resolve(name)))
+                assertEquals(original.replace(oldName, newName), Files.readString(root.resolve(name)))
             }
             val undo = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
             assertEquals(JsonPrimitive("rolledBack"), undo["status"], undo.toString())

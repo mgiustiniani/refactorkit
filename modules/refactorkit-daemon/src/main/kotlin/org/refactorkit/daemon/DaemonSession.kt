@@ -2938,7 +2938,9 @@ class DaemonSession(
             "managedWriteAuthority" to JsonPrimitive("managed-stable"),
             "contextHash" to JsonPrimitive(bound.context.view.contextHash),
             "provenRenameTokenCount" to JsonPrimitive(result.editedTokens),
-        ) + (if (result.publicJvm) mapOf("renameScope" to JsonPrimitive("public-jvm")) else emptyMap()) +
+        ) + (result.publicJvmTargetKind?.let {
+            mapOf("renameScope" to JsonPrimitive("public-jvm"), "renameTargetKind" to JsonPrimitive(it.protocolId))
+        } ?: emptyMap()) +
             (result.testJavaEvidence?.let {
                 mapOf("sourceSetKind" to JsonPrimitive("test"), "javaEvidence" to JsonPrimitive(it.protocolId))
             } ?: emptyMap()))
@@ -5706,6 +5708,7 @@ class DaemonSession(
             ),
             DaemonMethodCapability("typescript.refactorings", "additive-api-0.2", true, false),
             DaemonMethodCapability("refactor.preview", "beta-contract", true, false, mapOf(
+                KotlinSavedPrivateRename.PUBLIC_JVM_TYPE_CAPABILITY to true,
                 KotlinSavedPrivateRename.PUBLIC_JVM_CAPABILITY to true,
                 KotlinSavedPrivateRename.CAPABILITY to true, KotlinSavedPrivateRename.REBIND_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_CAPABILITY to true,
@@ -5759,6 +5762,7 @@ class DaemonSession(
             DaemonMethodCapability("refactor.editor.recover","experimental",true,false,mapOf("durableRecovery" to true,"guardedInverse" to true)),
             DaemonMethodCapability("refactor.editor.transactions","experimental",true,false,mapOf("durableDiscovery" to true)),
             DaemonMethodCapability("refactor.apply", "beta-contract", true, true, mapOf(
+                KotlinSavedPrivateRename.PUBLIC_JVM_TYPE_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.PUBLIC_JVM_APPLY_CAPABILITY to true,
                 "kotlinSavedPrivateRenameVerifiedApply" to true,
                 KotlinSavedPrivateRename.TEST_APPLY_CAPABILITY to true,
