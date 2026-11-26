@@ -75,6 +75,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-checks-a-valid-jvm-cycle-before-build or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-references-include-bound-same-module-kotlin-tests or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-function-references-stay-in-the-owning-test-source-set or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-test-drafts-use-the-owning-test-classpath or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
@@ -1094,8 +1095,9 @@ class KotlinDraftAssistSteps {
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
         val testReferences = case.startsWith("test-references-")
         val ownedReferences = case.startsWith("test-owned-references-")
+        val testEditor = case.startsWith("editor-test-")
         val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven", "test-references-cold",
-            "test-owned-references-cold", "test-owned-references-bad")
+            "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold")
         if (withoutOutputs) prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
         val module = if (maven) "app" else "lib"
         val namespace = if (maven) "pkg" else "fixture"
@@ -1187,6 +1189,10 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon(repository?.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
+            if (testEditor) {
+                verifyKotlinTestDraft(daemon, authority, testPath, namespace, withoutOutputs)
+                return@withSavedRefactoringDaemon
+            }
             val request = JsonObject(authority + mapOf("requestId" to JsonPrimitive("test-diagnostics"), "path" to JsonPrimitive(queriedPath)))
             if (testReferences) {
                 val greeter = "$mainPath/Greeter.kt"
@@ -1357,6 +1363,74 @@ class KotlinDraftAssistSteps {
         }
         if (withoutOutputs) Files.walk(root).use { paths ->
             assertFalse(paths.anyMatch { it.toString().endsWith(".class") || it.toString().endsWith(".kotlin_module") })
+        }
+    }
+
+    private fun verifyKotlinTestDraft(
+        daemon: DaemonSession,
+        authority: JsonObject,
+        path: String,
+        namespace: String,
+        cold: Boolean,
+    ) {
+        val line = "fun both(): String = /* 😀 */ Greeter.message() + fixture.testonly.TestOnly.token()"
+        val incomplete = "fun prefix(): String = localDraftJo(\"x\", 7)"
+        val text = "package $namespace\nprivate fun localDraftJoin(text: String, count: Int): String = text + count\n$line\n$incomplete\n"
+        val valid = text.replace("localDraftJo(\"x\", 7)", "localDraftJoin(\"x\", 7)")
+        fun request(kind: String, draft: String, row: Int, column: Int, version: Int) = JsonObject(authority + buildJsonObject {
+            put("requestId", "test-draft-$version")
+            put("kind", kind); put("languageId", "kotlin"); put("path", path)
+            put("position", position(column, row))
+            put("expectedDocumentVersion", version)
+            put("expectedDocumentSha256", sha(draft.toByteArray(Charsets.UTF_8)))
+            put("sourceAuthority", buildJsonObject {
+                put("kind", "immutable-editor-overlay")
+                put("documents", buildJsonArray { add(buildJsonObject {
+                    put("path", path); put("version", version); put("content", draft)
+                }) })
+            })
+        })
+        fun query(kind: String, draft: String, row: Int, column: Int, version: Int): JsonObject {
+            val response = daemon.dispatch("intelligence.query", request(kind, draft, row, column, version)).jsonObject
+            assertEquals(JsonPrimitive("ready"), response["status"], response.toString())
+            assertEquals(JsonPrimitive("test"), response["sourceSetKind"])
+            assertEquals(JsonPrimitive(if (cold) "saved-main-source-classes" else "attested-main-output"), response["javaEvidence"])
+            val source = response.getValue("sourceAuthority").jsonObject
+            assertEquals(authority["expectedSnapshotHash"], source["baseSnapshotHash"])
+            val document = source.getValue("documents").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive(path), document["path"])
+            assertEquals(JsonPrimitive(version), document["version"])
+            assertEquals(JsonPrimitive(sha(draft.toByteArray(Charsets.UTF_8))), document["contentSha256"])
+            assertFalse("planId" in response || "transactionId" in response)
+            return response
+        }
+        val prefixColumn = incomplete.indexOf("localDraftJo")
+        val completion = query("completion", text, 3, prefixColumn + "localDraftJo".length, 21)
+        val item = completion.getValue("items").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("localDraftJoin"), item["label"])
+        assertEquals(buildJsonObject {
+            put("start", position(prefixColumn, 3))
+            put("end", position(prefixColumn + "localDraftJo".length, 3))
+        }, item["replacementRange"])
+        val candidates = listOf(
+            "message" to "$namespace.Greeter#message()Ljava/lang/String;",
+            "token" to "fixture.testonly.TestOnly#token()Ljava/lang/String;",
+        )
+        for ((index, candidate) in candidates.withIndex()) {
+            val (name, label) = candidate
+            val start = line.indexOf(name)
+            val hover = query("hover", valid, 2, start, 22 + index)
+            assertEquals(JsonPrimitive(label), hover.getValue("contents").jsonArray.single().jsonObject["value"])
+            assertEquals(buildJsonObject {
+                put("start", position(start, 2)); put("end", position(start + name.length, 2))
+            }, hover["range"])
+        }
+        val hoverRequest = request("hover", valid, 2, line.indexOf("message"), 24)
+        val stale = listOf("expectedDocumentVersion" to JsonPrimitive(23), "expectedDocumentSha256" to JsonPrimitive("0".repeat(64)))
+        for ((key, value) in stale) {
+            val response = daemon.dispatch("intelligence.query", JsonObject(hoverRequest + (key to value))).jsonObject
+            assertEquals(JsonPrimitive("refused"), response["status"], response.toString())
+            assertEquals(JsonPrimitive("kotlin.draftAuthorityStale"), response["error"]?.jsonObject?.get("code"))
         }
     }
 

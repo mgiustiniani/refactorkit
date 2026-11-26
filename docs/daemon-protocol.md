@@ -466,6 +466,25 @@ Named arguments, general receiver chains and enumeration of binary JVM
 members are outside this qualification. Requests are read-only and carry
 no authority to apply edits.
 
+### Kotlin TEST draft assistance
+
+Discover `kotlinTestDraftCompletion`, `kotlinTestDraftHover` and
+`kotlinTestDraftSignatureHelp` on `intelligence.query`. The overlay documents
+must all belong to the selected Kotlin TEST compilation in one module.
+The compiler uses that TEST classpath and saved MAIN classes. It uses
+temporary classes built from saved MAIN before the first build.
+Completion covers the existing compiler-checked source-function shapes.
+Hover also covers proven JVM callables from MAIN and TEST dependencies.
+Signature help uses a bound Kotlin declaration and a checked call or continuation.
+
+Replies add `sourceSetKind: "test"` and `javaEvidence` with
+`"saved-main-source-classes"` or `"attested-main-output"`. They attest the
+overlay, document versions and content hashes. For a request-side guard, supply
+both `expectedDocumentVersion` and `expectedDocumentSha256`.
+A mismatch returns `kotlin.draftAuthorityStale`. Match the reply to the current
+buffer identity again before using its results. Add Missing Import requires
+separate TEST candidate and import-binding evidence and currently refuses TEST.
+
 ### Kotlin Add Missing Import
 
 Discover `intelligence.query.features.kotlinDraftAddMissingImport`. Send

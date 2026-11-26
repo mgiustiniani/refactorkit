@@ -44,3 +44,16 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | build        |
       | Maven        |
       | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-test-drafts-use-the-owning-test-classpath
+  Scenario Outline: Versioned Kotlin TEST drafts use the owning TEST classpath
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case              |
+      | Maven        | editor-test-cold  |
+      | Gradle multi | editor-test-cold  |
+      | Maven        | editor-test-warm  |
+      | Gradle multi | editor-test-warm  |

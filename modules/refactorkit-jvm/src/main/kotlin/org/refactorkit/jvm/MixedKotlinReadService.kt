@@ -105,13 +105,14 @@ object MixedKotlinReadService {
         captureLocalVariables: Boolean = false,
         captureExternalJavaFields: Boolean = false,
         captureImportScope: Boolean = false,
+        testEditorDocuments: Set<Path>? = null,
     ): MixedKotlinReadResult {
         val saved = context.snapshot
         require(draft.workspace == saved.workspace && draft.buildModels == saved.buildModels &&
             draft.classpathEvidence == saved.classpathEvidence) { "Draft must preserve the bound project context" }
         return analyzeSnapshot(context, draft, path, toolchain, cancellation, captureReferenceBinaries = false,
             captureLocalVariables = captureLocalVariables, captureExternalJavaFields = captureExternalJavaFields,
-            captureImportScope = captureImportScope)
+            captureImportScope = captureImportScope, testEditorDocuments = testEditorDocuments)
     }
 
     private fun analyzeSnapshot(
@@ -124,6 +125,7 @@ object MixedKotlinReadService {
         captureLocalVariables: Boolean = false,
         captureExternalJavaFields: Boolean = false,
         captureImportScope: Boolean = false,
+        testEditorDocuments: Set<Path>? = null,
         savedNavigation: KotlinCompilerSavedNavigation? = null,
         upstreamCursor: SourceLocation? = null,
     ): MixedKotlinReadResult {
@@ -150,9 +152,17 @@ object MixedKotlinReadService {
         if (testRead && upstreamCursor != null) return MixedKotlinReadResult.Refused(
             KotlinUpstreamJavaDefinition.NOT_APPLICABLE, "Upstream definition applies to MAIN",
         )
-        if (testRead && (snapshot !== context.snapshot || savedNavigation != null)) {
-            return unavailable("This Kotlin query requires a qualified MAIN source set")
-        }
+        if (testRead && (savedNavigation != null ||
+                snapshot !== context.snapshot && (testEditorDocuments == null || captureImportScope))
+        ) return unavailable("This Kotlin query requires a qualified MAIN source set")
+        if (testRead && testEditorDocuments != null &&
+            (path !in testEditorDocuments || testEditorDocuments.any { document ->
+                context.snapshot.owningBuildSourceRoots(document).singleOrNull {
+                    it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && !it.generated
+                }?.let { it.module.id == kotlinOwner.module.id && it.sourceSet.id == kotlinOwner.sourceSet.id } != true
+            })
+        ) return MixedKotlinReadResult.Refused("kotlin.testDraftScopeUnavailable",
+            "Every draft document must belong to the same qualified Kotlin TEST source set")
         val expectedKind = if (testRead) SourceSetKind.TEST else SourceSetKind.MAIN
         val javaSet = when {
             sourceSet.kind == expectedKind -> sourceSet
@@ -174,7 +184,7 @@ object MixedKotlinReadService {
 
         if (testRead) return KotlinTestSourceReads.analyze(
             context, model, module, sourceSet, javaSet, kotlinOwner.sourceSet.sourceRoots,
-            kotlinEnvironment, toolchain, cancellation,
+            kotlinEnvironment, toolchain, cancellation, snapshot,
         )
 
         val includeUpstream = captureImportScope || upstreamCursor != null

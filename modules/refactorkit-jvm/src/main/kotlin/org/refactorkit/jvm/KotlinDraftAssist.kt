@@ -28,7 +28,11 @@ sealed interface KotlinDraftAssistPayload {
 }
 
 sealed interface KotlinDraftAssistResult {
-    data class Ready(val payload: KotlinDraftAssistPayload, val provenanceHash: String) : KotlinDraftAssistResult
+    data class Ready(
+        val payload: KotlinDraftAssistPayload,
+        val provenanceHash: String,
+        val testJavaEvidence: MixedKotlinJavaEvidence?,
+    ) : KotlinDraftAssistResult
     data class Refused(val code: String, val message: String) : KotlinDraftAssistResult
 }
 
@@ -72,13 +76,15 @@ object KotlinDraftAssist {
         }
         if (cancellation.isCancellationRequested()) return cancelled()
         val proofs = mutableListOf<String>()
+        var testJavaEvidence: MixedKotlinJavaEvidence? = null
         fun compile(snapshot: ProjectSnapshot): KotlinCompilerDiagnosticsResult.Available? {
             if (cancellation.isCancellationRequested()) return null
-            val result = (analyze(snapshot) as? MixedKotlinReadResult.Available)?.compiler
-                as? KotlinCompilerDiagnosticsResult.Available ?: return null
+            val mixed = analyze(snapshot) as? MixedKotlinReadResult.Available ?: return null
+            val result = mixed.compiler as? KotlinCompilerDiagnosticsResult.Available ?: return null
             if (result.symbolFailure != null || result.diagnostics.any { it.severity == Diagnostic.Severity.ERROR } ||
                 result.attestation.process == null
             ) return null
+            if (mixed.testMainClasses != null) testJavaEvidence = mixed.javaEvidence
             proofs += listOf(result.attestation.snapshotHash, result.attestation.toolchainProjectionHash,
                 result.attestation.buildProjectionHash, result.attestation.ephemeralClasspathHash).joinToString("\u0000")
             return result
@@ -162,7 +168,7 @@ object KotlinDraftAssist {
             (listOf(contextHash, overlay.baseSnapshotHash, overlay.overlayHash, kind.name, path.toString(), point.toString()) + proofs)
                 .joinToString("\u0000").toByteArray(Charsets.UTF_8),
         ).joinToString("") { "%02x".format(it) }
-        return KotlinDraftAssistResult.Ready(payload, hash)
+        return KotlinDraftAssistResult.Ready(payload, hash, testJavaEvidence)
     }
 
     private fun missingImport(

@@ -1557,7 +1557,8 @@ class DaemonSession(
         val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
             val overlay = parseIntelligenceOverlay(params.getValue("sourceAuthority").jsonObject, context.snapshot, "kotlin")
             val quickFix = operation == KotlinDraftAssistKind.ADD_MISSING_IMPORT
-            val stale = quickFix && !matchesKotlinQuickFixDocument(params, overlay, path)
+            val verifyDocument = quickFix || "expectedDocumentVersion" in params || "expectedDocumentSha256" in params
+            val stale = verifyDocument && !matchesKotlinDraftDocument(params, overlay, path)
             val assist = if (stale) {
                 KotlinDraftAssistResult.Refused("kotlin.draftAuthorityStale", "The selected Kotlin document version or hash is stale")
             } else {
@@ -1565,7 +1566,10 @@ class DaemonSession(
                     overlay, operation, path, SourcePosition(line, character), limit, context.view.contextHash, cancellation,
                     quickFixContext = context.takeIf { quickFix },
                 ) { snapshot ->
-                    MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, cancellation, captureImportScope = quickFix)
+                    MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, cancellation,
+                        captureImportScope = quickFix,
+                        testEditorDocuments = overlay.documents.map { it.path }.toSet().takeUnless { quickFix },
+                    )
                 }
             }
             overlay to assist
@@ -1582,6 +1586,10 @@ class DaemonSession(
             put("providerId", KotlinDraftAssist.PROVIDER_ID); put("backend", KotlinCompilerDiagnostics.SYMBOL_BACKEND)
             put("evidence", "compiler"); put("provenanceHash", assist.provenanceHash)
             put("sourceAuthority", overlaySourceAuthority(overlay))
+            assist.testJavaEvidence?.let {
+                put("sourceSetKind", "test")
+                put("javaEvidence", it.protocolId)
+            }
             when (val payload = assist.payload) {
                 is KotlinDraftAssistPayload.AddMissingImport -> put("actions", buildJsonArray { add(buildJsonObject {
                     put("id", "kotlin.addMissingImport")
@@ -1623,7 +1631,7 @@ class DaemonSession(
         }
     }
 
-    private fun matchesKotlinQuickFixDocument(params: JsonObject, overlay: ImmutableEditorOverlay, path: Path): Boolean {
+    private fun matchesKotlinDraftDocument(params: JsonObject, overlay: ImmutableEditorOverlay, path: Path): Boolean {
         val version = (params["expectedDocumentVersion"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.longOrNull
             ?.takeIf { it >= 0 } ?: missing("expectedDocumentVersion")
         val hash = (params["expectedDocumentSha256"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
@@ -5346,6 +5354,9 @@ class DaemonSession(
                     "kotlinDraftOpenCallSignatureHelp" to true,
                     "kotlinDraftReceiverCompletion" to true,
                     "kotlinDraftJvmBindingHover" to true,
+                    "kotlinTestDraftCompletion" to true,
+                    "kotlinTestDraftHover" to true,
+                    "kotlinTestDraftSignatureHelp" to true,
                     "kotlinDraftAddMissingImport" to true,
                     "kotlinDraftAddMissingImportJarAndWorkspaceTypes" to true,
                     "mixedJvmJavaContext" to true,

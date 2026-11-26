@@ -48,6 +48,7 @@ internal object KotlinTestSourceReads {
         environment: JavaBuildSourceSetContext,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
+        testSnapshot: ProjectSnapshot,
     ): MixedKotlinReadResult {
         val saved = context.snapshot
         val workspace = saved.workspace.root
@@ -62,7 +63,7 @@ internal object KotlinTestSourceReads {
         }
         val mainRoots = main.flatMap { it.sourceRoots }
         val generated = main.flatMap { it.generatedSourceRoots } + sourceSet.generatedSourceRoots + javaTest.generatedSourceRoots
-        val tests = saved.files.filter { it.languageId == "kotlin" && kotlinRoots.any(it.path::startsWith) }
+        val tests = testSnapshot.files.filter { it.languageId == "kotlin" && kotlinRoots.any(it.path::startsWith) }
         val javaMain = saved.files.filter { it.languageId == "java" && mainRoots.any(it.path::startsWith) }
         if (javaMain.isEmpty() || tests.isEmpty() ||
             (tests + javaMain).any { file -> generated.any(file.path::startsWith) } ||
@@ -86,7 +87,7 @@ internal object KotlinTestSourceReads {
         val captured = existing.map { evidence[it]?.distinct()?.singleOrNull() ?: return unavailable("MAIN output evidence is missing") }
         val testSet = sourceSet.copy(classpathEntries = external, moduleDependencies = emptyList())
         val projected = KotlinJvmBuildModelIntegration.attach(
-            saved.copy(files = tests, buildModels = listOf(model.copy(modules = listOf(module.copy(sourceSets = listOf(testSet)))))),
+            testSnapshot.copy(files = tests, buildModels = listOf(model.copy(modules = listOf(module.copy(sourceSets = listOf(testSet)))))),
             toolchain,
         )
         val scratch = runCatching { Files.createTempDirectory("refactorkit-kotlin-test-main-") }
