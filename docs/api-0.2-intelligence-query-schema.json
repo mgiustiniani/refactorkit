@@ -1187,7 +1187,11 @@
               "type": "string"
             },
             "evidence": {
-              "const": "language-server"
+              "enum": ["language-server", "compiler"]
+            },
+            "contextHash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
             },
             "provenanceHash": {
               "type": "string",
@@ -1524,7 +1528,11 @@
               "type": "string"
             },
             "evidence": {
-              "const": "language-server"
+              "enum": ["language-server", "compiler"]
+            },
+            "contextHash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
             },
             "provenanceHash": {
               "type": "string",
@@ -1618,7 +1626,11 @@
               "type": "string"
             },
             "evidence": {
-              "const": "language-server"
+              "enum": ["language-server", "compiler"]
+            },
+            "contextHash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
             },
             "provenanceHash": {
               "type": "string",

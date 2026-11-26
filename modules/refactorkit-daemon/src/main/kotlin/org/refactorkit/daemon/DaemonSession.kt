@@ -83,6 +83,10 @@ import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JavaBoundReadResult
 import org.refactorkit.jvm.MixedKotlinReadResult
 import org.refactorkit.jvm.MixedKotlinReadService
+import org.refactorkit.jvm.KotlinDraftAssist
+import org.refactorkit.jvm.KotlinDraftAssistKind
+import org.refactorkit.jvm.KotlinDraftAssistPayload
+import org.refactorkit.jvm.KotlinDraftAssistResult
 import org.refactorkit.jvm.MixedKotlinReferences
 import org.refactorkit.java.JavaChangeSignaturePlanner
 import org.refactorkit.java.JavaCreateMavenModulePlanner
@@ -638,6 +642,9 @@ class DaemonSession(
         val p = params ?: missing("params")
         if (p.string("kind") == "entryPoints") return javaEntryPointQuery(p, cancellation)
         if ("javaContext" in p) {
+            if (p.string("languageId") == "kotlin" && p.string("kind") in setOf("completion", "hover", "signatureHelp") &&
+                (p["sourceAuthority"] as? JsonObject)?.string("kind") == "immutable-editor-overlay"
+            ) return kotlinDraftAssistQuery(p, cancellation)
             return if (p.string("languageId") == "kotlin" && p.string("kind") in setOf("definition", "references")) {
                 mixedKotlinNavigation(p, cancellation)
             } else javaContextQuery(p, cancellation)
@@ -1489,6 +1496,93 @@ class DaemonSession(
         put("cache", buildJsonObject {
             put("entries", cache.entries); put("hits", cache.hits); put("misses", cache.misses)
         })
+    }
+
+    private fun kotlinDraftAssistQuery(params: JsonObject, cancellation: SemanticCancellationToken): JsonElement {
+        val requestId = params.string("requestId") ?: missing("requestId")
+        val kind = params.string("kind") ?: missing("kind")
+        if (requestId.isBlank() || requestId.length > ProtocolLimits.MAX_DIAGNOSTICS_REQUEST_ID_CHARS ||
+            params.string("priority") !in setOf(null, "interactive", "normal", "background")
+        ) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Kotlin draft query identity or priority is invalid")
+        val index = workspaceIndex.snapshot() ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
+        fun refuse(code: String, message: String) = intelligenceRefusal(requestId, kind, index, code, message)
+        val expected = params.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")
+        if (expected != index.snapshotHash) return refuse("intelligence.snapshotStale", "Expected Kotlin snapshot is stale")
+        val generation = params.string("expectedIndexGeneration")?.toLongOrNull()
+        if ("expectedIndexGeneration" in params && (generation == null || generation < 1)) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Expected index generation must be a positive integer")
+        }
+        if (generation != null && generation != index.generation) return refuse("intelligence.indexStale", "Expected index generation is stale")
+        val toolchain = kotlinToolchain
+        val lease = params.string("semanticLease") ?: missing("semanticLease")
+        if (toolchain == null || lease != kotlinSemanticLease) return refuse(
+            "intelligence.semanticLeaseStale", "Kotlin semantic lease is missing or stale",
+        )
+        val root = workspaceRoot ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
+        val path = protocolRelativePath(params.string("path") ?: missing("path"))
+        val position = params["position"] as? JsonObject ?: missing("position")
+        val line = position.string("line")?.toIntOrNull() ?: missing("position.line")
+        val character = position.string("character")?.toIntOrNull() ?: missing("position.character")
+        if (line < 0 || character < 0) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "position must be non-negative")
+        val limit = params.string("limit")?.toIntOrNull()
+            ?: if ("limit" in params) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "limit must be an integer")
+            else ProtocolLimits.MAX_SYMBOL_RESULTS
+        if (limit !in 1..ProtocolLimits.MAX_SYMBOL_RESULTS) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Kotlin draft query limit exceeds its bound")
+        }
+        val operation = when (kind) {
+            "completion" -> KotlinDraftAssistKind.COMPLETION
+            "hover" -> KotlinDraftAssistKind.HOVER
+            "signatureHelp" -> KotlinDraftAssistKind.SIGNATURE_HELP
+            else -> error("Unexpected Kotlin draft query")
+        }
+        val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
+            val overlay = parseIntelligenceOverlay(params.getValue("sourceAuthority").jsonObject, context.snapshot, "kotlin")
+            val assist = KotlinDraftAssist.query(
+                overlay, operation, path, SourcePosition(line, character), limit, context.view.contextHash, cancellation,
+            ) { snapshot -> MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, cancellation) }
+            overlay to assist
+        }
+        if (read is JavaBoundReadResult.Refused) return refuse(read.code, read.message)
+        val bound = read as JavaBoundReadResult.Available
+        val (overlay, assist) = bound.value
+        if (assist is KotlinDraftAssistResult.Refused) return refuse(assist.code, assist.message)
+        assist as KotlinDraftAssistResult.Ready
+        return buildJsonObject {
+            put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", kind)
+            put("snapshotHash", index.snapshotHash); put("providerSnapshotHash", overlay.providerSnapshot.hash)
+            put("indexGeneration", index.generation); put("contextHash", bound.context.view.contextHash)
+            put("providerId", KotlinDraftAssist.PROVIDER_ID); put("backend", KotlinCompilerDiagnostics.SYMBOL_BACKEND)
+            put("evidence", "compiler"); put("provenanceHash", assist.provenanceHash)
+            put("sourceAuthority", overlaySourceAuthority(overlay))
+            when (val payload = assist.payload) {
+                is KotlinDraftAssistPayload.Completion -> {
+                    put("incomplete", true)
+                    put("items", buildJsonArray { payload.items.forEach { item -> add(buildJsonObject {
+                        put("label", item.label); put("symbolKind", "function")
+                        put("detail", item.detail); put("insertText", item.insertText)
+                        put("insertTextFormat", "plain-text"); put("replacementRange", rangeToJson(requireNotNull(item.replacementRange)))
+                        put("commitCharacters", JsonArray(emptyList())); put("additionalTextEdits", JsonArray(emptyList()))
+                    }) } })
+                }
+                is KotlinDraftAssistPayload.Hover -> {
+                    put("range", rangeToJson(payload.range))
+                    put("contents", buildJsonArray { add(buildJsonObject {
+                        put("format", "plain-text"); put("value", payload.signature)
+                    }) })
+                }
+                is KotlinDraftAssistPayload.SignatureHelp -> {
+                    put("activeSignature", 0)
+                    put("activeParameter", payload.activeParameter?.let(::JsonPrimitive) ?: JsonNull)
+                    put("signatures", buildJsonArray { add(buildJsonObject {
+                        put("label", payload.signature.label)
+                        put("parameters", buildJsonArray { payload.signature.parameters.forEach { parameter -> add(buildJsonObject {
+                            put("labelStart", parameter.labelStart); put("labelEnd", parameter.labelEnd)
+                        }) } })
+                    }) })
+                }
+            }
+        }
     }
 
     private fun mixedKotlinNavigation(params: JsonObject, cancellation: SemanticCancellationToken): JsonElement {
@@ -4755,6 +4849,9 @@ class DaemonSession(
                     "kotlinDefinitionToolchain" to true,
                     "mixedJvmReferences" to true,
                     "mixedJvmReferenceContentHashes" to true,
+                    "kotlinImmutableEditorOverlayCompletion" to true,
+                    "kotlinImmutableEditorOverlayHover" to true,
+                    "kotlinImmutableEditorOverlaySignatureHelp" to true,
                     "mixedJvmJavaContext" to true,
                     "typeDefinitionAtPosition" to true,
                     "javaSavedSnapshotTypeDefinition" to true,

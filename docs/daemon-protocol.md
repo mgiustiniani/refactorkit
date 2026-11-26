@@ -218,6 +218,30 @@ This response always reports `completeness: "partial"` and `complete: false`.
 source sets, Java imports, unqualified usages and external consumers are
 outside this result. It supplies navigation ranges and cannot authorize rename.
 
+Kotlin draft assistance is discovered independently on
+`intelligence.query` through `kotlinImmutableEditorOverlayCompletion`,
+`kotlinImmutableEditorOverlayHover` and `kotlinImmutableEditorOverlaySignatureHelp`.
+Use the bound Maven or Gradle context and active Kotlin semantic lease, the
+saved `expectedSnapshotHash`, the workspace-relative Kotlin `path` and the
+UTF-16 `position`. Supply `sourceAuthority.kind: "immutable-editor-overlay"`
+and its versioned Kotlin documents with full unsaved content. Replies echo
+the overlay hash, the versions and per-document SHA-256 digests. The client
+compares that identity to its current buffers before presenting the result.
+Stale workspace, context, index or lease requests return a typed refusal.
+
+This first compiler-backed row covers Kotlin functions declared in the edited
+file for completion, and K2-resolved Kotlin functions with explicit simple
+parameter and return types for hover and signature help. Completion replaces
+the prefix of an unqualified call with a closed, simple positional argument
+list. The provider checks up to four names by compiling independent drafts
+and returning only names that produce an exact Kotlin binding. The response
+reports `incomplete: true`. Signature help supplies exact parameter-label
+spans and the active argument for a resolved closed call with simple positional
+arguments. Hover supplies the exact function name range and a plain-text
+signature. Receiver completion, open calls, named arguments and external
+declarations require further qualification. These requests are read-only and
+give no mutation authority.
+
 Java `hover` returns the exact selected range, binding-derived Java
 signature, qualified identity, bounded Javadoc and warning-derived completeness.
 Java `references` uses the same authority, accepts `includeDeclaration`

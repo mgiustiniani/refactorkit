@@ -1,5 +1,28 @@
 package org.refactorkit.cli.previewcommand
 
+import io.cucumber.java.After
+import io.cucumber.java.en.Given
+import io.cucumber.java.en.Then
+import io.cucumber.java.en.When
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.refactorkit.daemon.DaemonSession
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import io.cucumber.junit.platform.engine.Constants.FILTER_TAGS_PROPERTY_NAME
 import io.cucumber.junit.platform.engine.Constants.GLUE_PROPERTY_NAME
 import org.junit.platform.suite.api.ConfigurationParameter
@@ -14,6 +37,7 @@ import org.junit.platform.suite.api.Suite
 @SelectClasspathResource("java-gradle-kotlin-compiler-ownership.feature")
 @SelectClasspathResource("kotlin-jvm-saved-mixed-reads.feature")
 @SelectClasspathResource("kotlin-jvm-mixed-references.feature")
+@SelectClasspathResource("kotlin-jvm-draft-assist.feature")
 @SelectClasspathResource("java-27-maven-semantic-analysis-refusal.feature")
 @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "org.refactorkit.cli.previewcommand")
 @ConfigurationParameter(
@@ -27,6 +51,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-JAVA-KOTLIN-DEFINITION-002#saved-java-definition-follows-the-owned-kotlin-gradle-project-artifact or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-references-report-exact-qualified-java-and-kotlin-usages or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#returned-kotlin-reference-paths-carry-saved-content-hashes or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-composite-resync-retains-parent-owned-artifacts-after-run or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-selected-context-retains-build-tree-project-path-across-compilation or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#aggregate-gradle-context-exports-the-evaluated-build-tree-project-path or " +
@@ -37,3 +62,171 @@ import org.junit.platform.suite.api.Suite
         "@REQ-JAVA-GRADLE-CONTEXT-001#failed-gradle-export-reports-bounded-redacted-process-cause or @REQ-JAVA-PROJECT-CONTEXT-001#gradle-java-26-diagnostics-use-the-selected-platform or @REQ-JAVA-PROJECT-CONTEXT-001#gradle-java-26-v7-class-rename-retains-managed-authority or @REQ-JAVA-PROJECT-CONTEXT-001#gradle-java-26-v7-navigation-consumes-the-verified-sdk or @REQ-JAVA-PROJECT-CONTEXT-001#gradle-8-11-1-jpms-context-uses-public-build-tree-identity or @REQ-JAVA-GRADLE-CONTEXT-001#included-gradle-app-selection-retains-build-root-project-path-and-project-directory or @REQ-JAVA-GRADLE-CONTEXT-001#aggregate-gradle-context-retains-qualified-workspace-identities-across-repeated-sync or @REQ-JAVA-PROJECT-CONTEXT-001#gradle-java-26-context-binds-source-to-selected-jdk-platform or @REQ-JAVA-PROJECT-CONTEXT-001#gradle-java-27-metadata-is-available-with-unqualified-source-analysis or @REQ-JAVA-PROJECT-CONTEXT-001#gradle-java-27-v7-metadata-remains-available-with-unqualified-source-analysis or @REQ-JAVA-PROJECT-CONTEXT-001#gradle-java-27-v7-source-owner-is-available-with-unqualified-semantic-analysis or @REQ-JAVA-PROJECT-CONTEXT-001#gradle-java-27-definition-query-returns-the-typed-source-analysis-refusal or @REQ-JAVA-PROJECT-CONTEXT-001#gradle-release-27-is-refused-without-lower-source-fallback or @REQ-JAVA-27-SEMANTIC-ANALYSIS-001#gradle-java-27-definition-and-class-rename-refuse-unqualified-source-analysis",
 )
 class JavaGradle8111EffectiveContextCucumberTest
+
+class KotlinDraftAssistSteps {
+    private lateinit var temp: Path
+    private lateinit var root: Path
+    private lateinit var path: String
+    private lateinit var before: Map<Path, String>
+    private lateinit var draft: String
+    private lateinit var completion: JsonObject
+    private lateinit var hover: JsonObject
+    private lateinit var signature: JsonObject
+    private lateinit var stale: JsonObject
+    private lateinit var staleContext: JsonObject
+    private lateinit var capability: JsonObject
+    private lateinit var expectedContext: JsonElement
+    private var maven = false
+
+    private fun setting(key: String) = requireNotNull(System.getenv("REFACTORKIT_KOTLIN_DRAFT_$key"))
+
+    @Given("a Kotlin draft assistance fixture on evaluated {string}")
+    fun fixture(system: String) {
+        assumeTrue(listOf("FIXTURES", "MAVEN_REPOSITORY", "GRADLE", "COMPILER")
+            .all { !System.getenv("REFACTORKIT_KOTLIN_DRAFT_$it").isNullOrBlank() },
+            "Set the mixed JVM fixture and compiler paths for draft qualification")
+        temp = Files.createTempDirectory("rk-kotlin-draft-")
+        root = Files.createDirectory(temp.resolve("project"))
+        maven = system == "Maven"
+        val folder = if (maven) "maven-reactor-baseline" else "gradle-single"
+        val input = Path.of(setting("FIXTURES")).resolve("$folder/project")
+        Files.walk(input).use { paths ->
+            paths.filter(::tracked).forEach { source ->
+                val target = root.resolve(input.relativize(source))
+                Files.createDirectories(target.parent)
+                Files.copy(source, target)
+            }
+        }
+        path = if (maven) "app/src/main/kotlin/pkg/Greeter.kt" else "src/main/kotlin/fixture/Greeter.kt"
+        val packageLine = Files.readAllLines(root.resolve(path)).first()
+        val java = if (maven) "Runner" else "Main"
+        draft = """
+            $packageLine
+            object Greeter {
+                @JvmStatic fun message(): String {
+                    val marker = "😀"; val built: String = draftJoin("a", 7)
+                    return built + $java.fromJava() + marker
+                }
+                private fun draftJoin(text: String, count: Int): String = text + count
+                private fun draftJoinWrong(text: String): String = text
+            }
+        """.trimIndent() + "\n"
+        before = images()
+    }
+
+    @When("the daemon completes and explains the unsaved Kotlin call")
+    fun query() {
+        val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
+        DaemonSession().use { daemon ->
+            fun call(method: String, params: JsonObject) = daemon.dispatch(method, params).jsonObject
+            capability = call("server.capabilities", buildJsonObject {}).getValue("methods").jsonArray.map { it.jsonObject }
+                .single { it["name"] == JsonPrimitive("intelligence.query") }
+            val opened = call("project.open", buildJsonObject {
+                put("root", root.toString())
+                if (maven) put("mavenRepository", setting("MAVEN_REPOSITORY"))
+            })
+            if (!maven) {
+                val sync = call("project.sync", buildJsonObject {
+                    put("buildSystem", "gradle"); put("allowBuildExecution", true)
+                    put("expectedSnapshotHash", opened.getValue("snapshotHash")); put("gradleExecutable", setting("GRADLE"))
+                    put("gradleUserHome", Files.createDirectory(temp.resolve("gradle-home")).toString())
+                    put("sdkHome", compiler.getValue("jdkHome"))
+                })
+                assertEquals(JsonPrimitive("synchronized"), sync["status"], sync.toString())
+            }
+            val started = call("kotlin.semantic.start", compiler)
+            val context = call("project.context.aggregate", buildJsonObject {
+                put("sdkHome", compiler.getValue("jdkHome")); put("expectedSnapshotHash", started.getValue("snapshotHash"))
+            })
+            assertEquals(JsonPrimitive("available"), context["status"], context.toString())
+            expectedContext = context.getValue("contextHash")
+            val authority = buildJsonObject {
+                put("sdkHome", compiler.getValue("jdkHome")); put("expectedContextHash", expectedContext)
+                put("contextSchemaVersion", context.getValue("schemaVersion"))
+            }
+            fun request(kind: String, text: String, column: Int, version: Int) = buildJsonObject {
+                put("requestId", kind); put("kind", kind); put("languageId", "kotlin"); put("path", path)
+                put("position", position(column)); put("expectedSnapshotHash", started.getValue("snapshotHash"))
+                put("semanticLease", started.getValue("semanticLease")); put("javaContext", authority)
+                put("sourceAuthority", buildJsonObject {
+                    put("kind", "immutable-editor-overlay")
+                    put("documents", buildJsonArray { add(buildJsonObject {
+                        put("path", path); put("version", version); put("content", text)
+                    }) })
+                })
+            }
+            val line = draft.lines()[3]
+            val column = line.indexOf("draftJoin")
+            val incomplete = draft.replace("draftJoin(\"a\", 7)", "draftJo(\"a\", 7)")
+            completion = call("intelligence.query", request("completion", incomplete, column + "draftJo".length, 17))
+            val hoverRequest = request("hover", draft, column + 1, 18)
+            hover = call("intelligence.query", hoverRequest)
+            signature = call("intelligence.query", request("signatureHelp", draft, line.indexOf(", 7") + 2, 18))
+            val old = JsonPrimitive("0".repeat(64))
+            stale = call("intelligence.query", JsonObject(hoverRequest + ("expectedSnapshotHash" to old)))
+            staleContext = call("intelligence.query", JsonObject(hoverRequest + ("javaContext" to
+                JsonObject(authority + ("expectedContextHash" to old)))))
+        }
+    }
+
+    @Then("draft assistance returns the exact ranges and refuses stale authority without writing the workspace")
+    fun verify() {
+        val features = capability.getValue("features").jsonObject
+        for (name in listOf("kotlinImmutableEditorOverlayCompletion", "kotlinImmutableEditorOverlayHover", "kotlinImmutableEditorOverlaySignatureHelp")) {
+            assertEquals(JsonPrimitive(true), features[name], name)
+        }
+        val full = "fun draftJoin(text: String, count: Int): String"
+        val column = draft.lines()[3].indexOf("draftJoin")
+        for ((response, version) in listOf(completion to 17, hover to 18, signature to 18)) {
+            assertEquals(JsonPrimitive("ready"), response["status"], response.toString())
+            assertEquals(JsonPrimitive("compiler"), response["evidence"])
+            assertEquals(expectedContext, response["contextHash"])
+            val authority = response.getValue("sourceAuthority").jsonObject
+            assertEquals(JsonPrimitive("immutable-editor-overlay"), authority["kind"])
+            val document = authority.getValue("documents").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive(version), document["version"])
+            assertEquals(JsonPrimitive(path), document["path"])
+            val content = if (version == 17) draft.replace("draftJoin(\"a\", 7)", "draftJo(\"a\", 7)") else draft
+            assertEquals(JsonPrimitive(sha(content.toByteArray())), document["contentSha256"])
+        }
+        val item = completion.getValue("items").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("draftJoin"), item["label"])
+        assertEquals(JsonPrimitive("draftJoin"), item["insertText"])
+        assertEquals(range(column, column + "draftJo".length), item["replacementRange"])
+        assertEquals(JsonPrimitive(true), completion["incomplete"])
+        assertEquals(range(column, column + "draftJoin".length), hover["range"])
+        assertEquals(JsonPrimitive(full), hover.getValue("contents").jsonArray.single().jsonObject["value"])
+        assertEquals(JsonPrimitive(1), signature["activeParameter"])
+        val signatureRow = signature.getValue("signatures").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive(full), signatureRow["label"])
+        val parameters = signatureRow.getValue("parameters").jsonArray.map { it.jsonObject }
+        assertEquals(listOf("text: String", "count: Int"), parameters.map {
+            full.substring(it.getValue("labelStart").jsonPrimitive.content.toInt(), it.getValue("labelEnd").jsonPrimitive.content.toInt())
+        })
+        assertEquals(JsonPrimitive("intelligence.snapshotStale"), stale.getValue("error").jsonObject["code"])
+        assertEquals(JsonPrimitive("java.context.contextStale"), staleContext.getValue("error").jsonObject["code"])
+        assertFalse("contents" in stale || "contents" in staleContext)
+        assertEquals(before, images())
+        assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+    }
+
+    private fun position(column: Int) = buildJsonObject { put("line", 3); put("character", column) }
+
+    private fun range(start: Int, end: Int) = buildJsonObject { put("start", position(start)); put("end", position(end)) }
+
+    private fun tracked(path: Path) = Files.isRegularFile(path) && (
+        path.fileName.toString() in setOf("pom.xml", "build.gradle", "settings.gradle") ||
+            path.fileName.toString().substringAfterLast('.') in setOf("java", "kt", "class", "jar", "kotlin_module")
+        )
+
+    private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private fun images(): Map<Path, String> = Files.walk(root).use { paths ->
+        paths.filter(::tracked).toList().associate { root.relativize(it) to sha(Files.readAllBytes(it)) }
+    }
+
+    @After
+    fun cleanup() {
+        if (::temp.isInitialized) temp.toFile().deleteRecursively()
+    }
+}

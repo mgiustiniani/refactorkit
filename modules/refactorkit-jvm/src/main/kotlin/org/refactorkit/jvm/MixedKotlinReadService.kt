@@ -52,9 +52,30 @@ object MixedKotlinReadService {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
         captureReferenceBinaries: Boolean = false,
+    ): MixedKotlinReadResult = analyzeSnapshot(context, context.snapshot, path, toolchain, cancellation, captureReferenceBinaries)
+
+    fun analyzeDraft(
+        context: JavaBoundContext,
+        draft: ProjectSnapshot,
+        path: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): MixedKotlinReadResult {
+        val saved = context.snapshot
+        require(draft.workspace == saved.workspace && draft.buildModels == saved.buildModels &&
+            draft.classpathEvidence == saved.classpathEvidence) { "Draft must preserve the bound project context" }
+        return analyzeSnapshot(context, draft, path, toolchain, cancellation, captureReferenceBinaries = false)
+    }
+
+    private fun analyzeSnapshot(
+        context: JavaBoundContext,
+        snapshot: ProjectSnapshot,
+        path: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        captureReferenceBinaries: Boolean,
     ): MixedKotlinReadResult {
         if (cancellation.isCancellationRequested()) return cancelled()
-        val snapshot = context.snapshot
         val kotlinOwner = snapshot.owningBuildSourceRoots(path).singleOrNull {
             it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID &&
                 it.modelStatus == BuildModelStatus.AVAILABLE && !it.generated
