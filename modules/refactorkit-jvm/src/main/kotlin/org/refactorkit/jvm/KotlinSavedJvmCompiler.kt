@@ -50,37 +50,56 @@ internal object KotlinSavedJvmCompiler {
         val kotlinClasspath = snapshot.buildModels.single { it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID }
             .modules.flatMap { module -> module.sourceSets.flatMap { it.classpathEntries } } +
             listOfNotNull(compiler.semanticStandardLibrary())
-        var compilation: JavaEphemeralCompilationResult? = null
         var result: Result<T>? = null
-        val bootstrap = compiler.analyzeWithJavaSourcesAndCompiledOutput(snapshot, java.files.map { it.path }) { kotlinOutput ->
-            requireActive()
-            val module = java.modules.single()
-            val inputs = java.copy(modules = listOf(module.copy(classpathEntries = module.classpathEntries + listOf(kotlinOutput))))
-            compilation = JavaEphemeralCompiler().compile(inputs) { javaJar ->
-                result = runCatching {
-                    if (MixedKotlinReadService.hasJavaClassCollision(javaJar, module.classpathEntries + kotlinClasspath, snapshot.workspace.root)) {
-                        throw JavaContextAuthorityException("kotlin.mixedJavaBinaryAmbiguous",
-                            "Saved Java declarations also exist on the compile classpath")
-                    }
-                    action(KotlinLanguageAdapter(compiler.withEphemeralClasspath(listOf(javaJar))))
+        val bootstrap = bootstrapJava(compiler, snapshot, java, canCompile = { requireActive(); true }) { javaJar ->
+            result = runCatching {
+                if (MixedKotlinReadService.hasJavaClassCollision(javaJar, java.modules.single().classpathEntries + kotlinClasspath, snapshot.workspace.root)) {
+                    throw JavaContextAuthorityException("kotlin.mixedJavaBinaryAmbiguous",
+                        "Saved Java declarations also exist on the compile classpath")
                 }
+                action(KotlinLanguageAdapter(compiler.withEphemeralClasspath(listOf(javaJar))))
             }
         }
         requireActive()
-        val diagnostic = when (bootstrap) {
-            is KotlinCompilerDiagnosticsResult.Refused -> bootstrap.reason
-            is KotlinCompilerDiagnosticsResult.Error -> bootstrap.failure
-            is KotlinCompilerDiagnosticsResult.Available -> if (bootstrap.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) {
-                bootstrap.symbolFailure ?: bootstrap.diagnostics.first { it.severity == Diagnostic.Severity.ERROR }
+        val diagnostic = when (val kotlin = bootstrap.kotlin) {
+            is KotlinCompilerDiagnosticsResult.Refused -> kotlin.reason
+            is KotlinCompilerDiagnosticsResult.Error -> kotlin.failure
+            is KotlinCompilerDiagnosticsResult.Available -> if (kotlin.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) {
+                kotlin.symbolFailure ?: kotlin.diagnostics.first { it.severity == Diagnostic.Severity.ERROR }
             } else null
         }
         if (diagnostic != null) throw JavaContextAuthorityException(diagnostic.code ?: "kotlin.moveJavaEvidenceUnavailable", diagnostic.message)
-        val compiled = when (val observed = compilation) {
+        val compiled = when (val observed = bootstrap.java) {
             is JavaEphemeralCompilationResult.Available -> observed
             is JavaEphemeralCompilationResult.Refused -> throw JavaContextAuthorityException(observed.code, observed.message)
             null -> throw JavaContextAuthorityException("kotlin.moveJavaEvidenceUnavailable", "The Kotlin compiler could not stage Java source bindings")
         }
         return Evaluation(checkNotNull(result).getOrThrow(), compiled.outputHash)
+    }
+
+    data class JavaBootstrap(
+        val kotlin: KotlinCompilerDiagnosticsResult,
+        val java: JavaEphemeralCompilationResult?,
+    )
+
+    /** Compiles saved Java against new disposable Kotlin classes built with Java source visibility. */
+    fun bootstrapJava(
+        compiler: KotlinCompilerDiagnostics,
+        kotlinSnapshot: ProjectSnapshot,
+        javaSnapshot: ProjectSnapshot,
+        canCompile: () -> Boolean,
+        consumer: (Path) -> Unit,
+    ): JavaBootstrap {
+        var java: JavaEphemeralCompilationResult? = null
+        val javaPaths = javaSnapshot.files.filter { it.languageId == "java" }.map { it.path }
+        val kotlin = compiler.analyzeWithJavaSourcesAndCompiledOutput(kotlinSnapshot, javaPaths) { kotlinOutput ->
+            if (canCompile()) {
+                val module = javaSnapshot.modules.single()
+                val inputs = javaSnapshot.copy(modules = listOf(module.copy(classpathEntries = module.classpathEntries + listOf(kotlinOutput))))
+                java = JavaEphemeralCompiler().compile(inputs, consumer)
+            }
+        }
+        return JavaBootstrap(kotlin, java)
     }
 
     private fun localJavaSnapshot(

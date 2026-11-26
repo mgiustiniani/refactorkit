@@ -65,6 +65,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-references-report-exact-qualified-java-and-kotlin-usages or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#returned-kotlin-reference-paths-carry-saved-content-hashes or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-implementation-lookup-reports-bounded-coverage or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-implementation-lookup-works-before-a-first-mixed-build or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
@@ -692,15 +693,39 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon looks up saved Kotlin implementations with {string} evidence")
     fun findSavedKotlinImplementations(case: String) {
+        val cycle = case == "clean cycle" || case.startsWith("cycle ")
+        val positive = case == "exact" || case == "clean cycle"
+        val kotlinBroken = case == "cycle Kotlin broken"
+        val javaBroken = case == "cycle Java broken"
+        val limited = case == "exact"
+        if (cycle) {
+            Files.walk(root).use { entries ->
+                entries.filter { it != root && Files.isDirectory(it) && it.fileName.toString() in setOf("target", "build") }
+                    .toList()
+            }.forEach { check(it.toFile().deleteRecursively()) }
+            val bridge = root.resolve(if (maven) "app/src/main/java/pkg/Runner.java" else "lib/src/main/java/fixture/Helper.java")
+            var java = Files.readString(bridge).trimEnd()
+            if (!maven) {
+                java = java.dropLast(1) + " public static String callKotlin() { return Greeter.message(); } }"
+            }
+            check("Greeter.message()" in java)
+            if (javaBroken) java = java.replace("Greeter.message()", "Greeter.missingMessage()")
+            Files.writeString(bridge, "$java\n")
+            Files.walk(root).use { entries -> assertFalse(entries.anyMatch { it.toString().endsWith(".class") }) }
+        }
         val source = root.resolve(path)
         val existing = Files.readString(source).trimEnd()
         val packageLine = existing.lineSequence().first()
         val contents = "$existing\n\ninterface Port\n" +
-            if (case == "unavailable") "fun brokenPort(): Int = \"wrong\"\n" else ""
+            when {
+                kotlinBroken -> "val brokenPort: Int = \"wrong\"\n"
+                case == "unavailable" -> "fun brokenPort(): Int = \"wrong\"\n"
+                else -> ""
+            }
         Files.writeString(source, contents)
         val destination = source.resolveSibling("PortImplementations.kt")
         val implementationLine = "class /* 😀 */ Impl : Port"
-        val implementations = if (case == "exact") {
+        val implementations = if (positive) {
             "$implementationLine\nclass Secondary : Port\nabstract class AbstractOnly : Port\n"
         } else {
             "interface SubPort : Port\nabstract class AbstractOnly : Port\nclass Indirect : SubPort\n"
@@ -721,16 +746,18 @@ class KotlinDraftAssistSteps {
                 put("path", path)
                 put("position", position(interfaceName, line))
                 put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
-                if (case == "exact") put("limit", 1)
+                if (limited) put("limit", 1)
             })
             val capability = call("server.capabilities").getValue("methods").jsonArray.first {
                 it.jsonObject["name"] == JsonPrimitive("intelligence.query")
             }.jsonObject.getValue("features").jsonObject
             assertEquals(JsonPrimitive(true), capability["kotlinSavedSnapshotImplementations"])
             val result = call("intelligence.query", request)
-            if (case == "unavailable") {
+            if (cycle) Files.walk(root).use { entries -> assertFalse(entries.anyMatch { it.toString().endsWith(".class") }) }
+            if (case == "unavailable" || kotlinBroken || javaBroken) {
                 assertEquals(JsonPrimitive("refused"), result["status"], result.toString())
-                assertEquals(JsonPrimitive("kotlin.implementationsUnavailable"), result["error"]?.jsonObject?.get("code"))
+                val reason = if (javaBroken) "jvm.javaCompilationFailed" else "kotlin.implementationsUnavailable"
+                assertEquals(JsonPrimitive(reason), result["error"]?.jsonObject?.get("code"))
                 assertFalse("items" in result)
                 assertFalse("scopeComplete" in result)
                 return@withSavedRefactoringDaemon
@@ -739,8 +766,8 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive("kotlin-k2-fir-direct-implementations-v1"), result["providerId"])
             assertEquals(JsonPrimitive("kotlin-source-set-direct-implementations"), result["scope"])
             assertEquals(JsonPrimitive(false), result["complete"])
-            assertEquals(JsonPrimitive(case == "empty"), result["scopeComplete"])
-            assertEquals(JsonPrimitive(case == "exact"), result["truncated"])
+            assertEquals(JsonPrimitive(!limited), result["scopeComplete"])
+            assertEquals(JsonPrimitive(limited), result["truncated"])
             assertEquals(authority["expectedSnapshotHash"], result["snapshotHash"])
             val items = result.getValue("items").jsonArray
             if (case == "empty") {
@@ -748,8 +775,8 @@ class KotlinDraftAssistSteps {
                 assertTrue(items.isEmpty())
             } else {
                 assertEquals(JsonPrimitive(2), result["total"])
-                assertEquals(JsonPrimitive(1), result["returned"])
-                val item = items.single().jsonObject
+                assertEquals(JsonPrimitive(if (limited) 1 else 2), result["returned"])
+                val item = items.first().jsonObject
                 assertEquals(JsonPrimitive("concreteType"), item["relation"])
                 val symbol = item.getValue("symbol").jsonObject
                 assertEquals(JsonPrimitive("Impl"), symbol["name"])

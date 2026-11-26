@@ -178,7 +178,9 @@ object MixedKotlinReadService {
                 else sourceSet.moduleDependencies,
         )
         if (compilerSet.classpathEntries.size > 128) return unavailable("The Kotlin compiler classpath exceeds the read limit")
-        val javaClasspath = environment.classpathEntries.filterNot { workspace.resolve(it).normalize() in upstreamOutputs }
+        val replacedJavaOutputs = if (captureDirectImplementations) replacedOutputs +
+            javaSet.outputDirectories.map { workspace.resolve(it).normalize() } else upstreamOutputs
+        val javaClasspath = environment.classpathEntries.filterNot { workspace.resolve(it).normalize() in replacedJavaOutputs }
         val javaModule = Module(module.id, workspace.resolve(module.root), javaRoots, javaClasspath,
             languageSettings = mapOf("java.sourceLevel" to environment.sourceLevel.toString()))
         val compiler = KotlinCompilerDiagnostics(toolchain, captureLocalVariables, captureExternalJavaFields).let {
@@ -255,6 +257,9 @@ object MixedKotlinReadService {
         if (cancellation.isCancellationRequested()) return cancelled()
         if (java is JavaEphemeralCompilationResult.Refused) {
             if (java.code == "jvm.javaCompilationFailed") {
+                if (captureDirectImplementations) {
+                    return implementationsWithJavaSourceBootstrap(scoped, kotlinSnapshot, compiler, compilerSet.classpathEntries, cancellation)
+                }
                 kotlinBeforeJava(scoped, kotlinSnapshot, compiler, ownOutputs, compilerSet.classpathEntries, cancellation)
                     ?.let { return if (it is MixedKotlinReadResult.Available) it.copy(importScope = importScope) else it }
             }
@@ -267,6 +272,53 @@ object MixedKotlinReadService {
             captured, javaSources.map { it.path }.toSet(), (java as JavaEphemeralCompilationResult.Available).outputHash,
             MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES, kotlinBinaries, importScope,
         )
+    }
+
+    private fun implementationsWithJavaSourceBootstrap(
+        snapshot: ProjectSnapshot,
+        kotlinSnapshot: ProjectSnapshot,
+        compiler: KotlinCompilerDiagnostics,
+        kotlinClasspath: List<Path>,
+        cancellation: SemanticCancellationToken,
+    ): MixedKotlinReadResult {
+        val workspace = snapshot.workspace.root
+        val javaSources = snapshot.files.filter { it.languageId == "java" }
+        val javaClasspath = snapshot.modules.single().classpathEntries
+        val compilerClasspath = javaClasspath + kotlinClasspath + listOfNotNull(compiler.semanticStandardLibrary())
+        if (javaSources.size !in 1..256 || javaSources.any { it.path.fileName.toString() == "module-info.java" } ||
+            compilerClasspath.any { workspace.resolve(it).normalize().startsWith(workspace) }
+        ) return unavailable("Implementation lookup requires isolated Java and Kotlin sources from one evaluated main source set")
+        var result: KotlinCompilerDiagnosticsResult? = null
+        var binaryCollision = false
+        val bootstrap = KotlinSavedJvmCompiler.bootstrapJava(
+            compiler, kotlinSnapshot, snapshot, canCompile = { !cancellation.isCancellationRequested() },
+        ) { javaJar ->
+            if (!cancellation.isCancellationRequested()) {
+                binaryCollision = hasJavaClassCollision(javaJar, compilerClasspath, workspace)
+                if (!binaryCollision) result = compiler.analyzeWithAdditionalClasspath(kotlinSnapshot, listOf(javaJar))
+            }
+        }
+        if (cancellation.isCancellationRequested()) return cancelled()
+        val kotlin = bootstrap.kotlin as? KotlinCompilerDiagnosticsResult.Available
+            ?: return unavailable("The source-only Kotlin bootstrap compiler is unavailable")
+        if (kotlin.attestation.snapshotHash != kotlinSnapshot.hash || kotlin.attestation.process == null) {
+            return unavailable("The Kotlin bootstrap returned no scope-bound evidence")
+        }
+        if (kotlin.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) {
+            return MixedKotlinReadResult.Available(kotlin, emptySet(), null, MixedKotlinJavaEvidence.KOTLIN_ERRORS_BEFORE_JAVA)
+        }
+        when (val java = bootstrap.java) {
+            is JavaEphemeralCompilationResult.Refused -> return MixedKotlinReadResult.Refused(java.code, java.message)
+            null -> return unavailable("The Kotlin bootstrap did not produce classes for the saved Java compiler")
+            is JavaEphemeralCompilationResult.Available -> {
+                if (binaryCollision) return ambiguousJavaBinary()
+                val captured = result?.takeIf { it.attestation.snapshotHash == kotlinSnapshot.hash }
+                    ?: return unavailable("The Kotlin compiler returned no scope-bound evidence")
+                return MixedKotlinReadResult.Available(
+                    captured, javaSources.map { it.path }.toSet(), java.outputHash, MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES,
+                )
+            }
+        }
     }
 
     private fun kotlinBeforeJava(

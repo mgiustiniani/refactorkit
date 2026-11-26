@@ -33,3 +33,18 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | Gradle multi | empty       |
       | Maven        | unavailable |
       | Gradle multi | unavailable |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-implementation-lookup-works-before-a-first-mixed-build
+  Scenario Outline: Saved Kotlin implementation lookup works before a first mixed build
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon looks up saved Kotlin implementations with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                |
+      | Maven        | clean cycle         |
+      | Gradle multi | clean cycle         |
+      | Maven        | cycle Kotlin broken |
+      | Gradle multi | cycle Kotlin broken |
+      | Maven        | cycle Java broken   |
+      | Gradle multi | cycle Java broken   |

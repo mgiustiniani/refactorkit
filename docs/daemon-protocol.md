@@ -245,6 +245,15 @@ all proven items in the scope, `returned` counts the items sent, and
 Java declarations, binaries, other source sets, local classes and anonymous declarations are
 outside this scope.
 
+For a same-module Java/Kotlin source cycle, the lookup can run before the
+first build. The bounded compiler first resolves Kotlin against saved Java
+sources in an isolated overlay, checks Java against the disposable Kotlin
+classes with annotation processing disabled, then obtains the final K2
+implementation edges against the source-built Java classes. Owned build
+output cannot stand in for either side of the cycle. This path requires the
+qualified same-source-set classpath and excludes module descriptors and
+unqualified in-workspace binary inputs. It creates no workspace build output.
+
 A completed lookup with no direct implementation returns `status: "ready"`,
 `scopeComplete: true`, `total: 0` and `items: []`. A compiler that cannot
 supply the analysis returns `status: "refused"` with a typed `error.code`
