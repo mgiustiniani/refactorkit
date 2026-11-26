@@ -569,6 +569,7 @@
         "features": {
           "savedJvmTestIdentity": true,
           "mixedJavaTestOutputs": true,
+          "javaCallsKotlinTestOutputs": true,
           "exactUtf16Range": true,
           "contentSha256": true
         }

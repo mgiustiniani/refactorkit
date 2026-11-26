@@ -212,3 +212,14 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | build             |
       | Maven mixed TEST  |
       | Gradle mixed TEST |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-source-attests-a-java-test-caller
+  Scenario Outline: Saved Kotlin TEST source attests a Java TEST caller
+    Given a saved Kotlin JUnit source fixture for "<build>"
+    When the daemon resolves reported JVM test identities with bound TEST authority
+    Then the exact class and method locations are attested and unsafe lookups are refused
+
+    Examples:
+      | build                     |
+      | Maven Java calls Kotlin   |
+      | Gradle Java calls Kotlin  |

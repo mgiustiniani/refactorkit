@@ -186,14 +186,43 @@ internal object KotlinTestSourceReads {
                 }
             }
             if (!current(image.fingerprints)) return unavailable("The temporary MAIN class image changed")
-            val javaTestImage = if (javaTests.isEmpty()) null else when (val proof = verifyJavaTestImage(
+            var kotlinTestImage: KotlinTestImage.Ready? = null
+            fun proveJavaTest() = verifyJavaTestImage(
                 context, model, module, sourceSet, javaTest, javaTests, external, ownMain, ownTest,
-                image, lease.directory(), toolchain, cancellation,
-            )) {
-                is TestJavaImage.Refused -> return proof.result
-                is TestJavaImage.Ready -> proof
+                image, lease.directory(), toolchain, cancellation, kotlinTestImage,
+            )
+            val javaTestImage = if (javaTests.isEmpty()) null else {
+                var proof = proveJavaTest()
+                if (proof == TestJavaImage.NeedsKotlin) {
+                    when (val kotlin = verifyKotlinTestImage(
+                        context, model, module, sourceSet, javaTest, projected, compiler, image, external,
+                        lease.directory(), cancellation,
+                    )) {
+                        is KotlinTestImage.Refused -> return kotlin.result
+                        is KotlinTestImage.Ready -> kotlinTestImage = kotlin
+                    }
+                    proof = proveJavaTest()
+                }
+                when (proof) {
+                    is TestJavaImage.Refused -> return proof.result
+                    is TestJavaImage.Ready -> proof
+                    TestJavaImage.NeedsKotlin -> return javaTestUnavailable("Java TEST could not be replayed").result
+                }
             }
-            val compiled = compileTest(compiler, projected, image.classpath + listOfNotNull(javaTestImage?.jar), captureImportScope)
+            val kotlinProof = kotlinTestImage
+            if (kotlinProof != null) {
+                val ownOutputs = ownTest.filter { Files.exists(it, NOFOLLOW_LINKS) }.sorted()
+                val currentClasses = try {
+                    archive(ownOutputs, lease.directory().resolve("attested-test-output.jar"), cancellation)
+                } catch (_: Exception) {
+                    return if (cancellation.isCancellationRequested()) cancelled() else kotlinTestStale().result
+                }
+                if (currentClasses != kotlinProof.classes + requireNotNull(javaTestImage).classes) {
+                    return kotlinTestStale().result
+                }
+            }
+            val compiled = kotlinProof?.compiler
+                ?: compileTest(compiler, projected, image.classpath + listOfNotNull(javaTestImage?.jar), captureImportScope)
             if (cancellation.isCancellationRequested()) return cancelled()
             if (image.evidence == MixedKotlinJavaEvidence.SAVED_MAIN_SOURCE_CLASSES &&
                 (compiled.attestation.snapshotHash != projected.hash || compiled.attestation.process == null)
@@ -202,6 +231,8 @@ internal object KotlinTestSourceReads {
             val imports = if (captureImportScope) importScope(compiler, projected, external, image.classpath, cancellation) else null
             if (cancellation.isCancellationRequested()) return cancelled()
             if (!outputsCurrent() || !current(image.fingerprints)) return unavailable("MAIN class evidence changed during analysis")
+            val kotlinEvidence = kotlinTestImage?.fingerprints.orEmpty()
+            if (!current(kotlinEvidence)) return kotlinTestStale().result
             if (javaTestImage != null && !current(javaTestImage.fingerprints)) return javaTestStale().result
             return MixedKotlinReadResult.Available(
                 compiled, javaMain.map { it.path }.toSet(), null, image.evidence, testMainClasses = image.classes,
@@ -215,8 +246,9 @@ internal object KotlinTestSourceReads {
     }
 
     private sealed interface TestJavaImage {
-        data class Ready(val jar: Path, val fingerprints: List<ClasspathEvidence>) : TestJavaImage
+        data class Ready(val jar: Path, val classes: Set<String>, val fingerprints: List<ClasspathEvidence>) : TestJavaImage
         data class Refused(val result: MixedKotlinReadResult.Refused) : TestJavaImage
+        data object NeedsKotlin : TestJavaImage
     }
 
     private fun javaTestUnavailable(message: String) = TestJavaImage.Refused(
@@ -245,6 +277,7 @@ internal object KotlinTestSourceReads {
         scratch: Path,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
+        kotlinImage: KotlinTestImage.Ready?,
     ): TestJavaImage {
         val snapshot = context.snapshot
         val workspace = snapshot.workspace.root
@@ -303,18 +336,21 @@ internal object KotlinTestSourceReads {
             if (existing.any { !Files.isDirectory(it, NOFOLLOW_LINKS) || it != it.toRealPath() }) return failure
             val replay = SemanticWorkspaceOverlay.create(snapshot.copy(files = javaSources), maxFiles = 256, maxBytes = MAX_BYTES)
             replay.use { overlay ->
-                val classpath = kotlinExternal + main.classpath
+                val classpath = kotlinExternal + main.classpath + listOfNotNull(kotlinImage?.jar)
                 if (classpath.any { File.pathSeparatorChar in it.toString() }) return failure
                 val emptySources = Files.createTempDirectory(scratch, "empty-sources-")
                 for (debug in listOf(listOf("-g"), emptyList())) {
                     val classes = Files.createTempDirectory(scratch, "java-test-")
                     val paths = javaSources.map { requireNotNull(overlay.toOverlayPath(it.path)) }
-                    if (!compileJavaTest(javac, overlay.root, classes, emptySources, javaEnvironment.sourceLevel,
-                            classpath, paths, debug, cancellation) || overlay.verifySourcesUnchanged().isNotEmpty()) return failure
+                    val compiled = compileJavaTest(javac, overlay.root, classes, emptySources, javaEnvironment.sourceLevel,
+                        classpath, paths, debug, cancellation)
+                    if (overlay.verifySourcesUnchanged().isNotEmpty()) return failure
+                    if (!compiled) return if (kotlinImage == null && !cancellation.isCancellationRequested()) TestJavaImage.NeedsKotlin else failure
                     val jar = Files.createTempDirectory(scratch, "java-test-jar-").resolve("classes.jar")
                     val names = archive(listOf(classes), jar, cancellation)
                     if (names.isEmpty()) return failure
-                    if (names.any(main.classes::contains) || MixedKotlinReadService.hasJavaClassCollision(jar, kotlinExternal, workspace)) {
+                    if (names.any(main.classes::contains) || kotlinImage?.classes?.any(names::contains) == true ||
+                        MixedKotlinReadService.hasJavaClassCollision(jar, kotlinExternal, workspace)) {
                         return javaTestAmbiguous()
                     }
                     var equal = true
@@ -330,11 +366,105 @@ internal object KotlinTestSourceReads {
                     }
                     if (equal) {
                         if (!current(retained)) return javaTestStale()
-                        return TestJavaImage.Ready(jar, retained + ClasspathEvidence.capture(workspace, jar, ClasspathEvidenceKind.ENTRY))
+                        return TestJavaImage.Ready(jar, names, retained + ClasspathEvidence.capture(workspace, jar, ClasspathEvidenceKind.ENTRY))
                     }
                 }
             }
             javaTestStale()
+        } catch (_: Exception) {
+            failure
+        }
+    }
+
+    private sealed interface KotlinTestImage {
+        data class Ready(
+            val jar: Path,
+            val classes: Set<String>,
+            val fingerprints: List<ClasspathEvidence>,
+            val compiler: KotlinCompilerDiagnosticsResult.Available,
+        ) : KotlinTestImage
+        data class Refused(val result: MixedKotlinReadResult.Refused) : KotlinTestImage
+    }
+
+    private fun kotlinTestStale() = KotlinTestImage.Refused(MixedKotlinReadResult.Refused(
+        "kotlin.testKotlinBinaryStale", "The owned Kotlin TEST binaries differ from the saved-source K2 replay",
+    ))
+
+    private fun verifyKotlinTestImage(
+        context: JavaBoundContext,
+        model: BuildModel,
+        module: BuildModule,
+        test: BuildSourceSet,
+        javaTest: BuildSourceSet,
+        projected: ProjectSnapshot,
+        compiler: KotlinCompilerDiagnostics,
+        main: MainImage,
+        external: List<Path>,
+        scratch: Path,
+        cancellation: SemanticCancellationToken,
+    ): KotlinTestImage {
+        val failure = KotlinTestImage.Refused(MixedKotlinReadResult.Refused(
+            "kotlin.testKotlinOutputsUnavailable", "Java TEST dependencies need an independently reproducible Kotlin TEST image",
+        ))
+        val snapshot = context.snapshot
+        val workspace = snapshot.workspace.root
+        val (relativeOutput, moduleName) = when (model.providerId) {
+            "gradle-effective-v1" -> {
+                if (test.attributes["kotlin.compilerEvidenceAvailability"] != "complete") return failure
+                val output = test.attributes["kotlin.outputDirectory"] ?: return failure
+                ProtocolPath.parseRelative(output) to (test.attributes["kotlin.moduleName"] ?: return failure)
+            }
+            "maven-effective-v1" -> {
+                val output = test.outputDirectories.singleOrNull() ?: return failure
+                // kotlin-maven-plugin 2.0.21 test-compile inherits the effective moduleName default.
+                output to (module.coordinates?.artifactId ?: return failure)
+            }
+            else -> return failure
+        }
+        if (moduleName.length !in 1..128 || '\u0000' in moduleName || relativeOutput !in test.outputDirectories) return failure
+        val output = workspace.resolve(relativeOutput).normalize()
+        val differentOwners = model.modules.flatMap { candidate ->
+            candidate.sourceSets.filter { set -> candidate.id != module.id || set.id !in setOf(test.id, javaTest.id) }
+                .flatMap { it.outputDirectories }
+        }.map { workspace.resolve(it).normalize() }
+        if (!output.startsWith(workspace) || differentOwners.any { output.startsWith(it) || it.startsWith(output) }) return failure
+        val retained = snapshot.classpathEvidence.singleOrNull {
+            it.kind == ClasspathEvidenceKind.ENTRY && workspace.resolve(it.path).normalize() == output
+        } ?: return failure
+        return try {
+            if (retained.fingerprint == "missing" || !Files.isDirectory(output, NOFOLLOW_LINKS) || output.toRealPath() != output) {
+                return failure
+            }
+            fun current() = ClasspathEvidence.capture(workspace, retained.path, retained.kind) == retained
+            if (!current()) return kotlinTestStale()
+            val jar = Files.createTempDirectory(scratch, "owned-kotlin-test-").resolve("classes.jar")
+            var classes: Set<String> = emptySet()
+            val compiled = compiler.analyzeWithAdditionalClasspathAndCompiledOutput(projected, main.classpath, moduleName) { fresh ->
+                classes = archive(listOf(fresh), jar, cancellation)
+            } as? KotlinCompilerDiagnosticsResult.Available ?: return failure
+            if (cancellation.isCancellationRequested() || classes.isEmpty() || compiled.symbolFailure != null ||
+                compiled.attestation.snapshotHash != projected.hash || compiled.attestation.process == null ||
+                compiled.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return failure
+            if (classes.any(main.classes::contains) || MixedKotlinReadService.hasJavaClassCollision(jar, external, workspace)) {
+                return KotlinTestImage.Refused(MixedKotlinReadResult.Refused(
+                    "kotlin.testKotlinBinaryAmbiguous", "The Kotlin TEST class has competing binary origins",
+                ))
+            }
+            val identical = ZipFile(jar.toFile()).use { archive ->
+                archive.entries().asSequence().all { entry ->
+                    val built = output.resolve(ProtocolPath.parseRelative(entry.name))
+                    Files.isRegularFile(built, NOFOLLOW_LINKS) && built.toRealPath() == built &&
+                        Files.size(built) == entry.size &&
+                        Files.newInputStream(built, NOFOLLOW_LINKS).use { actual ->
+                            archive.getInputStream(entry).use { fresh ->
+                                actual.readNBytes(entry.size.toInt() + 1).contentEquals(fresh.readNBytes(entry.size.toInt() + 1))
+                            }
+                        }
+                }
+            }
+            if (!identical || !current()) return kotlinTestStale()
+            KotlinTestImage.Ready(jar, classes,
+                listOf(retained, ClasspathEvidence.capture(workspace, jar, ClasspathEvidenceKind.ENTRY)), compiled)
         } catch (_: Exception) {
             failure
         }

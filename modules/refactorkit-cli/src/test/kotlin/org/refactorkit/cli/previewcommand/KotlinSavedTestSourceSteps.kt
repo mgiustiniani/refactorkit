@@ -33,6 +33,8 @@ class KotlinSavedTestSourceSteps {
     private lateinit var refusals: List<String>
     private var maven = false
     private var mixed = false
+    private var javaCallsKotlin = false
+    private lateinit var kotlinApi: Path
     private lateinit var helper: Path
     private lateinit var helperOutput: Path
     private lateinit var mixedRefusals: List<String>
@@ -45,7 +47,10 @@ class KotlinSavedTestSourceSteps {
             .all { !System.getenv("REFACTORKIT_MIXED_JVM_$it").isNullOrBlank() },
             "Set the mixed JVM fixture, repository, compiler and JUnit paths to run native qualification")
         maven = build.startsWith("Maven")
-        mixed = build.endsWith("mixed TEST")
+        javaCallsKotlin = build.endsWith("Java calls Kotlin")
+        mixed = build.endsWith("mixed TEST") || javaCallsKotlin
+        if (javaCallsKotlin && maven) assumeTrue(!System.getenv("REFACTORKIT_MIXED_JVM_MAVEN").isNullOrBlank(),
+            "Set the Maven executable to qualify the real TEST compiler output")
         temporary = Files.createTempDirectory("rk-kotlin-test-source-")
         root = Files.createDirectory(temporary.resolve("project"))
         val fixture = Path.of(setting("FIXTURES")).resolve(if (maven) "maven-reactor-baseline" else "gradle-single").resolve("project")
@@ -65,7 +70,7 @@ class KotlinSavedTestSourceSteps {
         testPath = "$testRoot/$pkg/CalculatorTest.kt"
         val test = root.resolve(testPath)
         Files.createDirectories(test.parent)
-        val expression = if (mixed) "JavaTestSupport.answer()" else "6 * 7"
+        val expression = if (mixed && !javaCallsKotlin) "JavaTestSupport.answer()" else "6 * 7"
         Files.writeString(test, """
             package $pkg
             import org.junit.Test
@@ -99,15 +104,37 @@ class KotlinSavedTestSourceSteps {
             helper = root.resolve("$javaRoot/$pkg/JavaTestSupport.java")
             helperOutput = output.resolve("$pkg/JavaTestSupport.class")
             Files.createDirectories(helper.parent)
-            Files.writeString(helper, "package $pkg; public final class JavaTestSupport { public static int answer() { return 42; } }\n")
-            val sdk = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
-                .getValue("jdkHome").jsonPrimitive.content
-            val process = ProcessBuilder(Path.of(sdk, "bin", "javac").toString(), "-g", "--release", "21",
-                "-proc:none", "-d", output.toString(), helper.toString()).redirectErrorStream(true).start()
-            val log = process.inputStream.use { it.readBytes().decodeToString() }
-            assertEquals(0, process.waitFor(), log)
+            val javaExpression = if (javaCallsKotlin) "KotlinApiKt.answer()" else "42"
+            Files.writeString(helper, "package $pkg; public final class JavaTestSupport { public static int answer() { return $javaExpression; } }\n")
+            val configuration = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
+            val sdk = configuration.getValue("jdkHome").jsonPrimitive.content
+            if (javaCallsKotlin) {
+                kotlinApi = test.resolveSibling("KotlinApi.kt")
+                Files.writeString(kotlinApi, "package $pkg\nfun answer(): Int = 42\n")
+            }
+            when {
+                javaCallsKotlin && !maven -> runBuild(sdk, listOf(setting("GRADLE"), "--offline", "--no-daemon",
+                    "--max-workers=2", "-g", temporary.resolve("gradle-home").toString(), "testClasses"))
+                javaCallsKotlin -> {
+                    val settings = temporary.resolve("settings.xml")
+                    Files.writeString(settings, "<settings xmlns=\"http://maven.apache.org/SETTINGS/1.0.0\"/>")
+                    runBuild(sdk, listOf(setting("MAVEN"), "-o", "-s", settings.toString(), "-gs", settings.toString(),
+                        "-Dmaven.repo.local=${setting("MAVEN_REPOSITORY")}", "test-compile"))
+                }
+                else -> runBuild(sdk, listOf(Path.of(sdk, "bin", "javac").toString(), "-g", "--release", "21",
+                    "-proc:none", "-d", output.toString(), helper.toString()))
+            }
         }
         before = images()
+    }
+
+    private fun runBuild(sdk: String, command: List<String>) {
+        val process = ProcessBuilder(command).directory(root.toFile()).redirectErrorStream(true).apply {
+            environment()["JAVA_HOME"] = sdk
+            environment()["MAVEN_OPTS"] = "-XX:-UsePerfData -Djava.io.tmpdir=$temporary"
+        }.start()
+        val log = process.inputStream.use { it.readBytes().decodeToString() }
+        assertEquals(0, process.waitFor(), log)
     }
 
     @When("the daemon resolves reported JVM test identities with bound TEST authority")
@@ -143,7 +170,10 @@ class KotlinSavedTestSourceSteps {
                 Files.write(helperOutput, bytecode)
             }
             val stale = try {
-                Files.writeString(helper, saved.replace("return 42", "return 41"))
+                val changed = if (javaCallsKotlin) saved.replace("answer();", "answer() + 1;")
+                    else saved.replace("return 42", "return 41")
+                assertTrue(changed != saved)
+                Files.writeString(helper, changed)
                 var result = ""
                 withRequest { lookup, params -> result = refusal(lookup(params)) }
                 result
@@ -151,6 +181,15 @@ class KotlinSavedTestSourceSteps {
                 Files.writeString(helper, saved)
             }
             mixedRefusals = listOf(withoutBinary, stale)
+            if (javaCallsKotlin) {
+                val original = Files.readString(kotlinApi)
+                try {
+                    Files.writeString(kotlinApi, original.replace("= 42", "= 41"))
+                    withRequest { lookup, params -> mixedRefusals += refusal(lookup(params)) }
+                } finally {
+                    Files.writeString(kotlinApi, original)
+                }
+            }
         }
     }
 
@@ -169,6 +208,7 @@ class KotlinSavedTestSourceSteps {
                 .getValue("features").jsonObject
             assertEquals("true", features.getValue("savedJvmTestIdentity").jsonPrimitive.content)
             if (mixed) assertEquals("true", features.getValue("mixedJavaTestOutputs").jsonPrimitive.content)
+            if (javaCallsKotlin) assertEquals("true", features.getValue("javaCallsKotlinTestOutputs").jsonPrimitive.content)
             val opened = call("project.open", buildJsonObject {
                 put("root", root.toString())
                 if (maven) put("mavenRepository", setting("MAVEN_REPOSITORY"))
@@ -234,7 +274,11 @@ class KotlinSavedTestSourceSteps {
         assertEquals(listOf("kotlin.testSourceMethodAmbiguous", "kotlin.testSourceIdentityUnsupported",
             "kotlin.testSourceClassNotFound", "kotlin.testSourceOwnerUnavailable",
             "kotlin.testSourceLeaseStale", "java.context.contextStale"), refusals)
-        if (mixed) assertEquals(listOf("kotlin.testJavaOutputsUnavailable", "kotlin.testJavaBinaryStale"), mixedRefusals)
+        if (mixed) {
+            val expected = listOf("kotlin.testJavaOutputsUnavailable", "kotlin.testJavaBinaryStale") +
+                if (javaCallsKotlin) listOf("kotlin.testKotlinBinaryStale") else emptyList()
+            assertEquals(expected, mixedRefusals)
+        }
         assertEquals(before, images())
     }
 

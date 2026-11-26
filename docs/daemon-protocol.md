@@ -1323,8 +1323,19 @@ disposable overlay with the selected SDK's javac, annotation processing
 disabled, and the attested TEST classpath. It compares the reconstructed
 classes byte for byte with the unique owned outputs before passing only the
 verified Java classes to K2. This scope covers ordinary javac output with
-default debug information or full debug information. Java TEST sources that
-depend on Kotlin TEST bytecode require a separate scope.
+default debug information or full debug information.
+
+The separate `javaCallsKotlinTestOutputs` capability admits Java TEST that
+depends on saved Kotlin TEST in the same scope. The Kotlin TEST sources must
+compile independently of Java TEST. The daemon reproduces the Kotlin classes
+and module metadata, compares them to the owned output, then uses the private
+Kotlin image to replay javac. The combined live TEST class inventory must match
+the two replayed images. Gradle supplies the evaluated Kotlin compiler module
+name. The Maven case uses the Kotlin test compiler's default artifact-based
+module name. Missing or unproven Kotlin output, bytecode drift and competing
+Kotlin origins return `kotlin.testKotlinOutputsUnavailable`,
+`kotlin.testKotlinBinaryStale` and `kotlin.testKotlinBinaryAmbiguous`,
+respectively. The request and response shape stays the same.
 
 Send `requestId`, `expectedSnapshotHash`, `semanticLease`, and the same bound
 `javaContext` object as saved Kotlin navigation. Pass the exact `providerId`,

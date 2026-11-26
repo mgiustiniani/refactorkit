@@ -15,6 +15,7 @@ object KotlinSavedTestSource {
     const val METHOD = "kotlin.testSource"
     const val FEATURE = "savedJvmTestIdentity"
     const val JAVA_TEST_OUTPUTS_FEATURE = "mixedJavaTestOutputs"
+    const val KOTLIN_TEST_DEPENDENCY_FEATURE = "javaCallsKotlinTestOutputs"
 
     data class Identity(
         val providerId: String,
