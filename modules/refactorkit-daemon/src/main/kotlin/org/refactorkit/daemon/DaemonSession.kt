@@ -81,6 +81,7 @@ import org.refactorkit.core.SymbolId
 import org.refactorkit.core.TransactionLog
 import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JavaBoundReadResult
+import org.refactorkit.jvm.KotlinUpstreamDefinition
 import org.refactorkit.jvm.MixedKotlinReadResult
 import org.refactorkit.jvm.MixedKotlinReadService
 import org.refactorkit.jvm.KotlinDraftAssist
@@ -1700,7 +1701,9 @@ class DaemonSession(
         val point = SourcePosition(line, character)
         val cursor = SourceLocation(path, SourceRange(point, point))
         val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
-            val evidence = MixedKotlinReadService.analyze(context, path, toolchain, cancellation,
+            val evidence = if (kind == "definition") {
+                MixedKotlinReadService.analyzeDefinition(context, cursor, toolchain, cancellation)
+            } else MixedKotlinReadService.analyze(context, path, toolchain, cancellation,
                 captureReferenceBinaries = references, savedNavigation = navigationQuery?.mode)
             val available = evidence as? MixedKotlinReadResult.Available
             val compiler = available?.compiler as? KotlinCompilerDiagnosticsResult.Available
@@ -1717,6 +1720,9 @@ class DaemonSession(
         val (evidence, usages, lookup) = bound.value
         if (evidence is MixedKotlinReadResult.Refused) return refuse(evidence.code, evidence.message)
         evidence as MixedKotlinReadResult.Available
+        val upstreamProof = evidence.upstreamDefinition
+        if (upstreamProof is KotlinUpstreamDefinition.Refused) return refuse(upstreamProof.code, upstreamProof.message)
+        val upstream = upstreamProof as? KotlinUpstreamDefinition.Available
         val compiler = when (val result = evidence.compiler) {
             is KotlinCompilerDiagnosticsResult.Available -> result
             is KotlinCompilerDiagnosticsResult.Refused -> return refuse(result.reason.code ?: "kotlin.usagesUnavailable", result.reason.message)
@@ -1751,8 +1757,14 @@ class DaemonSession(
         if (references && usages == null) {
             return refuse("kotlin.mixedReferencesUnqualified", "No unique compiler-proven saved Kotlin declaration exists at this position")
         }
-        val target = usages?.declaration ?: MixedKotlinReadService.definition(bound.context, cursor, evidence, compiler)
+        val target = usages?.declaration ?: upstream?.location ?: MixedKotlinReadService.definition(bound.context, cursor, evidence, compiler)
             ?: return refuse("kotlin.mixedDefinitionUnqualified", "No unique compiler-proven saved declaration exists at this Kotlin position")
+        val definitionDigest = if (upstream != null) {
+            index.sources.singleOrNull { it.path.normalize() == target.path.normalize() }
+                ?.contentSha256 ?: return refuse(
+                "kotlin.upstreamDefinitionUnavailable", "The Java destination is absent from the attested saved index",
+            )
+        } else null
         val allReferences = usages?.let {
             (it.uses + listOfNotNull(target.takeIf { includeDeclaration })).distinct().sortedWith(compareBy(
                 { ProtocolPath.serialize(it.path) }, { it.range.start }, { it.range.end },
@@ -1780,6 +1792,18 @@ class DaemonSession(
             put("providerSnapshotHash", compiler.attestation.snapshotHash)
             if (usages == null) {
                 put("locations", buildJsonArray { add(intelligenceLocationToJson(target)) })
+                if (upstream != null) {
+                    put("definitionOrigin", "upstream-java-source")
+                    put("definitionContentSha256", buildJsonObject {
+                        put(ProtocolPath.serialize(target.path), requireNotNull(definitionDigest))
+                    })
+                    put("jvmIdentity", buildJsonObject {
+                        put("kind", "callable")
+                        put("ownerBinaryName", upstream.identity.ownerBinaryName)
+                        put("memberName", upstream.identity.memberName)
+                        put("descriptor", upstream.identity.descriptor)
+                    })
+                }
             } else {
                 put("total", allReferences.size); put("returned", returnedReferences.size)
                 put("truncated", returnedReferences.size < allReferences.size)
@@ -5297,6 +5321,7 @@ class DaemonSession(
                     "definitionAtPosition" to true,
                     "javaSavedSnapshotDefinition" to true,
                     "kotlinDefinitionToolchain" to true,
+                    "kotlinSavedUpstreamJavaDefinition" to true,
                     "mixedJvmReferences" to true,
                     "mixedJvmReferenceContentHashes" to true,
                     "kotlinImmutableEditorOverlayCompletion" to true,

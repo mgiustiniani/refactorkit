@@ -191,8 +191,26 @@ If neither order can build an independent first stage or produce a qualified
 Kotlin error, the compiler refusal remains. A `ready`
 response can include compiler errors from the saved Kotlin source. The selected main
 source set may belong to one module of an evaluated Gradle or Maven reactor.
-Cross-module Kotlin callers of Java, generated sources, script hosts and
-editor drafts require further qualification.
+Generated sources, script hosts and editor drafts require separate qualification.
+
+Discover saved Kotlin-to-upstream-Java method definitions through
+`intelligence.query.features.kotlinSavedUpstreamJavaDefinition`. Send the
+same Kotlin `kind: "definition"` query with the saved cursor and evaluated
+`javaContext`. This path covers a public static method in one directly
+declared Java-only workspace dependency. The provider qualifies its visible
+main source roots and compares the FIR JVM callable identity with the saved
+JDT declaration. The daemon can compile the relevant saved sources in
+disposable overlays before the first Maven or Gradle build.
+
+The response keeps the single destination in `locations` and adds
+`definitionOrigin: "upstream-java-source"`, `definitionContentSha256`
+(path to saved digest), and `jvmIdentity` with owner, member and descriptor.
+Compare the digest with the destination bytes before navigating. Competing
+origins refuse with `kotlin.upstreamDefinitionAmbiguous`. If a visible owned
+binary has different overload descriptors, access or generic signatures
+for the selected method name, the request refuses with `kotlin.upstreamDefinitionStale`.
+This comparison qualifies declaration identity and overload signatures.
+Unavailable scope or compiler evidence yields a typed refusal.
 
 When `intelligence.query.features.mixedJvmReferences` is true, the same
 saved Kotlin cursor and context can use `kind: "references"`. The target

@@ -68,6 +68,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-implementation-lookup-works-before-a-first-mixed-build or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-type-hierarchy-reports-bound-relations or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-call-hierarchy-reports-exact-callers-and-sites or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-definition-binds-a-declared-upstream-java-method or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
@@ -986,13 +987,93 @@ class KotlinDraftAssistSteps {
         }
     }
 
-    private fun withSavedRefactoringDaemon(action: (DaemonSession, () -> JsonObject) -> Unit) {
+    @When("the daemon requests an upstream Java definition with {string} evidence")
+    fun upstreamJavaDefinition(case: String) {
+        prepareSavedKotlinCycle()
+        val runner = root.resolve("app/src/main/java/pkg/Runner.java")
+        val mavenBridge = if (maven) Files.readString(runner) else null
+        val (repository, duplicateArchive) = installScopedImportFixture()
+        if (mavenBridge != null) Files.writeString(runner, mavenBridge)
+        val javaPath = root.resolve("shared/src/main/java/workspace/shared/SourceWidget.java")
+        val signature = "    public static int /* 😀 */ choose(int value) { return value + 1; }"
+        val simple = "package workspace.shared;\npublic final class SourceWidget {\n$signature\n}\n"
+        Files.writeString(javaPath, simple)
+        if (case != "clean") {
+            val outputs = Files.createDirectory(temp.resolve("upstream-definition-classes"))
+            val javac = requireNotNull(ToolProvider.getSystemJavaCompiler())
+            assertEquals(0, javac.run(null, null, null, "-d", outputs.toString(), javaPath.toString()))
+            val entry = "workspace/shared/SourceWidget.class"
+            if (case == "stale") {
+                val deployed = root.resolve(if (maven) "shared/target/classes" else "shared/build/classes/java/main").resolve(entry)
+                Files.createDirectories(deployed.parent)
+                Files.copy(outputs.resolve(entry), deployed)
+            } else {
+                JarOutputStream(Files.newOutputStream(duplicateArchive)).use { jar ->
+                    jar.putNextEntry(JarEntry(entry))
+                    Files.copy(outputs.resolve(entry), jar)
+                    jar.closeEntry()
+                }
+            }
+            if (case == "stale") {
+                Files.writeString(javaPath, simple.replace("\n}\n",
+                    "\n    public static int choose(String value) { return value.length(); }\n}\n"))
+            }
+        }
+        val kotlinPath = root.resolve(path)
+        val existing = Files.readString(kotlinPath).trimEnd()
+        val callLine = "fun upstream(): Int = workspace.shared.SourceWidget.choose(7)"
+        val contents = "$existing\n\n$callLine\n"
+        Files.writeString(kotlinPath, contents)
+        before = images()
+        withSavedRefactoringDaemon(repository.toString()) { daemon, start ->
+            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+            val authority = start()
+            val response = call("intelligence.query", JsonObject(authority + buildJsonObject {
+                put("requestId", "upstream-definition")
+                put("kind", "definition")
+                put("languageId", "kotlin")
+                put("path", path)
+                put("position", position(callLine.indexOf("choose"), contents.lines().indexOf(callLine)))
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+            }))
+            val flags = call("server.capabilities").getValue("methods").jsonArray
+                .first { it.jsonObject["name"] == JsonPrimitive("intelligence.query") }.jsonObject.getValue("features").jsonObject
+            assertEquals(JsonPrimitive(true), flags["kotlinSavedUpstreamJavaDefinition"])
+            if (case != "clean") {
+                assertEquals(JsonPrimitive("refused"), response["status"], response.toString())
+                val expected = if (case == "ambiguous") "kotlin.upstreamDefinitionAmbiguous" else "kotlin.upstreamDefinitionStale"
+                assertEquals(JsonPrimitive(expected), response["error"]?.jsonObject?.get("code"))
+                assertFalse("locations" in response)
+                return@withSavedRefactoringDaemon
+            }
+            assertEquals(JsonPrimitive("ready"), response["status"], response.toString())
+            assertEquals(JsonPrimitive("upstream-java-source"), response["definitionOrigin"])
+            val relative = root.relativize(javaPath).toString()
+            val column = signature.indexOf("choose")
+            assertEquals(buildJsonObject {
+                put("path", relative)
+                put("range", buildJsonObject { put("start", position(column, 2)); put("end", position(column + 6, 2)) })
+            }, response.getValue("locations").jsonArray.single())
+            assertEquals(JsonPrimitive(sha(Files.readAllBytes(javaPath))),
+                response.getValue("definitionContentSha256").jsonObject[relative])
+            val identity = response.getValue("jvmIdentity").jsonObject
+            assertEquals(JsonPrimitive("workspace.shared.SourceWidget"), identity["ownerBinaryName"])
+            assertEquals(JsonPrimitive("choose"), identity["memberName"])
+            assertEquals(JsonPrimitive("(I)I"), identity["descriptor"])
+            Files.walk(root).use { entries -> assertFalse(entries.anyMatch { it.toString().endsWith(".class") }) }
+        }
+    }
+
+    private fun withSavedRefactoringDaemon(
+        repository: String? = null,
+        action: (DaemonSession, () -> JsonObject) -> Unit,
+    ) {
         val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
         DaemonSession().use { daemon ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val opened = call("project.open", buildJsonObject {
                 put("root", root.toString())
-                if (maven) put("mavenRepository", setting("MAVEN_REPOSITORY"))
+                if (maven) put("mavenRepository", repository ?: setting("MAVEN_REPOSITORY"))
             })
             if (!maven) {
                 val sync = call("project.sync", buildJsonObject {

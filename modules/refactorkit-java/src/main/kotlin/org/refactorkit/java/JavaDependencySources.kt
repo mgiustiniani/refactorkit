@@ -7,6 +7,7 @@ import org.eclipse.jdt.core.dom.ASTParser
 import org.eclipse.jdt.core.dom.AbstractTypeDeclaration
 import org.eclipse.jdt.core.dom.CompilationUnit
 import org.eclipse.jdt.core.util.IClassFileReader
+import org.eclipse.jdt.core.util.ISignatureAttribute
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourcePosition
@@ -286,4 +287,24 @@ class JavaDependencySources {
     private fun checkCancelled(token: SemanticCancellationToken) { if (token.isCancellationRequested()) fail("java.sources.cancelled", "Dependency source lookup was cancelled") }
     private class SourceFailure(val code: String, message: String) : RuntimeException(message)
     private fun fail(code: String, message: String): Nothing = throw SourceFailure(code, message)
+}
+
+data class JavaMethodBindingSignature(val descriptor: String, val modifiers: Int, val genericSignature: String?) {
+    val isPublicStatic: Boolean get() = modifiers and 0x0009 == 0x0009
+}
+
+/** Reads the overload, access and generic evidence that can affect an exact JVM method binding. */
+object JavaMethodBindingSignatures {
+    fun read(bytes: ByteArray, owner: String, member: String): Set<JavaMethodBindingSignature>? {
+        val reader = ToolFactory.createDefaultClassFileReader(ByteArrayInputStream(bytes), IClassFileReader.ALL_BUT_METHOD_BODIES)
+            ?: return null
+        if (String(reader.className) != owner.replace('.', '/')) return null
+        return reader.methodInfos.filter { String(it.name) == member && it.accessFlags and 0x1000 == 0 }.map {
+            JavaMethodBindingSignature(
+                String(it.descriptor),
+                it.accessFlags and 0x008f, // visibility, static and varargs
+                it.attributes.filterIsInstance<ISignatureAttribute>().singleOrNull()?.let { signature -> String(signature.signature) },
+            )
+        }.toSet()
+    }
 }

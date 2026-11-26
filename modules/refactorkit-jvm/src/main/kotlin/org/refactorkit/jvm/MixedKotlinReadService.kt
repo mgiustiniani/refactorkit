@@ -48,6 +48,7 @@ sealed interface MixedKotlinReadResult {
         val javaEvidence: MixedKotlinJavaEvidence,
         val kotlinBinaries: KotlinReferenceBinaries? = null,
         val importScope: KotlinImportCompileScope? = null,
+        val upstreamDefinition: KotlinUpstreamDefinition? = null,
     ) : MixedKotlinReadResult
 
     data class Refused(val code: String, val message: String) : MixedKotlinReadResult
@@ -66,6 +67,30 @@ object MixedKotlinReadService {
         context, context.snapshot, path, toolchain, cancellation, captureReferenceBinaries,
         savedNavigation = savedNavigation,
     )
+
+    fun analyzeDefinition(
+        context: JavaBoundContext,
+        cursor: SourceLocation,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): MixedKotlinReadResult {
+        val local = analyze(context, cursor.path, toolchain, cancellation)
+        val available = local as? MixedKotlinReadResult.Available
+        val compiler = available?.compiler as? KotlinCompilerDiagnosticsResult.Available
+        if (available != null && compiler != null && definition(context, cursor, available, compiler) != null) return local
+        if (cancellation.isCancellationRequested()) return cancelled()
+        return analyzeUpstreamDefinition(context, cursor, toolchain, cancellation) ?: local
+    }
+
+    private fun analyzeUpstreamDefinition(
+        context: JavaBoundContext,
+        cursor: SourceLocation,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): MixedKotlinReadResult? = analyzeSnapshot(
+        context, context.snapshot, cursor.path, toolchain, cancellation,
+        captureReferenceBinaries = false, upstreamCursor = cursor,
+    ).takeUnless { it is MixedKotlinReadResult.Refused && it.code == KotlinUpstreamJavaDefinition.NOT_APPLICABLE }
 
     fun analyzeDraft(
         context: JavaBoundContext,
@@ -96,6 +121,7 @@ object MixedKotlinReadService {
         captureExternalJavaFields: Boolean = false,
         captureImportScope: Boolean = false,
         savedNavigation: KotlinCompilerSavedNavigation? = null,
+        upstreamCursor: SourceLocation? = null,
     ): MixedKotlinReadResult {
         if (cancellation.isCancellationRequested()) return cancelled()
         val kotlinOwner = snapshot.owningBuildSourceRoots(path).singleOrNull {
@@ -132,12 +158,23 @@ object MixedKotlinReadService {
             return unavailable("The Java compiler environment is incompatible with the Kotlin toolchain")
         }
 
-        val upstream = if (captureImportScope) model.modules.asSequence().filter { it.id != module.id }
+        val includeUpstream = captureImportScope || upstreamCursor != null
+        val compileScopes = setOf(DependencyScope.COMPILE, DependencyScope.PROVIDED, DependencyScope.SYSTEM)
+        val declaredUpstream = (sourceSet.moduleDependencies + javaSet.moduleDependencies)
+            .filter { it.scope in compileScopes && it.targetModuleId != module.id }.map { it.targetModuleId }.toSet()
+        if (upstreamCursor != null && declaredUpstream.isEmpty()) {
+            return MixedKotlinReadResult.Refused(KotlinUpstreamJavaDefinition.NOT_APPLICABLE, "No declared upstream compile module")
+        }
+        val upstream = if (includeUpstream) model.modules.asSequence().filter { it.id != module.id && (upstreamCursor == null || it.id in declaredUpstream) }
             .flatMap { dependency -> dependency.sourceSets.asSequence().filter { it.kind == SourceSetKind.MAIN }
                 .map { dependency to it } }
             .filter { (_, set) -> set.sourceRoots.any { it in environment.sourceRoots && it in kotlinEnvironment.sourceRoots } }
             .toList() else emptyList()
         val upstreamIds = upstream.map { it.first.id }.toSet()
+        if (upstreamCursor != null && (upstream.size != 1 || upstreamIds != declaredUpstream)) {
+            return MixedKotlinReadResult.Refused("kotlin.upstreamDefinitionUnavailable",
+                "Upstream definition requires one declared Java workspace dependency in the evaluated compile source scope")
+        }
         if (captureImportScope && sourceSet.moduleDependencies.any {
                 it.scope in setOf(DependencyScope.COMPILE, DependencyScope.PROVIDED, DependencyScope.SYSTEM) &&
                     it.targetModuleId != module.id && it.targetModuleId !in upstreamIds
@@ -173,15 +210,18 @@ object MixedKotlinReadService {
         val replacedOutputs = ownOutputs + upstreamOutputs
         val compilerSet = sourceSet.copy(
             classpathEntries = kotlinEnvironment.classpathEntries.filterNot { workspace.resolve(it).normalize() in replacedOutputs },
-            // The edges have already been projected into source or JAR inputs. The synthetic
-            // single-module compiler snapshot cannot keep edges to modules it does not own.
-            moduleDependencies = if (captureImportScope) sourceSet.moduleDependencies.filter { it.targetModuleId == module.id }
-                else sourceSet.moduleDependencies,
+            // The evaluated classpath and admitted source roots carry the compiler inputs.
+            // The synthetic single-module snapshot cannot retain edges to omitted modules.
+            moduleDependencies = sourceSet.moduleDependencies.filter { it.targetModuleId == module.id },
         )
         if (compilerSet.classpathEntries.size > 128) return unavailable("The Kotlin compiler classpath exceeds the read limit")
-        val replacedJavaOutputs = if (savedNavigation != null) replacedOutputs +
+        val replacedJavaOutputs = if (savedNavigation != null || upstreamCursor != null) replacedOutputs +
             javaSet.outputDirectories.map { workspace.resolve(it).normalize() } else upstreamOutputs
         val javaClasspath = environment.classpathEntries.filterNot { workspace.resolve(it).normalize() in replacedJavaOutputs }
+        if (upstreamCursor != null && (javaClasspath + compilerSet.classpathEntries).any {
+                workspace.resolve(it).normalize().startsWith(workspace)
+            }
+        ) return unavailable("The upstream compile projection contains an unqualified workspace binary input")
         val javaModule = Module(module.id, workspace.resolve(module.root), javaRoots, javaClasspath,
             languageSettings = mapOf("java.sourceLevel" to environment.sourceLevel.toString()))
         val compiler = KotlinCompilerDiagnostics(toolchain, captureLocalVariables, captureExternalJavaFields).let {
@@ -245,33 +285,46 @@ object MixedKotlinReadService {
                 result, emptySet(), null, MixedKotlinJavaEvidence.NO_JAVA_SOURCES, kotlinBinaries, importScope,
             )
         }
+        val visibleUpstreamOutputs = kotlinEnvironment.classpathEntries.map { workspace.resolve(it).normalize() }
+            .filter { it in upstreamOutputs }.distinct()
+        val upstreamSourcePaths = upstreamPaths.filter { it.languageId == "java" }.map { it.path }.toSet()
+        fun prove(kotlin: KotlinCompilerDiagnosticsResult, javaJar: Path): KotlinUpstreamDefinition? =
+            upstreamCursor?.let {
+                KotlinUpstreamJavaDefinition.prove(context, it, kotlin, javaJar, upstreamSourcePaths, visibleUpstreamOutputs)
+            }
         var result: KotlinCompilerDiagnosticsResult? = null
+        var upstreamProof: KotlinUpstreamDefinition? = null
         var binaryCollision = false
         val java = JavaEphemeralCompiler().compile(scoped) { javaJar ->
             if (!cancellation.isCancellationRequested()) {
                 binaryCollision = hasJavaClassCollision(javaJar, compilerSet.classpathEntries, workspace)
                 if (!binaryCollision) {
-                    result = compileKotlin(listOf(javaJar))
+                    val kotlin = compileKotlin(listOf(javaJar))
+                    result = kotlin
+                    upstreamProof = prove(kotlin, javaJar)
                 }
             }
         }
         if (cancellation.isCancellationRequested()) return cancelled()
         if (java is JavaEphemeralCompilationResult.Refused) {
             if (java.code == "jvm.javaCompilationFailed") {
-                if (savedNavigation != null) {
-                    return savedNavigationWithJavaSourceBootstrap(scoped, kotlinSnapshot, compiler, compilerSet.classpathEntries, cancellation)
+                if (savedNavigation != null || upstreamCursor != null) {
+                    return savedNavigationWithJavaSourceBootstrap(
+                        scoped, kotlinSnapshot, compiler, compilerSet.classpathEntries, cancellation,
+                        upstream = upstreamCursor != null, prove = ::prove,
+                    )
                 }
                 kotlinBeforeJava(scoped, kotlinSnapshot, compiler, ownOutputs, compilerSet.classpathEntries, cancellation)
                     ?.let { return if (it is MixedKotlinReadResult.Available) it.copy(importScope = importScope) else it }
             }
             return MixedKotlinReadResult.Refused(java.code, java.message)
         }
-        if (binaryCollision) return ambiguousJavaBinary()
+        if (binaryCollision) return ambiguousJavaBinary(upstreamCursor != null)
         val captured = result?.takeIf { it.attestation.snapshotHash == kotlinSnapshot.hash }
             ?: return unavailable("The Kotlin compiler returned no scope-bound evidence")
         return MixedKotlinReadResult.Available(
             captured, javaSources.map { it.path }.toSet(), (java as JavaEphemeralCompilationResult.Available).outputHash,
-            MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES, kotlinBinaries, importScope,
+            MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES, kotlinBinaries, importScope, upstreamProof,
         )
     }
 
@@ -281,6 +334,8 @@ object MixedKotlinReadService {
         compiler: KotlinCompilerDiagnostics,
         kotlinClasspath: List<Path>,
         cancellation: SemanticCancellationToken,
+        upstream: Boolean,
+        prove: (KotlinCompilerDiagnosticsResult, Path) -> KotlinUpstreamDefinition?,
     ): MixedKotlinReadResult {
         val workspace = snapshot.workspace.root
         val javaSources = snapshot.files.filter { it.languageId == "java" }
@@ -291,12 +346,17 @@ object MixedKotlinReadService {
         ) return unavailable("Type navigation requires isolated Java and Kotlin sources from one evaluated main source set")
         var result: KotlinCompilerDiagnosticsResult? = null
         var binaryCollision = false
+        var upstreamProof: KotlinUpstreamDefinition? = null
         val bootstrap = KotlinSavedJvmCompiler.bootstrapJava(
             compiler, kotlinSnapshot, snapshot, canCompile = { !cancellation.isCancellationRequested() },
         ) { javaJar ->
             if (!cancellation.isCancellationRequested()) {
                 binaryCollision = hasJavaClassCollision(javaJar, compilerClasspath, workspace)
-                if (!binaryCollision) result = compiler.analyzeWithAdditionalClasspath(kotlinSnapshot, listOf(javaJar))
+                if (!binaryCollision) {
+                    val kotlin = compiler.analyzeWithAdditionalClasspath(kotlinSnapshot, listOf(javaJar))
+                    result = kotlin
+                    upstreamProof = prove(kotlin, javaJar)
+                }
             }
         }
         if (cancellation.isCancellationRequested()) return cancelled()
@@ -312,11 +372,12 @@ object MixedKotlinReadService {
             is JavaEphemeralCompilationResult.Refused -> return MixedKotlinReadResult.Refused(java.code, java.message)
             null -> return unavailable("The Kotlin bootstrap did not produce classes for the saved Java compiler")
             is JavaEphemeralCompilationResult.Available -> {
-                if (binaryCollision) return ambiguousJavaBinary()
+                if (binaryCollision) return ambiguousJavaBinary(upstream)
                 val captured = result?.takeIf { it.attestation.snapshotHash == kotlinSnapshot.hash }
                     ?: return unavailable("The Kotlin compiler returned no scope-bound evidence")
                 return MixedKotlinReadResult.Available(
                     captured, javaSources.map { it.path }.toSet(), java.outputHash, MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES,
+                    upstreamDefinition = upstreamProof,
                 )
             }
         }
@@ -428,9 +489,15 @@ object MixedKotlinReadService {
             location.path, location.range,
         ).joinToString("\u0000").toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
-    private fun ambiguousJavaBinary() = MixedKotlinReadResult.Refused(
-        "kotlin.mixedJavaBinaryAmbiguous", "A Java class compiled in the saved source set also exists on the Kotlin classpath",
-    )
+    private fun ambiguousJavaBinary(upstream: Boolean = false): MixedKotlinReadResult.Refused {
+        if (upstream) {
+            val failure = KotlinUpstreamJavaDefinition.ambiguous()
+            return MixedKotlinReadResult.Refused(failure.code, failure.message)
+        }
+        return MixedKotlinReadResult.Refused(
+            "kotlin.mixedJavaBinaryAmbiguous", "A Java class compiled in the saved source set also exists on the Kotlin classpath",
+        )
+    }
 
     private fun unavailable(message: String) = MixedKotlinReadResult.Refused("kotlin.mixedContextUnavailable", message)
     private fun cancelled() = MixedKotlinReadResult.Refused("intelligence.cancelled", "Interactive semantic query was cancelled")

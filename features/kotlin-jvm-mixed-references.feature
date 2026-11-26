@@ -78,3 +78,18 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | Gradle multi | isolated    |
       | Maven        | unavailable |
       | Gradle multi | unavailable |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-definition-binds-a-declared-upstream-java-method
+  Scenario Outline: Saved Kotlin definition binds a declared upstream Java method
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon requests an upstream Java definition with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case      |
+      | Maven        | clean     |
+      | Gradle multi | clean     |
+      | Maven        | ambiguous |
+      | Gradle multi | ambiguous |
+      | Maven        | stale     |
+      | Gradle multi | stale     |
