@@ -11,3 +11,14 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | build  |
       | Gradle |
       | Maven  |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence
+  Scenario Outline: Incomplete Kotlin calls and receiver queries use bound draft evidence
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon inspects open calls, a receiver and JVM references in Kotlin drafts
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build  |
+      | Gradle |
+      | Maven  |

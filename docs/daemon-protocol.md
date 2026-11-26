@@ -229,18 +229,34 @@ the overlay hash, the versions and per-document SHA-256 digests. The client
 compares that identity to its current buffers before presenting the result.
 Stale workspace, context, index or lease requests return a typed refusal.
 
-This first compiler-backed row covers Kotlin functions declared in the edited
-file for completion, and K2-resolved Kotlin functions with explicit simple
-parameter and return types for hover and signature help. Completion replaces
-the prefix of an unqualified call with a closed, simple positional argument
-list. The provider checks up to four names by compiling independent drafts
-and returning only names that produce an exact Kotlin binding. The response
-reports `incomplete: true`. Signature help supplies exact parameter-label
-spans and the active argument for a resolved closed call with simple positional
-arguments. Hover supplies the exact function name range and a plain-text
-signature. Receiver completion, open calls, named arguments and external
-declarations require further qualification. These requests are read-only and
-give no mutation authority.
+For an unqualified call with simple positional arguments, completion replaces
+a prefix using candidates declared in the edited Kotlin file. Closed-call
+signature help reports the active argument and exact parameter-label spans
+for a K2-resolved function with explicit simple types. Hover on such a
+function reports its signature and exact name range.
+
+Additional features have independent discovery flags.
+
+- `kotlinDraftOpenCallSignatureHelp` qualifies the cursor just after the opening
+  parenthesis or after a comma, with preceding positional literals on one
+  line and an optional closing parenthesis inserted by the editor. The
+  provider checks a temporary continuation and requires its binding to agree
+  with a unique Kotlin source declaration. It refuses same-name overloads
+  in the candidate catalogue. The signature describes the verified
+  continuation and can change when the user enters another argument.
+- `kotlinDraftReceiverCompletion` qualifies the end of a line after a simple
+  receiver, a dot and an optional prefix. It tests up to four zero-argument
+  Kotlin source functions and returns only exact call bindings. The
+  replacement range excludes the receiver and dot, and insertion includes
+  the parentheses.
+- `kotlinDraftJvmBindingHover` reports the exact token of a compiler-proven
+  external JVM type or callable. Plain text contains the binary type name
+  or the binary owner, callable name and JVM descriptor.
+
+Completion reports `incomplete: true` and can return an empty list.
+Named arguments, general receiver chains and enumeration of binary JVM
+members are outside this qualification. Requests are read-only and carry
+no authority to apply edits.
 
 Java `hover` returns the exact selected range, binding-derived Java
 signature, qualified identity, bounded Javadoc and warning-derived completeness.

@@ -39,6 +39,9 @@ object KotlinDraftAssist {
     private const val TYPE = "[A-Za-z_][A-Za-z_0-9.]*\\??"
     private val argument = Regex("""(?:"[^"\\]*"|[+-]?\d{1,19}|true|false|null)""")
     private val call = Regex("""(?<![\w.@])($IDENTIFIER)[ \t]*\(([ \t]*(?:${argument.pattern}(?:[ \t]*,[ \t]*${argument.pattern}){0,7})?[ \t]*)\)""")
+    private val openCall = Regex("""(?<![\w.@])($IDENTIFIER)[ \t]*\(([ \t]*(?:${argument.pattern}[ \t]*,[ \t]*){0,7})$""")
+    private val receiverSlot = Regex("""(?<![\w.@])$IDENTIFIER\.($IDENTIFIER|)$""")
+    private val identifier = Regex(IDENTIFIER)
     private val parameter = Regex("""$IDENTIFIER[ \t]*:[ \t]*$TYPE""")
     private val header = Regex("""($IDENTIFIER)[ \t]*\(([ \t]*(?:${parameter.pattern}(?:[ \t]*,[ \t]*${parameter.pattern}){0,7})?[ \t]*)\)[ \t]*:[ \t]*($TYPE)(?=[ \t\r\n={;]|$)""")
 
@@ -54,8 +57,9 @@ object KotlinDraftAssist {
     ): KotlinDraftAssistResult {
         val document = overlay.document(path) ?: return refused("kotlin.draftDocumentMissing", "The selected Kotlin buffer is required")
         val text = document.content
-        val line = text.lineSequence().drop(point.line).firstOrNull()?.takeIf { it.length <= MAX_LINE_LENGTH }
+        val line = text.splitToSequence('\n').drop(point.line).firstOrNull()?.removeSuffix("\r")
             ?: return shapeUnavailable()
+        if (line.length > MAX_LINE_LENGTH || point.character > line.length) return shapeUnavailable()
         val offset = runCatching { TextEdits.offsetOf(text, point) }.getOrNull() ?: return shapeUnavailable()
         if (offset > 0 && offset < text.length && text[offset - 1].isHighSurrogate() && text[offset].isLowSurrogate()) {
             return shapeUnavailable()
@@ -79,58 +83,63 @@ object KotlinDraftAssist {
                 val slot = call.findAll(line).singleOrNull { match ->
                     val name = requireNotNull(match.groups[1])
                     point.character == name.range.last + 1 && name.value.isNotEmpty()
-                } ?: return shapeUnavailable()
-                val lineStart = offset - point.character
-                val name = requireNotNull(slot.groups[1])
-                val repaired = text.replaceRange(lineStart + slot.range.first, lineStart + slot.range.last + 1, "kotlin.TODO()")
-                val catalogue = compile(withSource(project, path, repaired)) ?: return compilationUnavailable()
-                val functions = catalogue.symbols?.symbols.orEmpty().filter {
-                    it.kind == Symbol.Kind.FUNCTION && it.name.startsWith(name.value) &&
-                        it.location.path == path && it.name.matches(Regex(IDENTIFIER))
-                }.groupBy(Symbol::name)
-                val replacement = SourceRange(SourcePosition(point.line, name.range.first), point)
-                val entries = buildList {
-                    for ((candidate, declarations) in functions.toSortedMap().entries.take(minOf(limit, MAX_PROBES))) {
-                        if (cancellation.isCancellationRequested()) return cancelled()
-                        val changed = text.replaceRange(lineStart + name.range.first, offset, candidate)
-                        val probed = withSource(project, path, changed)
-                        val compiler = compile(probed) ?: continue
-                        val range = SourceRange(replacement.start, SourcePosition(point.line, name.range.first + candidate.length))
-                        val target = functionAt(compiler, path, range) ?: continue
-                        if (declarations.none { it.id == target.id }) continue
-                        val signature = signature(probed, target) ?: continue
-                        add(SemanticCompletionItem(candidate, Symbol.Kind.FUNCTION, detail = signature.label,
-                            insertText = candidate, replacementRange = replacement))
-                    }
                 }
-                KotlinDraftAssistPayload.Completion(entries)
+                val lineStart = offset - point.character
+                if (slot == null) {
+                    KotlinDraftAssistPayload.Completion(receiverCompletion(project, path, point, line, lineStart, text, limit, ::compile)
+                        ?: return shapeUnavailable())
+                } else {
+                    val name = requireNotNull(slot.groups[1])
+                    val repaired = text.replaceRange(lineStart + slot.range.first, lineStart + slot.range.last + 1, "kotlin.TODO()")
+                    val catalogue = compile(withSource(project, path, repaired)) ?: return compilationUnavailable()
+                    val functions = catalogue.symbols?.symbols.orEmpty().filter {
+                        it.kind == Symbol.Kind.FUNCTION && it.name.startsWith(name.value) &&
+                            it.location.path == path && it.name.matches(identifier)
+                    }.groupBy(Symbol::name)
+                    val replacement = SourceRange(SourcePosition(point.line, name.range.first), point)
+                    val entries = buildList {
+                        for ((candidate, declarations) in functions.toSortedMap().entries.take(minOf(limit, MAX_PROBES))) {
+                            if (cancellation.isCancellationRequested()) return cancelled()
+                            val changed = text.replaceRange(lineStart + name.range.first, offset, candidate)
+                            val probed = withSource(project, path, changed)
+                            val compiler = compile(probed) ?: continue
+                            val range = SourceRange(replacement.start, SourcePosition(point.line, name.range.first + candidate.length))
+                            val target = functionAt(compiler, path, range) ?: continue
+                            if (declarations.none { it.id == target.id }) continue
+                            val signature = signature(probed, target) ?: continue
+                            add(SemanticCompletionItem(candidate, Symbol.Kind.FUNCTION, detail = signature.label,
+                                insertText = candidate, replacementRange = replacement))
+                        }
+                    }
+                    KotlinDraftAssistPayload.Completion(entries)
+                }
             }
             KotlinDraftAssistKind.HOVER -> {
                 val compiler = compile(project) ?: return compilationUnavailable()
-                val usage = compiler.usages.filter { contains(it.location, path, point) }.distinct().singleOrNull()
+                val usages = compiler.usages.filter { contains(it.location, path, point) }.distinct()
+                if (usages.size > 1) return shapeUnavailable()
+                val usage = usages.singleOrNull()
                 val target = compiler.symbols?.symbols.orEmpty().singleOrNull {
                     it.kind == Symbol.Kind.FUNCTION &&
                         if (usage == null) contains(it.location, path, point) else it.id == usage.targetId
-                } ?: return shapeUnavailable()
-                val signature = signature(project, target) ?: return shapeUnavailable()
-                KotlinDraftAssistPayload.Hover(usage?.location?.range ?: target.location.range, signature.label)
+                }
+                if (target == null) {
+                    jvmHover(compiler, path, point) ?: return shapeUnavailable()
+                } else {
+                    val signature = signature(project, target) ?: return shapeUnavailable()
+                    KotlinDraftAssistPayload.Hover(usage?.location?.range ?: target.location.range, signature.label)
+                }
             }
             KotlinDraftAssistKind.SIGNATURE_HELP -> {
                 val slot = call.findAll(line).singleOrNull { match ->
                     val args = requireNotNull(match.groups[2])
                     point.character in args.range.first..(args.range.last + 1)
-                } ?: return shapeUnavailable()
-                val name = requireNotNull(slot.groups[1])
-                val args = requireNotNull(slot.groups[2])
-                val range = SourceRange(SourcePosition(point.line, name.range.first), SourcePosition(point.line, name.range.last + 1))
-                val compiler = compile(project) ?: return compilationUnavailable()
-                val target = functionAt(compiler, path, range) ?: return shapeUnavailable()
-                val signature = signature(project, target) ?: return shapeUnavailable()
-                val arguments = argument.findAll(args.value).toList()
-                if (arguments.size != signature.parameters.size) return shapeUnavailable()
-                val active = arguments.indexOfFirst { point.character <= args.range.first + it.range.last }
-                    .takeIf { it >= 0 } ?: arguments.lastIndex.takeIf { it >= 0 }
-                KotlinDraftAssistPayload.SignatureHelp(signature, active)
+                }
+                val compiler = slot?.let { compile(project) }
+                val closed = if (slot != null && compiler != null) closedSignature(project, path, point, slot, compiler) else null
+                closed ?: openSignature(project, path, point, line, offset, text, ::compile)
+                    ?: return if (cancellation.isCancellationRequested()) cancelled()
+                    else if (slot != null && compiler == null) compilationUnavailable() else shapeUnavailable()
             }
         }
         if (cancellation.isCancellationRequested()) return cancelled()
@@ -139,6 +148,107 @@ object KotlinDraftAssist {
                 .joinToString("\u0000").toByteArray(Charsets.UTF_8),
         ).joinToString("") { "%02x".format(it) }
         return KotlinDraftAssistResult.Ready(payload, hash)
+    }
+
+    private fun closedSignature(
+        project: ProjectSnapshot,
+        path: Path,
+        point: SourcePosition,
+        slot: MatchResult,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+    ): KotlinDraftAssistPayload.SignatureHelp? {
+        val name = requireNotNull(slot.groups[1])
+        val args = requireNotNull(slot.groups[2])
+        val range = SourceRange(SourcePosition(point.line, name.range.first), SourcePosition(point.line, name.range.last + 1))
+        val target = functionAt(compiler, path, range) ?: return null
+        val signature = signature(project, target) ?: return null
+        val arguments = argument.findAll(args.value).toList()
+        if (arguments.size != signature.parameters.size) return null
+        val active = arguments.indexOfFirst { point.character <= args.range.first + it.range.last }
+            .takeIf { it >= 0 } ?: arguments.lastIndex.takeIf { it >= 0 }
+        return KotlinDraftAssistPayload.SignatureHelp(signature, active)
+    }
+
+    private fun openSignature(
+        project: ProjectSnapshot,
+        path: Path,
+        point: SourcePosition,
+        line: String,
+        offset: Int,
+        text: String,
+        compile: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult.Available?,
+    ): KotlinDraftAssistPayload.SignatureHelp? {
+        val tail = line.substring(point.character).trim(' ', '\t')
+        if (tail.isNotEmpty() && tail != ")") return null
+        val end = offset + (line.length - point.character)
+        val slot = openCall.find(line.substring(0, point.character)) ?: return null
+        val name = requireNotNull(slot.groups[1])
+        val precedingArguments = argument.findAll(slot.groupValues[2]).count()
+        val repaired = withSource(project, path, text.replaceRange(offset - point.character + slot.range.first, end, "kotlin.TODO()"))
+        val catalogue = compile(repaired) ?: return null
+        // The inserted arguments prove a single continuation. Refuse a same-name overload instead
+        // of letting speculative Nothing arguments select one branch on the user's behalf.
+        val declaration = catalogue.symbols?.symbols.orEmpty().singleOrNull {
+            it.kind == Symbol.Kind.FUNCTION && it.name == name.value
+        } ?: return null
+        val signature = signature(repaired, declaration) ?: return null
+        val missing = signature.parameters.size - precedingArguments
+        if (missing <= 0) return null
+        val suffix = (1..missing).joinToString(", ") { "kotlin.TODO()" } + ")"
+        val probe = withSource(project, path, text.replaceRange(offset, end, suffix))
+        val compiler = compile(probe) ?: return null
+        val range = SourceRange(SourcePosition(point.line, name.range.first), SourcePosition(point.line, name.range.last + 1))
+        if (functionAt(compiler, path, range)?.id != declaration.id) return null
+        return KotlinDraftAssistPayload.SignatureHelp(signature, precedingArguments)
+    }
+
+    private fun receiverCompletion(
+        project: ProjectSnapshot,
+        path: Path,
+        point: SourcePosition,
+        line: String,
+        lineStart: Int,
+        text: String,
+        limit: Int,
+        compile: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult.Available?,
+    ): List<SemanticCompletionItem>? {
+        if (point.character != line.length) return null
+        val slot = receiverSlot.find(line) ?: return null
+        val prefix = slot.groupValues[1]
+        val start = line.length - prefix.length
+        val endOffset = lineStart + line.length
+        val repaired = withSource(project, path, text.replaceRange(lineStart + slot.range.first, endOffset, "kotlin.TODO()"))
+        val catalogue = compile(repaired) ?: return null
+        val candidates = catalogue.symbols?.symbols.orEmpty().asSequence()
+            .filter { it.kind == Symbol.Kind.FUNCTION && it.name.startsWith(prefix) && it.name.matches(identifier) }
+            .filter { signature(repaired, it)?.parameters?.isEmpty() == true }
+            .groupBy(Symbol::name)
+        val replacement = SourceRange(SourcePosition(point.line, start), point)
+        return candidates.toSortedMap().entries.take(minOf(limit, MAX_PROBES)).mapNotNull { (name, declarations) ->
+            val insertion = "$name()"
+            val probe = withSource(project, path, text.replaceRange(lineStart + start, endOffset, insertion))
+            val compiler = compile(probe) ?: return@mapNotNull null
+            val range = SourceRange(replacement.start, SourcePosition(point.line, start + name.length))
+            val bound = functionAt(compiler, path, range)?.takeIf { symbol -> declarations.any { it.id == symbol.id } }
+                ?: return@mapNotNull null
+            val signature = signature(probe, bound) ?: return@mapNotNull null
+            SemanticCompletionItem(name, Symbol.Kind.FUNCTION, detail = signature.label, insertText = insertion, replacementRange = replacement)
+        }
+    }
+
+    private fun jvmHover(
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        path: Path,
+        point: SourcePosition,
+    ): KotlinDraftAssistPayload.Hover? {
+        val calls = compiler.externalCallableUsages.filter { contains(it.location, path, point) }.distinct()
+        if (calls.isNotEmpty()) {
+            val call = calls.singleOrNull()?.takeIf { it.jvmDescriptor.isNotBlank() } ?: return null
+            return KotlinDraftAssistPayload.Hover(call.location.range, "${call.jvmOwner}#${call.callableName}${call.jvmDescriptor}")
+        }
+        val type = compiler.externalTypeUsages.filter { contains(it.location, path, point) }.distinct().singleOrNull()
+            ?: return null
+        return KotlinDraftAssistPayload.Hover(type.location.range, type.jvmBinaryName)
     }
 
     private fun withSource(snapshot: ProjectSnapshot, path: Path, content: String): ProjectSnapshot =

@@ -52,6 +52,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-references-report-exact-qualified-java-and-kotlin-usages or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#returned-kotlin-reference-paths-carry-saved-content-hashes or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-composite-resync-retains-parent-owned-artifacts-after-run or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-selected-context-retains-build-tree-project-path-across-compilation or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#aggregate-gradle-context-exports-the-evaluated-build-tree-project-path or " +
@@ -77,6 +78,7 @@ class KotlinDraftAssistSteps {
     private lateinit var capability: JsonObject
     private lateinit var expectedContext: JsonElement
     private var maven = false
+    private val extension = linkedMapOf<String, Triple<JsonObject, String, Int>>()
 
     private fun setting(key: String) = requireNotNull(System.getenv("REFACTORKIT_KOTLIN_DRAFT_$key"))
 
@@ -115,7 +117,12 @@ class KotlinDraftAssistSteps {
     }
 
     @When("the daemon completes and explains the unsaved Kotlin call")
-    fun query() {
+    fun query() = runQueries(extended = false)
+
+    @When("the daemon inspects open calls, a receiver and JVM references in Kotlin drafts")
+    fun queryExtended() = runQueries(extended = true)
+
+    private fun runQueries(extended: Boolean) {
         val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
         DaemonSession().use { daemon ->
             fun call(method: String, params: JsonObject) = daemon.dispatch(method, params).jsonObject
@@ -144,9 +151,9 @@ class KotlinDraftAssistSteps {
                 put("sdkHome", compiler.getValue("jdkHome")); put("expectedContextHash", expectedContext)
                 put("contextSchemaVersion", context.getValue("schemaVersion"))
             }
-            fun request(kind: String, text: String, column: Int, version: Int) = buildJsonObject {
+            fun request(kind: String, text: String, column: Int, version: Int, lineNumber: Int = 3) = buildJsonObject {
                 put("requestId", kind); put("kind", kind); put("languageId", "kotlin"); put("path", path)
-                put("position", position(column)); put("expectedSnapshotHash", started.getValue("snapshotHash"))
+                put("position", position(column, lineNumber)); put("expectedSnapshotHash", started.getValue("snapshotHash"))
                 put("semanticLease", started.getValue("semanticLease")); put("javaContext", authority)
                 put("sourceAuthority", buildJsonObject {
                     put("kind", "immutable-editor-overlay")
@@ -156,6 +163,25 @@ class KotlinDraftAssistSteps {
                 })
             }
             val line = draft.lines()[3]
+            if (extended) {
+                val qualified = draft.replace("    private fun draftJoinWrong",
+                    "    private fun draftValue(): String = \"value\"\n    private fun draftJoinWrong")
+                fun probe(key: String, kind: String, text: String, column: Int, row: Int = 3) {
+                    val version = 30 + extension.size
+                    extension[key] = Triple(call("intelligence.query", request(kind, text, column, version, row)), text, version)
+                }
+                val open = qualified.replace("draftJoin(\"a\", 7)", "draftJoin(")
+                val comma = qualified.replace("draftJoin(\"a\", 7)", "draftJoin(\"a\", ")
+                val dot = qualified.replace("draftJoin(\"a\", 7)", "this.")
+                val overload = open.replace("    private fun draftValue",
+                    "    private fun draftJoin(value: Boolean): String = value.toString()\n    private fun draftValue")
+                probe("open", "signatureHelp", open, open.lines()[3].length)
+                probe("comma", "signatureHelp", comma, comma.lines()[3].length)
+                probe("receiver", "completion", dot, dot.lines()[3].length)
+                probe("jvm", "hover", qualified, qualified.lines()[4].indexOf("fromJava") + 1, 4)
+                probe("ambiguous", "signatureHelp", overload, overload.lines()[3].length)
+                return
+            }
             val column = line.indexOf("draftJoin")
             val incomplete = draft.replace("draftJoin(\"a\", 7)", "draftJo(\"a\", 7)")
             completion = call("intelligence.query", request("completion", incomplete, column + "draftJo".length, 17))
@@ -210,7 +236,53 @@ class KotlinDraftAssistSteps {
         assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
     }
 
-    private fun position(column: Int) = buildJsonObject { put("line", 3); put("character", column) }
+    @Then("the extended assistance uses exact compiler evidence and preserves the workspace")
+    fun verifyExtension() {
+        val features = capability.getValue("features").jsonObject
+        for (name in listOf("kotlinDraftOpenCallSignatureHelp", "kotlinDraftReceiverCompletion", "kotlinDraftJvmBindingHover")) {
+            assertEquals(JsonPrimitive(true), features[name], name)
+        }
+        fun result(key: String) = extension.getValue(key).first
+        for ((key, facts) in extension) {
+            val (response, content, version) = facts
+            if (key == "ambiguous") {
+                assertEquals(JsonPrimitive("refused"), response["status"], response.toString())
+                assertFalse("signatures" in response)
+                continue
+            }
+            assertEquals(JsonPrimitive("ready"), response["status"], response.toString())
+            assertEquals(JsonPrimitive("compiler"), response["evidence"])
+            assertEquals(expectedContext, response["contextHash"])
+            val document = response.getValue("sourceAuthority").jsonObject.getValue("documents").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive(version), document["version"])
+            assertEquals(JsonPrimitive(sha(content.toByteArray())), document["contentSha256"])
+        }
+        for ((key, parameter) in mapOf("open" to 0, "comma" to 1)) {
+            val signature = result(key)
+            assertEquals(JsonPrimitive(parameter), signature["activeParameter"])
+            assertEquals(JsonPrimitive("fun draftJoin(text: String, count: Int): String"),
+                signature.getValue("signatures").jsonArray.single().jsonObject["label"])
+        }
+        val receiver = result("receiver")
+        assertEquals(JsonPrimitive(true), receiver["incomplete"])
+        val choice = receiver.getValue("items").jsonArray.single { it.jsonObject["label"] == JsonPrimitive("draftValue") }.jsonObject
+        val dot = extension.getValue("receiver").second.lines()[3].length
+        assertEquals(range(dot, dot), choice["replacementRange"])
+        assertEquals(JsonPrimitive("draftValue()"), choice["insertText"])
+        val jvm = result("jvm")
+        val column = draft.lines()[4].indexOf("fromJava")
+        assertEquals(buildJsonObject {
+            put("start", position(column, 4))
+            put("end", position(column + "fromJava".length, 4))
+        }, jvm["range"])
+        val owner = if (maven) "pkg.Runner" else "fixture.Main"
+        assertEquals(JsonPrimitive("$owner#fromJava()Ljava/lang/String;"),
+            jvm.getValue("contents").jsonArray.single().jsonObject["value"])
+        assertEquals(before, images())
+        assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+    }
+
+    private fun position(column: Int, line: Int = 3) = buildJsonObject { put("line", line); put("character", column) }
 
     private fun range(start: Int, end: Int) = buildJsonObject { put("start", position(start)); put("end", position(end)) }
 
