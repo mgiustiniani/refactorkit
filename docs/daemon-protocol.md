@@ -545,6 +545,26 @@ return markers for the selected path. Use the returned versions and
 SHA-256 digests of every document to decide whether a response still
 matches the current editor state.
 
+Discover `kotlinDraftSameSourceSetOverlaySignatureHelp` for calls
+bound to a signature declared in another overlay document. The qualified
+forms are the same checked closed call and open-call continuation used
+by single-document signature help.
+
+Discover `kotlinDraftSameSourceSetOverlayAddMissingImport` for MAIN
+and `kotlinTestDraftSameSourceSetOverlayAddMissingImport` for TEST when
+the type is declared in another overlay document. K2 proves a unique
+top-level type in the owning source set and checks both the proposed import
+and a fully qualified control. An ambiguous candidate is refused. The
+response contains one editor-buffer edit for the selected document.
+
+When the runtime advertises `kotlinDraftExpectedOverlayHash`, a draft
+query can send `expectedOverlayHash` from an earlier
+`sourceAuthority.overlayHash`. Any change to the submitted document
+paths, versions or contents returns `kotlin.draftAuthorityStale` before
+K2 runs. Before applying an import edit, compare the returned identities
+of every document with the current buffers. A fresh request can propose
+a different import when another buffer changes which type is visible.
+
 ### Kotlin Add Missing Import
 
 Discover `kotlinTestDraftAddMissingImport` independently for saved Kotlin TEST

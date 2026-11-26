@@ -1568,6 +1568,12 @@ class DaemonSession(
             "diagnostics" -> null
             else -> error("Unexpected Kotlin draft query")
         }
+        val expectedOverlayHash = if ("expectedOverlayHash" in params) {
+            (params["expectedOverlayHash"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
+                ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: throw JsonRpcException(
+                JsonRpcErrorCodes.INVALID_PARAMS, "Expected overlay hash must be a lowercase SHA-256 digest",
+            )
+        } else null
         val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
             val overlay = parseIntelligenceOverlay(params.getValue("sourceAuthority").jsonObject, context.snapshot, "kotlin")
             val quickFix = operation == KotlinDraftAssistKind.ADD_MISSING_IMPORT
@@ -1578,6 +1584,8 @@ class DaemonSession(
                 testEditorDocuments = overlay.documents.map { it.path }.toSet(), captureDraftDiagnosticRanges = diagnostics,
             )
             val assist = when {
+                expectedOverlayHash != null && expectedOverlayHash != overlay.overlayHash ->
+                    KotlinDraftAssistResult.Refused("kotlin.draftAuthorityStale", "The Kotlin overlay does not match the expected documents")
                 stale -> KotlinDraftAssistResult.Refused("kotlin.draftAuthorityStale", "The selected Kotlin document version or hash is stale")
                 operation == null -> KotlinDraftAssist.diagnostics(overlay, path, limit, context.view.contextHash, cancellation, ::analyze)
                 else -> KotlinDraftAssist.query(
@@ -5501,6 +5509,10 @@ class DaemonSession(
                     "kotlinImmutableEditorOverlayDiagnostics" to true,
                     "kotlinTestDraftDiagnostics" to true,
                     "kotlinDraftSameSourceSetOverlayDocuments" to true,
+                    "kotlinDraftSameSourceSetOverlaySignatureHelp" to true,
+                    "kotlinDraftSameSourceSetOverlayAddMissingImport" to true,
+                    "kotlinTestDraftSameSourceSetOverlayAddMissingImport" to true,
+                    "kotlinDraftExpectedOverlayHash" to true,
                     "kotlinDraftOpenCallSignatureHelp" to true,
                     "kotlinDraftReceiverCompletion" to true,
                     "kotlinDraftJvmBindingHover" to true,

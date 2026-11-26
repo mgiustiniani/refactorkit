@@ -136,7 +136,9 @@ object KotlinDraftAssist {
         val payload = when (kind) {
             KotlinDraftAssistKind.ADD_MISSING_IMPORT -> {
                 try {
-                    missingImport(project, path, point, line, offset, text, requireNotNull(quickFixContext), cancellation, analyze, ::compile)
+                    missingImport(
+                        overlay, path, point, line, offset, text, requireNotNull(quickFixContext), cancellation, analyze, ::compile,
+                    )
                         ?: return if (cancellation.isCancellationRequested()) cancelled()
                         else refused("kotlin.missingImportUnavailable", "A single compiler-proven import cannot be proposed for this draft")
                 } catch (refusal: MissingImportRefusal) {
@@ -220,7 +222,7 @@ object KotlinDraftAssist {
         .joinToString("") { "%02x".format(it) }
 
     private fun missingImport(
-        project: ProjectSnapshot,
+        overlay: ImmutableEditorOverlay,
         path: Path,
         point: SourcePosition,
         line: String,
@@ -236,6 +238,7 @@ object KotlinDraftAssist {
         val headerEnd = text.indexOf('\n')
         if (headerEnd < 0 || !packageDirective.matches(text.substring(0, headerEnd).removeSuffix("\r"))) return null
         val start = SourcePosition(point.line, type.range.first)
+        val project = overlay.providerSnapshot
         val initial = analyze(project)
         if (initial is MixedKotlinReadResult.Refused && initial.code == "kotlin.mixedJavaBinaryAmbiguous") {
             throw MissingImportRefusal("kotlin.missingImportAmbiguous", "The selected source set has competing Java class origins")
@@ -251,7 +254,8 @@ object KotlinDraftAssist {
         val simpleName = type.value
         val typeOffset = offset - point.character + type.range.first
         val typeEnd = typeOffset + simpleName.length
-        val found = KotlinImportCatalog.find(project, path, typeOffset, simpleName, context, scope, cancellation) {
+        val companionDraftPaths = overlay.documents.map { it.path }.toSet() - path
+        val found = KotlinImportCatalog.find(project, path, typeOffset, simpleName, context, scope, companionDraftPaths, cancellation) {
             compile(withSource(project, path, text.replaceRange(typeOffset, typeEnd, KotlinImportCatalog.NEUTRAL_TYPE)))
         }
         val candidate = when (found) {

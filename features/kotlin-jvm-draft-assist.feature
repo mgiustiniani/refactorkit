@@ -115,3 +115,18 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | multi-test      |
       | Maven        | multi-main-scope |
       | Gradle multi | multi-test-scope |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-signatures-and-imports-attest-companion-buffers
+  Scenario Outline: Kotlin draft signatures and imports attest companion buffers
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon reviews a companion Kotlin draft with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case               |
+      | Maven        | companion-main     |
+      | Gradle multi | companion-main     |
+      | Maven        | companion-test     |
+      | Gradle multi | companion-test     |
+      | Maven        | companion-stale    |
+      | Gradle multi | companion-competes |

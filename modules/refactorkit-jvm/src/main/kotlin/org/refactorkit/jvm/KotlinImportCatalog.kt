@@ -23,7 +23,11 @@ import java.nio.file.Path
 import java.util.jar.Attributes
 import java.util.jar.JarFile
 
-internal data class KotlinImportCandidate(val qualifiedName: String, val kotlinSymbol: SymbolId? = null)
+internal data class KotlinImportCandidate(
+    val qualifiedName: String,
+    val kotlinSymbol: SymbolId? = null,
+    val kotlinSourcePath: Path? = null,
+)
 
 internal sealed interface KotlinImportCandidateResult {
     data class Unique(val candidate: KotlinImportCandidate) : KotlinImportCandidateResult
@@ -51,6 +55,7 @@ internal object KotlinImportCatalog {
         name: String,
         context: JavaBoundContext,
         scope: KotlinImportCompileScope,
+        companionDraftPaths: Set<Path>,
         cancellation: SemanticCancellationToken,
         neutralCompile: () -> KotlinCompilerDiagnosticsResult.Available?,
     ): KotlinImportCandidateResult {
@@ -74,7 +79,9 @@ internal object KotlinImportCatalog {
         }
         if (kotlin != null && (java.isNotEmpty() || binaryCount > 0)) return KotlinImportCandidateResult.Ambiguous
         val mainCandidate = mainMatches.entries.singleOrNull()?.takeIf { it.value }?.let { KotlinImportCandidate(it.key) }
-        val candidate = kotlin?.takeIf { testMainTypes == null } ?: if (java.isNotEmpty()) {
+        val candidate = kotlin?.takeIf {
+            testMainTypes == null || it.kotlinSourcePath?.let(companionDraftPaths::contains) == true
+        } ?: if (java.isNotEmpty()) {
             java.single().takeIf { it.evidence == JdtJavaSemanticEvidence.JDT_BINDING && !it.recovered }?.jvmIdentity
                 ?.takeIf { it.kind == JdtJavaJvmIdentityKind.TYPE && qualifiedJvmType.matches(it.ownerBinaryName) }
                 ?.let { KotlinImportCandidate(it.ownerBinaryName) }
@@ -128,7 +135,7 @@ internal object KotlinImportCatalog {
         if (!evidence.isTopLevelDeclaration ||
             evidence.visibility !in setOf(KotlinDeclarationVisibility.PUBLIC, KotlinDeclarationVisibility.INTERNAL) ||
             !qualifiedJvmType.matches(evidence.jvmOwner)) return KotlinImportCandidateResult.Unavailable
-        return KotlinImportCandidateResult.Unique(KotlinImportCandidate(evidence.jvmOwner, declaration.id))
+        return KotlinImportCandidateResult.Unique(KotlinImportCandidate(evidence.jvmOwner, declaration.id, declaration.location.path))
     }
 
     fun testMainTypes(archives: List<Path>, cancellation: SemanticCancellationToken): Map<String, Boolean>? = runCatching {
