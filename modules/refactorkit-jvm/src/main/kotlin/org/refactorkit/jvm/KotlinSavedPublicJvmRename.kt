@@ -62,6 +62,12 @@ internal object KotlinSavedPublicJvmRename {
             KotlinSavedPublicJvmTargetKind.FUNCTION ->
                 JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, declaration.jvmOwner, target.name, declaration.jvmDescriptor)
         }
+        if (targetKind == KotlinSavedPublicJvmTargetKind.TYPE && hasUnsupportedImports(saved, identity.ownerBinaryName)) {
+            return KotlinSavedPrivateRenameResult.Refused(
+                "jvm.renameImportShapeUnsupported",
+                "Public Kotlin type rename requires explicit non-aliased imports for consumers of the renamed type",
+            )
+        }
         fun prove(snapshot: ProjectSnapshot, member: JdtJavaJvmIdentity, token: SemanticCancellationToken):
             KotlinJavaPublicTypeRenamePlanner.SavedBindings? {
             val scoped = scopedMain(snapshot, path) ?: return null
@@ -175,6 +181,16 @@ internal object KotlinSavedPublicJvmRename {
                 kotlinModel.copy(modules = listOf(owner.module.copy(sourceSets = listOf(kotlinSet)))),
             ),
         )
+    }
+
+    private fun hasUnsupportedImports(snapshot: ProjectSnapshot, owner: String): Boolean {
+        val binaryName = Regex.escape(owner)
+        val packageName = owner.substringBeforeLast('.', "")
+        val aliases = "$binaryName[ \\t]+as[ \\t]+"
+        val stars = listOf(owner, packageName).filter(String::isNotEmpty)
+            .joinToString("|") { Regex.escape(it) + """[ \t]*\.[ \t]*\*""" }
+        val import = Regex("""(?m)(?:^|;)[ \t]*import[ \t]+(?:static[ \t]+)?(?:$aliases|$stars)""")
+        return snapshot.files.any { it.languageId in setOf("kotlin", "java") && import.containsMatchIn(it.content) }
     }
 
     private fun typeIdentity(owner: String) =

@@ -173,8 +173,10 @@ class KotlinJavaPublicTypeRenamePlanner(
         val kotlinUses: Set<SourceLocation>,
         val javaUses: Set<SourceLocation>,
         val constructorDescriptor: String?,
+        val kotlinConstructors: Set<SourceLocation> = emptySet(),
+        val javaConstructors: Set<SourceLocation> = emptySet(),
     ) {
-        val locations: Set<SourceLocation> get() = setOf(declaration) + kotlinUses + javaUses
+        val locations: Set<SourceLocation> get() = setOf(declaration) + kotlinUses + javaUses + kotlinConstructors + javaConstructors
 
         fun edit(newName: String): WorkspaceEdit = renameEdit(locations, newName)
 
@@ -187,8 +189,12 @@ class KotlinJavaPublicTypeRenamePlanner(
                 val offset = TextEdits.offsetOf(old.getValue(location.path), location.range.start)
                 return SourceLocation(location.path, TextEdits.rangeForOffset(updated.getValue(location.path), offset + shift, newName.length))
             }
-            return SavedBindings(
-                move(declaration), kotlinUses.map(::move).toSet(), javaUses.map(::move).toSet(), constructorDescriptor,
+            return copy(
+                declaration = move(declaration),
+                kotlinUses = kotlinUses.map(::move).toSet(),
+                javaUses = javaUses.map(::move).toSet(),
+                kotlinConstructors = kotlinConstructors.map(::move).toSet(),
+                javaConstructors = javaConstructors.map(::move).toSet(),
             )
         }
     }
@@ -259,32 +265,42 @@ class KotlinJavaPublicTypeRenamePlanner(
             }
             else -> return null
         }
-        val kotlinUses = evidence.kotlin.usages.filter { it.targetId == (explicit?.id ?: target.id) }
-            .map { it.location }.toSet()
-        val javaUses = if (constructorDescriptor != null) {
-            val constructor = JdtJavaJvmIdentity(
-                JdtJavaJvmIdentityKind.CALLABLE, identity.ownerBinaryName, "<init>", constructorDescriptor,
-            )
-            evidence.java.invocations.filter { !it.methodBindingRecovered && it.methodJvmIdentity == constructor }
-                .map { SourceLocation(it.path, it.nameRange) }.toSet()
-        } else {
-            evidence.java.bindingUses.filter {
-                it.jvmIdentity == identity && it.isKotlinBinaryOwner && !it.recovered && !it.isImport
-            }.map { SourceLocation(it.path, it.sourceRange) }.toSet()
-        }
-        if (javaUses.isEmpty() || kotlinUses.isEmpty()) return null
-
-        val bindings = SavedBindings(target.location, kotlinUses, javaUses, constructorDescriptor)
         val sources = scoped.files.associate { it.path to it.content }
         val targetText = sources[target.location.path] ?: return null
         val headerStart = declaration.declarationRange?.start ?: return null
         val header = targetText.substring(TextEdits.offsetOf(targetText, headerStart),
             TextEdits.offsetOf(targetText, target.location.range.start))
         if (!(if (type) plainClassHeader else plainPublicHeader).matches(header) || fileAnnotation.containsMatchIn(targetText)) return null
-        val directUse = if (constructorDescriptor == "()V") noArgumentCall else directCall
-        for (call in kotlinUses + javaUses) {
-            val source = sources[call.path] ?: return null
-            if (directUse.matchAt(source, TextEdits.offsetOf(source, call.range.end)) == null) return null
+
+        fun kotlinUses(id: SymbolId) = evidence.kotlin.usages.filter { it.targetId == id }.map { it.location }.toSet()
+        fun followsCall(location: SourceLocation, pattern: Regex): Boolean {
+            val source = sources[location.path] ?: return false
+            return pattern.matchAt(source, TextEdits.offsetOf(source, location.range.end)) != null
+        }
+
+        val kotlinUses = kotlinUses(target.id)
+        val javaUses = evidence.java.bindingUses.filter {
+            it.jvmIdentity == identity && it.isKotlinBinaryOwner && !it.recovered && (type || !it.isImport)
+        }.map { SourceLocation(it.path, it.sourceRange) }.toSet()
+        val bindings = if (constructorDescriptor == null) {
+            if (kotlinUses.isEmpty() || javaUses.isEmpty() ||
+                (kotlinUses + javaUses).any { !followsCall(it, directCall) }
+            ) return null
+            SavedBindings(target.location, kotlinUses, javaUses, null)
+        } else {
+            val callPattern = if (constructorDescriptor == "()V") noArgumentCall else directCall
+            val kotlinConstructors = if (explicit == null) kotlinUses.filter { followsCall(it, callPattern) }.toSet()
+            else kotlinUses(explicit.id)
+            val constructor = JdtJavaJvmIdentity(
+                JdtJavaJvmIdentityKind.CALLABLE, identity.ownerBinaryName, "<init>", constructorDescriptor,
+            )
+            val javaConstructors = evidence.java.invocations.filter { !it.methodBindingRecovered && it.methodJvmIdentity == constructor }
+                .map { SourceLocation(it.path, it.nameRange) }.toSet()
+            if (kotlinConstructors.isEmpty() || javaConstructors.isEmpty() ||
+                (kotlinConstructors + javaConstructors).any { !followsCall(it, callPattern) }
+            ) return null
+            SavedBindings(target.location, kotlinUses - kotlinConstructors, javaUses - javaConstructors,
+                constructorDescriptor, kotlinConstructors, javaConstructors)
         }
         val token = Regex("(?<![\\p{L}\\p{M}\\p{N}_])${Regex.escape(name)}(?![\\p{L}\\p{M}\\p{N}_])")
         val occurrences = snapshot.trackedFiles.flatMap { source ->

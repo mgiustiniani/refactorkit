@@ -698,7 +698,12 @@ reports `renameTargetKind: "type"` and modifies the declaration and callers
 in place. For example, `Models.kt` keeps its path
 when the class it declares is renamed. The daemon verifies the new JVM
 class and constructor identity and uses the same lease rebind, Apply and
-rollback contract.
+rollback contract. In the same MAIN module, callers in other packages can
+use a non-aliased explicit import and reference the type in return and
+parameter signatures. K2 and JDT prove these locations independently of
+the constructor calls. An alias for the renamed type or a wildcard import
+from its package returns `jvm.renameImportShapeUnsupported`. Incomplete
+bindings return `jvm.renameReferenceCompletenessUnavailable`.
 
 For Kotlin TEST, discover `kotlinSavedTestPrivateCursorRename` on
 `refactor.preview` and `kotlinSavedTestPrivateRenameVerifiedApply` on
