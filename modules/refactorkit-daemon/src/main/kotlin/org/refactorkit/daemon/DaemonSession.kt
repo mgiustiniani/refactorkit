@@ -92,6 +92,7 @@ import org.refactorkit.jvm.KotlinSavedFormatDocument
 import org.refactorkit.jvm.KotlinSavedOrganizeImports
 import org.refactorkit.jvm.KotlinSavedPrivateRename
 import org.refactorkit.jvm.KotlinSavedPrivateRenameResult
+import org.refactorkit.jvm.KotlinVerifiedRollbackDiagnostics
 import org.refactorkit.jvm.KotlinSavedTopLevelFunctionMove
 import org.refactorkit.jvm.KotlinSavedLocalInitializerExtractVariable
 import org.refactorkit.jvm.KotlinSavedLocalInitializerInlineVariable
@@ -4086,8 +4087,11 @@ class DaemonSession(
                 val refreshed = WorkspaceRefreshCoordinator.refresh(requireSnapshot()) {
                     scanWorkspace(root)
                 }.snapshot
-                val diagnostics = boundedDiagnostics(org.refactorkit.java.JavaBoundContext.rollbackDiagnostics(outcome.resolvedRecord, refreshed)
-                    ?: adapter.diagnostics(refreshed))
+                val diagnostics = boundedDiagnostics(
+                    KotlinVerifiedRollbackDiagnostics.restoredDiagnostics(outcome.resolvedRecord, refreshed)
+                        ?: org.refactorkit.java.JavaBoundContext.rollbackDiagnostics(outcome.resolvedRecord, refreshed)
+                        ?: adapter.diagnostics(refreshed),
+                )
                 snapshot = refreshed
                 openWorkspaceIndex(refreshed)
                 pendingPlans.clear()
@@ -5497,7 +5501,8 @@ class DaemonSession(
             )),
             DaemonMethodCapability("refactor.discard", "beta-contract", false, false),
             DaemonMethodCapability("patch.recover", "experimental", false, true),
-            DaemonMethodCapability("patch.rollback", "beta-contract", true, true),
+            DaemonMethodCapability("patch.rollback", "beta-contract", true, true,
+                features = mapOf(KotlinVerifiedRollbackDiagnostics.CAPABILITY to true)),
             DaemonMethodCapability(
                 "java.importExternalClass",
                 "experimental",

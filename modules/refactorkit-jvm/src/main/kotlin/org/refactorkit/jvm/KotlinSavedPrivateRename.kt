@@ -166,7 +166,7 @@ object KotlinSavedPrivateRename {
                 "javaContextHash" to context.view.contextHash,
                 "javaContextSchemaVersion" to context.contextSchemaVersion,
                 TOOLCHAIN_ATTRIBUTE to toolchain.provenance.projectionHash,
-            ),
+            ) + (if (testScope != null) KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(before) else emptyMap()),
         )
         val gate = DiagnosticsGate.authoritative(GATE, AuthoritativeDiagnosticsProvider { candidate ->
             context.authority.requireCurrent()

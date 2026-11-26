@@ -65,3 +65,18 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | Gradle multi | test-rename-warm   |
       | Maven        | test-rename-opaque |
       | Gradle multi | test-rename-opaque |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-rename-rollback-reports-the-verified-restored-image
+  Scenario Outline: Kotlin TEST rename rollback reports the verified restored image
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When a saved Kotlin function rename is requested with "<consumer>"
+    Then only the compiler-closed rename can apply and roll back exactly
+
+    Examples:
+      | build        | consumer                  |
+      | Maven        | test-rename-rollback-cold |
+      | Gradle multi | test-rename-rollback-cold |
+      | Maven        | test-rename-rollback-warm |
+      | Gradle multi | test-rename-rollback-warm |
+      | Maven        | test-rename-rollback-drift |
+      | Gradle multi | test-rename-rollback-drift |

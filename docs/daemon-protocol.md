@@ -593,6 +593,11 @@ the same MAIN classpath and exact file-local bindings under the apply lock.
 Kotlin names in other files can survive as independent declarations or uses.
 Unsupported target shapes, unresolved references and stale evidence refuse
 the operation. The transaction uses the existing byte-exact rollback.
+Discover `kotlinSavedTestPrivateRenameRollbackDiagnostics` on `patch.rollback`.
+For a TEST Rename journal created by this capability, the restored saved image
+is compared with the compiler-verified pre-image before reporting its clean
+diagnostics. An unrelated change can preserve a successful file rollback
+while reporting `kotlin.rollbackDiagnosticsAuthorityUnavailable`.
 
 With `refactor.preview.features.kotlinSavedParameterCursorRename`, the
 same request selects a value parameter of a plain, private top-level
