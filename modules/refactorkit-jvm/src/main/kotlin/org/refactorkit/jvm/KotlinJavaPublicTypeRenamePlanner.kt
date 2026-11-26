@@ -172,6 +172,7 @@ class KotlinJavaPublicTypeRenamePlanner(
         val declaration: SourceLocation,
         val kotlinUses: Set<SourceLocation>,
         val javaUses: Set<SourceLocation>,
+        val constructorDescriptor: String?,
     ) {
         val locations: Set<SourceLocation> get() = setOf(declaration) + kotlinUses + javaUses
 
@@ -186,7 +187,9 @@ class KotlinJavaPublicTypeRenamePlanner(
                 val offset = TextEdits.offsetOf(old.getValue(location.path), location.range.start)
                 return SourceLocation(location.path, TextEdits.rangeForOffset(updated.getValue(location.path), offset + shift, newName.length))
             }
-            return SavedBindings(move(declaration), kotlinUses.map(::move).toSet(), javaUses.map(::move).toSet())
+            return SavedBindings(
+                move(declaration), kotlinUses.map(::move).toSet(), javaUses.map(::move).toSet(), constructorDescriptor,
+            )
         }
     }
 
@@ -240,9 +243,28 @@ class KotlinJavaPublicTypeRenamePlanner(
             declaration.hasJvmNameEffect || declaration.jvmName != name || declaration.jvmDescriptor != identity.descriptor
         ) return null
 
-        val kotlinUses = evidence.kotlin.usages.filter { it.targetId == target.id }.map { it.location }.toSet()
-        val javaUses = if (type) {
-            val constructor = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, identity.ownerBinaryName, "<init>", "()V")
+        val constructors = if (type) symbols.filter {
+            it.kind == Symbol.Kind.CONSTRUCTOR && evidence.kotlin.declarations[it.id]?.jvmOwner == identity.ownerBinaryName
+        } else emptyList()
+        val explicit = constructors.singleOrNull()
+        val constructorDescriptor = when {
+            !type -> null
+            constructors.isEmpty() -> "()V"
+            explicit != null && explicit.location.path == target.location.path -> {
+                val binding = evidence.kotlin.declarations[explicit.id] ?: return null
+                if (binding.visibility != KotlinDeclarationVisibility.PUBLIC || binding.jvmName != "<init>" ||
+                    binding.jvmDescriptor !in setOf("()V", "(I)V")
+                ) return null
+                binding.jvmDescriptor
+            }
+            else -> return null
+        }
+        val kotlinUses = evidence.kotlin.usages.filter { it.targetId == (explicit?.id ?: target.id) }
+            .map { it.location }.toSet()
+        val javaUses = if (constructorDescriptor != null) {
+            val constructor = JdtJavaJvmIdentity(
+                JdtJavaJvmIdentityKind.CALLABLE, identity.ownerBinaryName, "<init>", constructorDescriptor,
+            )
             evidence.java.invocations.filter { !it.methodBindingRecovered && it.methodJvmIdentity == constructor }
                 .map { SourceLocation(it.path, it.nameRange) }.toSet()
         } else {
@@ -252,14 +274,14 @@ class KotlinJavaPublicTypeRenamePlanner(
         }
         if (javaUses.isEmpty() || kotlinUses.isEmpty()) return null
 
-        val bindings = SavedBindings(target.location, kotlinUses, javaUses)
+        val bindings = SavedBindings(target.location, kotlinUses, javaUses, constructorDescriptor)
         val sources = scoped.files.associate { it.path to it.content }
         val targetText = sources[target.location.path] ?: return null
         val headerStart = declaration.declarationRange?.start ?: return null
         val header = targetText.substring(TextEdits.offsetOf(targetText, headerStart),
             TextEdits.offsetOf(targetText, target.location.range.start))
         if (!(if (type) plainClassHeader else plainPublicHeader).matches(header) || fileAnnotation.containsMatchIn(targetText)) return null
-        val directUse = if (type) noArgumentCall else directCall
+        val directUse = if (constructorDescriptor == "()V") noArgumentCall else directCall
         for (call in kotlinUses + javaUses) {
             val source = sources[call.path] ?: return null
             if (directUse.matchAt(source, TextEdits.offsetOf(source, call.range.end)) == null) return null

@@ -691,9 +691,11 @@ Discover public Kotlin class rename with
 `refactor.apply.features.kotlinSavedPublicJvmTypeRenameVerifiedApply`.
 The same saved-cursor and consent request accepts a plain, public top-level
 class declaration or its direct Kotlin construction. The qualified cell
-covers no-argument constructions in Kotlin and Java in the owning MAIN
-module. Its preview reports `renameTargetKind: "type"` and modifies the
-declaration and callers in place. For example, `Models.kt` keeps its path
+covers direct calls in Kotlin and Java to a single public constructor with
+descriptor `()V` or `(I)V` in the owning MAIN module. Constructor arguments
+retain their bytes and bind to the same descriptor after rename. The preview
+reports `renameTargetKind: "type"` and modifies the declaration and callers
+in place. For example, `Models.kt` keeps its path
 when the class it declares is renamed. The daemon verifies the new JVM
 class and constructor identity and uses the same lease rebind, Apply and
 rollback contract.

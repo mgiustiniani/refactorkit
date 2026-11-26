@@ -123,6 +123,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-INLINE-VARIABLE-001#saved-kotlin-test-inline-variable-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-authorizes-only-a-closed-private-function-rename or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-authorizes-a-file-private-function-rename or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-type-rename-preserves-int-constructor-bindings or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-type-rename-updates-java-and-kotlin-constructors or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-function-rename-updates-java-and-kotlin-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-parameters-and-local-variables or " +
@@ -3787,8 +3788,10 @@ class KotlinDraftAssistSteps {
 
     @When("a saved Kotlin function rename is requested with {string}")
     fun renameFromSavedCursor(consumer: String) {
-        if (consumer == "public JVM function" || consumer == "public JVM type") {
-            return publicJvmRename(type = consumer == "public JVM type")
+        when (consumer) {
+            "public JVM function" -> return publicJvmRename(type = false)
+            "public JVM type" -> return publicJvmRename(type = true)
+            "public JVM type with Int constructor" -> return publicJvmRename(type = true, intConstructor = true)
         }
         if (consumer.startsWith("test-rename-")) {
             savedKotlinTestReads(consumer)
@@ -4011,7 +4014,7 @@ class KotlinDraftAssistSteps {
         }
     }
 
-    private fun publicJvmRename(type: Boolean) {
+    private fun publicJvmRename(type: Boolean, intConstructor: Boolean = false) {
         val pkg = if (maven) "pkg" else "fixture"
         val javaName = if (maven) "Runner" else "Main"
         val javaRunner = if (maven) "app/src/main/java/pkg/Runner.java" else "src/main/java/fixture/Main.java"
@@ -4021,11 +4024,16 @@ class KotlinDraftAssistSteps {
         val caller = "$kotlinRoot/KotlinPublicCaller.kt"
         val oldName = if (type) "PublicAnswer" else "publicSeed"
         val newName = if (type) "UpdatedAnswer" else "publicValue"
-        val inputs = if (type) mapOf(
-            declaration to "package $pkg\nclass PublicAnswer { fun value(): Int = 42 }\n",
-            caller to "package $pkg\nobject KotlinPublicCaller { @JvmStatic fun answer() = /* 😀 */ PublicAnswer().value() }\n",
-            java to "package $pkg; public class JavaPublicCaller { public static int answer() { return new PublicAnswer().value(); } }\n",
-        ) else mapOf(
+        val inputs = if (type) {
+            val constructor = if (intConstructor) "(private val number: Int)" else ""
+            val argument = if (intConstructor) "41" else ""
+            val value = if (intConstructor) "number + 1" else "42"
+            mapOf(
+                declaration to "package $pkg\nclass PublicAnswer$constructor { fun value(): Int = $value }\n",
+                caller to "package $pkg\nobject KotlinPublicCaller { @JvmStatic fun answer() = /* 😀 */ PublicAnswer($argument).value() }\n",
+                java to "package $pkg; public class JavaPublicCaller { public static int answer() { return new PublicAnswer($argument).value(); } }\n",
+            )
+        } else mapOf(
             declaration to "package $pkg\npublic fun publicSeed(value: Int): Int = value + 1\n",
             caller to "package $pkg\nobject KotlinPublicCaller { @JvmStatic fun answer() = /* 😀 */ publicSeed(41) }\n",
             java to "package $pkg; public class JavaPublicCaller { public static int answer() { return PublicAnswersKt.publicSeed(41); } }\n",

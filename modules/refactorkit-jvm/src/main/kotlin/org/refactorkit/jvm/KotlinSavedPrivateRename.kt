@@ -89,7 +89,7 @@ object KotlinSavedPrivateRename {
         val catalogue = compile(context, before, path, toolchain, cancellation) ?: return unavailable()
         val testScope = catalogue.testScope
         val bindingPath = path.takeIf { testScope != null }
-        val indexed = selectedSymbol(catalogue.compiler, path, cursor)
+        val indexed = selectedSymbol(catalogue.compiler, path, cursor, allowPublicConstructor = testScope == null)
         val captureLocalVariables = indexed == null
         val compiler = if (captureLocalVariables) {
             compile(context, before, path, toolchain, cancellation, captureLocalVariables = true)?.compiler ?: return unavailable()
@@ -244,14 +244,28 @@ object KotlinSavedPrivateRename {
     }
 
     private fun selectedSymbol(
-        compiler: KotlinCompilerDiagnosticsResult.Available, path: Path, point: SourcePosition,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        path: Path,
+        point: SourcePosition,
+        allowPublicConstructor: Boolean = false,
     ): Symbol? {
         fun matches(location: SourceLocation) = location.path == path && point >= location.range.start && point < location.range.end
         val symbols = compiler.symbols?.symbols.orEmpty()
+        val byId = symbols.associateBy { it.id }
+        fun usageTarget(id: SymbolId): SymbolId {
+            val constructor = byId[id]?.takeIf { allowPublicConstructor && it.kind == Symbol.Kind.CONSTRUCTOR } ?: return id
+            val evidence = compiler.declarations[id]?.takeIf {
+                it.visibility == KotlinDeclarationVisibility.PUBLIC && it.jvmName == "<init>" && it.jvmDescriptor in setOf("()V", "(I)V")
+            } ?: return id
+            return symbols.singleOrNull { candidate ->
+                val type = compiler.declarations[candidate.id]
+                candidate.kind == Symbol.Kind.CLASS && candidate.location.path == constructor.location.path &&
+                    type?.visibility == KotlinDeclarationVisibility.PUBLIC && type.isTopLevelDeclaration && type.jvmIdentity == evidence.jvmOwner
+            }?.id ?: id
+        }
         val matches = symbols.filter { matches(it.location) }.map { it.id } +
-            compiler.usages.filter { matches(it.location) }.map { it.targetId }
-        val target = matches.distinct().singleOrNull() ?: return null
-        return symbols.singleOrNull { it.id == target }
+            compiler.usages.filter { matches(it.location) }.map { usageTarget(it.targetId) }
+        return matches.distinct().singleOrNull()?.let(byId::get)
     }
 
     private fun declaringFunction(
