@@ -88,6 +88,7 @@ import org.refactorkit.jvm.MixedKotlinReadResult
 import org.refactorkit.jvm.MixedKotlinReadService
 import org.refactorkit.jvm.KotlinSavedTestSource
 import org.refactorkit.jvm.KotlinDraftAssist
+import org.refactorkit.jvm.KotlinDownstreamMainReferenceScope
 import org.refactorkit.jvm.KotlinDraftAssistKind
 import org.refactorkit.jvm.KotlinDraftAssistPayload
 import org.refactorkit.jvm.KotlinDraftAssistResult
@@ -1586,13 +1587,15 @@ class DaemonSession(
             val documents = overlay.documents.map { it.path }.toSet()
             fun analyze(snapshot: ProjectSnapshot) = MixedKotlinReadService.analyzeDraft(
                 context, snapshot, path, toolchain, cancellation,
-                testEditorDocuments = documents, captureDraftDiagnosticRanges = diagnostics,
+                testEditorDocuments = documents,
             )
             val assist = when {
                 expectedOverlayHash != null && expectedOverlayHash != overlay.overlayHash ->
                     KotlinDraftAssistResult.Refused("kotlin.draftAuthorityStale", "The Kotlin overlay does not match the expected documents")
                 stale -> KotlinDraftAssistResult.Refused("kotlin.draftAuthorityStale", "The selected Kotlin document version or hash is stale")
-                operation == null -> KotlinDraftAssist.diagnostics(overlay, path, limit, context.view.contextHash, cancellation, ::analyze)
+                operation == null -> KotlinDraftAssist.diagnostics(overlay, path, limit, context.view.contextHash, cancellation) { snapshot ->
+                    MixedKotlinReadService.analyzeDraftDiagnostics(context, snapshot, path, toolchain, cancellation, documents)
+                }
                 else -> {
                     fun query(analyzer: (ProjectSnapshot) -> MixedKotlinReadResult) = KotlinDraftAssist.query(
                         overlay, operation, path, checkNotNull(point), limit, context.view.contextHash, cancellation,
@@ -1620,6 +1623,7 @@ class DaemonSession(
                 put("sourceSetKind", "test")
                 put("javaEvidence", it.protocolId)
             }
+            assist.mainDependencyScope?.let { put("draftMainDependencyScope", kotlinMainDependencyScopeToJson(it)) }
             when (val payload = assist.payload) {
                 is KotlinDraftAssistPayload.Diagnostics -> {
                     val truncated = payload.items.size < payload.total
@@ -1871,16 +1875,7 @@ class DaemonSession(
                     put("sourceSetKind", "test")
                     put("javaEvidence", evidence.javaEvidence.protocolId)
                 } else put("sameModuleKotlinTestsAnalyzed", requireNotNull(usages).sameModuleKotlinTestsAnalyzed)
-                usages.downstreamMainScope?.let { scope ->
-                    put("downstreamMainScope", buildJsonObject {
-                        put("buildModelProviderId", scope.buildModelProviderId)
-                        put("ownerModuleId", scope.ownerModuleId)
-                        put("ownerSourceSetId", scope.ownerSourceSetId)
-                        put("consumerModuleId", scope.consumerModuleId)
-                        put("javaSourceSetId", scope.javaSourceSetId)
-                        put("kotlinSourceSetId", scope.kotlinSourceSetId)
-                    })
-                }
+                usages.downstreamMainScope?.let { put("downstreamMainScope", kotlinMainDependencyScopeToJson(it)) }
                 put("references", buildJsonArray { returnedReferences.forEach { add(intelligenceLocationToJson(it)) } })
                 put("referenceContentSha256", requireNotNull(referenceHashes))
             }
@@ -1890,6 +1885,15 @@ class DaemonSession(
             })
             put("cache", buildJsonObject { put("entries", 1); put("hits", 0); put("misses", 1) })
         }
+    }
+
+    private fun kotlinMainDependencyScopeToJson(scope: KotlinDownstreamMainReferenceScope): JsonObject = buildJsonObject {
+        put("buildModelProviderId", scope.buildModelProviderId)
+        put("ownerModuleId", scope.ownerModuleId)
+        put("ownerSourceSetId", scope.ownerSourceSetId)
+        put("consumerModuleId", scope.consumerModuleId)
+        put("javaSourceSetId", scope.javaSourceSetId)
+        put("kotlinSourceSetId", scope.kotlinSourceSetId)
     }
 
     private fun kotlinSavedNavigationResponse(
@@ -5599,6 +5603,7 @@ class DaemonSession(
                     "kotlinImmutableEditorOverlayDiagnostics" to true,
                     "kotlinTestDraftDiagnostics" to true,
                     "kotlinDraftSameSourceSetOverlayDocuments" to true,
+                    "kotlinDraftMainDependencyDiagnostics" to true,
                     "kotlinDraftSameSourceSetOverlaySignatureHelp" to true,
                     "kotlinDraftSameSourceSetOverlayAddMissingImport" to true,
                     "kotlinTestDraftSameSourceSetOverlayAddMissingImport" to true,

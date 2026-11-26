@@ -110,6 +110,40 @@ internal object KotlinDownstreamPublicTypeRename {
         )
     }
 
+    fun draftDiagnostics(
+        context: JavaBoundContext,
+        draft: ProjectSnapshot,
+        path: Path,
+        documents: Set<Path>,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): MixedKotlinReadResult? {
+        val pair = scopedPair(context, draft, path, fromConsumer = true, allowUnrelatedModules = true) ?: return null
+        val libraryPaths = pair.library.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet()
+        val applicationPaths = pair.application.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet()
+        if (path !in documents || path !in applicationPaths || documents.none { it in libraryPaths } ||
+            documents.any { !it.toString().endsWith(".kt") || it !in libraryPaths && it !in applicationPaths }
+        ) return null
+
+        val compiler = KotlinCompilerDiagnostics(toolchain).withDraftDiagnosticRanges()
+        var analysis: KotlinCompilerDiagnosticsResult? = null
+        val library = compiler.compileLibrary(pair.library, cancellation) { jar, classes ->
+            if (classes.none(pair::competingClass)) {
+                analysis = compiler.analyzeWithAdditionalClasspath(pair.application, listOf(jar))
+            }
+        }
+        if (cancellation.isCancellationRequested()) return MixedKotlinReadResult.Refused(
+            "intelligence.cancelled", "Interactive semantic query was cancelled",
+        )
+        val result = analysis?.takeIf { library != null } ?: return MixedKotlinReadResult.Refused(
+            "kotlin.draftMainDependencyUnavailable", "The Kotlin MAIN dependency draft could not be compiled with a unique classpath origin",
+        )
+        return MixedKotlinReadResult.Available(
+            result, emptySet(), null, MixedKotlinJavaEvidence.NO_JAVA_SOURCES,
+            draftMainDependencyScope = pair.scope,
+        )
+    }
+
     private fun definitionBinding(
         compiler: KotlinCompilerDiagnosticsResult.Available,
         cursor: SourceLocation,
@@ -207,6 +241,7 @@ internal object KotlinDownstreamPublicTypeRename {
         snapshot: ProjectSnapshot,
         path: Path,
         fromConsumer: Boolean,
+        allowUnrelatedModules: Boolean = false,
     ): ScopedPair? {
         val kotlinModel = snapshot.buildModels.singleOrNull {
             it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && it.status == BuildModelStatus.AVAILABLE
@@ -224,7 +259,7 @@ internal object KotlinDownstreamPublicTypeRename {
             it != ownership.module && it.attributes["baseModelProvider"] == provider
         }.flatMap { projected ->
             projected.sourceSets.mapNotNull { mainScope(model, projected, it) }
-        }.singleOrNull() ?: return null
+        }.singleOrNull { !allowUnrelatedModules || it.module.id in selected.compileDependencies() } ?: return null
         val (library, application) = if (fromConsumer) peer to selected else selected to peer
         if (library.compileDependencies().isNotEmpty() || application.compileDependencies() != setOf(library.module.id)) return null
 

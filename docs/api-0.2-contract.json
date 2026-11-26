@@ -428,6 +428,7 @@
           "mixedJvmDownstreamMainTypeReferences": true,
           "kotlinImmutableEditorOverlayCompletion": true,
           "kotlinImmutableEditorOverlayHover": true,
+          "kotlinDraftMainDependencyDiagnostics": true,
           "kotlinImmutableEditorOverlaySignatureHelp": true,
           "kotlinDraftOpenCallSignatureHelp": true,
           "kotlinDraftReceiverCompletion": true,

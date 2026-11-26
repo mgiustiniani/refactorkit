@@ -573,6 +573,20 @@ returns `kotlin.draftDiagnosticsScopeIncomplete`.
 
 ### Kotlin drafts in the same source set
 
+Discover `intelligence.query.features.kotlinDraftMainDependencyDiagnostics`
+for diagnostics from a Kotlin MAIN consumer with draft documents from one
+direct evaluated Kotlin-only MAIN dependency. Send the same versioned
+`immutable-editor-overlay` request with documents from both source sets
+and select the consumer document. The daemon compiles the library draft
+into a temporary JAR and supplies it to K2 when diagnosing the consumer
+draft. The response adds a flat `draftMainDependencyScope` with the same
+module and source-set fields as `downstreamMainScope`. The existing overlay
+hash and all document versions and digests attest both drafts. A document
+from a peer or another source set returns `kotlin.draftSourceSetScopeUnavailable`.
+An unproven dependency image returns `kotlin.draftMainDependencyUnavailable`.
+The qualified cell uses consumer Kotlin that can compile independently of
+local Java. This capability applies to diagnostics.
+
 Discover `kotlinDraftSameSourceSetOverlayDocuments` together with the
 advertised completion, hover, or diagnostics capability. Send the selected
 document and the other unsaved Kotlin files in the same

@@ -56,6 +56,7 @@ sealed interface MixedKotlinReadResult {
         val upstreamDefinition: KotlinUpstreamDefinition? = null,
         val testMainClasses: Set<String>? = null,
         val testReferenceEvidence: KotlinTestReferenceEvidence? = null,
+        val draftMainDependencyScope: KotlinDownstreamMainReferenceScope? = null,
     ) : MixedKotlinReadResult
 
     data class Refused(val code: String, val message: String) : MixedKotlinReadResult
@@ -155,6 +156,24 @@ object MixedKotlinReadService {
             captureLocalVariables = captureLocalVariables, captureExternalJavaFields = captureExternalJavaFields,
             captureImportScope = captureImportScope, testEditorDocuments = testEditorDocuments,
             captureInitializerExpressions = captureInitializerExpressions, captureDraftDiagnosticRanges = captureDraftDiagnosticRanges)
+    }
+
+    fun analyzeDraftDiagnostics(
+        context: JavaBoundContext,
+        draft: ProjectSnapshot,
+        path: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        documents: Set<Path>,
+    ): MixedKotlinReadResult {
+        requireDraftContext(context, draft)
+        val refusal = draftScopeRefusal(context.snapshot, path, documents)
+        if (refusal != null) {
+            return KotlinDownstreamPublicTypeRename.draftDiagnostics(context, draft, path, documents, toolchain, cancellation)
+                ?: refusal
+        }
+        return analyzeSnapshot(context, draft, path, toolchain, cancellation, captureReferenceBinaries = false,
+            testEditorDocuments = documents, captureDraftDiagnosticRanges = true)
     }
 
     /** Keep TEST dependency evidence alive only while evaluating one import request. */

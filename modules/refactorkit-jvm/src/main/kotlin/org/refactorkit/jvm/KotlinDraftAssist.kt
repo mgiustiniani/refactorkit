@@ -33,6 +33,7 @@ sealed interface KotlinDraftAssistResult {
         val payload: KotlinDraftAssistPayload,
         val provenanceHash: String,
         val testJavaEvidence: MixedKotlinJavaEvidence?,
+        val mainDependencyScope: KotlinDownstreamMainReferenceScope? = null,
     ) : KotlinDraftAssistResult
     data class Refused(val code: String, val message: String) : KotlinDraftAssistResult
 }
@@ -67,7 +68,6 @@ object KotlinDraftAssist {
             return refused("kotlin.draftDocumentMissing", "Draft diagnostics require the selected Kotlin document")
         }
         if (cancellation.isCancellationRequested()) return cancelled()
-        scopeRefusal(overlay, path)?.let { return it }
         val mixed = when (val read = analyze(overlay.providerSnapshot)) {
             is MixedKotlinReadResult.Refused -> return refused(read.code, read.message)
             is MixedKotlinReadResult.Available -> read
@@ -92,7 +92,7 @@ object KotlinDraftAssist {
             proof.snapshotHash, proof.toolchainProjectionHash, proof.buildProjectionHash, proof.ephemeralClasspathHash))
         return KotlinDraftAssistResult.Ready(
             KotlinDraftAssistPayload.Diagnostics(path, values.take(limit), values.size),
-            fingerprint, mixed.javaEvidence.takeIf { mixed.testMainClasses != null },
+            fingerprint, mixed.javaEvidence.takeIf { mixed.testMainClasses != null }, mixed.draftMainDependencyScope,
         )
     }
 

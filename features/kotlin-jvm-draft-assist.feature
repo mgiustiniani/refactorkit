@@ -158,3 +158,14 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | companion-test      |
       | Maven        | companion-test-warm |
       | Gradle multi | companion-test-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-diagnostics-use-the-direct-main-dependency-overlay
+  Scenario Outline: Kotlin draft diagnostics use the direct MAIN dependency overlay
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon diagnoses Kotlin drafts across the direct MAIN dependency
+    Then the dependency draft diagnostics preserve the saved workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |
