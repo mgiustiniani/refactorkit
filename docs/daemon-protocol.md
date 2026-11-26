@@ -843,6 +843,18 @@ owns the executable contract for `REQ-KOTLIN-INLINE-VARIABLE-001`.
 The [ARC42 crosscutting view](arc42/08-crosscutting-concepts.adoc) owns
 the shared transaction boundary.
 
+For saved Kotlin TEST, discover `kotlinSavedTestExtractVariableLocalInitializer`
+or `kotlinSavedTestInlineVariableLocalInitializer` on `refactor.preview`.
+For each operation, the corresponding feature on `refactor.apply` adds
+`VerifiedApply`, and the feature on `patch.rollback` adds
+`RollbackDiagnostics`. The request shapes, evaluation rules, refusals
+and lease rebind stay the same. The preview adds `sourceSetKind: "test"`
+and `javaEvidence`. `saved-main-source-classes` records disposable MAIN
+classes compiled using the MAIN classpath. `attested-main-output` records
+captured MAIN outputs. Apply requires the same isolated TEST classpath,
+MAIN class image and K2 proof under lock. Exact rollback can reuse the
+clean verified pre-image.
+
 Saved Kotlin/JVM Organize Imports
 
 Discover this row through `refactor.preview.features.kotlinSavedOrganizeImports`
