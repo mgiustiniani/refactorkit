@@ -3482,6 +3482,18 @@ The reconciled source set covers twenty-eight feature documents, 60 repository-u
 |The replay verified the exact UTF-16 hover token range and signature parameter spans, active parameter at the start of a call and after a comma, typed refusals for stale authority, ambiguous overloads and peer overlays, all 226 runtime files, and preservation of saved sources and build outputs.
 The IDE accepted four scenarios and 40 steps before the first build with AppImage `6b4a238c` on X11 (`run-WgFwIU`) and KWin Wayland (`run-FG6AXQ`). Both backends verified all 226 runtime files and clean shutdown. Hover showed the updated parameter name at the exact token and Signature Help updated the active parameter label after a comma with the consumer authority unchanged.
 
+|[[kotlin-main-dependency-draft-import]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Propose Add Missing Import for a public top-level Kotlin class in the direct MAIN dependency draft.
+|IDE and daemon consumers with immutable app and library overlays and evaluated Maven or Gradle contexts.
+|K2 attests the unresolved consumer token, the qualified library origin, and the binding after both import and qualification. The response has one insertion for the editor buffer, tied to the versions and digests of both drafts.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-missing-import-uses-the-direct-main-dependency`
+|Discover `kotlinDraftMainDependencyAddMissingImport` and read `draftMainDependencyScope`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `72622fa454c9d7cbf8a9a326879fea2c77b3d4da648614f8de3ff5ef068d8340` passed two Cucumber examples and offline Maven and Gradle packaged replays before the first build on JDK 21. Both proposed a one-edit insertion at UTF-16 position `(1,0)` after the package declaration.
+|Both replays withdrew the fix after the library draft removed the class, restored it when the class returned, and verified empty diagnostics with the import in the consumer overlay. They refused an already imported type, a competing JDK class, stale versions or digests, and an unrelated module overlay. The replays verified all 226 runtime files and preserved sources and build outputs.
+Same-source-set import regressions passed in Maven MAIN and Gradle TEST.
+The IDE accepted four Maven and Gradle scenarios and 40 steps before the first build with AppImage `0cd0c46a` on X11 (`run-W7PZx2`) and KWin Wayland (`run-5HjVhG`). Both backends verified all 226 files, the ready, refused, and restored action sequence, editor-buffer insertion and Undo, saved-state preservation, and clean shutdown.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.
