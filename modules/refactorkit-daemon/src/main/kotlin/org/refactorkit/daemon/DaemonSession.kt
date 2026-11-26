@@ -1796,7 +1796,10 @@ class DaemonSession(
             put("providerSnapshotHash", compiler.attestation.snapshotHash)
             if (usages == null) {
                 put("locations", buildJsonArray { add(intelligenceLocationToJson(target)) })
-                if (testScope) put("sourceSetKind", "test")
+                if (testScope) {
+                    put("sourceSetKind", "test")
+                    put("javaEvidence", evidence.javaEvidence.protocolId)
+                }
                 if (definitionDigest != null) put("definitionContentSha256", buildJsonObject {
                     put(ProtocolPath.serialize(target.path), definitionDigest)
                 })
@@ -5340,6 +5343,7 @@ class DaemonSession(
                     "kotlinDraftAddMissingImportJarAndWorkspaceTypes" to true,
                     "mixedJvmJavaContext" to true,
                     "mixedJvmTestSourceSets" to true,
+                    "mixedJvmTestSourceBootstrap" to true,
                     "typeDefinitionAtPosition" to true,
                     "javaSavedSnapshotTypeDefinition" to true,
                     "javaImmutableEditorOverlayTypeDefinition" to true,
@@ -5411,7 +5415,8 @@ class DaemonSession(
             DaemonMethodCapability(
                 "kotlin.diagnostics", "experimental", true, false,
                 mapOf("compilerBacked" to true, "semanticLease" to true, "processAttestation" to true,
-                    "mixedJvmJavaContext" to true, "mixedJvmTestSourceSets" to true),
+                    "mixedJvmJavaContext" to true, "mixedJvmTestSourceSets" to true,
+                    "mixedJvmTestSourceBootstrap" to true),
             ),
             DaemonMethodCapability(
                 "kotlin.symbols", "experimental", true, false,

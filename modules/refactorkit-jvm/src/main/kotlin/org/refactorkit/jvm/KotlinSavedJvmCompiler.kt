@@ -89,6 +89,17 @@ internal object KotlinSavedJvmCompiler {
         javaSnapshot: ProjectSnapshot,
         canCompile: () -> Boolean,
         consumer: (Path) -> Unit,
+    ): JavaBootstrap = bootstrapJavaWithKotlinOutput(compiler, kotlinSnapshot, javaSnapshot, canCompile) { java, _ ->
+        consumer(java)
+    }
+
+    /** Keeps both compiler outputs alive for a dependent source set. */
+    fun bootstrapJavaWithKotlinOutput(
+        compiler: KotlinCompilerDiagnostics,
+        kotlinSnapshot: ProjectSnapshot,
+        javaSnapshot: ProjectSnapshot,
+        canCompile: () -> Boolean,
+        consumer: (javaJar: Path, kotlinOutput: Path) -> Unit,
     ): JavaBootstrap {
         var java: JavaEphemeralCompilationResult? = null
         val javaPaths = javaSnapshot.files.filter { it.languageId == "java" }.map { it.path }
@@ -96,7 +107,7 @@ internal object KotlinSavedJvmCompiler {
             if (canCompile()) {
                 val module = javaSnapshot.modules.single()
                 val inputs = javaSnapshot.copy(modules = listOf(module.copy(classpathEntries = module.classpathEntries + listOf(kotlinOutput))))
-                java = JavaEphemeralCompiler().compile(inputs, consumer)
+                java = JavaEphemeralCompiler().compile(inputs) { consumer(it, kotlinOutput) }
             }
         }
         return JavaBootstrap(kotlin, java)

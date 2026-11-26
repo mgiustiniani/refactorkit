@@ -30,6 +30,7 @@ import java.util.zip.ZipFile
 enum class MixedKotlinJavaEvidence(val protocolId: String) {
     NO_JAVA_SOURCES("no-java-sources"),
     ATTESTED_MAIN_OUTPUT("attested-main-output"),
+    SAVED_MAIN_SOURCE_CLASSES("saved-main-source-classes"),
     SAVED_SOURCE_CLASSES("saved-source-classes"),
     CHECKED_JAVA_CONSUMER("checked-java-consumer"),
     KOTLIN_ERRORS_BEFORE_JAVA("kotlin-errors-before-java"),

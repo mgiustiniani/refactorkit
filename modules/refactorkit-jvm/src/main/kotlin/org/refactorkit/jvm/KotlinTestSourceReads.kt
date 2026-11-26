@@ -1,24 +1,31 @@
 package org.refactorkit.jvm
 
 import org.refactorkit.core.BuildModel
+import org.refactorkit.core.BuildModelStatus
 import org.refactorkit.core.BuildModule
 import org.refactorkit.core.BuildSourceSet
 import org.refactorkit.core.ClasspathEvidence
 import org.refactorkit.core.ClasspathEvidenceKind
+import org.refactorkit.core.Diagnostic
+import org.refactorkit.core.Module
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.ProtocolPath
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourceSetKind
 import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JavaBuildSourceSetContext
+import org.refactorkit.java.JavaEffectiveProjectContextProvider
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
+import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinJvmBuildModelIntegration
+import org.refactorkit.kotlin.KotlinJvmBuildModelProjector
 import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
+import java.util.zip.ZipFile
 
 /** Compiles saved Kotlin tests against their evaluated dependencies and a bounded image of MAIN. */
 internal object KotlinTestSourceReads {
@@ -59,9 +66,11 @@ internal object KotlinTestSourceReads {
         val ownMain = main.flatMap { it.outputDirectories }.map { workspace.resolve(it).normalize() }.toSet()
         val ownTest = (sourceSet.outputDirectories + javaTest.outputDirectories).map { workspace.resolve(it).normalize() }.toSet()
         val declared = environment.classpathEntries
-        val outputs = declared.map { workspace.resolve(it).normalize() }.filter { it in ownMain }.distinct()
+        if (ownMain.isEmpty()) return cold()
+        val declaredOutputs = declared.map { workspace.resolve(it).normalize() }.filter { it in ownMain }.distinct()
+        // Effective Maven classpaths omit output directories that have not been created.
+        val outputs = declaredOutputs.ifEmpty { ownMain.sorted() }
         val existing = outputs.filter { Files.exists(it, NOFOLLOW_LINKS) }
-        if (existing.isEmpty()) return cold()
         val external = declared.filter { workspace.resolve(it).normalize() !in ownMain + ownTest }
         if (external.any { workspace.resolve(it).normalize().startsWith(workspace) }) {
             return unavailable("Saved Kotlin TEST reads require modeled external JARs and owned MAIN outputs")
@@ -80,10 +89,18 @@ internal object KotlinTestSourceReads {
             val jar = scratch.resolve("main-classes.jar")
             val classes = archive(existing, jar, cancellation)
             if (cancellation.isCancellationRequested()) return cancelled()
-            if (classes.isEmpty()) return cold()
             if (captured.any { ClasspathEvidence.capture(workspace, it.path, it.kind) != it }) {
                 return unavailable("MAIN outputs changed while collecting their compiler evidence")
             }
+            if (classes.isEmpty()) {
+                val result = bootstrapMain(context, model, module, main, ownMain, ownTest, projected,
+                    external, scratch, toolchain, cancellation)
+                if (existing != outputs.filter { Files.exists(it, NOFOLLOW_LINKS) } ||
+                    captured.any { ClasspathEvidence.capture(workspace, it.path, it.kind) != it }
+                ) return unavailable("MAIN outputs changed during source bootstrap")
+                return result
+            }
+            if (declaredOutputs.isEmpty()) return cold()
             if (MixedKotlinReadService.hasJavaClassCollision(jar, external, workspace)) {
                 return MixedKotlinReadResult.Refused("kotlin.testMainBinaryAmbiguous",
                     "The TEST classpath contains a competing MAIN binary origin")
@@ -102,6 +119,100 @@ internal object KotlinTestSourceReads {
         } finally {
             scratch.toFile().deleteRecursively()
         }
+    }
+
+    private fun bootstrapMain(
+        context: JavaBoundContext,
+        model: BuildModel,
+        module: BuildModule,
+        main: List<BuildSourceSet>,
+        ownMain: Set<Path>,
+        ownTest: Set<Path>,
+        test: ProjectSnapshot,
+        testClasspath: List<Path>,
+        scratch: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): MixedKotlinReadResult {
+        val failure = MixedKotlinReadResult.Refused("kotlin.testMainBootstrapUnavailable",
+            "Saved MAIN sources could not be compiled with their isolated MAIN classpaths")
+        val saved = context.snapshot
+        val workspace = saved.workspace.root
+        val javaMain = main.singleOrNull { it.kind == SourceSetKind.MAIN } ?: return failure
+        val kotlinMain = main.singleOrNull { set ->
+            set.kind == SourceSetKind.CUSTOM && set.outputDirectories.toSet() == javaMain.outputDirectories.toSet()
+        } ?: javaMain.takeIf { main.size == 1 } ?: return failure
+        fun environment(set: BuildSourceSet) =
+            context.view.environments[JavaEffectiveProjectContextProvider.key(model.providerId, module.id, set.id)]
+        val javaEnvironment = environment(javaMain) ?: return failure
+        val kotlinEnvironment = environment(kotlinMain) ?: return failure
+        if (javaEnvironment.sourceLevel !in 8..21 || javaEnvironment.sourceLevel != kotlinEnvironment.sourceLevel) return failure
+        val kotlinScope = saved.buildModels.singleOrNull {
+            it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && it.status == BuildModelStatus.AVAILABLE
+        }?.modules?.singleOrNull { it.attributes["baseModelProvider"] == model.providerId &&
+            it.attributes["baseModuleId"] == module.id
+        }?.sourceSets?.singleOrNull { it.id == kotlinMain.id } ?: return failure
+        val kotlinSources = saved.files.filter { it.languageId == "kotlin" && it.path.toString().endsWith(".kt") &&
+            kotlinScope.sourceRoots.any(it.path::startsWith) }
+        val javaSources = saved.files.filter { it.languageId == "java" && javaMain.sourceRoots.any(it.path::startsWith) }
+        val generated = javaMain.generatedSourceRoots + kotlinMain.generatedSourceRoots
+        if (javaSources.size !in 1..256 || kotlinSources.isEmpty() ||
+            (javaSources + kotlinSources).any { file -> generated.any(file.path::startsWith) } ||
+            (javaMain.moduleDependencies + kotlinMain.moduleDependencies).any { it.targetModuleId != module.id }
+        ) return failure
+        fun classpath(env: JavaBuildSourceSetContext) = env.classpathEntries
+            .filterNot { workspace.resolve(it).normalize() in ownMain }
+        val javaClasspath = classpath(javaEnvironment)
+        val kotlinClasspath = classpath(kotlinEnvironment)
+        if ((javaClasspath + kotlinClasspath).any {
+                val path = workspace.resolve(it).normalize()
+                path in ownTest || path.startsWith(workspace)
+            }
+        ) return failure
+        val compiler = KotlinCompilerDiagnostics(toolchain)
+        val stdlib = compiler.semanticStandardLibrary() ?: return failure
+        val java = saved.copy(files = javaSources, modules = listOf(Module(
+            module.id, workspace.resolve(module.root), javaMain.sourceRoots, javaClasspath + stdlib,
+            languageSettings = mapOf("java.sourceLevel" to javaEnvironment.sourceLevel.toString()),
+        )))
+        val kotlinSet = kotlinMain.copy(classpathEntries = kotlinClasspath, moduleDependencies = emptyList())
+        val kotlin = KotlinJvmBuildModelIntegration.attach(saved.copy(
+            files = javaSources + kotlinSources,
+            buildModels = listOf(model.copy(modules = listOf(module.copy(sourceSets = listOf(kotlinSet))))),
+        ), toolchain)
+        var analysis: MixedKotlinReadResult = failure
+        val bootstrap = KotlinSavedJvmCompiler.bootstrapJavaWithKotlinOutput(compiler, kotlin, java,
+            canCompile = { !cancellation.isCancellationRequested() }) { javaJar, kotlinOutput ->
+            val kotlinJar = scratch.resolve("kotlin-main.jar")
+            val kotlinClasses = archive(listOf(kotlinOutput.toRealPath()), kotlinJar, cancellation)
+            val javaClasses = ZipFile(javaJar.toFile()).use { jar ->
+                jar.entries().asSequence().filter { !it.isDirectory && it.name.endsWith(".class") }
+                    .map { it.name.removeSuffix(".class").replace('/', '.') }.toSet()
+            }
+            if (javaClasses.isEmpty() || kotlinClasses.isEmpty()) return@bootstrapJavaWithKotlinOutput
+            if (javaClasses.any(kotlinClasses::contains) ||
+                MixedKotlinReadService.hasJavaClassCollision(javaJar, testClasspath, workspace) ||
+                MixedKotlinReadService.hasJavaClassCollision(kotlinJar, testClasspath, workspace)
+            ) {
+                analysis = MixedKotlinReadResult.Refused("kotlin.testMainBinaryAmbiguous",
+                    "The TEST classpath contains a competing MAIN binary origin")
+                return@bootstrapJavaWithKotlinOutput
+            }
+            val tested = compiler.analyzeWithAdditionalClasspath(test, listOf(javaJar, kotlinJar))
+            if (tested.attestation.snapshotHash == test.hash && tested.attestation.process != null) {
+                analysis = MixedKotlinReadResult.Available(tested, javaSources.map { it.path }.toSet(), null,
+                    MixedKotlinJavaEvidence.SAVED_MAIN_SOURCE_CLASSES, testMainClasses = javaClasses + kotlinClasses)
+            }
+        }
+        if (cancellation.isCancellationRequested()) return MixedKotlinReadResult.Refused(
+            "intelligence.cancelled", "Interactive semantic query was cancelled",
+        )
+        val mainKotlin = bootstrap.kotlin as? KotlinCompilerDiagnosticsResult.Available ?: return failure
+        if (mainKotlin.attestation.snapshotHash != kotlin.hash || mainKotlin.attestation.process == null ||
+            mainKotlin.diagnostics.any { it.severity == Diagnostic.Severity.ERROR } ||
+            bootstrap.java !is JavaEphemeralCompilationResult.Available
+        ) return failure
+        return analysis
     }
 
     private fun archive(outputs: List<Path>, target: Path, cancellation: SemanticCancellationToken): Set<String> {

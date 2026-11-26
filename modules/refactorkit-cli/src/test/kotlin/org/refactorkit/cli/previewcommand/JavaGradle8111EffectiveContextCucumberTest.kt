@@ -70,6 +70,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-call-hierarchy-reports-exact-callers-and-sites or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-definition-binds-a-declared-upstream-java-method or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-reads-preserve-the-main-classpath-boundary or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-reads-bootstrap-main-without-project-outputs or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
@@ -1086,7 +1087,8 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon qualifies saved Kotlin TEST reads with {string} evidence")
     fun savedKotlinTestReads(case: String) {
-        if (case == "cold") prepareSavedKotlinCycle()
+        val withoutOutputs = case in setOf("cold", "source-only", "main-unproven")
+        if (withoutOutputs) prepareSavedKotlinCycle()
         val module = if (maven) "app" else "lib"
         val namespace = if (maven) "pkg" else "fixture"
         val owner = if (maven) "Runner" else "Helper"
@@ -1132,9 +1134,15 @@ class KotlinDraftAssistSteps {
             Files.copy(classes.resolve(entry), jar)
             jar.closeEntry()
         }
+        if (case == "main-unproven") {
+            val java = root.resolve("$module/src/main/java/$namespace/$owner.java")
+            val source = Files.readString(java).trimEnd()
+            Files.writeString(java, source.dropLast(1) +
+                " public static String invalid() { return fixture.testonly.TestOnly.token(); } }\n")
+        }
         val testPath = "$module/src/test/kotlin/$namespace/Probe.kt"
         Files.createDirectories(root.resolve(testPath).parent)
-        val line = "fun fromTest(): String = /* 😀 */ $owner.fromJava() + fixture.testonly.TestOnly.token()"
+        val line = "fun fromTest(): String = /* 😀 */ $owner.fromJava() + Greeter.message() + fixture.testonly.TestOnly.token()"
         Files.writeString(root.resolve(testPath), "package $namespace\n$line\n")
         val queriedPath = if (case == "isolation") {
             "$module/src/main/kotlin/$namespace/Isolation.kt".also { source ->
@@ -1151,6 +1159,7 @@ class KotlinDraftAssistSteps {
             for (method in listOf("kotlin.diagnostics", "intelligence.query")) {
                 val flags = capabilities.single { it["name"] == JsonPrimitive(method) }.getValue("features").jsonObject
                 assertEquals(JsonPrimitive(true), flags["mixedJvmTestSourceSets"])
+                assertEquals(JsonPrimitive(true), flags["mixedJvmTestSourceBootstrap"])
             }
             if (case == "isolation") {
                 assertEquals(JsonPrimitive("ready"), diagnostics["status"], diagnostics.toString())
@@ -1168,15 +1177,17 @@ class KotlinDraftAssistSteps {
                 put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
                 put("position", position(line.indexOf("fromJava"), 1))
             }))
-            if (case == "cold") {
+            if (case == "main-unproven") {
                 assertEquals(JsonPrimitive("refused"), diagnostics["status"], diagnostics.toString())
-                assertEquals(JsonPrimitive("kotlin.testMainOutputsUnavailable"), diagnostics["failure"]?.jsonObject?.get("code"))
+                assertEquals(JsonPrimitive("kotlin.testMainBootstrapUnavailable"), diagnostics["failure"]?.jsonObject?.get("code"))
                 assertEquals(JsonPrimitive("refused"), definition["status"], definition.toString())
-                assertEquals(JsonPrimitive("kotlin.testMainOutputsUnavailable"), definition["error"]?.jsonObject?.get("code"))
+                assertEquals(JsonPrimitive("kotlin.testMainBootstrapUnavailable"), definition["error"]?.jsonObject?.get("code"))
             } else {
                 assertEquals(JsonPrimitive("ready"), diagnostics["status"], diagnostics.toString())
                 assertEquals(JsonPrimitive("test"), diagnostics["sourceSetKind"])
-                assertEquals(JsonPrimitive("attested-main-output"), diagnostics["javaEvidence"])
+                val javaEvidence = if (withoutOutputs) "saved-main-source-classes" else "attested-main-output"
+                assertEquals(JsonPrimitive(javaEvidence), diagnostics["javaEvidence"])
+                assertEquals(JsonPrimitive(javaEvidence), definition["javaEvidence"])
                 assertTrue(diagnostics.getValue("diagnostics").jsonArray.isEmpty(), diagnostics.toString())
                 assertEquals(JsonPrimitive("ready"), definition["status"], definition.toString())
                 assertEquals(JsonPrimitive("test"), definition["sourceSetKind"])
@@ -1191,6 +1202,9 @@ class KotlinDraftAssistSteps {
                 assertEquals(JsonPrimitive(sha(Files.readAllBytes(root.resolve(javaPath)))),
                     definition.getValue("definitionContentSha256").jsonObject[javaPath])
             }
+        }
+        if (withoutOutputs) Files.walk(root).use { paths ->
+            assertFalse(paths.anyMatch { it.toString().endsWith(".class") || it.toString().endsWith(".kotlin_module") })
         }
     }
 

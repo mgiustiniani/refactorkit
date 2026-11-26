@@ -104,7 +104,20 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | build        | case      |
       | Maven        | warm      |
       | Gradle multi | warm      |
-      | Maven        | cold      |
-      | Gradle multi | cold      |
       | Maven        | isolation |
       | Gradle multi | isolation |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-reads-bootstrap-main-without-project-outputs
+  Scenario Outline: Saved Kotlin TEST reads bootstrap MAIN without project outputs
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case            |
+      | Maven        | source-only     |
+      | Gradle multi | source-only     |
+      | Maven        | warm            |
+      | Gradle multi | warm            |
+      | Maven        | main-unproven   |
+      | Gradle multi | main-unproven   |

@@ -202,20 +202,29 @@ snapshot and evaluated Maven or synchronized Gradle `javaContext`. Use
 may belong to a Gradle TEST source set or an explicitly configured Maven
 Kotlin test compilation with the same outputs as the standard Java TEST set.
 
-The read worker takes dependencies from the evaluated TEST classpath and
-a temporary, fingerprint-checked copy of the same module's MAIN classes.
+The read worker takes dependencies from the evaluated TEST classpath.
 An ordinary test-only dependency stays outside MAIN diagnostic analysis.
-A ready TEST result contains `sourceSetKind: "test"`. Diagnostics also
-reports `javaEvidence: "attested-main-output"` and the temporary classpath
-hash. Definition returns `locations` and `definitionContentSha256` keyed
+A ready TEST result contains `sourceSetKind: "test"` and `javaEvidence`.
+Diagnostics also reports the temporary classpath hash. Definition returns `locations` and `definitionContentSha256` keyed
 by the saved destination path. The Java MAIN declaration needs both an exact
 JDT binding and a class owner present in the captured MAIN image.
 
-Before MAIN compilation, `kotlin.testMainOutputsUnavailable` refuses both
-queries. The caller can build MAIN and reacquire its saved authority before
-retrying. The daemon creates its compiler images in a temporary directory.
-This slice covers saved Kotlin TEST sources with non-generated Java MAIN
-and regular external test dependencies.
+Discover `mixedJvmTestSourceBootstrap` on both methods for TEST reads before
+the first build. If the evaluated MAIN output paths have no class files, the
+daemon compiles saved Kotlin and Java MAIN with their own evaluated classpaths
+in temporary overlays. TEST sees both temporary MAIN class images and its
+evaluated dependencies. A ready result from either method reports
+`javaEvidence: "saved-main-source-classes"`. Compiled MAIN uses a fingerprint-checked
+temporary class image and reports `javaEvidence: "attested-main-output"`. Both paths preserve project output
+directories and source bytes.
+
+If required MAIN output paths are missing from the evaluated model, the
+methods refuse with `kotlin.testMainOutputsUnavailable`. If temporary MAIN
+compilation cannot establish evidence, they refuse with
+`kotlin.testMainBootstrapUnavailable` (`failure.code` on diagnostics and
+`error.code` on definition). The source bootstrap covers Kotlin and
+non-generated Java MAIN in the same source-owning module with regular external
+dependencies and no unqualified upstream workspace binaries.
 
 Discover saved Kotlin-to-upstream-Java method definitions through
 `intelligence.query.features.kotlinSavedUpstreamJavaDefinition`. Send the
