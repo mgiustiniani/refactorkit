@@ -48,3 +48,18 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | Gradle multi | cycle Kotlin broken |
       | Maven        | cycle Java broken   |
       | Gradle multi | cycle Java broken   |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-type-hierarchy-reports-bound-relations
+  Scenario Outline: Saved Kotlin type hierarchy reports bound relations
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon requests the saved Kotlin type hierarchy with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case        |
+      | Maven        | declaration |
+      | Gradle multi | type use    |
+      | Maven        | isolated    |
+      | Gradle multi | isolated    |
+      | Maven        | unavailable |
+      | Gradle multi | unavailable |

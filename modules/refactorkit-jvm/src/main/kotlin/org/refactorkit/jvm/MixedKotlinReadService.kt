@@ -16,6 +16,7 @@ import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.java.JdtJavaSemanticEvidence
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
+import org.refactorkit.kotlin.KotlinCompilerTypeNavigation
 import org.refactorkit.kotlin.KotlinJvmBuildModelIntegration
 import org.refactorkit.kotlin.KotlinJvmBuildModelProjector
 import org.refactorkit.kotlin.KotlinSemanticToolchain
@@ -60,10 +61,10 @@ object MixedKotlinReadService {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
         captureReferenceBinaries: Boolean = false,
-        captureDirectImplementations: Boolean = false,
+        typeNavigation: KotlinCompilerTypeNavigation? = null,
     ): MixedKotlinReadResult = analyzeSnapshot(
         context, context.snapshot, path, toolchain, cancellation, captureReferenceBinaries,
-        captureDirectImplementations = captureDirectImplementations,
+        typeNavigation = typeNavigation,
     )
 
     fun analyzeDraft(
@@ -94,7 +95,7 @@ object MixedKotlinReadService {
         captureLocalVariables: Boolean = false,
         captureExternalJavaFields: Boolean = false,
         captureImportScope: Boolean = false,
-        captureDirectImplementations: Boolean = false,
+        typeNavigation: KotlinCompilerTypeNavigation? = null,
     ): MixedKotlinReadResult {
         if (cancellation.isCancellationRequested()) return cancelled()
         val kotlinOwner = snapshot.owningBuildSourceRoots(path).singleOrNull {
@@ -178,13 +179,13 @@ object MixedKotlinReadService {
                 else sourceSet.moduleDependencies,
         )
         if (compilerSet.classpathEntries.size > 128) return unavailable("The Kotlin compiler classpath exceeds the read limit")
-        val replacedJavaOutputs = if (captureDirectImplementations) replacedOutputs +
+        val replacedJavaOutputs = if (typeNavigation != null) replacedOutputs +
             javaSet.outputDirectories.map { workspace.resolve(it).normalize() } else upstreamOutputs
         val javaClasspath = environment.classpathEntries.filterNot { workspace.resolve(it).normalize() in replacedJavaOutputs }
         val javaModule = Module(module.id, workspace.resolve(module.root), javaRoots, javaClasspath,
             languageSettings = mapOf("java.sourceLevel" to environment.sourceLevel.toString()))
         val compiler = KotlinCompilerDiagnostics(toolchain, captureLocalVariables, captureExternalJavaFields).let {
-            if (captureDirectImplementations) it.withDirectImplementations() else it
+            typeNavigation?.let(it::withTypeNavigation) ?: it
         }
         val importScope = if (captureImportScope) {
             val standardLibrary = compiler.semanticStandardLibrary()
@@ -257,8 +258,8 @@ object MixedKotlinReadService {
         if (cancellation.isCancellationRequested()) return cancelled()
         if (java is JavaEphemeralCompilationResult.Refused) {
             if (java.code == "jvm.javaCompilationFailed") {
-                if (captureDirectImplementations) {
-                    return implementationsWithJavaSourceBootstrap(scoped, kotlinSnapshot, compiler, compilerSet.classpathEntries, cancellation)
+                if (typeNavigation != null) {
+                    return typeNavigationWithJavaSourceBootstrap(scoped, kotlinSnapshot, compiler, compilerSet.classpathEntries, cancellation)
                 }
                 kotlinBeforeJava(scoped, kotlinSnapshot, compiler, ownOutputs, compilerSet.classpathEntries, cancellation)
                     ?.let { return if (it is MixedKotlinReadResult.Available) it.copy(importScope = importScope) else it }
@@ -274,7 +275,7 @@ object MixedKotlinReadService {
         )
     }
 
-    private fun implementationsWithJavaSourceBootstrap(
+    private fun typeNavigationWithJavaSourceBootstrap(
         snapshot: ProjectSnapshot,
         kotlinSnapshot: ProjectSnapshot,
         compiler: KotlinCompilerDiagnostics,
@@ -287,7 +288,7 @@ object MixedKotlinReadService {
         val compilerClasspath = javaClasspath + kotlinClasspath + listOfNotNull(compiler.semanticStandardLibrary())
         if (javaSources.size !in 1..256 || javaSources.any { it.path.fileName.toString() == "module-info.java" } ||
             compilerClasspath.any { workspace.resolve(it).normalize().startsWith(workspace) }
-        ) return unavailable("Implementation lookup requires isolated Java and Kotlin sources from one evaluated main source set")
+        ) return unavailable("Type navigation requires isolated Java and Kotlin sources from one evaluated main source set")
         var result: KotlinCompilerDiagnosticsResult? = null
         var binaryCollision = false
         val bootstrap = KotlinSavedJvmCompiler.bootstrapJava(

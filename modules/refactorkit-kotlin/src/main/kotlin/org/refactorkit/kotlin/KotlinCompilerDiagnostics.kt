@@ -117,7 +117,12 @@ data class KotlinCompilerInitializerExpression(
     val isEagerReference: Boolean = false,
 )
 
-data class KotlinCompilerDirectImplementation(val interfaceId: SymbolId, val location: SourceLocation)
+enum class KotlinCompilerTypeNavigation(val wire: String) {
+    IMPLEMENTATIONS("implementations"),
+    HIERARCHY("hierarchy"),
+}
+
+data class KotlinCompilerTypeInheritance(val supertypeId: SymbolId, val subtype: SourceLocation)
 
 private data class ParsedKotlinSymbols(
     val index: SymbolIndex,
@@ -127,7 +132,7 @@ private data class ParsedKotlinSymbols(
     val declarations: Map<SymbolId, KotlinCompilerDeclarationEvidence>,
     val externalFields: List<KotlinCompilerExternalFieldUsage>,
     val initializerExpressions: List<KotlinCompilerInitializerExpression>,
-    val directImplementations: List<KotlinCompilerDirectImplementation>,
+    val typeInheritance: List<KotlinCompilerTypeInheritance>,
 )
 
 sealed interface KotlinCompilerDiagnosticsResult {
@@ -145,7 +150,7 @@ sealed interface KotlinCompilerDiagnosticsResult {
         val symbolFailure: Diagnostic? = null,
         val externalFieldUsages: List<KotlinCompilerExternalFieldUsage> = emptyList(),
         val initializerExpressions: List<KotlinCompilerInitializerExpression> = emptyList(),
-        val directImplementations: List<KotlinCompilerDirectImplementation>? = null,
+        val typeInheritance: List<KotlinCompilerTypeInheritance>? = null,
     ) : KotlinCompilerDiagnosticsResult
 
     data class Refused(
@@ -216,8 +221,8 @@ class KotlinCompilerDiagnostics private constructor(
         requestTimeoutMillis: Long,
         bridgeClass: Class<*>,
     ) : this(toolchain, ExecutionConfiguration(requestTimeoutMillis, bridgeClass))
-    fun withDirectImplementations(): KotlinCompilerDiagnostics =
-        KotlinCompilerDiagnostics(toolchain, execution.copy(captureDirectImplementations = true))
+    fun withTypeNavigation(mode: KotlinCompilerTypeNavigation): KotlinCompilerDiagnostics =
+        KotlinCompilerDiagnostics(toolchain, execution.copy(typeNavigation = mode))
 
     fun withInitializerExpressions(): KotlinCompilerDiagnostics = KotlinCompilerDiagnostics(
         toolchain, execution.copy(captureLocalVariables = true, captureInitializerExpressions = true),
@@ -517,7 +522,7 @@ class KotlinCompilerDiagnostics private constructor(
         Files.createDirectories(homeDirectory)
         writeLauncherClasspathJar(launcherClasspath, processClasspath)
         val evidenceOptions = buildList {
-            if (execution.captureDirectImplementations) add("-Drefactorkit.kotlin.captureDirectImplementations=true")
+            execution.typeNavigation?.let { add("-Drefactorkit.kotlin.typeNavigation=${it.wire}") }
             if (execution.captureInitializerExpressions) add("-Drefactorkit.kotlin.captureInitializerExpressions=true")
             if (execution.captureLocalVariables) add("-Drefactorkit.kotlin.captureLocalVariables=true")
             if (execution.captureExternalJavaFields) add("-Drefactorkit.kotlin.captureExternalJavaFields=true")
@@ -656,7 +661,7 @@ class KotlinCompilerDiagnostics private constructor(
             externalCallableUsages = symbols.getOrNull()?.externalCallableUsages.orEmpty(),
             externalFieldUsages = symbols.getOrNull()?.externalFields.orEmpty(),
             initializerExpressions = symbols.getOrNull()?.initializerExpressions.orEmpty(),
-            directImplementations = symbols.getOrNull()?.directImplementations?.takeIf { execution.captureDirectImplementations },
+            typeInheritance = symbols.getOrNull()?.typeInheritance?.takeIf { execution.typeNavigation != null },
             declarations = symbols.getOrNull()?.declarations.orEmpty(),
             symbolFailure = symbols.exceptionOrNull()?.asSymbolDiagnostic(),
         )
@@ -910,7 +915,7 @@ class KotlinCompilerDiagnostics private constructor(
         val index = SymbolIndex(symbols)
         val usages = parseUsages(payload, sourcePaths, overlayRoot, identityIds, offsetMappers)
         ParsedKotlinSymbols(index, usages.internal, usages.externalTypes, usages.externalCallables, declarations.toMap(),
-            usages.externalFields, usages.initializerExpressions, usages.directImplementations)
+            usages.externalFields, usages.initializerExpressions, usages.typeInheritance)
     }
 
     private data class ParsedUsageEvidence(
@@ -919,7 +924,7 @@ class KotlinCompilerDiagnostics private constructor(
         val externalCallables: List<KotlinCompilerExternalCallableUsage>,
         val externalFields: List<KotlinCompilerExternalFieldUsage>,
         val initializerExpressions: List<KotlinCompilerInitializerExpression>,
-        val directImplementations: List<KotlinCompilerDirectImplementation>,
+        val typeInheritance: List<KotlinCompilerTypeInheritance>,
     )
 
     private fun parseUsages(
@@ -941,7 +946,7 @@ class KotlinCompilerDiagnostics private constructor(
         val externalCallables = mutableListOf<KotlinCompilerExternalCallableUsage>()
         val externalFields = mutableListOf<KotlinCompilerExternalFieldUsage>()
         val initializerExpressions = mutableListOf<KotlinCompilerInitializerExpression>()
-        val directImplementations = mutableListOf<KotlinCompilerDirectImplementation>()
+        val typeInheritance = mutableListOf<KotlinCompilerTypeInheritance>()
         encoded.forEach { item ->
             val value = item as? JsonObject
                 ?: throw SymbolPayloadException("kotlin.compilerUsageFieldsInvalid")
@@ -984,11 +989,11 @@ class KotlinCompilerDiagnostics private constructor(
             val initializerDeclaration = if (execution.captureInitializerExpressions &&
                 targetIdentity.startsWith(initializerPrefix)
             ) targetIdentity.removePrefix(initializerPrefix).toIntOrNull()?.takeIf { it >= if (eagerReference) 0 else -1 } else null
-            val implementationInterface = targetIdentity
-                .takeIf { execution.captureDirectImplementations && it.startsWith(DIRECT_IMPLEMENTATION_PREFIX) }
-                ?.removePrefix(DIRECT_IMPLEMENTATION_PREFIX)?.let(identityIds::get)
+            val inheritanceParent = targetIdentity
+                .takeIf { execution.typeNavigation != null && it.startsWith(TYPE_INHERITANCE_PREFIX) }
+                ?.removePrefix(TYPE_INHERITANCE_PREFIX)?.let(identityIds::get)
             if (targetId == null && externalTypeIdentity == null && externalCallableIdentity == null &&
-                externalFieldIdentity == null && initializerDeclaration == null && implementationInterface == null
+                externalFieldIdentity == null && initializerDeclaration == null && inheritanceParent == null
             ) {
                 throw SymbolPayloadException("kotlin.compilerUsageTargetInvalid")
             }
@@ -1042,7 +1047,7 @@ class KotlinCompilerDiagnostics private constructor(
                     if (selectionText != name) throw SymbolPayloadException("kotlin.compilerUsageSelectionInvalid")
                     externalFields += KotlinCompilerExternalFieldUsage(owner, name, descriptor, location)
                 }
-                implementationInterface != null -> directImplementations += KotlinCompilerDirectImplementation(implementationInterface, location)
+                inheritanceParent != null -> typeInheritance += KotlinCompilerTypeInheritance(inheritanceParent, location)
                 initializerDeclaration != null -> {
                     val insertion = if (initializerDeclaration == -1) null else {
                         val declaration = offsetMapper.sourceOffset(initializerDeclaration)
@@ -1070,7 +1075,7 @@ class KotlinCompilerDiagnostics private constructor(
             externalFields.sortedWith(compareBy({ it.location.path.toString() }, { it.location.range.start.line },
                 { it.location.range.start.character }, { it.jvmOwner }, { it.fieldName }, { it.jvmDescriptor })),
             initializerExpressions.toList(),
-            directImplementations.toList(),
+            typeInheritance.toList(),
         )
     }
 
@@ -1425,7 +1430,7 @@ class KotlinCompilerDiagnostics private constructor(
         val captureExternalJavaFields: Boolean = false,
         val ephemeralClasspath: List<Path> = emptyList(),
         val captureInitializerExpressions: Boolean = false,
-        val captureDirectImplementations: Boolean = false,
+        val typeNavigation: KotlinCompilerTypeNavigation? = null,
     ) {
         init {
             require(requestTimeoutMillis in 1..REQUEST_TIMEOUT_MILLIS)
@@ -1460,7 +1465,7 @@ class KotlinCompilerDiagnostics private constructor(
         private const val MAX_EPHEMERAL_CLASS_BYTES = 128L * 1024L * 1024L
         private const val EXTERNAL_JVM_TYPE_PREFIX = "external-jvm-type-v1:"
         private const val INITIALIZER_REFERENCE_PREFIX = "local-initializer-reference-v1:"
-        private const val DIRECT_IMPLEMENTATION_PREFIX = "direct-kotlin-implementation-v1:"
+        private const val TYPE_INHERITANCE_PREFIX = "kotlin-type-inheritance-v1:"
         private const val INITIALIZER_EXPRESSION_PREFIX = "local-initializer-expression-v1:"
         private const val EXTERNAL_JVM_FIELD_PREFIX = "external-jvm-field-v1:"
         private const val EXTERNAL_JVM_CALLABLE_PREFIX = "external-jvm-callable-v1:"

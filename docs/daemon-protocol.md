@@ -265,6 +265,41 @@ owns the executable contract under `REQ-KOTLIN-CAPABILITY-BOUNDARY-001`.
 The [ARC42 crosscutting view](arc42/08-crosscutting-concepts.adoc) describes
 the shared authority model.
 
+Saved Kotlin/JVM Type Hierarchy
+
+Discover `intelligence.query.features.kotlinSavedSnapshotTypeHierarchy`.
+Send `intelligence.query` with `kind: "typeHierarchy"`, `languageId: "kotlin"`,
+and a UTF-16 cursor on a saved Kotlin type declaration or a bound type use.
+Use the same `requestId`, `path`, `sourceAuthority`, snapshot, index generation,
+semantic lease and Maven/Gradle `javaContext` as Find Implementations.
+`direction` accepts `supertypes`, `subtypes`, or `both` (the default).
+`limit` bounds the response.
+
+Provider `kotlin-k2-fir-type-hierarchy-v1` follows K2-bound inheritance
+between named non-local Kotlin types in the selected evaluated main source
+set, including abstract classes and interfaces. It follows transitive paths
+whose every edge lies in that source set. The mixed-source bootstrap supports
+the same clean same-module Java/Kotlin cycles as Find Implementations.
+
+A ready response supplies `root`, `direction`, and `items` containing
+`relation: "supertype"` or `"subtype"` and the related `symbol`.
+Every symbol carries its saved `location` and `contentSha256`. The scope
+is `kotlin-source-set-type-hierarchy`, with `scopeComplete: true` for an
+untruncated result in the requested directions. `total` counts the scoped
+results before limiting, even when `returned` is smaller. `complete: false`
+and `completeness: "partial"` describe workspace coverage. Paths through
+different source sets, Java types, binaries and anonymous or local
+declarations are outside this source hierarchy.
+
+An isolated type can return `ready`, `scopeComplete: true` and `items: []`.
+Missing evidence returns `refused` with a typed code such as
+`kotlin.typeHierarchyUnavailable`. Unsupported selections return
+`kotlin.typeHierarchyTargetUnsupported`. Refusals carry no `items`.
+The [navigation feature](../features/kotlin-jvm-mixed-references.feature)
+owns executable coverage under `REQ-KOTLIN-CAPABILITY-BOUNDARY-001`.
+The [ARC42 crosscutting view](arc42/08-crosscutting-concepts.adoc) describes
+the shared authority model.
+
 Kotlin draft assistance is discovered independently on
 `intelligence.query` through `kotlinImmutableEditorOverlayCompletion`,
 `kotlinImmutableEditorOverlayHover` and `kotlinImmutableEditorOverlaySignatureHelp`.

@@ -66,6 +66,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#returned-kotlin-reference-paths-carry-saved-content-hashes or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-implementation-lookup-reports-bounded-coverage or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-implementation-lookup-works-before-a-first-mixed-build or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-type-hierarchy-reports-bound-relations or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
@@ -698,21 +699,7 @@ class KotlinDraftAssistSteps {
         val kotlinBroken = case == "cycle Kotlin broken"
         val javaBroken = case == "cycle Java broken"
         val limited = case == "exact"
-        if (cycle) {
-            Files.walk(root).use { entries ->
-                entries.filter { it != root && Files.isDirectory(it) && it.fileName.toString() in setOf("target", "build") }
-                    .toList()
-            }.forEach { check(it.toFile().deleteRecursively()) }
-            val bridge = root.resolve(if (maven) "app/src/main/java/pkg/Runner.java" else "lib/src/main/java/fixture/Helper.java")
-            var java = Files.readString(bridge).trimEnd()
-            if (!maven) {
-                java = java.dropLast(1) + " public static String callKotlin() { return Greeter.message(); } }"
-            }
-            check("Greeter.message()" in java)
-            if (javaBroken) java = java.replace("Greeter.message()", "Greeter.missingMessage()")
-            Files.writeString(bridge, "$java\n")
-            Files.walk(root).use { entries -> assertFalse(entries.anyMatch { it.toString().endsWith(".class") }) }
-        }
+        if (cycle) prepareSavedKotlinCycle(javaBroken)
         val source = root.resolve(path)
         val existing = Files.readString(source).trimEnd()
         val packageLine = existing.lineSequence().first()
@@ -794,6 +781,113 @@ class KotlinDraftAssistSteps {
                 assertEquals(JsonPrimitive("intelligence.indexStale"), stale["error"]?.jsonObject?.get("code"))
                 assertFalse("items" in stale)
             }
+        }
+    }
+
+    private fun prepareSavedKotlinCycle(javaBroken: Boolean = false) {
+        Files.walk(root).use { entries ->
+            entries.filter { it != root && Files.isDirectory(it) && it.fileName.toString() in setOf("target", "build") }
+                .toList()
+        }.forEach { check(it.toFile().deleteRecursively()) }
+        val bridge = root.resolve(if (maven) "app/src/main/java/pkg/Runner.java" else "lib/src/main/java/fixture/Helper.java")
+        var java = Files.readString(bridge).trimEnd()
+        if (!maven) {
+            java = java.dropLast(1) + " public static String callKotlin() { return Greeter.message(); } }"
+        }
+        check("Greeter.message()" in java)
+        if (javaBroken) java = java.replace("Greeter.message()", "Greeter.missingMessage()")
+        Files.writeString(bridge, "$java\n")
+        Files.walk(root).use { entries -> assertFalse(entries.anyMatch { it.toString().endsWith(".class") }) }
+    }
+
+    @When("the daemon requests the saved Kotlin type hierarchy with {string} evidence")
+    fun savedKotlinTypeHierarchy(case: String) {
+        prepareSavedKotlinCycle()
+        val source = root.resolve(path)
+        val base = Files.readString(source).trimEnd()
+        val packageLine = base.lineSequence().first()
+        val declaration = "interface Branch : Root"
+        val typeUse = "fun selected(value: Branch): Branch = value"
+        val isolated = case == "isolated"
+        val unavailable = case == "unavailable"
+        val suffix = if (isolated) "interface Alone\n" else "$declaration\n$typeUse\n"
+        val original = "$base\n\n$suffix" + if (unavailable) "val brokenHierarchy: Int = \"wrong\"\n" else ""
+        Files.writeString(source, original)
+        val neighbor = source.resolveSibling("HierarchyNeighbors.kt")
+        val leaf = "class /* 😀 */ Leaf : Branch"
+        val relations = if (isolated) "" else "interface Arm : Branch\nabstract class Bridge : Arm\n$leaf\nclass Final : Bridge()\n"
+        val neighbors = "$packageLine\ninterface Base\ninterface Root : Base\n$relations"
+        Files.writeString(neighbor, neighbors)
+        Files.writeString(source.resolveSibling("Decoy.kt"), "package other\ninterface Branch\nclass Decoy : Branch\n")
+        before = images()
+        val selected = when (case) {
+            "type use" -> typeUse
+            "isolated" -> "interface Alone"
+            else -> declaration
+        }
+        val targetName = if (isolated) "Alone" else "Branch"
+        val line = original.lines().indexOf(selected)
+        val column = selected.indexOf(targetName)
+        withSavedRefactoringDaemon { daemon, start ->
+            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+            val authority = start()
+            val request = JsonObject(authority + buildJsonObject {
+                put("requestId", "kotlin-type-hierarchy")
+                put("kind", "typeHierarchy")
+                put("languageId", "kotlin")
+                put("path", path)
+                put("position", position(column, line))
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                if (case == "type use") put("direction", "subtypes")
+            })
+            val capability = call("server.capabilities").getValue("methods").jsonArray.first {
+                it.jsonObject["name"] == JsonPrimitive("intelligence.query")
+            }.jsonObject.getValue("features").jsonObject
+            assertEquals(JsonPrimitive(true), capability["kotlinSavedSnapshotTypeHierarchy"])
+            val response = call("intelligence.query", request)
+            Files.walk(root).use { entries -> assertFalse(entries.anyMatch { it.toString().endsWith(".class") }) }
+            if (unavailable) {
+                assertEquals(JsonPrimitive("refused"), response["status"], response.toString())
+                assertEquals(JsonPrimitive("kotlin.typeHierarchyUnavailable"), response["error"]?.jsonObject?.get("code"))
+                assertFalse("items" in response)
+                assertFalse("scopeComplete" in response)
+                return@withSavedRefactoringDaemon
+            }
+            assertEquals(JsonPrimitive("ready"), response["status"], response.toString())
+            assertEquals(JsonPrimitive("kotlin-k2-fir-type-hierarchy-v1"), response["providerId"])
+            assertEquals(JsonPrimitive("kotlin-source-set-type-hierarchy"), response["scope"])
+            assertEquals(JsonPrimitive(if (case == "type use") "subtypes" else "both"), response["direction"])
+            assertEquals(JsonPrimitive(false), response["complete"])
+            assertEquals(JsonPrimitive(true), response["scopeComplete"])
+            assertEquals(JsonPrimitive(false), response["truncated"])
+            assertEquals(authority["expectedSnapshotHash"], response["snapshotHash"])
+            assertEquals(JsonPrimitive(targetName), response.getValue("root").jsonObject["name"])
+            val expected = if (isolated) emptyMap() else buildMap {
+                listOf("Arm", "Bridge", "Leaf", "Final").forEach { put(it, "subtype") }
+                if (case != "type use") listOf("Base", "Root").forEach { put(it, "supertype") }
+            }
+            assertEquals(JsonPrimitive(expected.size), response["total"])
+            val items = response.getValue("items").jsonArray
+            assertEquals(expected.size, items.size)
+            val digest = sha(Files.readAllBytes(neighbor))
+            assertEquals(expected, items.associate { item ->
+                val pair = item.jsonObject
+                val symbol = pair.getValue("symbol").jsonObject
+                val name = symbol.getValue("name").jsonPrimitive.content
+                val row = neighbors.lineSequence().withIndex().single {
+                    Regex("\\b(?:class|interface)(?: /\\* .*? \\*/)? $name\\b").containsMatchIn(it.value)
+                }
+                val start = row.value.indexOf(name)
+                val end = start + name.length
+                val location = symbol.getValue("location").jsonObject
+                assertEquals(JsonPrimitive(root.relativize(neighbor).toString()), location["path"])
+                assertEquals(buildJsonObject {
+                    put("start", position(start, row.index))
+                    put("end", position(end, row.index))
+                }, location["range"])
+                assertEquals(JsonPrimitive(digest), symbol["contentSha256"])
+                name to pair.getValue("relation").jsonPrimitive.content
+            })
         }
     }
 

@@ -199,7 +199,9 @@ final class KotlinCompilerUsageExtractor {
             final Map<PsiElement, String> initializerArithmetic = Boolean.getBoolean("refactorkit.kotlin.captureInitializerExpressions")
                 ? new HashMap<PsiElement, String>() : null;
             final Set<String> identities = new HashSet<String>();
-            final boolean captureImplementations = Boolean.getBoolean("refactorkit.kotlin.captureDirectImplementations");
+            final String typeNavigation = System.getProperty("refactorkit.kotlin.typeNavigation", "");
+            final boolean captureHierarchy = "hierarchy".equals(typeNavigation);
+            final boolean captureImplementations = "implementations".equals(typeNavigation);
             final ExternalJavaFields externalFields = Boolean.getBoolean("refactorkit.kotlin.captureExternalJavaFields")
                 ? new ExternalJavaFields(jdkHome, classpath) : null;
             final Map<FirTypeParameterSymbol, KotlinCompilerSymbolExtractor.ExtractedSymbol> typeParameters =
@@ -232,7 +234,9 @@ final class KotlinCompilerUsageExtractor {
                     return null;
                 }
                 @Override public void visitRegularClass(FirRegularClass declaration) {
-                    if (captureImplementations) collectDirectImplementations(declaration, usageSession, typeTargets, identities, usages);
+                    if (captureHierarchy || captureImplementations) {
+                        collectTypeInheritance(declaration, usageSession, typeTargets, identities, usages, captureHierarchy);
+                    }
                     declaration.acceptChildren(this);
                 }
                 @Override public void visitResolvedNamedReference(FirResolvedNamedReference reference) {
@@ -482,39 +486,57 @@ final class KotlinCompilerUsageExtractor {
         return true;
     }
 
-    private static void collectDirectImplementations(
+    private static void collectTypeInheritance(
         FirRegularClass declaration,
         FirSession session,
         Map<String, KotlinCompilerSymbolExtractor.ExtractedSymbol> targets,
         Set<String> identities,
-        List<ExtractedUsage> usages
+        List<ExtractedUsage> usages,
+        boolean includeHierarchy
     ) {
         ClassId childId = declaration.getSymbol().getClassId();
         if (childId.isLocal() || !(declaration.getSource() instanceof KtPsiSourceElement)) return;
-        Modality modality = declaration.getStatus().getModality();
-        if (modality != Modality.FINAL && modality != Modality.OPEN) return;
         KotlinCompilerSymbolExtractor.ExtractedSymbol child = targets.get(binaryName(childId));
-        if (child == null || !("CLASS".equals(child.kind()) || "OBJECT".equals(child.kind()) || "ENUM".equals(child.kind()))) return;
+        if (child == null || !isHierarchyType(child)) return;
+        if (!includeHierarchy) {
+            Modality modality = declaration.getStatus().getModality();
+            if (modality != Modality.FINAL && modality != Modality.OPEN) return;
+            if (!("CLASS".equals(child.kind()) || "OBJECT".equals(child.kind()) || "ENUM".equals(child.kind()))) return;
+        }
         for (FirTypeRef reference : declaration.getSuperTypeRefs()) {
             if (!(reference instanceof FirResolvedTypeRef)) throw failure("kotlin.implementationSupertypeUnavailable");
             ConeKotlinType type = ((FirResolvedTypeRef) reference).getType();
             if (!(type instanceof ConeClassLikeType)) throw failure("kotlin.implementationSupertypeUnavailable");
             ConeClassLikeType supertype = (ConeClassLikeType) type;
-            KotlinCompilerSymbolExtractor.ExtractedSymbol parent = targets.get(binaryName(supertype.getLookupTag().getClassId()));
-            if (parent == null || !"INTERFACE".equals(parent.kind())) continue;
+            ClassId parentId = supertype.getLookupTag().getClassId();
+            KotlinCompilerSymbolExtractor.ExtractedSymbol parent = targets.get(binaryName(parentId));
+            if (parent == null || !isHierarchyType(parent) || !includeHierarchy && !"INTERFACE".equals(parent.kind())) continue;
             FirClassLikeSymbol<?> symbol = LookupTagUtilsKt.toSymbol(supertype.getLookupTag(), session);
             if (!(symbol instanceof FirRegularClassSymbol) || !(symbol.getSource() instanceof KtPsiSourceElement)) {
                 throw failure("kotlin.implementationSupertypeUnavailable");
             }
             PsiElement parentPsi = ((KtPsiSourceElement) symbol.getSource()).getPsi();
-            if (!(parentPsi instanceof KtClass) || !((KtClass) parentPsi).isInterface() ||
-                !canonicalPath(((KtClass) parentPsi).getContainingKtFile()).toString().equals(parent.path())) {
+            if (!(parentPsi instanceof KtClassOrObject) || !parentId.equals(((KtClassOrObject) parentPsi).getClassId()) ||
+                !canonicalPath(((KtClassOrObject) parentPsi).getContainingKtFile()).toString().equals(parent.path())) {
                 throw failure("kotlin.implementationSupertypeUnavailable");
             }
-            String key = "direct-kotlin-implementation-v1:" + parent.identity();
+            String key = "kotlin-type-inheritance-v1:" + parent.identity();
             if (!identities.add(key + "\u0000" + child.identity())) continue;
             if (usages.size() >= MAX_USAGES) throw failure("kotlin.usageLimitExceeded");
             usages.add(new ExtractedUsage(child.path(), key, child.selectionText(), child.startOffset(), child.endOffset()));
+        }
+    }
+
+    private static boolean isHierarchyType(KotlinCompilerSymbolExtractor.ExtractedSymbol symbol) {
+        switch (symbol.kind()) {
+            case "CLASS":
+            case "INTERFACE":
+            case "OBJECT":
+            case "ENUM":
+            case "ANNOTATION":
+                return true;
+            default:
+                return false;
         }
     }
 
