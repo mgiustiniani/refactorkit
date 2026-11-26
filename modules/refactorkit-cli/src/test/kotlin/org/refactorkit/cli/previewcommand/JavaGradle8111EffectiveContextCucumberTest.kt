@@ -1028,14 +1028,15 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon(repository.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
-            val response = call("intelligence.query", JsonObject(authority + buildJsonObject {
+            val request = JsonObject(authority + buildJsonObject {
                 put("requestId", "upstream-definition")
                 put("kind", "definition")
                 put("languageId", "kotlin")
                 put("path", path)
                 put("position", position(callLine.indexOf("choose"), contents.lines().indexOf(callLine)))
                 put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
-            }))
+            })
+            val response = call("intelligence.query", request)
             val flags = call("server.capabilities").getValue("methods").jsonArray
                 .first { it.jsonObject["name"] == JsonPrimitive("intelligence.query") }.jsonObject.getValue("features").jsonObject
             assertEquals(JsonPrimitive(true), flags["kotlinSavedUpstreamJavaDefinition"])
@@ -1060,6 +1061,24 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive("workspace.shared.SourceWidget"), identity["ownerBinaryName"])
             assertEquals(JsonPrimitive("choose"), identity["memberName"])
             assertEquals(JsonPrimitive("(I)I"), identity["descriptor"])
+            val token = "fromJava"
+            val kotlinRow = contents.lines().indexOfFirst { token in it }
+            val local = call("intelligence.query", JsonObject(request + mapOf(
+                "requestId" to JsonPrimitive("same-module-definition"),
+                "position" to position(contents.lines()[kotlinRow].indexOf(token), kotlinRow),
+            )))
+            assertEquals(JsonPrimitive("ready"), local["status"], local.toString())
+            assertFalse("definitionOrigin" in local)
+            val bridgePath = if (maven) runner else root.resolve("lib/src/main/java/fixture/Helper.java")
+            val javaLines = Files.readAllLines(bridgePath)
+            val javaRow = javaLines.indexOfFirst { "static String fromJava" in it }
+            val javaColumn = javaLines[javaRow].indexOf(token)
+            assertEquals(buildJsonObject {
+                put("path", root.relativize(bridgePath).toString())
+                put("range", buildJsonObject {
+                    put("start", position(javaColumn, javaRow)); put("end", position(javaColumn + token.length, javaRow))
+                })
+            }, local.getValue("locations").jsonArray.single())
             Files.walk(root).use { entries -> assertFalse(entries.anyMatch { it.toString().endsWith(".class") }) }
         }
     }

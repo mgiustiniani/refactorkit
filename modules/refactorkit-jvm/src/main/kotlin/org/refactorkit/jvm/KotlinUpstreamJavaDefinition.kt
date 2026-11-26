@@ -17,6 +17,7 @@ import java.util.zip.ZipFile
 
 sealed interface KotlinUpstreamDefinition {
     data class Available(val location: SourceLocation, val identity: JdtJavaJvmIdentity) : KotlinUpstreamDefinition
+    data class Local(val location: SourceLocation) : KotlinUpstreamDefinition
     data class Refused(val code: String, val message: String) : KotlinUpstreamDefinition
 }
 
@@ -30,11 +31,15 @@ internal object KotlinUpstreamJavaDefinition {
         compiler: KotlinCompilerDiagnosticsResult,
         javaJar: Path,
         sourcePaths: Set<Path>,
+        localJavaPaths: Set<Path>,
         visibleOwnedOutputs: List<Path>,
     ): KotlinUpstreamDefinition {
         val compiled = compiler as? KotlinCompilerDiagnosticsResult.Available ?: return unavailable()
         if (compiled.attestation.process == null || compiled.symbolFailure != null ||
             compiled.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return unavailable()
+        MixedKotlinReadService.definition(context, cursor, localJavaPaths, compiled)?.let {
+            return KotlinUpstreamDefinition.Local(it)
+        }
         val identity = compiled.externalCallableUsages.filter {
             it.location.path == cursor.path && cursor.range.start >= it.location.range.start &&
                 cursor.range.start < it.location.range.end

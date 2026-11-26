@@ -200,7 +200,9 @@ same Kotlin `kind: "definition"` query with the saved cursor and evaluated
 declared Java-only workspace dependency. The provider qualifies its visible
 main source roots and compares the FIR JVM callable identity with the saved
 JDT declaration. The daemon can compile the relevant saved sources in
-disposable overlays before the first Maven or Gradle build.
+disposable overlays before the first Maven or Gradle build. The same clean
+compile projection also supports exact definitions in the caller module,
+including subsequent queries in the same semantic session.
 
 The response keeps the single destination in `locations` and adds
 `definitionOrigin: "upstream-java-source"`, `definitionContentSha256`

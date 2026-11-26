@@ -1723,6 +1723,7 @@ class DaemonSession(
         val upstreamProof = evidence.upstreamDefinition
         if (upstreamProof is KotlinUpstreamDefinition.Refused) return refuse(upstreamProof.code, upstreamProof.message)
         val upstream = upstreamProof as? KotlinUpstreamDefinition.Available
+        val projectedLocalDefinition = (upstreamProof as? KotlinUpstreamDefinition.Local)?.location
         val compiler = when (val result = evidence.compiler) {
             is KotlinCompilerDiagnosticsResult.Available -> result
             is KotlinCompilerDiagnosticsResult.Refused -> return refuse(result.reason.code ?: "kotlin.usagesUnavailable", result.reason.message)
@@ -1757,7 +1758,8 @@ class DaemonSession(
         if (references && usages == null) {
             return refuse("kotlin.mixedReferencesUnqualified", "No unique compiler-proven saved Kotlin declaration exists at this position")
         }
-        val target = usages?.declaration ?: upstream?.location ?: MixedKotlinReadService.definition(bound.context, cursor, evidence, compiler)
+        val target = usages?.declaration ?: upstream?.location ?: projectedLocalDefinition
+            ?: MixedKotlinReadService.definition(bound.context, cursor, evidence, compiler)
             ?: return refuse("kotlin.mixedDefinitionUnqualified", "No unique compiler-proven saved declaration exists at this Kotlin position")
         val definitionDigest = if (upstream != null) {
             index.sources.singleOrNull { it.path.normalize() == target.path.normalize() }

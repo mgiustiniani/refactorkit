@@ -288,9 +288,10 @@ object MixedKotlinReadService {
         val visibleUpstreamOutputs = kotlinEnvironment.classpathEntries.map { workspace.resolve(it).normalize() }
             .filter { it in upstreamOutputs }.distinct()
         val upstreamSourcePaths = upstreamPaths.filter { it.languageId == "java" }.map { it.path }.toSet()
+        val localJavaPaths = javaSources.map { it.path }.toSet() - upstreamSourcePaths
         fun prove(kotlin: KotlinCompilerDiagnosticsResult, javaJar: Path): KotlinUpstreamDefinition? =
             upstreamCursor?.let {
-                KotlinUpstreamJavaDefinition.prove(context, it, kotlin, javaJar, upstreamSourcePaths, visibleUpstreamOutputs)
+                KotlinUpstreamJavaDefinition.prove(context, it, kotlin, javaJar, upstreamSourcePaths, localJavaPaths, visibleUpstreamOutputs)
             }
         var result: KotlinCompilerDiagnosticsResult? = null
         var upstreamProof: KotlinUpstreamDefinition? = null
@@ -459,6 +460,13 @@ object MixedKotlinReadService {
         cursor: SourceLocation,
         evidence: MixedKotlinReadResult.Available,
         compiler: KotlinCompilerDiagnosticsResult.Available,
+    ): SourceLocation? = definition(context, cursor, evidence.javaPaths, compiler)
+
+    internal fun definition(
+        context: JavaBoundContext,
+        cursor: SourceLocation,
+        javaPaths: Set<Path>,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
     ): SourceLocation? {
         if (compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR } || compiler.symbolFailure != null) return null
         fun contains(location: SourceLocation) = location.path == cursor.path &&
@@ -473,7 +481,7 @@ object MixedKotlinReadService {
             }
         }
         val javaDeclarations = context.view.analysis?.analysis?.symbols.orEmpty().filter {
-            it.path in evidence.javaPaths && !it.recovered && it.evidence == JdtJavaSemanticEvidence.JDT_BINDING &&
+            it.path in javaPaths && !it.recovered && it.evidence == JdtJavaSemanticEvidence.JDT_BINDING &&
                 it.jvmIdentity in javaIdentities
         }.map { SourceLocation(it.path, it.sourceRange) }
         val kotlinIds = compiler.usages.filter { contains(it.location) }.map { it.targetId }.toSet()
