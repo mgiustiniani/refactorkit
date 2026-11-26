@@ -175,3 +175,18 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | Gradle multi | test-owned-references-warm |
       | Maven        | test-owned-references-bad  |
       | Gradle multi | test-owned-references-bad  |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-type-navigation-stays-in-the-owning-test-source-set
+  Scenario Outline: Saved Kotlin TEST type navigation stays in the owning TEST source set
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                     |
+      | Maven        | test-navigation-cold     |
+      | Gradle multi | test-navigation-cold     |
+      | Maven        | test-navigation-warm     |
+      | Gradle multi | test-navigation-warm     |
+      | Maven        | test-navigation-refused  |
+      | Gradle multi | test-navigation-refused  |

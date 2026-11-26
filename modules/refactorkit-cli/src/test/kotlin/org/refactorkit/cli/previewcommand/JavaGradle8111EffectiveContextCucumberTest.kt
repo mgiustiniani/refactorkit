@@ -75,6 +75,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-checks-a-valid-jvm-cycle-before-build or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-references-include-bound-same-module-kotlin-tests or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-function-references-stay-in-the-owning-test-source-set or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-type-navigation-stays-in-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-test-drafts-use-the-owning-test-classpath or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-draft-imports-a-unique-public-classpath-type or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-imports-count-only-exported-jdk-types or " +
@@ -1098,13 +1099,14 @@ class KotlinDraftAssistSteps {
         val testReferences = case.startsWith("test-references-")
         val ownedReferences = case.startsWith("test-owned-references-")
         val testEditor = case.startsWith("editor-test-")
+        val testNavigation = case.startsWith("test-navigation-")
         val testImport = case.startsWith("test-import-")
         val ambiguousImport = case == "test-import-ambiguous"
         val hiddenJdkImport = case == "test-import-jdk-hidden"
         val exportedJdkImport = case == "test-import-jdk-exported"
         val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven", "test-references-cold",
             "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
-            "test-import-jdk-hidden", "test-import-jdk-exported")
+            "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused")
         if (withoutOutputs) prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
         val module = if (maven) "app" else "lib"
         val namespace = if (maven) "pkg" else "fixture"
@@ -1202,6 +1204,17 @@ class KotlinDraftAssistSteps {
             Files.writeString(root.resolve(mainCaller),
                 "package $namespace\nobject MainPeer { fun lookupValue() = \"main\" }\nfun mainPeer() = MainPeer.lookupValue()\n")
         }
+        val navigationLines = listOf("package $namespace", "interface BasePort", "interface Port : BasePort",
+            "interface EmptyPort", "fun chosen(value: Port): Port = value", line)
+        val implementations = listOf("package $namespace", "open class /* 😀 */ TestImpl : Port",
+            "class IndirectTestImpl : TestImpl()")
+        val navigationDest = "$module/src/test/kotlin/$namespace/Implementations.kt"
+        if (testNavigation) {
+            val broken = if (case.endsWith("-refused")) "val broken: Int = \"bad\"\n" else ""
+            Files.writeString(root.resolve(testPath), navigationLines.joinToString("\n", postfix = "\n") + broken)
+            Files.writeString(root.resolve(navigationDest), implementations.joinToString("\n", postfix = "\n"))
+            Files.writeString(root.resolve(mainCaller), "package decoy\ninterface Port\nclass MainCandidate : Port\n")
+        }
         val queriedPath = when (case) {
             "isolation", "main-isolated-error" -> "$mainPath/Isolation.kt".also { source ->
                 Files.writeString(root.resolve(source), "package $namespace\nimport fixture.testonly.TestOnly\nfun leak(): String = TestOnly.token()\n")
@@ -1219,6 +1232,11 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon(repository?.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
+            if (testNavigation) {
+                verifyKotlinTestStructure(daemon, authority, testPath, navigationDest, navigationLines,
+                    implementations, withoutOutputs, case.endsWith("-refused"))
+                return@withSavedRefactoringDaemon
+            }
             if (testImport) {
                 val target = when {
                     hiddenJdkImport -> "org.apache.commons.lang3.StringUtils"
@@ -1403,6 +1421,72 @@ class KotlinDraftAssistSteps {
         }
         if (withoutOutputs) Files.walk(root).use { paths ->
             assertFalse(paths.anyMatch { it.toString().endsWith(".class") || it.toString().endsWith(".kotlin_module") })
+        }
+    }
+
+    private fun verifyKotlinTestStructure(
+        daemon: DaemonSession,
+        authority: JsonObject,
+        path: String,
+        destination: String,
+        lines: List<String>,
+        implementationLines: List<String>,
+        cold: Boolean,
+        broken: Boolean,
+    ) {
+        fun query(kind: String, row: Int, name: String): JsonObject {
+            val request = JsonObject(authority + buildJsonObject {
+                put("requestId", "$kind-TEST-$row")
+                put("kind", kind); put("languageId", "kotlin"); put("path", path)
+                put("position", position(lines[row].indexOf(name), row))
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+            })
+            val result = daemon.dispatch("intelligence.query", request).jsonObject
+            if (broken) {
+                assertEquals(JsonPrimitive("refused"), result["status"], result.toString())
+                assertEquals(JsonPrimitive(kind.let { "kotlin." + it + "Unavailable" }), result["error"]?.jsonObject?.get("code"))
+                assertFalse("items" in result || "scopeComplete" in result)
+            } else {
+                assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+                assertEquals(JsonPrimitive("test"), result["sourceSetKind"])
+                assertEquals(JsonPrimitive(if (cold) "saved-main-source-classes" else "attested-main-output"), result["javaEvidence"])
+                assertEquals(JsonPrimitive("partial"), result["completeness"])
+                assertEquals(JsonPrimitive(false), result["complete"])
+                assertEquals(JsonPrimitive(true), result["scopeComplete"])
+                val declared = result.getValue("root").jsonObject
+                assertEquals(JsonPrimitive(name), declared["name"])
+                assertEquals(JsonPrimitive(path), declared.getValue("location").jsonObject["path"])
+                assertEquals(JsonPrimitive(sha(Files.readAllBytes(root.resolve(path)))), declared["contentSha256"])
+            }
+            return result
+        }
+        val direct = query("implementations", 2, "Port")
+        val hierarchy = query("typeHierarchy", 4, "Port")
+        if (broken) return
+
+        fun checkItems(result: JsonObject, expected: Map<String, String>) {
+            val items = result.getValue("items").jsonArray.map { it.jsonObject }
+            assertEquals(expected.size, items.size, result.toString())
+            for (item in items) {
+                val symbol = item.getValue("symbol").jsonObject
+                val name = symbol.getValue("name").jsonPrimitive.content
+                assertEquals(JsonPrimitive(expected.getValue(name)), item["relation"])
+                val parent = name == "BasePort"
+                val file = if (parent) path else destination
+                val row = if (parent || name == "TestImpl") 1 else 2
+                val column = (if (parent) lines else implementationLines)[row].indexOf(name)
+                assertEquals(buildJsonObject {
+                    put("path", file)
+                    put("range", buildJsonObject { put("start", position(column, row)); put("end", position(column + name.length, row)) })
+                }, symbol["location"])
+                assertEquals(JsonPrimitive(sha(Files.readAllBytes(root.resolve(file)))), symbol["contentSha256"])
+            }
+        }
+        checkItems(direct, mapOf("TestImpl" to "concreteType"))
+        checkItems(hierarchy, mapOf("BasePort" to "supertype", "TestImpl" to "subtype", "IndirectTestImpl" to "subtype"))
+        if (!cold) {
+            checkItems(query("implementations", 3, "EmptyPort"), emptyMap())
+            checkItems(query("typeHierarchy", 3, "EmptyPort"), emptyMap())
         }
     }
 

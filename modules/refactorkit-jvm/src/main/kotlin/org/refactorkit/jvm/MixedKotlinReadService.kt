@@ -153,9 +153,9 @@ object MixedKotlinReadService {
         if (testRead && upstreamCursor != null) return MixedKotlinReadResult.Refused(
             KotlinUpstreamJavaDefinition.NOT_APPLICABLE, "Upstream definition applies to MAIN",
         )
-        if (testRead && (savedNavigation != null ||
-                snapshot !== context.snapshot && testEditorDocuments == null)
-        ) return unavailable("This Kotlin query requires a qualified MAIN source set")
+        if (testRead && snapshot !== context.snapshot && testEditorDocuments == null) {
+            return unavailable("This Kotlin query requires a qualified MAIN source set")
+        }
         if (testRead && testEditorDocuments != null &&
             (path !in testEditorDocuments || testEditorDocuments.any { document ->
                 context.snapshot.owningBuildSourceRoots(document).singleOrNull {
@@ -185,7 +185,7 @@ object MixedKotlinReadService {
 
         if (testRead) return KotlinTestSourceReads.analyze(
             context, model, module, sourceSet, javaSet, kotlinOwner.sourceSet.sourceRoots,
-            kotlinEnvironment, toolchain, cancellation, snapshot, captureImportScope,
+            kotlinEnvironment, toolchain, cancellation, snapshot, captureImportScope, savedNavigation,
         )
 
         val includeUpstream = captureImportScope || upstreamCursor != null

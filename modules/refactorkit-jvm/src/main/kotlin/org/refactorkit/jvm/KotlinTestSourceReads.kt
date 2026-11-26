@@ -18,6 +18,7 @@ import org.refactorkit.java.JavaEffectiveProjectContextProvider
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinCompilerExternalCallableUsage
+import org.refactorkit.kotlin.KotlinCompilerSavedNavigation
 import org.refactorkit.kotlin.KotlinJvmBuildModelIntegration
 import org.refactorkit.kotlin.KotlinJvmBuildModelProjector
 import org.refactorkit.kotlin.KotlinSemanticToolchain
@@ -50,6 +51,7 @@ internal object KotlinTestSourceReads {
         cancellation: SemanticCancellationToken,
         testSnapshot: ProjectSnapshot,
         captureImportScope: Boolean,
+        savedNavigation: KotlinCompilerSavedNavigation?,
     ): MixedKotlinReadResult {
         val saved = context.snapshot
         val workspace = saved.workspace.root
@@ -102,7 +104,7 @@ internal object KotlinTestSourceReads {
             }
             if (classes.isEmpty()) {
                 val result = bootstrapMain(context, model, module, main, ownMain, ownTest, projected,
-                    external, scratch, toolchain, cancellation, captureImportScope)
+                    external, scratch, toolchain, cancellation, captureImportScope, savedNavigation)
                 if (existing != outputs.filter { Files.exists(it, NOFOLLOW_LINKS) } ||
                     captured.any { ClasspathEvidence.capture(workspace, it.path, it.kind) != it }
                 ) return unavailable("MAIN outputs changed during source bootstrap")
@@ -113,7 +115,9 @@ internal object KotlinTestSourceReads {
                 return MixedKotlinReadResult.Refused("kotlin.testMainBinaryAmbiguous",
                     "The TEST classpath contains a competing MAIN binary origin")
             }
-            val compiler = KotlinCompilerDiagnostics(toolchain)
+            val compiler = KotlinCompilerDiagnostics(toolchain).let { base ->
+                savedNavigation?.let(base::withSavedNavigation) ?: base
+            }
             val mainClasspath = listOf(jar)
             val compiled = compileTest(compiler, projected, mainClasspath, captureImportScope)
             if (cancellation.isCancellationRequested()) return cancelled()
@@ -208,6 +212,7 @@ internal object KotlinTestSourceReads {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
         captureImportScope: Boolean,
+        savedNavigation: KotlinCompilerSavedNavigation?,
     ): MixedKotlinReadResult {
         val failure = MixedKotlinReadResult.Refused("kotlin.testMainBootstrapUnavailable",
             "Saved MAIN sources could not be compiled with their isolated MAIN classpaths")
@@ -274,7 +279,8 @@ internal object KotlinTestSourceReads {
                 return@bootstrapJavaWithKotlinOutput
             }
             val mainClasspath = listOf(javaJar, kotlinJar)
-            val tested = compileTest(compiler, test, mainClasspath, captureImportScope)
+            val testCompiler = savedNavigation?.let(compiler::withSavedNavigation) ?: compiler
+            val tested = compileTest(testCompiler, test, mainClasspath, captureImportScope)
             if (tested.attestation.snapshotHash == test.hash && tested.attestation.process != null) {
                 analysis = MixedKotlinReadResult.Available(tested, javaSources.map { it.path }.toSet(), null,
                     MixedKotlinJavaEvidence.SAVED_MAIN_SOURCE_CLASSES, testMainClasses = javaClasses + kotlinClasses,

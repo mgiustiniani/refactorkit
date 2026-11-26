@@ -384,6 +384,18 @@ owns executable coverage under `REQ-KOTLIN-CAPABILITY-BOUNDARY-001`.
 The [ARC42 crosscutting view](arc42/08-crosscutting-concepts.adoc) describes
 the shared authority model.
 
+Saved Kotlin TEST structural navigation
+
+Discover `kotlinSavedTestImplementations`, `kotlinSavedTestTypeHierarchy` and
+`kotlinSavedTestCallHierarchy` on `intelligence.query`. These use the same
+saved-snapshot requests and result fields as MAIN, with `sourceSetKind: "test"`
+and `javaEvidence` identifying the isolated TEST projection and its MAIN class
+evidence. Before the first build, the daemon uses temporary classes built from
+saved MAIN. Implementation, hierarchy and call items are restricted to exact
+bindings inside the selected module's owning Kotlin TEST compilation.
+`complete` remains false. An empty qualified result has `status: "ready"`,
+`scopeComplete: true` and zero items. A refusal carries no item coverage.
+
 Saved Kotlin/JVM Call Hierarchy
 
 Discover `intelligence.query.features.kotlinSavedSnapshotCallHierarchy`.

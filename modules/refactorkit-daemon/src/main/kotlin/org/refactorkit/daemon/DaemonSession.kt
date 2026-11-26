@@ -1871,6 +1871,10 @@ class DaemonSession(
         put("evidence", "compiler"); put("provenanceHash", provenance); put("completeness", "partial")
         put("contextHash", context.view.contextHash); put("contextSchemaVersion", context.contextSchemaVersion)
         put("providerSnapshotHash", compiler.attestation.snapshotHash)
+        if (evidence.testMainClasses != null) {
+            put("sourceSetKind", "test")
+            put("javaEvidence", evidence.javaEvidence.protocolId)
+        }
         put("platformIdentities", JsonArray(context.view.sdk.map { JsonPrimitive(it.identitySha256) }))
         put("sourceAuthority", buildJsonObject {
             put("kind", "saved-snapshot"); put("path", ProtocolPath.serialize(sourcePath)); put("contentSha256", sourceSha256)
@@ -5369,6 +5373,9 @@ class DaemonSession(
                     "typeHierarchyAtPosition" to true,
                     "javaSavedSnapshotTypeHierarchy" to true,
                     "kotlinSavedSnapshotTypeHierarchy" to true,
+                    "kotlinSavedTestImplementations" to true,
+                    "kotlinSavedTestTypeHierarchy" to true,
+                    "kotlinSavedTestCallHierarchy" to true,
                     "javaImmutableEditorOverlayTypeHierarchy" to true,
                     "callHierarchyAtPosition" to true,
                     "javaSavedSnapshotCallHierarchy" to true,
