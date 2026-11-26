@@ -10,6 +10,7 @@ import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.RefactoringEvidence
 import org.refactorkit.core.RiskLevel
 import org.refactorkit.core.SourceLocation
+import org.refactorkit.core.SourceFile
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolId
 import org.refactorkit.core.TextEdit
@@ -175,6 +176,8 @@ class KotlinJavaPublicTypeRenamePlanner(
         val constructorDescriptor: String?,
         val kotlinConstructors: Set<SourceLocation> = emptySet(),
         val javaConstructors: Set<SourceLocation> = emptySet(),
+        val aliasedKotlinTypes: Set<SourceLocation> = emptySet(),
+        val aliasedKotlinConstructors: Set<SourceLocation> = emptySet(),
     ) {
         val locations: Set<SourceLocation> get() = setOf(declaration) + kotlinUses + javaUses + kotlinConstructors + javaConstructors
 
@@ -184,17 +187,23 @@ class KotlinJavaPublicTypeRenamePlanner(
             val old = before.files.associate { it.path to it.content }
             val updated = after.files.associate { it.path to it.content }
             val ordered = locations.groupBy { it.path }.mapValues { (_, uses) -> uses.sortedBy { it.range.start } }
-            fun move(location: SourceLocation): SourceLocation {
-                val shift = ordered.getValue(location.path).indexOf(location) * (newName.length - oldName.length)
-                val offset = TextEdits.offsetOf(old.getValue(location.path), location.range.start)
-                return SourceLocation(location.path, TextEdits.rangeForOffset(updated.getValue(location.path), offset + shift, newName.length))
+            fun move(location: SourceLocation, edited: Boolean = true): SourceLocation {
+                val index = ordered[location.path].orEmpty().binarySearchBy(location.range.start) { it.range.start }
+                val preceding = if (index < 0) -index - 1 else index
+                val source = old.getValue(location.path)
+                val offset = TextEdits.offsetOf(source, location.range.start)
+                val shift = preceding * (newName.length - oldName.length)
+                val length = if (edited) newName.length else TextEdits.offsetOf(source, location.range.end) - offset
+                return SourceLocation(location.path, TextEdits.rangeForOffset(updated.getValue(location.path), offset + shift, length))
             }
             return copy(
                 declaration = move(declaration),
-                kotlinUses = kotlinUses.map(::move).toSet(),
-                javaUses = javaUses.map(::move).toSet(),
-                kotlinConstructors = kotlinConstructors.map(::move).toSet(),
-                javaConstructors = javaConstructors.map(::move).toSet(),
+                kotlinUses = kotlinUses.map { move(it) }.toSet(),
+                javaUses = javaUses.map { move(it) }.toSet(),
+                kotlinConstructors = kotlinConstructors.map { move(it) }.toSet(),
+                javaConstructors = javaConstructors.map { move(it) }.toSet(),
+                aliasedKotlinTypes = aliasedKotlinTypes.map { move(it, edited = false) }.toSet(),
+                aliasedKotlinConstructors = aliasedKotlinConstructors.map { move(it, edited = false) }.toSet(),
             )
         }
     }
@@ -299,19 +308,59 @@ class KotlinJavaPublicTypeRenamePlanner(
             if (kotlinConstructors.isEmpty() || javaConstructors.isEmpty() ||
                 (kotlinConstructors + javaConstructors).any { !followsCall(it, callPattern) }
             ) return null
-            SavedBindings(target.location, kotlinUses - kotlinConstructors, javaUses - javaConstructors,
-                constructorDescriptor, kotlinConstructors, javaConstructors)
+            val definedAliases = kotlinImportAliases(scoped, identity.ownerBinaryName, name, kotlinUses)
+            fun isAlias(use: SourceLocation): Boolean {
+                val alias = definedAliases[use.path] ?: return false
+                return selectedText(sources.getValue(use.path), use) == alias.name
+            }
+            val kotlinTypes = kotlinUses - kotlinConstructors
+            val aliasedTypes = kotlinTypes.filter(::isAlias).toSet()
+            val aliasedConstructors = kotlinConstructors.filter(::isAlias).toSet()
+            val aliasedBindings = (aliasedTypes + aliasedConstructors).groupBy { it.path }
+            if (definedAliases.any { (path, alias) ->
+                    val source = scoped.files.single { it.path == path }
+                    identifierOccurrences(source, alias.name) != aliasedBindings[path].orEmpty().toSet() + alias.declaration
+                }) return null
+            SavedBindings(
+                target.location, kotlinTypes - aliasedTypes, javaUses - javaConstructors,
+                constructorDescriptor, kotlinConstructors - aliasedConstructors, javaConstructors,
+                aliasedTypes, aliasedConstructors,
+            )
         }
-        val token = Regex("(?<![\\p{L}\\p{M}\\p{N}_])${Regex.escape(name)}(?![\\p{L}\\p{M}\\p{N}_])")
-        val occurrences = snapshot.trackedFiles.flatMap { source ->
-            token.findAll(source.content).map {
-                SourceLocation(source.path, TextEdits.rangeForOffset(source.content, it.range.first, name.length))
-            }.toList()
-        }.toSet()
+        val occurrences = snapshot.trackedFiles.flatMap { identifierOccurrences(it, name) }.toSet()
         if (occurrences != bindings.locations || bindings.locations.any {
                 selectedText(sources[it.path] ?: return null, it) != name
             }) return null
         return bindings
+    }
+
+    private data class ImportAlias(val name: String, val declaration: SourceLocation)
+
+    private fun identifierOccurrences(source: SourceFile, name: String): Set<SourceLocation> {
+        val token = Regex("(?<![\\p{L}\\p{M}\\p{N}_])${Regex.escape(name)}(?![\\p{L}\\p{M}\\p{N}_])")
+        return token.findAll(source.content).map {
+            SourceLocation(source.path, TextEdits.rangeForOffset(source.content, it.range.first, name.length))
+        }.toSet()
+    }
+
+    private fun kotlinImportAliases(
+        snapshot: ProjectSnapshot,
+        owner: String,
+        name: String,
+        typeUses: Set<SourceLocation>,
+    ): Map<Path, ImportAlias> {
+        val aliasedImport = Regex(
+            """(?m)^[ \t]*import[ \t]+(${Regex.escape(owner)})[ \t]+as[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*;?[ \t]*(?://[^\r\n]*)?$""",
+        )
+        return snapshot.files.filter { it.languageId == "kotlin" }.mapNotNull { source ->
+            val declaration = aliasedImport.findAll(source.content).singleOrNull() ?: return@mapNotNull null
+            val importEnd = checkNotNull(declaration.groups[1]).range.last + 1
+            val imported = SourceLocation(source.path, TextEdits.rangeForOffset(source.content, importEnd - name.length, name.length))
+            if (imported !in typeUses) return@mapNotNull null
+            val alias = checkNotNull(declaration.groups[2])
+            val location = SourceLocation(source.path, TextEdits.rangeForOffset(source.content, alias.range.first, alias.value.length))
+            source.path to ImportAlias(alias.value, location)
+        }.toMap()
     }
 
     private fun analyzeMixed(

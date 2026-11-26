@@ -137,3 +137,14 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | build  |
       | Maven  |
       | Gradle |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-type-rename-preserves-explicit-import-aliases
+  Scenario Outline: Saved Kotlin public JVM type rename preserves explicit import aliases
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When a saved Kotlin function rename is requested with "public JVM type with an import alias"
+    Then only the compiler-closed rename can apply and roll back exactly
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |

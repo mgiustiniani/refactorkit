@@ -123,6 +123,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-INLINE-VARIABLE-001#saved-kotlin-test-inline-variable-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-authorizes-only-a-closed-private-function-rename or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-authorizes-a-file-private-function-rename or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-type-rename-preserves-explicit-import-aliases or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-type-rename-updates-explicit-imports-and-signatures or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-type-rename-preserves-int-constructor-bindings or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-type-rename-updates-java-and-kotlin-constructors or " +
@@ -3794,6 +3795,8 @@ class KotlinDraftAssistSteps {
             "public JVM type" -> return publicJvmRename(type = true)
             "public JVM type with Int constructor" -> return publicJvmRename(type = true, intConstructor = true)
             "public JVM type with explicit imports" -> return publicJvmRename(type = true, intConstructor = true, explicitImports = true)
+            "public JVM type with an import alias" ->
+                return publicJvmRename(type = true, intConstructor = true, explicitImports = true, aliasedImport = true)
         }
         if (consumer.startsWith("test-rename-")) {
             savedKotlinTestReads(consumer)
@@ -4016,7 +4019,12 @@ class KotlinDraftAssistSteps {
         }
     }
 
-    private fun publicJvmRename(type: Boolean, intConstructor: Boolean = false, explicitImports: Boolean = false) {
+    private fun publicJvmRename(
+        type: Boolean,
+        intConstructor: Boolean = false,
+        explicitImports: Boolean = false,
+        aliasedImport: Boolean = false,
+    ) {
         val pkg = if (maven) "pkg" else "fixture"
         val javaName = if (maven) "Runner" else "Main"
         val javaRunner = if (maven) "app/src/main/java/pkg/Runner.java" else "src/main/java/fixture/Main.java"
@@ -4027,14 +4035,17 @@ class KotlinDraftAssistSteps {
         val caller = kotlinRoot + (if (explicitImports) "/consumer" else "") + "/KotlinPublicCaller.kt"
         val oldName = if (type) "PublicAnswer" else "publicSeed"
         val newName = if (type) "UpdatedAnswer" else "publicValue"
+        val alias = "AnswerAlias"
+        val kotlinType = if (aliasedImport) alias else oldName
+        val kotlinImport = "import $pkg.$oldName" + if (aliasedImport) " as $alias" else ""
         val inputs = if (explicitImports) mapOf(
             declaration to "package $pkg\nclass PublicAnswer(private val number: Int) { fun value(): Int = number + 1 }\n",
             caller to """
                 package $callerPackage
-                import $pkg.PublicAnswer
+                $kotlinImport
                 object KotlinPublicCaller {
-                    private fun echo(value: PublicAnswer): PublicAnswer = value
-                    @JvmStatic fun answer() = /* 😀 */ echo(PublicAnswer(41)).value()
+                    private fun echo(value: $kotlinType): $kotlinType = value
+                    @JvmStatic fun answer() = /* 😀 */ echo($kotlinType(41)).value()
                 }
             """.trimIndent() + "\n",
             java to """
@@ -4130,7 +4141,8 @@ class KotlinDraftAssistSteps {
                 put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
                 put("kotlinRenamePosition", buildJsonObject {
                     put("path", selection)
-                    put("position", position(lines[row].indexOf(oldName) + 2, row))
+                    val token = if (aliasedImport && !declarationCursor) alias else oldName
+                    put("position", position(lines[row].indexOf(token) + 2, row))
                 })
                 put("arguments", buildJsonObject {
                     put("newName", newName)
@@ -4153,7 +4165,12 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive("public-jvm"), plan["renameScope"])
             assertEquals(JsonPrimitive(if (type) "type" else "function"), plan["renameTargetKind"])
             assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
-            assertEquals(JsonPrimitive(if (explicitImports) 9 else 3), plan["provenRenameTokenCount"])
+            val expectedTokens = when {
+                aliasedImport -> 6
+                explicitImports -> 9
+                else -> 3
+            }
+            assertEquals(JsonPrimitive(expectedTokens), plan["provenRenameTokenCount"])
             assertEquals(inputs.keys.map(::JsonPrimitive).toSet(), plan.getValue("affectedFiles").jsonArray.toSet())
             val changes = plan.getValue("structuredDiff").jsonArray.map { it.jsonObject }
             assertEquals(inputs.keys.map(::JsonPrimitive).toSet(), changes.map { it["path"] }.toSet())
@@ -4185,23 +4202,16 @@ class KotlinDraftAssistSteps {
             if (explicitImports) {
                 val kotlin = root.resolve(caller)
                 val original = inputs.getValue(caller)
-                val opaqueImports = listOf(
-                    original.replace("import $pkg.PublicAnswer", "import $pkg.*"),
-                    original.replace("import $pkg.PublicAnswer", "import $pkg.PublicAnswer as AnswerAlias")
-                        .replace(": PublicAnswer", ": AnswerAlias")
-                        .replace("echo(PublicAnswer(", "echo(AnswerAlias("),
-                )
+                val wildcard = original.replace(kotlinImport, "import $pkg.*").replace(kotlinType, oldName)
                 val journalBefore = Files.list(journal).use { it.sorted().toList() }
-                for (unsupported in opaqueImports) {
-                    call("kotlin.semantic.stop")
-                    Files.writeString(kotlin, unsupported)
-                    call("workspace.refresh")
-                    val rejected = assertRefusal("refactor.preview", preview(start(), JsonPrimitive(true), declarationCursor = true))
-                    assertEquals(JsonPrimitive("jvm.renameImportShapeUnsupported"),
-                        rejected.data?.jsonObject?.get("refusalCode"), rejected.toString())
-                    assertEquals(unsupported, Files.readString(kotlin))
-                    assertEquals(journalBefore, Files.list(journal).use { it.sorted().toList() })
-                }
+                call("kotlin.semantic.stop")
+                Files.writeString(kotlin, wildcard)
+                call("workspace.refresh")
+                val rejected = assertRefusal("refactor.preview", preview(start(), JsonPrimitive(true), declarationCursor = true))
+                assertEquals(JsonPrimitive("jvm.renameImportShapeUnsupported"),
+                    rejected.data?.jsonObject?.get("refusalCode"), rejected.toString())
+                assertEquals(wildcard, Files.readString(kotlin))
+                assertEquals(journalBefore, Files.list(journal).use { it.sorted().toList() })
                 call("kotlin.semantic.stop")
                 Files.writeString(kotlin, original)
                 call("workspace.refresh")

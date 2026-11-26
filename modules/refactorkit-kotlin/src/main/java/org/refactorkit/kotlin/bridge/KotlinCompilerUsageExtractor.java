@@ -822,8 +822,10 @@ final class KotlinCompilerUsageExtractor {
         if (usageIdentifier == null) throw failure("kotlin.usageLocationUnavailable");
         String resolvedSourceName = "CONSTRUCTOR".equals(target.kind())
             ? target.name() : reference.getName().asString();
-        if (!usageIdentifier.getText().equals(resolvedSourceName) ||
-            !matchesTargetName(usageIdentifier, target, importAliases)) {
+        boolean constructorAlias = reference.getResolvedSymbol() instanceof FirConstructorSymbol &&
+            matchesAliasIdentity(usageIdentifier, target.owner(), importAliases);
+        if (!constructorAlias && (!usageIdentifier.getText().equals(resolvedSourceName) ||
+            !matchesTargetName(usageIdentifier, target, importAliases))) {
             if (reference.getResolvedSymbol() instanceof FirNamedFunctionSymbol && "FUNCTION".equals(target.kind())) {
                 addUsage(usageIdentifier, target, identities, usages);
             } else if ("PROPERTY".equals(target.kind())) {

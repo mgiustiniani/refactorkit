@@ -699,11 +699,13 @@ in place. For example, `Models.kt` keeps its path
 when the class it declares is renamed. The daemon verifies the new JVM
 class and constructor identity and uses the same lease rebind, Apply and
 rollback contract. In the same MAIN module, callers in other packages can
-use a non-aliased explicit import and reference the type in return and
-parameter signatures. K2 and JDT prove these locations independently of
-the constructor calls. An alias for the renamed type or a wildcard import
-from its package returns `jvm.renameImportShapeUnsupported`. Incomplete
-bindings return `jvm.renameReferenceCompletenessUnavailable`.
+use an explicit import and reference the type in return and parameter
+signatures. K2 and JDT prove these locations independently of the constructor
+calls. An explicit Kotlin import alias retains its spelling and the bytes
+of its compiler-bound signature and constructor uses. The preview edits
+only the class name in the import target. A wildcard import from the
+renamed type's package returns `jvm.renameImportShapeUnsupported`.
+Incomplete bindings return `jvm.renameReferenceCompletenessUnavailable`.
 
 For Kotlin TEST, discover `kotlinSavedTestPrivateCursorRename` on
 `refactor.preview` and `kotlinSavedTestPrivateRenameVerifiedApply` on
