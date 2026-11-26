@@ -72,3 +72,16 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-import-warm      |
       | Maven        | test-import-ambiguous |
       | Gradle multi | test-import-ambiguous |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-imports-count-only-exported-jdk-types
+  Scenario Outline: Kotlin TEST imports count only exported JDK types
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                       |
+      | Maven        | test-import-jdk-hidden     |
+      | Gradle multi | test-import-jdk-hidden     |
+      | Maven        | test-import-jdk-exported   |
+      | Gradle multi | test-import-jdk-exported   |

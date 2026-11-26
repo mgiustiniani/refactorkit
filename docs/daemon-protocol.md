@@ -489,7 +489,8 @@ buffer identity again before using its results.
 Discover `kotlinTestDraftAddMissingImport` independently for saved Kotlin TEST
 files with versioned buffers. The candidate search uses public JVM types from
 the evaluated TEST classpath and the same module's attested MAIN class images.
-It includes the selected JDK and refuses competing names across these inputs.
+It includes public types in unqualified exports of the selected JDK and
+refuses competing names across these inputs.
 K2 checks both the proposed import and the fully qualified control. A success
 returns exactly one `editor-buffer` action, `sourceSetKind: "test"`,
 `javaEvidence` and the same buffer authority as TEST hover. The client checks

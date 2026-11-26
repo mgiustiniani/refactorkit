@@ -182,11 +182,11 @@ internal object KotlinImportCatalog {
                     val module = relative.getName(0).toString()
                     val binary = relative.subpath(1, relative.nameCount).joinToString(".").removeSuffix(".class")
                     if (!qualifiedJvmType.matches(binary)) continue
-                    matches++
                     val descriptor = Files.newInputStream(modules.resolve("$module/module-info.class")).use(ModuleDescriptor::read)
                     if (descriptor.exports().any { !it.isQualified && it.source() == binary.substringBeforeLast('.') } &&
                         (!publicOnly || Files.newInputStream(entry).use { publicClass(it, binary) })
                     ) {
+                        matches++
                         candidate = KotlinImportCandidate(binary)
                     }
                 }

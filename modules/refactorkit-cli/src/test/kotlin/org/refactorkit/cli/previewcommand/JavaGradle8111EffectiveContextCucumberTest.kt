@@ -77,6 +77,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-function-references-stay-in-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-test-drafts-use-the-owning-test-classpath or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-draft-imports-a-unique-public-classpath-type or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-imports-count-only-exported-jdk-types or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
@@ -1099,8 +1100,11 @@ class KotlinDraftAssistSteps {
         val testEditor = case.startsWith("editor-test-")
         val testImport = case.startsWith("test-import-")
         val ambiguousImport = case == "test-import-ambiguous"
+        val hiddenJdkImport = case == "test-import-jdk-hidden"
+        val exportedJdkImport = case == "test-import-jdk-exported"
         val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven", "test-references-cold",
-            "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous")
+            "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
+            "test-import-jdk-hidden", "test-import-jdk-exported")
         if (withoutOutputs) prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
         val module = if (maven) "app" else "lib"
         val namespace = if (maven) "pkg" else "fixture"
@@ -1113,6 +1117,11 @@ class KotlinDraftAssistSteps {
             val unique = temp.resolve("FixtureTestScopeType.java")
             Files.writeString(unique, "package fixture.testonly; public final class FixtureTestScopeType {}")
             inputs += unique.toString()
+        }
+        if (hiddenJdkImport) {
+            val exported = temp.resolve("StringUtils.java")
+            Files.writeString(exported, "package org.apache.commons.lang3; public final class StringUtils {}")
+            inputs += exported.toString()
         }
         if (ambiguousImport) {
             val other = Files.createDirectories(temp.resolve("ambiguous-import")).resolve("FixtureTestScopeType.java")
@@ -1157,6 +1166,7 @@ class KotlinDraftAssistSteps {
                 "fixture/testonly/TestOnly.class",
                 "fixture/testonly/FixtureTestScopeType.class".takeIf { testImport },
                 "fixture/alternative/FixtureTestScopeType.class".takeIf { ambiguousImport },
+                "org/apache/commons/lang3/StringUtils.class".takeIf { hiddenJdkImport },
             )
             for (entry in entries) {
                 jar.putNextEntry(JarEntry(entry))
@@ -1210,7 +1220,13 @@ class KotlinDraftAssistSteps {
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
             if (testImport) {
-                verifyKotlinTestImport(daemon, authority, testPath, namespace, withoutOutputs, ambiguousImport)
+                val target = when {
+                    hiddenJdkImport -> "org.apache.commons.lang3.StringUtils"
+                    exportedJdkImport -> "Date"
+                    else -> "fixture.testonly.FixtureTestScopeType"
+                }
+                verifyKotlinTestImport(daemon, authority, testPath, namespace, withoutOutputs, target,
+                    ambiguousImport || exportedJdkImport)
                 return@withSavedRefactoringDaemon
             }
             if (testEditor) {
@@ -1396,15 +1412,17 @@ class KotlinDraftAssistSteps {
         path: String,
         namespace: String,
         cold: Boolean,
+        qualifiedName: String,
         ambiguous: Boolean,
     ) {
-        val line = "private val candidate: FixtureTestScopeType? = null"
+        val name = qualifiedName.substringAfterLast('.')
+        val line = "private val candidate: $name? = null"
         val text = "package $namespace\n\n$line\n"
         val digest = sha(text.toByteArray(Charsets.UTF_8))
         val request = JsonObject(authority + buildJsonObject {
             put("requestId", "test-draft-import")
             put("kind", "quickFix"); put("languageId", "kotlin"); put("path", path)
-            put("position", position(line.indexOf("FixtureTestScopeType"), 2))
+            put("position", position(line.indexOf(name), 2))
             put("expectedDocumentVersion", 32); put("expectedDocumentSha256", digest)
             put("sourceAuthority", buildJsonObject {
                 put("kind", "immutable-editor-overlay")
@@ -1431,10 +1449,10 @@ class KotlinDraftAssistSteps {
         val action = result.getValue("actions").jsonArray.single().jsonObject
         assertEquals(JsonPrimitive(path), action["path"])
         assertEquals(JsonPrimitive("editor-buffer"), action["writeAuthority"])
-        assertEquals(JsonPrimitive("fixture.testonly.FixtureTestScopeType"), action["qualifiedName"])
+        assertEquals(JsonPrimitive(qualifiedName), action["qualifiedName"])
         val edit = action.getValue("edit").jsonObject
         assertEquals(buildJsonObject { put("start", position(0, 1)); put("end", position(0, 1)) }, edit["range"])
-        assertEquals(JsonPrimitive("\nimport fixture.testonly.FixtureTestScopeType\n"), edit["newText"])
+        assertEquals(JsonPrimitive("\nimport $qualifiedName\n"), edit["newText"])
         assertFalse("planId" in result || "transactionId" in result)
         for ((key, value) in listOf("expectedDocumentVersion" to JsonPrimitive(31),
             "expectedDocumentSha256" to JsonPrimitive("0".repeat(64)))) {
