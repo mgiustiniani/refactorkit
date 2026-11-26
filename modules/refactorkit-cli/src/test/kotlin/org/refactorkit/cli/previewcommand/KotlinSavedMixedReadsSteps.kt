@@ -49,10 +49,11 @@ class KotlinSavedMixedReadsSteps {
         val folder = when (layout) {
             "Gradle mixed module", "Gradle Kotlin only", "Gradle opaque Java classpath",
             "Gradle uncompiled Java caller", "Gradle uncompiled JVM cycle",
-            "Gradle uncompiled Java caller error", "Gradle uncompiled JVM cycle error" -> "gradle-single"
+            "Gradle uncompiled Java caller error", "Gradle uncompiled JVM cycle error",
+            "Gradle uncompiled Java caller typo", "Gradle uncompiled JVM cycle typo" -> "gradle-single"
             "Gradle mixed multimodule" -> "gradle-multimodule-baseline"
             "Maven mixed reactor", "Maven saved Kotlin error", "Maven Kotlin only reactor",
-            "Maven uncompiled Java caller", "Maven uncompiled Java caller error" -> "maven-reactor-baseline"
+            "Maven uncompiled Java caller", "Maven uncompiled Java caller error", "Maven uncompiled Java caller typo" -> "maven-reactor-baseline"
             else -> error("Unknown mixed JVM layout: $layout")
         }
         val input = Path.of(setting("FIXTURES")).resolve(folder).resolve("project")
@@ -114,6 +115,20 @@ class KotlinSavedMixedReadsSteps {
         if (layout.endsWith(" error") && " uncompiled " in layout) {
             val kotlin = root.resolve(kotlinPath)
             Files.writeString(kotlin, Files.readString(kotlin) + "\nval broken: Int = \"wrong\"\n")
+        }
+        if (layout.endsWith(" typo")) {
+            val kotlin = root.resolve(kotlinPath)
+            val original = Files.readString(kotlin)
+            val changed = if (" Java caller" in layout) {
+                original.replace("= localValue()", "= suffixx()").replace("fun localValue()", "fun suffix()")
+            } else original.replace("+ \"-kotlin\"", "+ suffixx()")
+            assertTrue(original != changed)
+            token = "suffixx"
+            Files.writeString(kotlin, changed)
+            if (maven) {
+                val java = root.resolve(javaPath)
+                Files.move(java, java.parent.parent.resolve(java.fileName))
+            }
         }
         before = images()
     }
@@ -192,7 +207,7 @@ class KotlinSavedMixedReadsSteps {
             val evidence = if (outcome == "exact Kotlin method with Java caller") "checked-java-consumer" else "no-java-sources"
             assertEquals(JsonPrimitive(evidence), diagnostics["javaEvidence"])
             assertFalse("ephemeralClasspathHash" in diagnostics)
-        } else if (outcome == "independent Kotlin type error") {
+        } else if (outcome in setOf("independent Kotlin type error", "independent Kotlin unresolved reference")) {
             assertEquals(JsonPrimitive("kotlin-errors-before-java"), diagnostics["javaEvidence"])
             assertFalse("ephemeralClasspathHash" in diagnostics)
         } else {
@@ -221,11 +236,17 @@ class KotlinSavedMixedReadsSteps {
             assertFalse("locations" in definition)
             assertTrue(records.isNotEmpty(), diagnostics.toString())
             assertTrue(records.all { it["file"]?.jsonPrimitive?.content == kotlinPath &&
-                it["message"]?.jsonPrimitive?.content?.contains("Unresolved reference") == false }, diagnostics.toString())
+                (outcome == "independent Kotlin unresolved reference" ||
+                    it["message"]?.jsonPrimitive?.content?.contains("Unresolved reference") == false) }, diagnostics.toString())
             assertTrue(records.any { it["severity"]?.jsonPrimitive?.content == "error" }, diagnostics.toString())
-            if (outcome == "independent Kotlin type error") {
-                assertEquals(setOf(JsonPrimitive("KOTLIN_INITIALIZER_TYPE_MISMATCH")),
-                    records.filter { it["severity"]?.jsonPrimitive?.content == "error" }.map { it["code"] }.toSet())
+            if (outcome in setOf("independent Kotlin type error", "independent Kotlin unresolved reference")) {
+                val code = if (outcome == "independent Kotlin unresolved reference") "KOTLIN_UNRESOLVED_REFERENCE"
+                    else "KOTLIN_INITIALIZER_TYPE_MISMATCH"
+                val errors = records.filter { it["severity"]?.jsonPrimitive?.content == "error" }
+                assertEquals(listOf(JsonPrimitive(code)), errors.map { it["code"] })
+                if (outcome == "independent Kotlin unresolved reference") {
+                    assertTrue(errors.single().getValue("message").jsonPrimitive.content.contains("'suffixx'"))
+                }
             }
         }
         assertPreserved()

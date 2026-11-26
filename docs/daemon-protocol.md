@@ -180,10 +180,12 @@ The `javaEvidence` field describes how the compiler evidence was established.
   `ephemeralClasspathHash`. It is available when Java-first compilation
   refuses and the reverse order succeeds without workspace classpath inputs.
 
-- `kotlin-errors-before-java` means a named K2 initializer type mismatch was
-  verified in saved Kotlin before the Java consumer could be checked. There is
-  no Java classpath hash or definition in that case. Mixed errors, unknown
-  diagnostics and unresolved dependencies keep the original refusal.
+- `kotlin-errors-before-java` means K2 proved a supported error in saved Kotlin
+  before the Java consumer could be checked. The supported forms are named
+  initializer type mismatches and named unresolved references that remain
+  identical after K2 reads the qualified Java sources in the protected overlay.
+  There is no Java classpath hash or definition in this case. Unknown errors
+  and errors that change when Java sources are visible keep the original refusal.
 
 If neither order can build an independent first stage or produce a qualified
 Kotlin error, the compiler refusal remains. A `ready`

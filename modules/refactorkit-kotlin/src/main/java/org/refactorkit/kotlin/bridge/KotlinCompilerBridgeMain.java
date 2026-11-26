@@ -21,10 +21,12 @@ public final class KotlinCompilerBridgeMain {
     private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern MODULE_NAME = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}");
     private static final long MAX_XML_BYTES = 6L * 1024L * 1024L;
+    private static final String NAMED_DIAGNOSTICS = "-Xrender-internal-diagnostic-names";
+    private static final int MAX_JAVA_SOURCE_FILES = 256;
     private static final Set<String> VALUE_OPTIONS = immutableSet(
         "-language-version", "-api-version", "-jvm-target", "-module-name", "-jdk-home", "-classpath", "-d"
     );
-    private static final Set<String> FLAG_OPTIONS = immutableSet("-no-stdlib", "-no-reflect", "-Xuse-k2", "-Xrender-internal-diagnostic-names");
+    private static final Set<String> FLAG_OPTIONS = immutableSet("-no-stdlib", "-no-reflect", "-Xuse-k2", NAMED_DIAGNOSTICS);
 
     private KotlinCompilerBridgeMain() {}
 
@@ -93,6 +95,7 @@ public final class KotlinCompilerBridgeMain {
         Set<String> seen = new HashSet<>();
         java.util.List<Path> sources = new java.util.ArrayList<Path>();
         Path outputDirectory = null;
+        int javaFiles = 0;
         Path jdkHome = null;
         java.util.List<Path> classpath = Collections.emptyList();
         String jvmTarget = null;
@@ -120,10 +123,16 @@ public final class KotlinCompilerBridgeMain {
                 throw new IllegalArgumentException();
             } else {
                 Path source = requireInsideOverlay(overlay, Paths.get(value), true);
-                if (!source.getFileName().toString().endsWith(".kt")) throw new IllegalArgumentException();
-                sources.add(source);
+                String fileName = source.getFileName().toString();
+                if (fileName.endsWith(".kt")) {
+                    sources.add(source);
+                } else if (!fileName.endsWith(".java") || ++javaFiles > MAX_JAVA_SOURCE_FILES ||
+                    !seen.add("java-source:" + source)) {
+                    throw new IllegalArgumentException();
+                }
             }
         }
+        if (javaFiles > 0 && !seen.contains(NAMED_DIAGNOSTICS)) throw new IllegalArgumentException();
         if (sources.isEmpty() || outputDirectory == null || !seen.contains("-d") || !seen.contains("-jdk-home") ||
             !seen.contains("-jvm-target") || !seen.contains("-language-version") ||
             !seen.contains("-api-version") || !seen.contains("-no-stdlib") || !seen.contains("-no-reflect")) {

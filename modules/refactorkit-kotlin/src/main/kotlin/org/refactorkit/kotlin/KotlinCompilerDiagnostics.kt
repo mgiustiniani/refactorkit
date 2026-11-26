@@ -197,6 +197,15 @@ class KotlinCompilerDiagnostics private constructor(
         consumer: (Path) -> Unit,
     ): KotlinCompilerDiagnosticsResult = analyzeInternal(snapshot, emptyList(), consumer, namedDiagnostics = true)
 
+    /**
+     * Check whether named Kotlin diagnostics persist when K2 can resolve the selected saved Java source files.
+     * The Java sources are read from the protected overlay and are never compiled into the workspace.
+     */
+    fun analyzeWithJavaSources(snapshot: ProjectSnapshot, javaSources: List<Path>): KotlinCompilerDiagnosticsResult {
+        require(javaSources.isNotEmpty() && javaSources.size <= 256)
+        return analyzeInternal(snapshot, emptyList(), null, namedDiagnostics = true, javaSources = javaSources)
+    }
+
     /** Adds hash-bound ephemeral JVM classes without changing the declared project classpath. */
     fun analyzeWithAdditionalClasspath(
         snapshot: ProjectSnapshot,
@@ -231,6 +240,7 @@ class KotlinCompilerDiagnostics private constructor(
         compiledOutputConsumer: ((Path) -> Unit)?,
         moduleName: String? = null,
         namedDiagnostics: Boolean = false,
+        javaSources: List<Path> = emptyList(),
     ): KotlinCompilerDiagnosticsResult {
         var ephemeralClasspathHash = ""
         val model = snapshot.buildModels.singleOrNull { it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID }
@@ -345,6 +355,11 @@ class KotlinCompilerDiagnostics private constructor(
                 add("-jdk-home"); add(toolchain.jdkHome.toString())
                 add("-no-stdlib"); add("-no-reflect")
                 if (namedDiagnostics) add("-Xrender-internal-diagnostic-names")
+                javaSources.forEach { path ->
+                    val file = requireNotNull(overlay.toOverlayPath(path))
+                    require(file.fileName.toString().endsWith(".java") && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+                    add(file.toString())
+                }
                 if (classpath.isNotEmpty()) {
                     add("-classpath"); add(classpath.joinToString(System.getProperty("path.separator")))
                 }

@@ -220,10 +220,23 @@ object MixedKotlinReadService {
         val errors = kotlin.diagnostics.filter { it.severity == Diagnostic.Severity.ERROR }
         if (errors.isNotEmpty()) {
             val kotlinPaths = kotlinSnapshot.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet()
-            // A diagnostic about a missing dependency, or any unclassified error, cannot prove
-            // that the initializer mismatch is independent of missing Java types.
-            if (errors.any { it.code != "KOTLIN_INITIALIZER_TYPE_MISMATCH" || it.location?.path !in kotlinPaths }) return null
-            return MixedKotlinReadResult.Available(kotlin, emptySet(), null, MixedKotlinJavaEvidence.KOTLIN_ERRORS_BEFORE_JAVA)
+            if (errors.any {
+                    it.location?.path !in kotlinPaths ||
+                        it.code !in setOf("KOTLIN_INITIALIZER_TYPE_MISMATCH", "KOTLIN_UNRESOLVED_REFERENCE")
+                }
+            ) return null
+            val proven = if (errors.any { it.code == "KOTLIN_UNRESOLVED_REFERENCE" }) {
+                val javaPaths = snapshot.files.filter { it.languageId == "java" }.map { it.path }
+                if (javaPaths.isEmpty() || javaPaths.size > 256) return null
+                val withJava = compiler.analyzeWithJavaSources(kotlinSnapshot, javaPaths)
+                if (cancellation.isCancellationRequested()) return cancelled()
+                if (withJava !is KotlinCompilerDiagnosticsResult.Available ||
+                    withJava.attestation.snapshotHash != kotlinSnapshot.hash || withJava.attestation.process == null ||
+                    withJava.diagnostics.filter { it.severity == Diagnostic.Severity.ERROR } != errors
+                ) return null
+                withJava
+            } else kotlin
+            return MixedKotlinReadResult.Available(proven, emptySet(), null, MixedKotlinJavaEvidence.KOTLIN_ERRORS_BEFORE_JAVA)
         }
         val checkedJava = java as? JavaEphemeralCompilationResult.Available ?: return null
         if (binaryCollision) return ambiguousJavaBinary()
