@@ -707,6 +707,20 @@ only the class name in the import target. A wildcard import from the
 renamed type's package returns `jvm.renameImportShapeUnsupported`.
 Incomplete bindings return `jvm.renameReferenceCompletenessUnavailable`.
 
+The same Type discovery and request also accept a saved declaration in a
+Kotlin MAIN library with one direct, evaluated Maven reactor or Gradle MAIN
+consumer. This cell covers a single public `(I)V` constructor, explicit
+imports, signatures and direct construction in that consumer's Kotlin and
+Java files. The provider verifies the declared edge and the consumer's
+effective classpath. Before the first Maven build, the effective reactor
+can attest the library's source roots in that scope. The provider builds
+the library into a disposable JAR from saved sources and uses it to
+verify the consumer's bindings. The library and consumer edits share one
+plan and transaction. The first cell covers a Kotlin-only library and an
+application whose Kotlin caller can compile from the library independently
+of application Java. A consumer outside that evaluated dependency is
+outside this cell.
+
 For Kotlin TEST, discover `kotlinSavedTestPrivateCursorRename` on
 `refactor.preview` and `kotlinSavedTestPrivateRenameVerifiedApply` on
 `refactor.apply`. The same saved-cursor request targets a plain top-level

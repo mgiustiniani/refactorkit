@@ -715,7 +715,7 @@ internal object KotlinTestSourceReads {
             external + listOf(standardLibrary), testMainTypes = mainTypes)
     }
 
-    private fun archive(outputs: List<Path>, target: Path, cancellation: SemanticCancellationToken): Set<String> {
+    internal fun archive(outputs: List<Path>, target: Path, cancellation: SemanticCancellationToken): Set<String> {
         val entries = mutableSetOf<String>()
         var bytes = 0L
         var visited = 0

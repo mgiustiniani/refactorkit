@@ -70,7 +70,9 @@ internal object KotlinSavedPublicJvmRename {
         }
         fun prove(snapshot: ProjectSnapshot, member: JdtJavaJvmIdentity, token: SemanticCancellationToken):
             KotlinJavaPublicTypeRenamePlanner.SavedBindings? {
-            val scoped = scopedMain(snapshot, path) ?: return null
+            val scoped = scopedMain(snapshot, path) ?: return KotlinDownstreamPublicTypeRename.prove(
+                context, snapshot, path, member, toolchain, token,
+            )
             // K2 can bootstrap Java from source, but the rename catalogue needs stable binary JVM bindings.
             return KotlinSavedJvmCompiler.evaluate(context, scoped, path, toolchain, token) { adapter ->
                 KotlinJavaPublicTypeRenamePlanner(adapter).savedBindings(snapshot, scoped, member)
@@ -196,6 +198,6 @@ internal object KotlinSavedPublicJvmRename {
 
     private fun incomplete() = KotlinSavedPrivateRenameResult.Refused(
         "jvm.renameReferenceCompletenessUnavailable",
-        "Shared JVM rename requires an exact public top-level declaration binding and direct Kotlin and Java consumers in the same MAIN module",
+        "Shared JVM rename requires exact public Kotlin bindings within the evaluated MAIN module scope",
     )
 }

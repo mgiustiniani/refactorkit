@@ -183,6 +183,9 @@ class KotlinJavaPublicTypeRenamePlanner(
 
         fun edit(newName: String): WorkspaceEdit = renameEdit(locations, newName)
 
+        fun closes(snapshot: ProjectSnapshot, name: String): Boolean =
+            snapshot.trackedFiles.flatMap { identifierOccurrences(it, name) }.toSet() == locations
+
         fun relocate(before: ProjectSnapshot, after: ProjectSnapshot, oldName: String, newName: String): SavedBindings {
             val old = before.files.associate { it.path to it.content }
             val updated = after.files.associate { it.path to it.content }
@@ -218,19 +221,7 @@ class KotlinJavaPublicTypeRenamePlanner(
         identity: JdtJavaJvmIdentity,
     ): SavedBindings? {
         val facade = identity.ownerBinaryName.replace('.', '/') + ".class"
-        val classpath = scoped.buildModels.flatMap { model ->
-            model.modules.flatMap { module -> module.sourceSets.flatMap { it.classpathEntries } }
-        }.distinct()
-        if (classpath.any { entry ->
-                val path = scoped.workspace.root.resolve(entry)
-                when {
-                    Files.isDirectory(path) -> Files.exists(path.resolve(facade))
-                    Files.isRegularFile(path) -> JarFile(path.toFile(), false, ZipFile.OPEN_READ, Runtime.Version.parse("21")).use {
-                        it.getJarEntry(facade) != null
-                    }
-                    else -> false
-                }
-            }) return null
+        if (hasCompetingClass(scoped, identity.ownerBinaryName)) return null
         var freshFacade = false
         val evidence = analyzeMixed(scoped) { consume ->
             kotlin.compilerDiagnosticsWithOutput(scoped) { output ->
@@ -327,21 +318,13 @@ class KotlinJavaPublicTypeRenamePlanner(
                 aliasedTypes, aliasedConstructors,
             )
         }
-        val occurrences = snapshot.trackedFiles.flatMap { identifierOccurrences(it, name) }.toSet()
-        if (occurrences != bindings.locations || bindings.locations.any {
+        if (!bindings.closes(snapshot, name) || bindings.locations.any {
                 selectedText(sources[it.path] ?: return null, it) != name
             }) return null
         return bindings
     }
 
     private data class ImportAlias(val name: String, val declaration: SourceLocation)
-
-    private fun identifierOccurrences(source: SourceFile, name: String): Set<SourceLocation> {
-        val token = Regex("(?<![\\p{L}\\p{M}\\p{N}_])${Regex.escape(name)}(?![\\p{L}\\p{M}\\p{N}_])")
-        return token.findAll(source.content).map {
-            SourceLocation(source.path, TextEdits.rangeForOffset(source.content, it.range.first, name.length))
-        }.toSet()
-    }
 
     private fun kotlinImportAliases(
         snapshot: ProjectSnapshot,
@@ -446,6 +429,30 @@ class KotlinJavaPublicTypeRenamePlanner(
     }
 
     companion object {
+        internal fun hasCompetingClass(snapshot: ProjectSnapshot, owner: String): Boolean {
+            val facade = owner.replace('.', '/') + ".class"
+            val classpath = snapshot.buildModels.flatMap { model ->
+                model.modules.flatMap { module -> module.sourceSets.flatMap { it.classpathEntries } }
+            }.distinct()
+            return classpath.any { entry ->
+                val path = snapshot.workspace.root.resolve(entry)
+                when {
+                    Files.isDirectory(path) -> Files.exists(path.resolve(facade))
+                    Files.isRegularFile(path) -> JarFile(path.toFile(), false, ZipFile.OPEN_READ, Runtime.Version.parse("21")).use {
+                        it.getJarEntry(facade) != null
+                    }
+                    else -> false
+                }
+            }
+        }
+
+        private fun identifierOccurrences(source: SourceFile, name: String): Set<SourceLocation> {
+            val token = Regex("(?<![\\p{L}\\p{M}\\p{N}_])${Regex.escape(name)}(?![\\p{L}\\p{M}\\p{N}_])")
+            return token.findAll(source.content).map {
+                SourceLocation(source.path, TextEdits.rangeForOffset(source.content, it.range.first, name.length))
+            }.toSet()
+        }
+
         private fun renameEdit(locations: Collection<SourceLocation>, newName: String) =
             WorkspaceEdit(locations.groupBy { it.path.normalize() }.toSortedMap(compareBy { it.toString() }).map { (path, ranges) ->
                 FileEdit.Modify(path, ranges.sortedBy { it.range.start }.map { TextEdit(it.range, newName) })

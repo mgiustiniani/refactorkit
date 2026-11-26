@@ -123,6 +123,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-INLINE-VARIABLE-001#saved-kotlin-test-inline-variable-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-authorizes-only-a-closed-private-function-rename or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-authorizes-a-file-private-function-rename or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-type-rename-updates-declared-downstream-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-type-rename-preserves-explicit-import-aliases or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-type-rename-updates-explicit-imports-and-signatures or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-type-rename-preserves-int-constructor-bindings or " +
@@ -3797,6 +3798,8 @@ class KotlinDraftAssistSteps {
             "public JVM type with explicit imports" -> return publicJvmRename(type = true, intConstructor = true, explicitImports = true)
             "public JVM type with an import alias" ->
                 return publicJvmRename(type = true, intConstructor = true, explicitImports = true, aliasedImport = true)
+            "public JVM type with downstream callers" ->
+                return publicJvmRename(type = true, intConstructor = true, explicitImports = true, downstream = true)
         }
         if (consumer.startsWith("test-rename-")) {
             savedKotlinTestReads(consumer)
@@ -4024,13 +4027,17 @@ class KotlinDraftAssistSteps {
         intConstructor: Boolean = false,
         explicitImports: Boolean = false,
         aliasedImport: Boolean = false,
+        downstream: Boolean = false,
     ) {
         val pkg = if (maven) "pkg" else "fixture"
         val javaName = if (maven) "Runner" else "Main"
-        val javaRunner = if (maven) "app/src/main/java/pkg/Runner.java" else "src/main/java/fixture/Main.java"
+        val app = if (maven || downstream) "app/" else ""
+        val javaRunner = "${app}src/main/java/$pkg/$javaName.java"
         val callerPackage = if (explicitImports) "$pkg.consumer" else pkg
-        val kotlinRoot = path.substringBeforeLast('/')
-        val declaration = "$kotlinRoot/" + if (type) "Models.kt" else "PublicAnswers.kt"
+        val kotlinRoot = "${app}src/main/kotlin/$pkg"
+        val ownerRoot = if (downstream) "lib/src/main/kotlin/$pkg" else kotlinRoot
+        val declaration = "$ownerRoot/" + if (type) "Models.kt" else "PublicAnswers.kt"
+        if (downstream) preparePublicDownstreamModules()
         val java = javaRunner.substringBeforeLast('/') + (if (explicitImports) "/consumer" else "") + "/JavaPublicCaller.java"
         val caller = kotlinRoot + (if (explicitImports) "/consumer" else "") + "/KotlinPublicCaller.kt"
         val oldName = if (type) "PublicAnswer" else "publicSeed"
@@ -4075,14 +4082,15 @@ class KotlinDraftAssistSteps {
             Files.createDirectories(file.parent)
             Files.writeString(file, content)
         }
-        Files.writeString(root.resolve(path),
+        if (!downstream) Files.writeString(root.resolve(path),
             "package $pkg\nobject Greeter { @JvmStatic fun message(): String = $javaName.fromJava() }\n")
+        val requireGreeter = if (downstream) "" else "if (Greeter.message().isEmpty()) throw new IllegalStateException();"
         Files.writeString(root.resolve(javaRunner), """
             package $pkg;
             public class $javaName {
                 public static String fromJava() { return "java"; }
                 public static void main(String[] args) {
-                    if (Greeter.message().isEmpty()) throw new IllegalStateException();
+                    $requireGreeter
                     System.out.println($callerPackage.JavaPublicCaller.answer() + ":" + $callerPackage.KotlinPublicCaller.answer());
                 }
             }
@@ -4132,7 +4140,7 @@ class KotlinDraftAssistSteps {
                     })
                 }
             }
-            fun preview(authority: JsonObject, risk: JsonPrimitive? = null, declarationCursor: Boolean = maven) = JsonObject(authority + buildJsonObject {
+            fun preview(authority: JsonObject, risk: JsonPrimitive? = null, declarationCursor: Boolean = maven || downstream) = JsonObject(authority + buildJsonObject {
                 val selection = if (declarationCursor) declaration else caller
                 val lines = inputs.getValue(selection).lines()
                 val row = if (explicitImports && !declarationCursor) lines.indexOfFirst { "answer()" in it } else 1
@@ -4199,7 +4207,7 @@ class KotlinDraftAssistSteps {
             assertTrue(undo.getValue("diagnostics").jsonArray.isEmpty(), undo.toString())
             assertEquals(before, images())
 
-            if (explicitImports) {
+            if (explicitImports && !downstream) {
                 val kotlin = root.resolve(caller)
                 val original = inputs.getValue(caller)
                 val wildcard = original.replace(kotlinImport, "import $pkg.*").replace(kotlinType, oldName)
@@ -4226,6 +4234,25 @@ class KotlinDraftAssistSteps {
             assertEquals(mutated, Files.readString(root.resolve(java)))
             assertEquals(journalBefore, Files.list(journal).use { it.sorted().toList() })
             Files.writeString(root.resolve(java), inputs.getValue(java))
+        }
+    }
+
+    private fun preparePublicDownstreamModules() {
+        Files.deleteIfExists(root.resolve(path))
+        if (maven) {
+            val app = root.resolve("app/pom.xml")
+            val original = Files.readString(app)
+            Files.createDirectories(root.resolve("lib"))
+            Files.writeString(root.resolve("lib/pom.xml"), original.replace("<artifactId>app</artifactId>", "<artifactId>lib</artifactId>"))
+            val parent = root.resolve("pom.xml")
+            Files.writeString(parent, Files.readString(parent).replace("<module>app</module>", "<module>lib</module><module>app</module>"))
+            Files.writeString(app, original.replace("<dependencies>",
+                "<dependencies><dependency><groupId>ide.mixed</groupId><artifactId>lib</artifactId><version>1.0</version></dependency>"))
+        } else {
+            Files.deleteIfExists(root.resolve("lib/src/main/java/fixture/Helper.java"))
+            val app = root.resolve("app/build.gradle")
+            Files.writeString(app, Files.readString(app).replace("id 'application'", "id 'application'; id 'org.jetbrains.kotlin.jvm' version '2.0.21'") +
+                "\nkotlin { jvmToolchain(21) }\n")
         }
     }
 
