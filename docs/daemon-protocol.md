@@ -180,8 +180,13 @@ The `javaEvidence` field describes how the compiler evidence was established.
   `ephemeralClasspathHash`. It is available when Java-first compilation
   refuses and the reverse order succeeds without workspace classpath inputs.
 
-If neither order can build an independent first stage, the compiler refusal
-remains. A `ready`
+- `kotlin-errors-before-java` means a named K2 initializer type mismatch was
+  verified in saved Kotlin before the Java consumer could be checked. There is
+  no Java classpath hash or definition in that case. Mixed errors, unknown
+  diagnostics and unresolved dependencies keep the original refusal.
+
+If neither order can build an independent first stage or produce a qualified
+Kotlin error, the compiler refusal remains. A `ready`
 response can include compiler errors from the saved Kotlin source. The selected main
 source set may belong to one module of an evaluated Gradle or Maven reactor.
 Cross-module Kotlin callers of Java, generated sources, script hosts and

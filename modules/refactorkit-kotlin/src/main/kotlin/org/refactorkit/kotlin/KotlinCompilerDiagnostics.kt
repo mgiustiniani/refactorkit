@@ -191,6 +191,12 @@ class KotlinCompilerDiagnostics private constructor(
         consumer: (Path) -> Unit,
     ): KotlinCompilerDiagnosticsResult = analyzeInternal(snapshot, emptyList(), consumer)
 
+    /** Include K2 diagnostic identifiers when checking an independent compilation stage. */
+    fun analyzeWithNamedDiagnosticsAndCompiledOutput(
+        snapshot: ProjectSnapshot,
+        consumer: (Path) -> Unit,
+    ): KotlinCompilerDiagnosticsResult = analyzeInternal(snapshot, emptyList(), consumer, namedDiagnostics = true)
+
     /** Adds hash-bound ephemeral JVM classes without changing the declared project classpath. */
     fun analyzeWithAdditionalClasspath(
         snapshot: ProjectSnapshot,
@@ -224,6 +230,7 @@ class KotlinCompilerDiagnostics private constructor(
         additionalClasspath: List<Path>,
         compiledOutputConsumer: ((Path) -> Unit)?,
         moduleName: String? = null,
+        namedDiagnostics: Boolean = false,
     ): KotlinCompilerDiagnosticsResult {
         var ephemeralClasspathHash = ""
         val model = snapshot.buildModels.singleOrNull { it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID }
@@ -337,6 +344,7 @@ class KotlinCompilerDiagnostics private constructor(
                 moduleName?.let { add("-module-name"); add(it) }
                 add("-jdk-home"); add(toolchain.jdkHome.toString())
                 add("-no-stdlib"); add("-no-reflect")
+                if (namedDiagnostics) add("-Xrender-internal-diagnostic-names")
                 if (classpath.isNotEmpty()) {
                     add("-classpath"); add(classpath.joinToString(System.getProperty("path.separator")))
                 }

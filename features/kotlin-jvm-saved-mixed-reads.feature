@@ -37,3 +37,15 @@ Feature: Saved Kotlin reads use Java compiler evidence from the bound project
       | Gradle uncompiled Java caller | exact Kotlin method with Java caller |
       | Maven uncompiled Java caller  | exact Kotlin method with Java caller |
       | Gradle uncompiled JVM cycle   | mixed JVM compilation refused        |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#uncompiled-java-consumer-retains-proven-kotlin-errors
+  Scenario Outline: Uncompiled Java consumer retains proven Kotlin errors
+    Given a saved mixed JVM project with "<layout>"
+    When the daemon reads Kotlin definition and diagnostics with the active lease and Java context
+    Then mixed Kotlin reads report "<outcome>" and preserve the workspace sources and binaries
+
+    Examples:
+      | layout                               | outcome                       |
+      | Gradle uncompiled Java caller error  | independent Kotlin type error  |
+      | Maven uncompiled Java caller error   | independent Kotlin type error  |
+      | Gradle uncompiled JVM cycle error    | mixed JVM compilation refused  |

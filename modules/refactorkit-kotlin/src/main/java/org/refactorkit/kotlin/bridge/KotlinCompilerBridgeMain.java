@@ -24,7 +24,7 @@ public final class KotlinCompilerBridgeMain {
     private static final Set<String> VALUE_OPTIONS = immutableSet(
         "-language-version", "-api-version", "-jvm-target", "-module-name", "-jdk-home", "-classpath", "-d"
     );
-    private static final Set<String> FLAG_OPTIONS = immutableSet("-no-stdlib", "-no-reflect", "-Xuse-k2");
+    private static final Set<String> FLAG_OPTIONS = immutableSet("-no-stdlib", "-no-reflect", "-Xuse-k2", "-Xrender-internal-diagnostic-names");
 
     private KotlinCompilerBridgeMain() {}
 

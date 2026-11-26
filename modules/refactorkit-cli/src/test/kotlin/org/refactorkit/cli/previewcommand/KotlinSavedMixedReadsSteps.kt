@@ -48,10 +48,11 @@ class KotlinSavedMixedReadsSteps {
         maven = layout.startsWith("Maven ")
         val folder = when (layout) {
             "Gradle mixed module", "Gradle Kotlin only", "Gradle opaque Java classpath",
-            "Gradle uncompiled Java caller", "Gradle uncompiled JVM cycle" -> "gradle-single"
+            "Gradle uncompiled Java caller", "Gradle uncompiled JVM cycle",
+            "Gradle uncompiled Java caller error", "Gradle uncompiled JVM cycle error" -> "gradle-single"
             "Gradle mixed multimodule" -> "gradle-multimodule-baseline"
             "Maven mixed reactor", "Maven saved Kotlin error", "Maven Kotlin only reactor",
-            "Maven uncompiled Java caller" -> "maven-reactor-baseline"
+            "Maven uncompiled Java caller", "Maven uncompiled Java caller error" -> "maven-reactor-baseline"
             else -> error("Unknown mixed JVM layout: $layout")
         }
         val input = Path.of(setting("FIXTURES")).resolve(folder).resolve("project")
@@ -101,7 +102,7 @@ class KotlinSavedMixedReadsSteps {
         if (" uncompiled " in layout) {
             val output = root.resolve(if (maven) "app/target" else "build")
             assertTrue(output.toFile().deleteRecursively())
-            if (layout.endsWith("Java caller")) {
+            if (" Java caller" in layout) {
                 token = "localValue"
                 val kotlin = root.resolve(kotlinPath)
                 val packageLine = Files.readAllLines(kotlin).first()
@@ -109,6 +110,10 @@ class KotlinSavedMixedReadsSteps {
                     "    @JvmStatic fun message(): String = localValue()\n" +
                     "    private fun localValue(): String = \"java-kotlin\"\n}\n")
             }
+        }
+        if (layout.endsWith(" error") && " uncompiled " in layout) {
+            val kotlin = root.resolve(kotlinPath)
+            Files.writeString(kotlin, Files.readString(kotlin) + "\nval broken: Int = \"wrong\"\n")
         }
         before = images()
     }
@@ -187,6 +192,9 @@ class KotlinSavedMixedReadsSteps {
             val evidence = if (outcome == "exact Kotlin method with Java caller") "checked-java-consumer" else "no-java-sources"
             assertEquals(JsonPrimitive(evidence), diagnostics["javaEvidence"])
             assertFalse("ephemeralClasspathHash" in diagnostics)
+        } else if (outcome == "independent Kotlin type error") {
+            assertEquals(JsonPrimitive("kotlin-errors-before-java"), diagnostics["javaEvidence"])
+            assertFalse("ephemeralClasspathHash" in diagnostics)
         } else {
             assertTrue(diagnostics["ephemeralClasspathHash"]?.jsonPrimitive?.content?.matches(Regex("[a-f0-9]{64}")) == true)
         }
@@ -215,6 +223,10 @@ class KotlinSavedMixedReadsSteps {
             assertTrue(records.all { it["file"]?.jsonPrimitive?.content == kotlinPath &&
                 it["message"]?.jsonPrimitive?.content?.contains("Unresolved reference") == false }, diagnostics.toString())
             assertTrue(records.any { it["severity"]?.jsonPrimitive?.content == "error" }, diagnostics.toString())
+            if (outcome == "independent Kotlin type error") {
+                assertEquals(setOf(JsonPrimitive("KOTLIN_INITIALIZER_TYPE_MISMATCH")),
+                    records.filter { it["severity"]?.jsonPrimitive?.content == "error" }.map { it["code"] }.toSet())
+            }
         }
         assertPreserved()
     }

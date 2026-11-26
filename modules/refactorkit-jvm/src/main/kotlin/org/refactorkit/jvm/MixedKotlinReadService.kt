@@ -25,12 +25,19 @@ import java.security.MessageDigest
 import java.util.jar.JarFile
 import java.util.zip.ZipFile
 
+enum class MixedKotlinJavaEvidence(val protocolId: String) {
+    NO_JAVA_SOURCES("no-java-sources"),
+    SAVED_SOURCE_CLASSES("saved-source-classes"),
+    CHECKED_JAVA_CONSUMER("checked-java-consumer"),
+    KOTLIN_ERRORS_BEFORE_JAVA("kotlin-errors-before-java"),
+}
+
 sealed interface MixedKotlinReadResult {
     data class Available(
         val compiler: KotlinCompilerDiagnosticsResult,
         val javaPaths: Set<Path>,
         val javaOutputHash: String?,
-        val checkedJavaConsumer: Boolean = false,
+        val javaEvidence: MixedKotlinJavaEvidence,
     ) : MixedKotlinReadResult
 
     data class Refused(val code: String, val message: String) : MixedKotlinReadResult
@@ -121,7 +128,7 @@ object MixedKotlinReadService {
             if (result.attestation.snapshotHash != kotlinSnapshot.hash) {
                 return unavailable("The Kotlin compiler returned no scope-bound evidence")
             }
-            return MixedKotlinReadResult.Available(result, emptySet(), null)
+            return MixedKotlinReadResult.Available(result, emptySet(), null, MixedKotlinJavaEvidence.NO_JAVA_SOURCES)
         }
         var result: KotlinCompilerDiagnosticsResult? = null
         var binaryCollision = false
@@ -146,6 +153,7 @@ object MixedKotlinReadService {
             ?: return unavailable("The Kotlin compiler returned no scope-bound evidence")
         return MixedKotlinReadResult.Available(
             captured, javaSources.map { it.path }.toSet(), (java as JavaEphemeralCompilationResult.Available).outputHash,
+            MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES,
         )
     }
 
@@ -165,7 +173,7 @@ object MixedKotlinReadService {
         }
         var java: JavaEphemeralCompilationResult? = null
         var binaryCollision = false
-        val kotlin = compiler.analyzeWithCompiledOutput(kotlinSnapshot) { compiledKotlin ->
+        val kotlin = compiler.analyzeWithNamedDiagnosticsAndCompiledOutput(kotlinSnapshot) { compiledKotlin ->
             if (!cancellation.isCancellationRequested()) {
                 val javaSnapshot = snapshot.copy(
                     modules = listOf(module.copy(classpathEntries = cleanClasspath + listOf(compiledKotlin))),
@@ -176,13 +184,20 @@ object MixedKotlinReadService {
             }
         }
         if (cancellation.isCancellationRequested()) return cancelled()
+        if (kotlin !is KotlinCompilerDiagnosticsResult.Available ||
+            kotlin.attestation.snapshotHash != kotlinSnapshot.hash || kotlin.attestation.process == null
+        ) return null
+        val errors = kotlin.diagnostics.filter { it.severity == Diagnostic.Severity.ERROR }
+        if (errors.isNotEmpty()) {
+            val kotlinPaths = kotlinSnapshot.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet()
+            // A diagnostic about a missing dependency, or any unclassified error, cannot prove
+            // that the initializer mismatch is independent of missing Java types.
+            if (errors.any { it.code != "KOTLIN_INITIALIZER_TYPE_MISMATCH" || it.location?.path !in kotlinPaths }) return null
+            return MixedKotlinReadResult.Available(kotlin, emptySet(), null, MixedKotlinJavaEvidence.KOTLIN_ERRORS_BEFORE_JAVA)
+        }
         val checkedJava = java as? JavaEphemeralCompilationResult.Available ?: return null
         if (binaryCollision) return ambiguousJavaBinary()
-        if (kotlin !is KotlinCompilerDiagnosticsResult.Available ||
-            kotlin.attestation.snapshotHash != kotlinSnapshot.hash || kotlin.attestation.process == null ||
-            kotlin.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }
-        ) return null
-        return MixedKotlinReadResult.Available(kotlin, emptySet(), checkedJava.outputHash, checkedJavaConsumer = true)
+        return MixedKotlinReadResult.Available(kotlin, emptySet(), checkedJava.outputHash, MixedKotlinJavaEvidence.CHECKED_JAVA_CONSUMER)
     }
 
     private fun hasJavaClassCollision(javaJar: Path, classpath: List<Path>, workspace: Path): Boolean {
