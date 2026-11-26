@@ -18,6 +18,10 @@ object KotlinSavedOrganizeImports {
     const val REBIND_CAPABILITY = "kotlinSavedOrganizeImportsLeaseRebind"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedOrganizeImportsToolchain"
     const val APPLY_CAPABILITY = "kotlinSavedOrganizeImportsVerifiedApply"
+    const val TEST_PREVIEW_CAPABILITY = "kotlinSavedTestOrganizeImports"
+    const val TEST_APPLY_CAPABILITY = "kotlinSavedTestOrganizeImportsVerifiedApply"
+    const val TEST_ROLLBACK_CAPABILITY = "kotlinSavedTestOrganizeImportsRollbackDiagnostics"
+    const val TEST_EVIDENCE_ATTRIBUTE = "kotlinOrganizeImportsTestSourceEvidence"
     const val LEASE_KIND = "kotlin-saved-organize-imports-v1"
 
     fun preview(
@@ -28,11 +32,30 @@ object KotlinSavedOrganizeImports {
         cancellation: SemanticCancellationToken,
     ): Pair<PatchPlan, DiagnosticsGate?> {
         val snapshot = context.snapshot
+        val testScope = MixedKotlinReadService.isOwnedTestSource(snapshot, path)
+        val testDocument = setOf(path).takeIf { testScope }
+        var baselineClasspath: Pair<MixedKotlinJavaEvidence, String>? = null
+        var cleanBaseline = false
         val (plan, gate) = KotlinOrganizeImportsPlanner(kotlin).previewWithGate(snapshot, path, cancellation) { candidate, token ->
             context.authority.requireCurrent()
-            val result = MixedKotlinReadService.analyzeDraft(context, candidate, path, toolchain, token, captureExternalJavaFields = true)
+            val result = MixedKotlinReadService.analyzeDraft(context, candidate, path, toolchain, token,
+                captureExternalJavaFields = true, testEditorDocuments = testDocument)
             context.authority.requireCurrent()
-            (result as? MixedKotlinReadResult.Available)?.compiler
+            val available = result as? MixedKotlinReadResult.Available ?: return@previewWithGate null
+            val compiler = available.compiler
+            if (testScope) {
+                val classpath = compiler.attestation.ephemeralClasspathHash
+                if (available.testMainClasses == null || classpath.isBlank()) return@previewWithGate null
+                val evidence = available.javaEvidence to classpath
+                val baseline = baselineClasspath
+                if (baseline == null && candidate === snapshot) {
+                    baselineClasspath = evidence
+                    cleanBaseline = compiler.diagnostics.isEmpty()
+                } else if (evidence != baseline ||
+                    candidate.hash == snapshot.hash && cleanBaseline && compiler.diagnostics.isNotEmpty()
+                ) return@previewWithGate null
+            }
+            compiler
         }
         if (gate == null) return plan to null
         val workspaceEditHash = WorkspaceEditIdentity.sha256(plan.workspaceEdit)
@@ -50,7 +73,10 @@ object KotlinSavedOrganizeImports {
                 TOOLCHAIN_ATTRIBUTE to toolchain.provenance.projectionHash,
                 "javaContextHash" to context.view.contextHash,
                 "javaContextSchemaVersion" to context.contextSchemaVersion,
-            ),
+            ) + (baselineClasspath?.let {
+                mapOf(TEST_EVIDENCE_ATTRIBUTE to it.first.protocolId) +
+                    KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(snapshot, cleanBaseline)
+            } ?: emptyMap()),
         )
         return plan.copy(authorityLease = lease) to gate
     }

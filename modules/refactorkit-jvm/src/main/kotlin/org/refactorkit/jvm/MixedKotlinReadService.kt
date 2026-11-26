@@ -199,7 +199,7 @@ object MixedKotlinReadService {
 
         if (testRead) return KotlinTestSourceReads.analyze(
             context, model, module, sourceSet, javaSet, kotlinOwner.sourceSet.sourceRoots,
-            kotlinEnvironment, toolchain, cancellation, snapshot, captureImportScope, savedNavigation,
+            kotlinEnvironment, toolchain, cancellation, snapshot, captureImportScope, captureExternalJavaFields, savedNavigation,
         )
 
         val includeUpstream = captureImportScope || upstreamCursor != null

@@ -217,3 +217,18 @@ Business Need: Apply a snapshot-bound Kotlin import layout to retained directive
       | Gradle multi | external fields       |
       | Maven        | ambiguous Java fields |
       | Gradle multi | ambiguous Java fields |
+
+  @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-test-imports-use-the-owning-test-classpath
+  Scenario Outline: Saved Kotlin TEST imports use the owning TEST classpath
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon organizes Kotlin imports in a saved "<block>" import block
+    Then managed import organization preserves the expected bindings and workspace bytes
+
+    Examples:
+      | build        | block               |
+      | Maven        | test-organize-cold  |
+      | Gradle multi | test-organize-cold  |
+      | Maven        | test-organize-warm  |
+      | Gradle multi | test-organize-warm  |
+      | Maven        | test-organize-drift |
+      | Gradle multi | test-organize-drift |

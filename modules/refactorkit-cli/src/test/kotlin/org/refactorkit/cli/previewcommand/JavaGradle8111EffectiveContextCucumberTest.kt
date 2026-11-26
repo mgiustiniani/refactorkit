@@ -99,6 +99,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-format-preserves-comments-and-literal-content or " +
         "@REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-gradle-organize-imports-captures-root-properties or " +
         "@REQ-KOTLIN-IMPORT-STYLE-001#kotlin-organize-imports-preserves-exact-external-java-field-bindings or " +
+        "@REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-test-imports-use-the-owning-test-classpath or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-composite-resync-retains-parent-owned-artifacts-after-run or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-selected-context-retains-build-tree-project-path-across-compilation or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#aggregate-gradle-context-exports-the-evaluated-build-tree-project-path or " +
@@ -1108,6 +1109,7 @@ class KotlinDraftAssistSteps {
         val testEditor = case.startsWith("editor-test-")
         val testRename = case.startsWith("test-rename-")
         val testDelete = case.startsWith("test-delete-")
+        val testOrganize = case.startsWith("test-organize-")
         val testNavigation = case.startsWith("test-navigation-")
         val testImport = case.startsWith("test-import-")
         val ambiguousImport = case == "test-import-ambiguous"
@@ -1116,7 +1118,7 @@ class KotlinDraftAssistSteps {
         val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven", "test-references-cold",
             "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
             "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused")
-        if (withoutOutputs || (testRename || testDelete) && !case.endsWith("-warm")) {
+        if (withoutOutputs || (testRename || testDelete || testOrganize) && !case.endsWith("-warm")) {
             prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
         }
         val module = if (maven) "app" else "lib"
@@ -1252,6 +1254,14 @@ class KotlinDraftAssistSteps {
             Files.writeString(root.resolve(mainCaller),
                 "package $namespace\nprivate fun ownedUnused() = \"main\"\nfun callMain() = ownedUnused()\n")
         }
+        val aliases = listOf("import $namespace.$owner as MainBridge", "import fixture.testonly.TestOnly as TestDependency")
+        val testBody = "fun fromTest(): String = MainBridge.fromJava() + TestDependency.token() + Instant.EPOCH.toString()"
+        val organized = "package $namespace\n\n${aliases.sorted().joinToString("\n")}\n\nimport java.time.Instant\n\n$testBody\n"
+        if (testOrganize) {
+            Files.writeString(root.resolve(".editorconfig"), "root = true\n\n[*.kt]\nij_kotlin_imports_layout = ^,java.time.**,*\n")
+            Files.writeString(root.resolve(testPath), "package $namespace\n\nimport java.time.Instant\nimport java.util.UUID\n" +
+                aliases.joinToString("\n") + "\n\n$testBody\n")
+        }
         val queriedPath = when (case) {
             "isolation", "main-isolated-error" -> "$mainPath/Isolation.kt".also { source ->
                 Files.writeString(root.resolve(source), "package $namespace\nimport fixture.testonly.TestOnly\nfun leak(): String = TestOnly.token()\n")
@@ -1269,6 +1279,10 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon(repository?.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
+            if (testOrganize) {
+                verifyKotlinTestOrganize(daemon, start, authority, testPath, organized, artifact, case)
+                return@withSavedRefactoringDaemon
+            }
             if (testDelete) {
                 verifyKotlinTestDelete(daemon, start, authority, testPath, unused, case)
                 return@withSavedRefactoringDaemon
@@ -1465,6 +1479,75 @@ class KotlinDraftAssistSteps {
             }
         }
         if (withoutOutputs) Files.walk(root).use { paths ->
+            assertFalse(paths.anyMatch { it.toString().endsWith(".class") || it.toString().endsWith(".kotlin_module") })
+        }
+    }
+
+    private fun verifyKotlinTestOrganize(
+        daemon: DaemonSession,
+        start: () -> JsonObject,
+        authority: JsonObject,
+        path: String,
+        expected: String,
+        artifact: Path,
+        mode: String,
+    ) {
+        fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+        val features = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+            .associate { it.getValue("name").jsonPrimitive.content to it["features"]?.jsonObject }
+        assertEquals(JsonPrimitive(true), features["refactor.preview"]?.get("kotlinSavedTestOrganizeImports"))
+        assertEquals(JsonPrimitive(true), features["refactor.apply"]?.get("kotlinSavedTestOrganizeImportsVerifiedApply"))
+        assertEquals(JsonPrimitive(true), features["patch.rollback"]?.get("kotlinSavedTestOrganizeImportsRollbackDiagnostics"))
+        val file = root.resolve(path)
+        val journal = root.resolve(".refactorkit/transactions")
+        val cold = !mode.endsWith("-warm")
+        val plan = call("refactor.preview", JsonObject(authority + buildJsonObject {
+            put("operation", "organizeImports"); put("languageId", "kotlin")
+            put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+            put("arguments", buildJsonObject { put("file", path) })
+        }))
+        assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
+        assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
+        assertEquals(JsonPrimitive("test"), plan["sourceSetKind"])
+        assertEquals(JsonPrimitive(if (cold) "saved-main-source-classes" else "attested-main-output"), plan["javaEvidence"])
+        assertEquals(listOf(JsonPrimitive(path)), plan.getValue("affectedFiles").jsonArray.toList())
+        assertEquals(listOf(JsonPrimitive("Kotlin import layout is bound to .editorconfig")), plan.getValue("warnings").jsonArray.toList())
+        assertEquals(before, images())
+        assertFalse(Files.exists(journal))
+        val planId = "planId" to plan.getValue("planId")
+        fun refuseApply(): JsonRpcException = runCatching { call("refactor.apply", JsonObject(authority + planId)) }
+            .exceptionOrNull() as? JsonRpcException ?: error("Expected an Apply refusal")
+        if (mode.endsWith("-drift")) {
+            val savedJar = Files.readAllBytes(artifact)
+            try {
+                Files.write(artifact, byteArrayOf(0), StandardOpenOption.APPEND)
+                val refusal = refuseApply()
+                assertTrue(refusal.data?.jsonObject?.get("refusalCode") != null, refusal.toString())
+                assertTrue(Files.readAllBytes(artifact).contentEquals(savedJar + byteArrayOf(0)))
+                assertEquals(before, images())
+                assertFalse(Files.exists(journal))
+            } finally {
+                Files.write(artifact, savedJar)
+            }
+            return
+        }
+        assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+        assertEquals(JsonPrimitive("kotlin.organizeImportsAuthorityStale"), refuseApply().data?.jsonObject?.get("refusalCode"))
+        assertEquals(before, images())
+        assertFalse(Files.exists(journal))
+        val renewed = start()
+        assertEquals(authority["javaContext"], renewed["javaContext"])
+        assertTrue(authority["semanticLease"] != renewed["semanticLease"])
+        val applied = call("refactor.apply", JsonObject(renewed + planId))
+        assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
+        assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
+        assertEquals(expected, Files.readString(file))
+        assertEquals(before - setOf(Path.of(path)), images() - setOf(Path.of(path)))
+        val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+        assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
+        assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
+        assertEquals(before, images())
+        if (cold) Files.walk(root).use { paths ->
             assertFalse(paths.anyMatch { it.toString().endsWith(".class") || it.toString().endsWith(".kotlin_module") })
         }
     }
@@ -2271,6 +2354,7 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon organizes Kotlin imports in a saved {string} import block")
     fun organizeSavedImports(block: String) {
+        if (block.startsWith("test-organize-")) return savedKotlinTestReads(block)
         val file = root.resolve(path)
         val packageLine = Files.readAllLines(file).first()
         val java = when {

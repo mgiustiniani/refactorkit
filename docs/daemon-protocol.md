@@ -884,6 +884,18 @@ can be reused. The gate rechecks bindings and style under the workspace
 lock. Use `patch.rollback` with the returned `transactionId` to restore
 the original bytes.
 
+For the owning Kotlin TEST source set, discover
+`kotlinSavedTestOrganizeImports` on `refactor.preview` and
+`kotlinSavedTestOrganizeImportsVerifiedApply` on `refactor.apply`.
+The same request returns `sourceSetKind: "test"` and `javaEvidence` in
+preview. `saved-main-source-classes` means MAIN was compiled in temporary
+storage from the isolated MAIN classpath. `attested-main-output` means
+the checks used captured MAIN outputs. The counterfactual and locked gate
+use the same TEST classpath and MAIN class image. A changed classpath
+invalidates Apply. `kotlinSavedTestOrganizeImportsRollbackDiagnostics`
+on `patch.rollback` identifies restored-image diagnostics backed by the
+verified pre-image.
+
 Preview carries the project-style warning in `warnings` (array of
 strings). Its `diagnosticsAfterPreview` entries have `severity`
 (`ERROR`, `WARNING`, or `INFO`) and `message`, with optional `code`,
