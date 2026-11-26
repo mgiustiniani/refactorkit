@@ -189,6 +189,13 @@ The `javaEvidence` field describes how the compiler evidence was established.
   message and location. Unknown or newly introduced errors keep the original
   refusal. This result carries diagnostics without Java binary bindings.
 
+When saved Java and Kotlin MAIN depend on each other, K2 first resolves the saved
+Java sources in a temporary overlay. If this pass is clean, RefactorKit checks
+Java against the temporary Kotlin classes and replays K2 against the resulting
+Java classes. A successful replay reports `javaEvidence: "saved-source-classes"`
+and permits definitions with exact source bindings before the first build.
+A failed Java check or a failed replay keeps the compiler refusal.
+
 If neither order can build an independent first stage or produce a qualified
 Kotlin error, the compiler refusal remains. A `ready`
 response can include compiler errors from the saved Kotlin source. The selected main

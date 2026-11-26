@@ -438,11 +438,33 @@ object MixedKotlinReadService {
             val proven = if (errors.any { it.code in unresolved }) {
                 val javaPaths = snapshot.files.filter { it.languageId == "java" }.map { it.path }
                 if (javaPaths.isEmpty() || javaPaths.size > 256) return null
-                val withJava = compiler.analyzeWithJavaSources(kotlinSnapshot, javaPaths)
+                val javaSnapshot = snapshot.copy(modules = listOf(module.copy(
+                    classpathEntries = cleanClasspath + listOfNotNull(compiler.semanticStandardLibrary()),
+                )))
+                var replay: KotlinCompilerDiagnosticsResult? = null
+                var bootstrapCollision = false
+                val bootstrap = KotlinSavedJvmCompiler.bootstrapJava(compiler, kotlinSnapshot, javaSnapshot,
+                    canCompile = { !cancellation.isCancellationRequested() && javaPaths.none { it.fileName.toString() == "module-info.java" } },
+                ) { javaJar ->
+                    if (!cancellation.isCancellationRequested()) {
+                        bootstrapCollision = hasJavaClassCollision(javaJar, kotlinClasspath, workspace)
+                        if (!bootstrapCollision) replay = compiler.analyzeWithAdditionalClasspath(kotlinSnapshot, listOf(javaJar))
+                    }
+                }
                 if (cancellation.isCancellationRequested()) return cancelled()
-                if (withJava !is KotlinCompilerDiagnosticsResult.Available ||
-                    withJava.attestation.snapshotHash != kotlinSnapshot.hash || withJava.attestation.process == null
-                ) return null
+                val withJava = bootstrap.kotlin as? KotlinCompilerDiagnosticsResult.Available ?: return null
+                if (withJava.attestation.snapshotHash != kotlinSnapshot.hash || withJava.attestation.process == null) return null
+                if (withJava.diagnostics.none { it.severity == Diagnostic.Severity.ERROR }) {
+                    val checked = bootstrap.java as? JavaEphemeralCompilationResult.Available ?: return null
+                    if (bootstrapCollision) return ambiguousJavaBinary()
+                    val confirmed = replay as? KotlinCompilerDiagnosticsResult.Available ?: return null
+                    if (confirmed.attestation.snapshotHash != kotlinSnapshot.hash || confirmed.attestation.process == null ||
+                        confirmed.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }
+                    ) return null
+                    return MixedKotlinReadResult.Available(
+                        confirmed, javaPaths.toSet(), checked.outputHash, MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES,
+                    )
+                }
                 withJava
             } else kotlin
             val persistentErrors = proven.diagnostics.filter { it.severity == Diagnostic.Severity.ERROR }

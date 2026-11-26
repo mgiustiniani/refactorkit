@@ -134,5 +134,16 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | Gradle multi | main-cyclic-error      |
       | Maven        | main-isolated-error    |
       | Gradle multi | main-isolated-error    |
-      | Maven        | main-provisional-only  |
-      | Gradle multi | main-provisional-only  |
+      | Maven        | main-incoherent-java  |
+      | Gradle multi | main-incoherent-java  |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-checks-a-valid-jvm-cycle-before-build
+  Scenario Outline: Saved Kotlin MAIN checks a valid JVM cycle before build
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "main-cycle-healthy" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

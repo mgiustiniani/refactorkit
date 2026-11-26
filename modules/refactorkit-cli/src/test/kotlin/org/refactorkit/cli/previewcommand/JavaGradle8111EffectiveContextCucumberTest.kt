@@ -72,6 +72,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-reads-preserve-the-main-classpath-boundary or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-reads-bootstrap-main-without-project-outputs or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-reports-persistent-errors-in-an-uncompiled-jvm-cycle or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-checks-a-valid-jvm-cycle-before-build or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
@@ -1090,7 +1091,7 @@ class KotlinDraftAssistSteps {
     fun savedKotlinTestReads(case: String) {
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
         val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven")
-        if (withoutOutputs) prepareSavedKotlinCycle()
+        if (withoutOutputs) prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
         val module = if (maven) "app" else "lib"
         val namespace = if (maven) "pkg" else "fixture"
         val owner = if (maven) "Runner" else "Helper"
@@ -1157,7 +1158,7 @@ class KotlinDraftAssistSteps {
                 val withImport = original.replace("package $namespace", "package $namespace\nimport fixture.testonly.TestOnly")
                 Files.writeString(file, withImport.replace("\"-kotlin\"", "TestOnly.token()"))
             }
-            "main-provisional-only" -> "$mainPath/Greeter.kt"
+            "main-cycle-healthy", "main-incoherent-java" -> "$mainPath/Greeter.kt"
             else -> testPath
         }
         before = images()
@@ -1173,7 +1174,30 @@ class KotlinDraftAssistSteps {
                 assertEquals(JsonPrimitive(true), flags["mixedJvmTestSourceBootstrap"])
             }
             if (mainDiagnostics) {
-                if (case == "main-provisional-only") {
+                if (case == "main-cycle-healthy") {
+                    assertEquals(JsonPrimitive("ready"), diagnostics["status"], diagnostics.toString())
+                    assertEquals(JsonPrimitive("saved-source-classes"), diagnostics["javaEvidence"])
+                    assertTrue(diagnostics.getValue("diagnostics").jsonArray.isEmpty(), diagnostics.toString())
+                    val kotlinSource = Files.readAllLines(root.resolve(queriedPath))
+                    val kotlinLine = kotlinSource.indexOfFirst { "fromJava()" in it }
+                    val kotlinColumn = kotlinSource[kotlinLine].indexOf("fromJava")
+                    val definition = call("intelligence.query", JsonObject(request + buildJsonObject {
+                        put("requestId", "main-cycle-definition")
+                        put("kind", "definition")
+                        put("languageId", "kotlin")
+                        put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                        put("position", position(kotlinColumn, kotlinLine))
+                    }))
+                    assertEquals(JsonPrimitive("ready"), definition["status"], definition.toString())
+                    val javaPath = "$module/src/main/java/$namespace/$owner.java"
+                    val javaLines = Files.readAllLines(root.resolve(javaPath))
+                    val row = javaLines.indexOfFirst { "static String fromJava" in it }
+                    val column = javaLines[row].indexOf("fromJava")
+                    assertEquals(buildJsonObject {
+                        put("path", javaPath)
+                        put("range", buildJsonObject { put("start", position(column, row)); put("end", position(column + 8, row)) })
+                    }, definition.getValue("locations").jsonArray.single())
+                } else if (case == "main-incoherent-java") {
                     assertEquals(JsonPrimitive("refused"), diagnostics["status"], diagnostics.toString())
                     assertEquals(JsonPrimitive("jvm.javaCompilationFailed"), diagnostics["failure"]?.jsonObject?.get("code"))
                     assertTrue(diagnostics.getValue("diagnostics").jsonArray.isEmpty(), diagnostics.toString())
