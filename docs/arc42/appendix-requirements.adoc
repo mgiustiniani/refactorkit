@@ -3505,6 +3505,16 @@ The IDE accepted four Maven and Gradle scenarios and 40 steps before the first b
 |Both providers returned UTF-16 positions `(3,33)`, `(5,33)`, and `(3,33)` as the declaration moved and returned in the library buffer. The callable identity remained stable. The replays verified the version and digest of both buffers, refused stale authority, a missing or omitted declaration, and unrelated overlays, and preserved all sources and absent build outputs. All 226 runtime files were verified.
 The IDE accepted four scenarios and 40 steps before the first build on X11 (`run-cp9WXC`) and KWin Wayland (`run-JHDSlR`) with AppImage `847adb8a`. The IDE navigated to both draft ranges, refused the removed target, preserved the saved sources, and shut down cleanly. Each backend verified all 226 runtime files.
 
+|[[kotlin-main-same-source-set-draft-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Navigate from a Kotlin MAIN draft call to a top-level function in a captured buffer of the same source set.
+|IDE and daemon consumers with immutable overlays and an evaluated Maven or Gradle main context.
+|The K2 usage resolves to a single declaration with a callable identity. The returned UTF-16 range selects its name in the attested buffer.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-main-source-set`
+|Discover `kotlinDraftSameSourceSetDefinition`. The result has the `same-source-set-kotlin-draft` origin and one location. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `c2d87f45377b102b6f83ffe18f73ab385cc07c44050a75ca9c38852bc4aefef1` passed two Cucumber examples and Maven and Gradle packaged replays before the first build on JDK 21. The direct dependency definition regression passed on both providers.
+|The replay attested one-buffer and two-buffer navigation after moving the declarations by two lines. It refused stale versions, hashes, a removed target, and a saved target outside the captured buffers. All 226 runtime files were compared. The IDE accepted four scenarios and 40 steps in AppImage `28e8338a` on X11 (`run-kv8d3F`) and KWin Wayland (`run-QLrGQ4`) with no writes or residual processes.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.
