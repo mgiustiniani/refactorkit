@@ -16,6 +16,8 @@ object KotlinSavedInlineMethod {
     const val PREVIEW_CAPABILITY = "kotlinSavedInlineMethodIntExpression"
     const val REBIND_CAPABILITY = "kotlinSavedInlineMethodIntExpressionLeaseRebind"
     const val APPLY_CAPABILITY = "kotlinSavedInlineMethodIntExpressionVerifiedApply"
+    const val TEST_PREVIEW_CAPABILITY = "kotlinSavedTestInlineMethodIntExpression"
+    const val TEST_APPLY_CAPABILITY = "kotlinSavedTestInlineMethodIntExpressionVerifiedApply"
     const val LEASE_KIND = "kotlin-saved-inline-method-int-expression-v1"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedInlineMethodIntExpressionToolchain"
 

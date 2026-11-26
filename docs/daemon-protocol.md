@@ -757,7 +757,8 @@ Send `operation: "extractMethod"`, `languageId: "kotlin"`,
 and `kotlinExtractMethodRange: {"path": "...", "range": {"start": ..., "end": ...}}`.
 The coordinates use zero-based UTF-16 and must cover exactly the
 PSI-proven whole integer expression body of a private, top-level,
-zero-argument function in MAIN. Supply the current snapshot hash, index
+zero-argument function in MAIN or its owning TEST source set. Supply the
+current snapshot hash, index
 generation, Kotlin lease and bound Maven or synchronized Gradle
 `javaContext`. The existing one-based line request remains available
 for proposal previews.
@@ -786,7 +787,8 @@ hash, index generation, Kotlin lease and bound Maven or synchronized Gradle
 `javaContext`.
 
 The qualified helper is a private, top-level, zero-argument integer expression
-in a saved MAIN file. K2 must resolve exactly one direct call in that file.
+in a saved MAIN file or its owning TEST source set. K2 must resolve exactly
+one direct call in that file.
 One `modifyFile` replaces the call with the parenthesized expression and
 removes the helper. Multiple calls yield `kotlin.inlineUsageCardinalityUnsupported`.
 Callable-reference tokens yield `kotlin.inlineCallableReferenceUnsupported`.
@@ -796,6 +798,16 @@ snapshot returns `kotlin.inlineMethodAuthorityStale`. A change first detected
 while checking the bound project returns `java.context.snapshotStale`. Rollback restores the
 original bytes by Apply transaction ID. The existing symbol-based request
 remains available for proposal previews.
+
+For saved Kotlin TEST, discover `kotlinSavedTestExtractMethodIntExpression`
+or `kotlinSavedTestInlineMethodIntExpression` on `refactor.preview`, with the
+corresponding `VerifiedApply` suffix on `refactor.apply`. The requests use
+the same selections and lease rebind as MAIN. Preview returns
+`sourceSetKind: "test"` and `javaEvidence`. The value `saved-main-source-classes`
+records temporary MAIN classes built with the isolated MAIN classpath.
+`attested-main-output` records captured MAIN outputs. Apply replays both
+images with the same TEST classpath and MAIN class evidence. Rollback
+reports diagnostics from the verified restored image.
 
 Saved Kotlin/JVM Extract Variable
 

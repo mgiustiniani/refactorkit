@@ -149,7 +149,7 @@ internal class KotlinSavedLocalInitializerAuthority(
         if (testScope) {
             context.authority.requireCurrent()
             val scope = MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, token,
-                testEditorDocuments = setOf(path), captureInitializerExpressions = true)
+                testEditorDocuments = setOf(path), captureInitializerExpressions = captureInitializerExpressions)
             context.authority.requireCurrent()
             val bound = scope as? MixedKotlinReadResult.Available
             val compiler = (bound?.compiler as? KotlinCompilerDiagnosticsResult.Available)

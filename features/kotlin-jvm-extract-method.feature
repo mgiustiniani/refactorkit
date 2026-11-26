@@ -17,3 +17,18 @@ Feature: Extract a private Kotlin function from a complete saved Int expression 
       | Gradle multi | selection |
       | Maven        | drift     |
       | Gradle multi | drift     |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-extract-method-uses-the-owning-test-classpath
+  Scenario Outline: Saved Kotlin TEST Extract Method uses the owning TEST classpath
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon extracts the saved private Kotlin integer body with "<scope>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | scope                   |
+      | Maven        | test-extract-method-cold |
+      | Gradle multi | test-extract-method-cold |
+      | Maven        | test-extract-method-warm |
+      | Gradle multi | test-extract-method-warm |
+      | Maven        | test-extract-method-refused |
+      | Gradle multi | test-extract-method-refused |

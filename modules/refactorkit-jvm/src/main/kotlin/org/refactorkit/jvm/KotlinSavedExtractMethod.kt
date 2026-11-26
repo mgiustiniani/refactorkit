@@ -20,6 +20,8 @@ object KotlinSavedExtractMethod {
     const val PREVIEW_CAPABILITY = "kotlinSavedExtractMethodIntExpression"
     const val REBIND_CAPABILITY = "kotlinSavedExtractMethodIntExpressionLeaseRebind"
     const val APPLY_CAPABILITY = "kotlinSavedExtractMethodIntExpressionVerifiedApply"
+    const val TEST_PREVIEW_CAPABILITY = "kotlinSavedTestExtractMethodIntExpression"
+    const val TEST_APPLY_CAPABILITY = "kotlinSavedTestExtractMethodIntExpressionVerifiedApply"
     const val LEASE_KIND = "kotlin-saved-extract-method-int-expression-v1"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedExtractMethodIntExpressionToolchain"
 
@@ -51,8 +53,8 @@ internal object KotlinSavedMethodAuthority {
         makePlan: ((ProjectSnapshot) -> KotlinCompilerDiagnosticsResult?) -> PatchPlan,
     ): Pair<PatchPlan, DiagnosticsGate?> {
         val snapshot = context.snapshot
-        if (!path.toString().endsWith(".kt") || MixedKotlinReadService.isOwnedTestSource(snapshot, path)) {
-            return refused(operation, snapshot.hash, selectionRefusal, "Select a saved Kotlin MAIN function")
+        if (!path.toString().endsWith(".kt")) {
+            return refused(operation, snapshot.hash, selectionRefusal, "Select a saved Kotlin .kt function")
         }
         val authority = KotlinSavedLocalInitializerAuthority(context, path, toolchain, cancellation, captureInitializerExpressions = false)
         val evidence = mutableMapOf<String, KotlinSavedLocalInitializerAuthority.Compilation>()
@@ -71,7 +73,9 @@ internal object KotlinSavedMethodAuthority {
         val (lease, gate) = authority.authorize(plan.operation, leaseKind, toolchainAttribute, staged, plan.workspaceEdit, before,
             verifiesBefore = { sameCompilerEvidence(it, original) },
             verifiesAfter = { sameCompilerEvidence(it, transformed) },
-            additionalAttributes = KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(snapshot, original.diagnostics.isEmpty()),
+            additionalAttributes = if (before.testEvidence == null) {
+                KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(snapshot, original.diagnostics.isEmpty())
+            } else emptyMap(),
         )
         return plan.copy(authorityLease = lease) to gate
     }

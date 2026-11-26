@@ -90,7 +90,9 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-test-safe-delete-verifies-a-file-private-function or " +
         "@REQ-KOTLIN-EXTRACT-VARIABLE-001#saved-kotlin-extract-variable-verifies-a-local-initializer or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-extract-method-verifies-a-private-integer-expression or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-extract-method-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-verifies-a-private-integer-expression or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-inline-method-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-EXTRACT-VARIABLE-001#saved-kotlin-test-extract-variable-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-INLINE-VARIABLE-001#saved-kotlin-inline-variable-verifies-one-local-read or " +
         "@REQ-KOTLIN-INLINE-VARIABLE-001#saved-kotlin-test-inline-variable-uses-the-owning-test-classpath or " +
@@ -542,6 +544,7 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon extracts the saved private Kotlin integer body with {string} evidence")
     fun extractSavedMethod(mode: String) {
+        if (mode.startsWith("test-extract-method-")) return savedKotlinTestReads(mode)
         val source = root.resolve(path).resolveSibling("Extraction.kt")
         val relative = root.relativize(source).joinToString("/")
         val packageLine = Files.readAllLines(root.resolve(path)).first()
@@ -619,6 +622,7 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon inlines the saved private Kotlin integer helper with {string} evidence")
     fun inlineSavedMethod(mode: String) {
+        if (mode.startsWith("test-inline-method-")) return savedKotlinTestReads(mode)
         val source = root.resolve(path).resolveSibling("Inlining.kt")
         val relative = root.relativize(source).joinToString("/")
         val packageLine = Files.readAllLines(root.resolve(path)).first()
@@ -1279,8 +1283,10 @@ class KotlinDraftAssistSteps {
         val testDelete = case.startsWith("test-delete-")
         val testOrganize = case.startsWith("test-organize-")
         val testFormat = case.startsWith("test-format-")
-        val extract = case.startsWith("test-extract-")
-        val localInitializer = extract || case.startsWith("test-inline-")
+        val extractMethod = case.startsWith("test-extract-method-")
+        val testMethod = extractMethod || case.startsWith("test-inline-method-")
+        val extract = case.startsWith("test-extract-") && !testMethod
+        val localInitializer = !testMethod && (extract || case.startsWith("test-inline-"))
         val testNavigation = case.startsWith("test-navigation-")
         val testImport = case.startsWith("test-import-")
         val ambiguousImport = case == "test-import-ambiguous"
@@ -1289,7 +1295,7 @@ class KotlinDraftAssistSteps {
         val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven", "test-references-cold",
             "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
             "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused")
-        if (withoutOutputs || (testRename || testDelete || testOrganize || testFormat || localInitializer) && !case.endsWith("-warm")) {
+        if (withoutOutputs || (testRename || testDelete || testOrganize || testFormat || localInitializer || testMethod) && !case.endsWith("-warm")) {
             prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
         }
         val module = if (maven) "app" else "lib"
@@ -1474,6 +1480,26 @@ class KotlinDraftAssistSteps {
             }
             Files.writeString(root.resolve(testPath), original)
         }
+        val helper = "private fun seed(): Int = 40 + 2"
+        val caller = "    return /* 😀 */ seed()"
+        if (testMethod) {
+            Files.writeString(root.resolve(testPath), buildString {
+                appendLine("package $namespace")
+                appendLine()
+                appendLine("import fixture.testonly.TestOnly as TestDependency")
+                appendLine()
+                appendLine(helper)
+                appendLine()
+                appendLine("fun answer(): Int {")
+                appendLine("    check($owner.fromJava().isNotEmpty() && TestDependency.token() == \"test\")")
+                appendLine(caller)
+                appendLine("}")
+                appendLine("private fun existing(): Int = 1")
+                if (!extractMethod && case.endsWith("-refused")) {
+                    appendLine(if (maven) "fun another(): Int = seed()" else "val reference = ::seed")
+                }
+            })
+        }
         val queriedPath = when (case) {
             "isolation", "main-isolated-error" -> "$mainPath/Isolation.kt".also { source ->
                 Files.writeString(root.resolve(source), "package $namespace\nimport fixture.testonly.TestOnly\nfun leak(): String = TestOnly.token()\n")
@@ -1491,6 +1517,10 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon(repository?.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
+            if (testMethod) {
+                verifyKotlinTestMethod(daemon, start, authority, testPath, helper, caller, case, extractMethod)
+                return@withSavedRefactoringDaemon
+            }
             if (localInitializer) {
                 verifyKotlinTestLocalInitializer(daemon, start, authority, testPath, declaration, initializer, case, extract)
                 return@withSavedRefactoringDaemon
@@ -1699,6 +1729,95 @@ class KotlinDraftAssistSteps {
         if (withoutOutputs) Files.walk(root).use { paths ->
             assertFalse(paths.anyMatch { it.toString().endsWith(".class") || it.toString().endsWith(".kotlin_module") })
         }
+    }
+
+    private fun verifyKotlinTestMethod(
+        daemon: DaemonSession,
+        start: () -> JsonObject,
+        authority: JsonObject,
+        path: String,
+        helper: String,
+        caller: String,
+        mode: String,
+        extract: Boolean,
+    ) {
+        fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+        val operation = if (extract) "extractMethod" else "inlineMethod"
+        val feature = if (extract) "kotlinSavedTestExtractMethodIntExpression" else "kotlinSavedTestInlineMethodIntExpression"
+        val features = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+            .associate { it.getValue("name").jsonPrimitive.content to it["features"]?.jsonObject }
+        assertEquals(JsonPrimitive(true), features["refactor.preview"]?.get(feature))
+        assertEquals(JsonPrimitive(true), features["refactor.apply"]?.get("${feature}VerifiedApply"))
+        val file = root.resolve(path)
+        val journal = root.resolve(".refactorkit/transactions")
+        val original = Files.readString(file)
+        val lines = original.lines()
+        val warm = mode.endsWith("-warm")
+        val target = if (extract || !warm) helper else caller
+        val row = lines.indexOf(target)
+        fun request(selection: String, name: String = "lifted"): JsonObject {
+            val column = target.indexOf(selection)
+            check(row >= 0 && column >= 0)
+            return JsonObject(authority + buildJsonObject {
+                put("operation", operation); put("languageId", "kotlin")
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                if (extract) {
+                    put("kotlinExtractMethodRange", buildJsonObject {
+                        put("path", path)
+                        put("range", buildJsonObject {
+                            put("start", position(column, row)); put("end", position(column + selection.length, row))
+                        })
+                    })
+                    put("arguments", buildJsonObject { put("methodName", name) })
+                } else put("kotlinInlineMethodPosition", buildJsonObject {
+                    put("path", path); put("position", position(column, row))
+                })
+            })
+        }
+        fun expectRefusal(method: String, params: JsonObject, reason: String) {
+            val refused = runCatching { call(method, params) }.exceptionOrNull() as? JsonRpcException
+            assertEquals(JsonPrimitive(reason), refused?.data?.jsonObject?.get("refusalCode"), refused.toString())
+            assertFalse(Files.exists(journal))
+            assertEquals(before, images())
+        }
+        val params = request(if (extract) "40 + 2" else "seed")
+        if (mode.endsWith("-refused")) {
+            if (extract) {
+                expectRefusal("refactor.preview", request("40"), "kotlin.extractSelectionUnsupported")
+                expectRefusal("refactor.preview", request("40 + 2", "existing"), "kotlin.extractNameConflict")
+            } else {
+                val reason = if (maven) "kotlin.inlineUsageCardinalityUnsupported" else "kotlin.inlineCallableReferenceUnsupported"
+                expectRefusal("refactor.preview", params, reason)
+            }
+            return
+        }
+        val plan = call("refactor.preview", params)
+        assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
+        assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
+        assertEquals(JsonPrimitive("test"), plan["sourceSetKind"])
+        assertEquals(JsonPrimitive(if (warm) "attested-main-output" else "saved-main-source-classes"), plan["javaEvidence"])
+        val edit = plan.getValue("structuredDiff").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("modifyFile"), edit["type"])
+        assertEquals(JsonPrimitive(path), edit["path"])
+        assertEquals(before, images())
+        assertFalse(Files.exists(journal))
+        val planId = "planId" to plan.getValue("planId")
+        assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+        expectRefusal("refactor.apply", JsonObject(authority + planId), "kotlin.${operation}AuthorityStale")
+        val renewed = start()
+        assertEquals(authority["javaContext"], renewed["javaContext"])
+        val applied = call("refactor.apply", JsonObject(renewed + planId))
+        assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
+        assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
+        val expected = if (extract) original.replace(helper, "private fun seed(): Int = lifted()\n\nprivate fun lifted() = 40 + 2")
+            else original.replace("$helper\n", "").replace(caller, caller.replace("seed()", "(40 + 2)"))
+        assertEquals(expected, Files.readString(file))
+        assertEquals(before - setOf(Path.of(path)), images() - setOf(Path.of(path)))
+        val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+        assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
+        assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
+        assertEquals(before, images())
+        savedRefactoringRolledBack = true
     }
 
     private fun verifyKotlinTestLocalInitializer(
