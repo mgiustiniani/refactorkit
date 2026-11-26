@@ -101,6 +101,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-preserves-other-callable-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-reorder-int-parameters-preserves-argument-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-test-reorder-int-parameters-preserves-test-bindings or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-open-calls-preserve-inferred-initializers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-signatures-and-imports-attest-companion-buffers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-drafts-share-an-attested-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-draft-diagnostics-report-compiler-ranges or " +
@@ -725,6 +726,85 @@ class KotlinDraftAssistSteps {
             assertEquals(before, images())
             savedRefactoringRolledBack = true
         }
+    }
+
+    @When("the daemon checks an inferred Kotlin initializer after a comma with {string} evidence")
+    fun inferKotlinOpenSignature(mode: String) {
+        if (mode.startsWith("inferred-open-test")) return savedKotlinTestReads(mode)
+        prepareSavedKotlinCycle()
+        val source = root.resolve(path)
+        val files = prepareDraftDocuments(source.parent, source.parent, Files.readAllLines(source).first())
+        before = images()
+        withSavedRefactoringDaemon { daemon, start -> verifyInferredKotlinOpenSignature(files, mode, daemon, start()) }
+    }
+
+    private fun verifyInferredKotlinOpenSignature(
+        files: Pair<Path, Path>, mode: String, daemon: DaemonSession, authority: JsonObject,
+    ) {
+        val (declarationFile, useFile) = files
+        val declarationPath = root.relativize(declarationFile).joinToString("/")
+        val usePath = root.relativize(useFile).joinToString("/")
+        val packageLine = Files.readAllLines(useFile).first()
+        val test = mode.startsWith("inferred-open-test")
+        val overloaded = mode.endsWith("-overload")
+        val signature = "fun draftOnlyOffer(text: String, count: Int): String"
+        val rival = if (overloaded) "fun draftOnlyOffer(other: Int, flag: Boolean): String = other.toString() + flag\n" else ""
+        val declaration = "$packageLine\n$signature = text + count\n$rival"
+        val prefix = "val inferred = /* 😀 */ draftOnlyOffer(\"a\", "
+        val features = daemon.dispatch("server.capabilities", buildJsonObject {}).jsonObject.getValue("methods").jsonArray
+            .map { it.jsonObject }.single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
+        assertEquals(JsonPrimitive(true), features["kotlinDraftOpenCallInferredInitializerSignatureHelp"])
+        assertEquals(JsonPrimitive(true), features["kotlinDraftSameSourceSetOverlaySignatureHelp"])
+        fun document(path: String, version: Int, content: String) = buildJsonObject {
+            put("path", path); put("version", version); put("content", content)
+        }
+        for ((index, suffix) in listOf("", ")").withIndex()) {
+            val version = 24 + index
+            val use = "$packageLine\n$prefix$suffix\n"
+            val request = JsonObject(authority + buildJsonObject {
+                put("requestId", "kotlin-inferred-open-$version"); put("kind", "signatureHelp"); put("languageId", "kotlin")
+                put("path", usePath); put("position", position(prefix.length, 1))
+                put("expectedDocumentVersion", version); put("expectedDocumentSha256", sha(use.toByteArray(Charsets.UTF_8)))
+                put("sourceAuthority", buildJsonObject {
+                    put("kind", "immutable-editor-overlay")
+                    put("documents", buildJsonArray {
+                        add(document(declarationPath, 17, declaration)); add(document(usePath, version, use))
+                    })
+                })
+            })
+            val reply = daemon.dispatch("intelligence.query", request).jsonObject
+            if (overloaded) {
+                assertEquals(JsonPrimitive("refused"), reply["status"], reply.toString())
+                assertEquals(JsonPrimitive("kotlin.draftShapeUnsupported"), reply.getValue("error").jsonObject["code"])
+                assertFalse("signatures" in reply)
+                continue
+            }
+            assertEquals(JsonPrimitive("ready"), reply["status"], reply.toString())
+            assertEquals(JsonPrimitive(0), reply["activeSignature"])
+            assertEquals(JsonPrimitive(1), reply["activeParameter"])
+            val result = reply.getValue("signatures").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive(signature), result["label"])
+            val parameters = result.getValue("parameters").jsonArray.map { it.jsonObject }
+            assertEquals(listOf("text: String", "count: Int"), parameters.map {
+                signature.substring(it.getValue("labelStart").jsonPrimitive.content.toInt(), it.getValue("labelEnd").jsonPrimitive.content.toInt())
+            })
+            val expected = mapOf(declarationPath to (17 to declaration), usePath to (version to use))
+            val attestation = reply.getValue("sourceAuthority").jsonObject
+            assertEquals(authority["expectedSnapshotHash"], attestation["baseSnapshotHash"])
+            val actual = attestation.getValue("documents").jsonArray.map { it.jsonObject }
+                .associateBy { it.getValue("path").jsonPrimitive.content }
+            assertEquals(expected.keys, actual.keys)
+            for ((path, state) in expected) {
+                assertEquals(JsonPrimitive(state.first), actual.getValue(path)["version"])
+                assertEquals(JsonPrimitive(sha(state.second.toByteArray(Charsets.UTF_8))), actual.getValue(path)["contentSha256"])
+            }
+            if (test) {
+                assertEquals(JsonPrimitive("test"), reply["sourceSetKind"])
+                assertEquals(JsonPrimitive("saved-main-source-classes"), reply["javaEvidence"])
+            }
+        }
+        assertEquals(before, images())
+        Files.walk(root).use { entries -> assertFalse(entries.anyMatch { it.toString().endsWith(".class") }) }
     }
 
     @When("the daemon reviews a companion Kotlin draft with {string} evidence")
@@ -2252,6 +2332,7 @@ class KotlinDraftAssistSteps {
         val testDraftDiagnostics = case == "test-diagnostics"
         val multiDraft = case.startsWith("multi-")
         val companionDraft = case == "companion-test"
+        val inferredOpen = case.startsWith("inferred-open-test")
         val testRename = case.startsWith("test-rename-")
         val testDelete = case.startsWith("test-delete-")
         val testReorder = case.startsWith("test-reorder-")
@@ -2269,7 +2350,7 @@ class KotlinDraftAssistSteps {
         val ambiguousImport = case == "test-import-ambiguous"
         val hiddenJdkImport = case == "test-import-jdk-hidden"
         val exportedJdkImport = case == "test-import-jdk-exported"
-        val withoutOutputs = mainDiagnostics || multiDraft || companionDraft || case in setOf("source-only", "main-unproven", "test-references-cold",
+        val withoutOutputs = mainDiagnostics || multiDraft || companionDraft || inferredOpen || case in setOf("source-only", "main-unproven", "test-references-cold",
             "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
             "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused", "test-diagnostics")
         if (withoutOutputs || (testRename || testDelete || testOrganize || testFormat || localInitializer || testMethod || testReorder || testAdd || testRemove || testWiden) && !case.endsWith("-warm")) {
@@ -2494,7 +2575,7 @@ class KotlinDraftAssistSteps {
             val declaration = if (!case.endsWith("-scope")) selected else if (selected == testRoot) mainRoot else testRoot
             prepareDraftDocuments(declaration, selected, "package $namespace")
         } else null
-        val companionFiles = if (companionDraft) {
+        val companionFiles = if (companionDraft || inferredOpen) {
             val testRoot = root.resolve(testPath).parent
             prepareDraftDocuments(testRoot, testRoot, "package $namespace")
         } else null
@@ -2516,7 +2597,8 @@ class KotlinDraftAssistSteps {
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
             if (companionFiles != null) {
-                verifyCompanionKotlinDraft(companionFiles, case, daemon, authority)
+                if (inferredOpen) verifyInferredKotlinOpenSignature(companionFiles, case, daemon, authority)
+                else verifyCompanionKotlinDraft(companionFiles, case, daemon, authority)
                 return@withSavedRefactoringDaemon
             }
             if (draftFiles != null) {

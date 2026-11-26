@@ -5514,6 +5514,7 @@ class DaemonSession(
                     "kotlinTestDraftSameSourceSetOverlayAddMissingImport" to true,
                     "kotlinDraftExpectedOverlayHash" to true,
                     "kotlinDraftOpenCallSignatureHelp" to true,
+                    "kotlinDraftOpenCallInferredInitializerSignatureHelp" to true,
                     "kotlinDraftReceiverCompletion" to true,
                     "kotlinDraftJvmBindingHover" to true,
                     "kotlinTestDraftCompletion" to true,

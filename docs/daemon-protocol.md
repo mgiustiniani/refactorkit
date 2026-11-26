@@ -465,6 +465,12 @@ Additional features have independent discovery flags.
   with a unique Kotlin source declaration. It refuses same-name overloads
   in the candidate catalogue. The signature describes the verified
   continuation and can change when the user enters another argument.
+- `kotlinDraftOpenCallInferredInitializerSignatureHelp` qualifies the same
+  open-call shape after a comma in a property initializer with an inferred
+  type. A fallback builds the declaration catalogue when the temporary
+  placeholder would otherwise infer `Nothing`. The provider still compiles
+  the completed call and verifies its binding. With multiple documents,
+  also require `kotlinDraftSameSourceSetOverlaySignatureHelp`.
 - `kotlinDraftReceiverCompletion` qualifies the end of a line after a simple
   receiver, a dot and an optional prefix. It tests up to four zero-argument
   Kotlin source functions and returns only exact call bindings. The

@@ -332,8 +332,13 @@ object KotlinDraftAssist {
         val slot = openCall.find(line.substring(0, point.character)) ?: return null
         val name = requireNotNull(slot.groups[1])
         val precedingArguments = argument.findAll(slot.groupValues[2]).count()
-        val repaired = withSource(project, path, text.replaceRange(offset - point.character + slot.range.first, end, "kotlin.TODO()"))
-        val catalogue = compile(repaired) ?: return null
+        val callStart = offset - point.character + slot.range.first
+        // A bare TODO may make an unannotated property infer the unsupported type Nothing.
+        // Unit is only a catalogue placeholder. The real call must compile again below.
+        val (repaired, catalogue) = listOf("kotlin.TODO()", "kotlin.Unit").firstNotNullOfOrNull { placeholder ->
+            val candidate = withSource(project, path, text.replaceRange(callStart, end, placeholder))
+            compile(candidate)?.let { candidate to it }
+        } ?: return null
         // The inserted arguments prove a single continuation. Refuse a same-name overload instead
         // of letting speculative Nothing arguments select one branch on the user's behalf.
         val declaration = catalogue.symbols?.symbols.orEmpty().singleOrNull {

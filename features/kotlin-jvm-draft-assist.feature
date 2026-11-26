@@ -130,3 +130,18 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | companion-test     |
       | Maven        | companion-stale    |
       | Gradle multi | companion-competes |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-open-calls-preserve-inferred-initializers
+  Scenario Outline: Kotlin open calls preserve inferred initializers
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon checks an inferred Kotlin initializer after a comma with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                   |
+      | Maven        | inferred-open-main     |
+      | Gradle multi | inferred-open-main     |
+      | Maven        | inferred-open-test     |
+      | Gradle multi | inferred-open-test     |
+      | Maven        | inferred-open-overload |
+      | Gradle multi | inferred-open-test-overload |
