@@ -27,3 +27,9 @@ Feature: Evaluated Kotlin compiler ownership in Gradle
       | ambiguous binary | Kotlin binary ambiguity    |
       | missing compiler | Kotlin authority required  |
       | Java control     | exact Java method          |
+
+  @REQ-JAVA-GRADLE-KOTLIN-OWNERSHIP-001#saved-kotlin-diagnostics-use-the-evaluated-gradle-kotlin-roots
+  Scenario: Saved Kotlin diagnostics use the evaluated Gradle Kotlin roots
+    Given the saved Gradle JVM definition fixture is "independent Kotlin body"
+    When the daemon requests saved Kotlin diagnostics for the synchronized Gradle project
+    Then the Kotlin compiler attests the saved Gradle sources and preserves workspace and binaries

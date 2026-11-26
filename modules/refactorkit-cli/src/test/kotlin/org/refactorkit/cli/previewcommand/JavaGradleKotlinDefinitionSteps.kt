@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.refactorkit.daemon.DaemonSession
 import java.nio.file.Files
 import java.nio.file.Path
@@ -30,6 +31,7 @@ class JavaGradleKotlinDefinitionSteps {
     private lateinit var before: Map<String, List<Byte>>
     private lateinit var result: JsonObject
     private lateinit var condition: String
+    private lateinit var kotlinSession: JsonObject
     private val javaPath = "src/main/java/fixture/Main.java"
     private val kotlinPath = "src/main/kotlin/fixture/Greeter.kt"
     private val sdk by lazy { Path.of(requireNotNull(System.getenv("REFACTORKIT_IDE_KOTLIN_GRADLE_JDK"))) }
@@ -47,6 +49,12 @@ class JavaGradleKotlinDefinitionSteps {
     @Given("the saved Gradle JVM definition fixture is {string}")
     fun prepare(value: String) {
         condition = value
+        if (condition == "independent Kotlin body") {
+            val required = listOf("REFACTORKIT_IDE_KOTLIN_GRADLE_JDK", "REFACTORKIT_IDE_KOTLIN_GRADLE_EXECUTABLE",
+                "REFACTORKIT_IDE_KOTLIN_GRADLE_FIXTURE", "REFACTORKIT_IDE_KOTLIN_DEFINITION_COMPILER")
+            assumeTrue(required.all { !System.getenv(it).isNullOrBlank() },
+                "Set the Kotlin Gradle fixture and toolchain paths to run native qualification")
+        }
         fixture = Files.createTempDirectory("rk-gradle-jvm-definition-")
         root = Files.createDirectory(fixture.resolve("workspace"))
         gradleHome = Files.createDirectory(fixture.resolve("gradle-home"))
@@ -55,6 +63,13 @@ class JavaGradleKotlinDefinitionSteps {
             val output = root.resolve(name)
             Files.createDirectories(output.parent)
             Files.copy(inputs.resolve(name), output)
+        }
+        if (condition == "independent Kotlin body") {
+            val kotlin = root.resolve(kotlinPath)
+            val body = Files.readString(kotlin)
+            val independent = body.replace("Main.fromJava() + \"-kotlin\"", "\"java-kotlin\"")
+            assertTrue(body != independent)
+            Files.writeString(kotlin, independent)
         }
         val log = fixture.resolve("gradle.log")
         val build = ProcessBuilder(gradle.toString(), "--offline", "--no-daemon", "--no-watch-fs", "--max-workers=1", "--console=plain", ":run")
@@ -94,14 +109,7 @@ class JavaGradleKotlinDefinitionSteps {
     @When("the daemon resolves the selected Java token with its bound context")
     fun query() {
         DaemonSession().use { daemon ->
-            val open = daemon.dispatch("project.open", buildJsonObject { put("root", root.toString()) }).jsonObject
-            val sync = daemon.dispatch("project.sync", buildJsonObject {
-                put("buildSystem", "gradle"); put("allowBuildExecution", true)
-                put("expectedSnapshotHash", open.getValue("snapshotHash"))
-                put("gradleExecutable", gradle.toString()); put("gradleUserHome", gradleHome.toString())
-                put("sdkHome", sdk.toString())
-            }).jsonObject
-            assertEquals("synchronized", sync.getValue("status").jsonPrimitive.content, sync.toString())
+            val sync = synchronize(daemon)
             val context = daemon.dispatch("project.context.aggregate", buildJsonObject {
                 put("sdkHome", sdk.toString()); put("expectedSnapshotHash", sync.getValue("snapshotHash"))
             }).jsonObject
@@ -145,6 +153,46 @@ class JavaGradleKotlinDefinitionSteps {
         }
         assertEquals(before, scopedImages())
         assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+    }
+
+    @When("the daemon requests saved Kotlin diagnostics for the synchronized Gradle project")
+    fun diagnostics() {
+        DaemonSession().use { daemon ->
+            synchronize(daemon)
+            before = scopedImages()
+            val compiler = Path.of(requireNotNull(System.getenv("REFACTORKIT_IDE_KOTLIN_DEFINITION_COMPILER")))
+            kotlinSession = daemon.dispatch("kotlin.semantic.start", Json.parseToJsonElement(Files.readString(compiler)).jsonObject).jsonObject
+            assertEquals("started", kotlinSession.getValue("status").jsonPrimitive.content)
+            result = daemon.dispatch("kotlin.diagnostics", buildJsonObject {
+                put("requestId", "gradle-kotlin-diagnostics")
+                put("expectedSnapshotHash", kotlinSession.getValue("snapshotHash"))
+                put("semanticLease", kotlinSession.getValue("semanticLease"))
+            }).jsonObject
+        }
+    }
+
+    @Then("the Kotlin compiler attests the saved Gradle sources and preserves workspace and binaries")
+    fun verifyDiagnostics() {
+        assertEquals("ready", result.getValue("status").jsonPrimitive.content, result.toString())
+        for (key in listOf("snapshotHash", "semanticLease", "toolchainProjectionHash", "buildProjectionHash")) {
+            assertEquals(kotlinSession[key], result[key], key)
+        }
+        assertTrue(result.getValue("diagnostics").jsonArray.isEmpty(), result.toString())
+        assertTrue(result.getValue("process").jsonObject.getValue("executableSha256").jsonPrimitive.content.isNotBlank())
+        assertEquals(before, scopedImages())
+        assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+    }
+
+    private fun synchronize(daemon: DaemonSession): JsonObject {
+        val open = daemon.dispatch("project.open", buildJsonObject { put("root", root.toString()) }).jsonObject
+        val sync = daemon.dispatch("project.sync", buildJsonObject {
+            put("buildSystem", "gradle"); put("allowBuildExecution", true)
+            put("expectedSnapshotHash", open.getValue("snapshotHash"))
+            put("gradleExecutable", gradle.toString()); put("gradleUserHome", gradleHome.toString())
+            put("sdkHome", sdk.toString())
+        }).jsonObject
+        assertEquals("synchronized", sync.getValue("status").jsonPrimitive.content, sync.toString())
+        return sync
     }
 
     private fun exact(path: String, token: String) {

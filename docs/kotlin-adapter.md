@@ -79,6 +79,24 @@ The worker:
 - reports process executable/argument hashes and PID without exposing toolchain
   paths in protocol output.
 
+For an evaluated Gradle source set with complete Kotlin compiler evidence,
+`kotlin.semantic.start` takes its Kotlin roots from the evaluated Kotlin
+compiler task. The standalone diagnostics worker recompiles those saved
+`.kt` files in the immutable overlay and omits that task's own output from
+its input classpath. Java source ownership stays with the Java compiler
+model. Other workspace classpath outputs and unsupported Gradle Kotlin
+compiler options still cause a typed refusal. The initial acceptance under
+`REQ-JAVA-GRADLE-KOTLIN-OWNERSHIP-001` covers one Kotlin-bearing Gradle module
+with Java sources present and an independent Kotlin body.
+
+Two-way Java/Kotlin navigation and diagnostics through project dependencies
+need separate qualification. The next checks are Gradle producer ownership
+across modules under `REQ-JAVA-KOTLIN-DEFINITION-002`, Maven source and output
+ownership, and an exact K2-to-JDT declaration join for Kotlin callers. Saved
+references retain their reported completeness. Draft assistance and managed
+edits require their own compiler and transaction evidence. Script semantics
+and Gradle Kotlin DSL input qualification remain under `REQ-KOTLIN-MATRIX-001`.
+
 Kotlin compiler XML provides line/column starts but no trustworthy end offsets.
 Diagnostics therefore report explicit `LINE_ONLY` precision instead of inventing
 Monaco ranges. Project-level diagnostics report `NONE`.

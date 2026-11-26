@@ -11,6 +11,7 @@ import org.refactorkit.core.BuildSourceSet
 import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.ProtocolLimits
+import org.refactorkit.core.ProtocolPath
 import java.nio.file.Path
 import java.security.MessageDigest
 
@@ -85,10 +86,37 @@ class KotlinJvmBuildModelProjector {
                         strongestStatus = BuildModelStatus.EXECUTION_REFUSED
                         return@mapNotNull null
                     }
-                    val roots = sourceSet.sourceRoots.filter { root -> kotlinFiles.any { it.path.normalize().startsWith(root.normalize()) } }
+                    val attributes = sourceSet.attributes
+                    val evaluatedGradle = model.providerId == "gradle-effective-v1" &&
+                        attributes["kotlin.compilerEvidenceAvailability"] == "complete"
+                    val candidateRoots = if (evaluatedGradle) {
+                        evaluatedGradleKotlinRoots(attributes) ?: run {
+                            diagnostics += diagnostic(
+                                "kotlin.gradleSourceRootsUnavailable",
+                                "Evaluated Gradle Kotlin source roots are missing or invalid",
+                                projectedIds.getValue(module.id),
+                            )
+                            strongestStatus = BuildModelStatus.EXECUTION_REFUSED
+                            return@mapNotNull null
+                        }
+                    } else sourceSet.sourceRoots
+                    val roots = candidateRoots.filter { root ->
+                        kotlinFiles.any { it.path.normalize().startsWith(root.normalize()) }
+                    }
                     if (roots.isEmpty()) return@mapNotNull null
                     val generated = sourceSet.generatedSourceRoots.filter { it in roots }
                     val kotlinFacet = sourceSet.languageFacets.singleOrNull { it.languageId == "kotlin" }
+                    if (evaluatedGradle && (attributes["kotlin.freeCompilerArgumentsPresent"] != "false" ||
+                            kotlinFacet?.sourceVersion !in setOf(null, "2.0") ||
+                            attributes["kotlin.apiVersion"] !in setOf(null, "2.0"))
+                    ) {
+                        diagnostics += diagnostic(
+                            "kotlin.gradleCompilerOptionsUnsupported",
+                            "Evaluated Gradle Kotlin compiler options are outside the qualified semantic model",
+                            projectedIds.getValue(module.id),
+                        )
+                        strongestStatus = BuildModelStatus.EXECUTION_REFUSED
+                    }
                     val platform = kotlinFacet?.platformId
                         ?: sourceSet.attributes["kotlin.platform"]
                         ?: module.attributes["kotlin.platform"]
@@ -151,13 +179,20 @@ class KotlinJvmBuildModelProjector {
                         )
                         strongestStatus = combineStatus(strongestStatus, BuildModelStatus.PARTIAL)
                     }
+                    // Java's evaluated classpath can contain the current Kotlin compiler's own
+                    // output. The read worker recompiles these sources in its immutable overlay.
+                    val ownKotlinOutput = if (evaluatedGradle) {
+                        attributes["kotlin.outputDirectory"]?.let { output ->
+                            sourceSet.outputDirectories.singleOrNull { ProtocolPath.serialize(it) == output }
+                        }
+                    } else null
                     BuildSourceSet(
                         id = sourceSet.id,
                         kind = sourceSet.kind,
                         sourceRoots = roots,
                         generatedSourceRoots = generated,
                         outputDirectories = sourceSet.outputDirectories,
-                        classpathEntries = sourceSet.classpathEntries,
+                        classpathEntries = sourceSet.classpathEntries.filterNot { it == ownKotlinOutput },
                         runtimeClasspathEntries = sourceSet.runtimeClasspathEntries,
                         moduleDependencies = sourceSet.moduleDependencies.mapNotNull { dependency ->
                             projectedIds[dependency.targetModuleId]?.let { target ->
@@ -244,6 +279,20 @@ class KotlinJvmBuildModelProjector {
             diagnostics = orderedDiagnostics,
             attributes = providerAttributes(toolchain, projectionHash, baseModels),
         )
+    }
+
+    private fun evaluatedGradleKotlinRoots(attributes: Map<String, String>): List<Path>? {
+        val count = attributes["kotlin.sourceRoot.count"]?.toIntOrNull()
+            ?.takeIf { it in 1..ProtocolLimits.MAX_BUILD_ROOTS_PER_SOURCE_SET } ?: return null
+        val roots = (0 until count).map { index ->
+            val value = attributes["kotlin.sourceRoot.$index"] ?: return null
+            try {
+                ProtocolPath.parseRelative(value)
+            } catch (_: IllegalArgumentException) {
+                return null
+            }
+        }
+        return roots.takeIf { it.distinct().size == count }
     }
 
     private fun isJvmBuildModel(model: BuildModel): Boolean =
