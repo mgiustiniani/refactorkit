@@ -562,6 +562,17 @@
         }
       },
       {
+        "name": "kotlin.testSource",
+        "stability": "experimental",
+        "requiresProject": true,
+        "writesWorkspace": false,
+        "features": {
+          "savedJvmTestIdentity": true,
+          "exactUtf16Range": true,
+          "contentSha256": true
+        }
+      },
+      {
         "name": "kotlin.symbols",
         "stability": "experimental",
         "requiresProject": true,

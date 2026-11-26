@@ -1311,6 +1311,38 @@ finishes with JSON-RPC error `-32800`. Running LSP operations receive
 no acknowledgement within 250 ms stops the provider. Cancellation never
 publishes partial semantic results.
 
+## Open a saved Kotlin JVM test source
+
+Check `kotlin.testSource.features.savedJvmTestIdentity` in the method catalogue
+from `server.capabilities`. Maven and Gradle supply the test identity and
+execution results. The daemon resolves saved declarations in the selected
+effective TEST source set.
+
+Send `requestId`, `expectedSnapshotHash`, `semanticLease`, and the same bound
+`javaContext` object as saved Kotlin navigation. Pass the exact `providerId`,
+`moduleId`, and `sourceSetId` from the evaluated context. Use the Kotlin
+compiler source set for Maven when the plugin declares a separate test
+execution. Send the package-qualified JVM `className` for a top-level Kotlin
+class. Add `methodName` for an ordinary declared JVM method with descriptor
+`()V`. An optional `methodDescriptor: "()V"` disambiguates overloads. Leave
+both method fields absent for class navigation.
+
+A ready result contains `schemaVersion: 1`, `requestId`, `status: "ready"`,
+`snapshotHash`, `contextHash`, `semanticLease`, and `classLocation`. A method
+request also returns `methodLocation`. Each location has a workspace-relative
+`path`, zero-based UTF-16 `range`, and saved `contentSha256`. Compare the
+digest with the target document before using the range.
+
+A refusal contains `schemaVersion: 1`, `requestId`, `status: "refused"`, and
+`failure {code, message}`. `kotlin.testSourceClassNotFound` means an exact JVM
+class was absent after complete Kotlin declaration analysis. A consumer can
+then try Java resolution in the same build-tool scope. Keep
+`kotlin.testSourceMethodAmbiguous`, `kotlin.testSourceIdentityUnsupported`,
+`kotlin.testSourceOwnerUnavailable`, `kotlin.testSourceUnavailable`, stale
+lease, and stale context or snapshot as refusals. Compiler or source-set
+failures can also return their own typed refusal. See
+[ARC42](arc42/appendix-requirements.adoc#kotlin-jvm-test-source) for qualification.
+
 ## Experimental TypeScript/JavaScript semantic session
 
 After `project.open`, callers may start one explicit language session:

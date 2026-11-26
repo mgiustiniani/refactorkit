@@ -86,6 +86,7 @@ import org.refactorkit.java.JavaBoundReadResult
 import org.refactorkit.jvm.KotlinUpstreamDefinition
 import org.refactorkit.jvm.MixedKotlinReadResult
 import org.refactorkit.jvm.MixedKotlinReadService
+import org.refactorkit.jvm.KotlinSavedTestSource
 import org.refactorkit.jvm.KotlinDraftAssist
 import org.refactorkit.jvm.KotlinDraftAssistKind
 import org.refactorkit.jvm.KotlinDraftAssistPayload
@@ -279,6 +280,7 @@ class DaemonSession(
             params ?: missing("params"), KotlinSavedReorderParameters.OPERATION, "kotlinChangeSignaturePosition",
             cancellation, parametersOnly = true,
         )
+        KotlinSavedTestSource.METHOD -> kotlinTestSource(params ?: missing("params"), cancellation)
         "kotlin.definition" -> kotlinDefinition(params)
         TypeScriptDiagnosticsProtocol.METHOD -> diagnosticsV2(params)
         "symbol.search"     -> symbolSearch(params)
@@ -4659,6 +4661,54 @@ class DaemonSession(
         }
     }
 
+    private fun kotlinTestSource(params: JsonObject, cancellation: SemanticCancellationToken): JsonElement {
+        val root = workspaceRoot ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
+        fun field(name: String, maximum: Int, optional: Boolean = false): String? {
+            if (optional && name !in params) return null
+            val value = params[name] as? JsonPrimitive
+            return value?.takeIf { it.isString && it.content.isNotBlank() && it.content.length <= maximum }?.content
+                ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid Kotlin test source $name")
+        }
+        val requestId = field("requestId", ProtocolLimits.MAX_DIAGNOSTICS_REQUEST_ID_CHARS)
+        val lease = field("semanticLease", 512)
+        val request = javaContextRequest(params)
+        val identity = KotlinSavedTestSource.Identity(
+            requireNotNull(field("providerId", 256)), requireNotNull(field("moduleId", 4096)),
+            requireNotNull(field("sourceSetId", 512)), requireNotNull(field("className", 2048)),
+            field("methodName", 512, optional = true), field("methodDescriptor", 512, optional = true),
+        )
+        fun refuse(code: String, message: String) = buildJsonObject {
+            put("schemaVersion", 1); put("requestId", requestId); put("status", "refused")
+            put("failure", buildJsonObject { put("code", code); put("message", message) })
+        }
+        val toolchain = kotlinToolchain
+        if (toolchain == null || lease != kotlinSemanticLease) return refuse(
+            "kotlin.testSourceLeaseStale", "Kotlin semantic lease is missing or stale",
+        )
+        val result = JavaBoundContext.read(request, { scanWorkspace(root) }, cancellation) { context ->
+            KotlinSavedTestSource.find(context, identity, toolchain, cancellation)
+        }
+        if (lease != kotlinSemanticLease) return refuse("kotlin.testSourceLeaseStale", "Kotlin semantic lease changed")
+        if (cancellation.isCancellationRequested()) return refuse("intelligence.cancelled", "Kotlin test source lookup was cancelled")
+        if (result is JavaBoundReadResult.Refused) return refuse(result.code, result.message)
+        result as JavaBoundReadResult.Available
+        val evidence = result.value
+        if (evidence is KotlinSavedTestSource.Result.Refused) return refuse(evidence.code, evidence.message)
+        evidence as KotlinSavedTestSource.Result.Found
+        fun location(value: KotlinSavedTestSource.Location) = buildJsonObject {
+            put("path", ProtocolPath.serialize(value.source.path))
+            put("range", rangeToJson(value.source.range))
+            put("contentSha256", value.contentSha256)
+        }
+        return buildJsonObject {
+            put("schemaVersion", 1); put("requestId", requestId); put("status", "ready")
+            put("snapshotHash", result.context.snapshot.hash); put("contextHash", result.context.view.contextHash)
+            put("semanticLease", lease)
+            put("classLocation", location(evidence.classLocation))
+            evidence.methodLocation?.let { put("methodLocation", location(it)) }
+        }
+    }
+
     private fun kotlinSymbols(params: JsonObject?): JsonElement = kotlinSymbolRead(params, null)
 
     private fun kotlinDefinition(params: JsonObject?): JsonElement {
@@ -5632,6 +5682,10 @@ class DaemonSession(
                     KotlinSavedReorderParameters.TEST_REMOVE_TARGET_FEATURE to true,
                     KotlinSavedReorderParameters.WIDEN_TARGET_FEATURE to true,
                     KotlinSavedReorderParameters.TEST_WIDEN_TARGET_FEATURE to true),
+            ),
+            DaemonMethodCapability(
+                KotlinSavedTestSource.METHOD, "experimental", true, false,
+                mapOf(KotlinSavedTestSource.FEATURE to true, "exactUtf16Range" to true, "contentSha256" to true),
             ),
             DaemonMethodCapability(
                 "kotlin.symbols", "experimental", true, false,

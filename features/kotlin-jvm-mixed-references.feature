@@ -190,3 +190,14 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | Gradle multi | test-navigation-warm     |
       | Maven        | test-navigation-refused  |
       | Gradle multi | test-navigation-refused  |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-source-resolves-a-jvm-report-identity
+  Scenario Outline: Saved Kotlin TEST source resolves a JVM report identity
+    Given a saved Kotlin JUnit source fixture for "<build>"
+    When the daemon resolves reported JVM test identities with bound TEST authority
+    Then the exact class and method locations are attested and unsafe lookups are refused
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |

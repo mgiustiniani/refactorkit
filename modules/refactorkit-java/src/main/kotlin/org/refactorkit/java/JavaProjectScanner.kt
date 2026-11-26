@@ -1,10 +1,14 @@
 package org.refactorkit.java
 
+import org.refactorkit.core.BuildModel
+import org.refactorkit.core.BuildModelStatus
 import org.refactorkit.core.ClasspathEvidence
 import org.refactorkit.core.ClasspathEvidenceKind
 import org.refactorkit.core.Module
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.OwnedSourceInventoryReader
+import org.refactorkit.core.ProtocolLimits
+import org.refactorkit.core.ProtocolPath
 import org.refactorkit.core.SourceFile
 import org.refactorkit.core.SourceSetKind
 import org.refactorkit.core.Workspace
@@ -498,12 +502,21 @@ class JavaProjectScanner(
             ))
         }
 
-        val sourceRoots = modules.flatMap { module -> module.sourceRoots.map(normalizedRoot::resolve) }.distinct()
-        val files = OwnedSourceInventoryReader(
+        val sourceRoots = modules.flatMap { module -> module.sourceRoots }.distinct()
+        val baseRoots = sourceRoots.map { normalizedRoot.relativize(normalizedRoot.resolve(it).normalize()) }
+        val baseFiles = OwnedSourceInventoryReader(
             JVM_LANGUAGE_IDS, ignoredDirectories = emptySet(), allowMissingRoot = true,
-        ).captureSourceRoots(normalizedRoot, sourceRoots.map {
-            normalizedRoot.relativize(it.toAbsolutePath().normalize())
-        }).sources
+        ).captureSourceRoots(normalizedRoot, baseRoots).sources
+        val extraKotlinRoots = evaluatedGradleKotlinRoots(gradleBuildModel).filter { root ->
+            baseRoots.none(root::startsWith)
+        }
+        val files = if (extraKotlinRoots.isEmpty()) baseFiles else {
+            // Capture evaluated Kotlin files without adding their roots to Java source ownership.
+            val kotlinFiles = OwnedSourceInventoryReader(
+                mapOf("kt" to "kotlin"), ignoredDirectories = emptySet(), allowMissingRoot = true,
+            ).captureSourceRoots(normalizedRoot, extraKotlinRoots).sources
+            (baseFiles + kotlinFiles).distinctBy(SourceFile::path).sortedBy { it.path.toString() }
+        }
 
         val systemPathArtifacts = mavenReactor?.modules?.values.orEmpty()
             .flatMap(MavenModuleModel::systemPathArtifacts).map { it.toAbsolutePath().normalize() }.toSet()
@@ -823,6 +836,22 @@ class JavaProjectScanner(
         val content: String,
         val containsNul: Boolean,
     )
+
+    private fun evaluatedGradleKotlinRoots(model: BuildModel?): List<Path> {
+        if (model?.providerId != "gradle-effective-v1" || model.status != BuildModelStatus.AVAILABLE) return emptyList()
+        return model.modules.flatMap { module ->
+            module.sourceSets.flatMap sourceRoots@{ set ->
+                val evidence = set.attributes
+                if (evidence["kotlin.compilerEvidenceAvailability"] != "complete") return@sourceRoots emptyList()
+                val count = evidence["kotlin.sourceRoot.count"]?.toIntOrNull()
+                    ?.takeIf { it in 1..ProtocolLimits.MAX_BUILD_ROOTS_PER_SOURCE_SET } ?: return@sourceRoots emptyList()
+                (0 until count).map { index ->
+                    val path = evidence["kotlin.sourceRoot.$index"] ?: return@sourceRoots emptyList()
+                    runCatching { ProtocolPath.parseRelative(path) }.getOrNull() ?: return@sourceRoots emptyList()
+                }
+            }
+        }.distinct()
+    }
 
     private fun buildModels(
         modules: List<Module>,
