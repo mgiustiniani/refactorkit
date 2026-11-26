@@ -123,13 +123,15 @@ object MixedKotlinReadService {
         captureExternalJavaFields: Boolean = false,
         captureImportScope: Boolean = false,
         testEditorDocuments: Set<Path>? = null,
+        captureInitializerExpressions: Boolean = false,
     ): MixedKotlinReadResult {
         val saved = context.snapshot
         require(draft.workspace == saved.workspace && draft.buildModels == saved.buildModels &&
             draft.classpathEvidence == saved.classpathEvidence) { "Draft must preserve the bound project context" }
         return analyzeSnapshot(context, draft, path, toolchain, cancellation, captureReferenceBinaries = false,
             captureLocalVariables = captureLocalVariables, captureExternalJavaFields = captureExternalJavaFields,
-            captureImportScope = captureImportScope, testEditorDocuments = testEditorDocuments)
+            captureImportScope = captureImportScope, testEditorDocuments = testEditorDocuments,
+            captureInitializerExpressions = captureInitializerExpressions)
     }
 
     private fun analyzeSnapshot(
@@ -145,6 +147,7 @@ object MixedKotlinReadService {
         testEditorDocuments: Set<Path>? = null,
         savedNavigation: KotlinCompilerSavedNavigation? = null,
         upstreamCursor: SourceLocation? = null,
+        captureInitializerExpressions: Boolean = false,
     ): MixedKotlinReadResult {
         if (cancellation.isCancellationRequested()) return cancelled()
         val kotlinOwner = snapshot.owningBuildSourceRoots(path).singleOrNull {
@@ -197,9 +200,13 @@ object MixedKotlinReadService {
             return unavailable("The Java compiler environment is incompatible with the Kotlin toolchain")
         }
 
+        val compiler = KotlinCompilerDiagnostics(toolchain, captureLocalVariables, captureExternalJavaFields).let { base ->
+            val configured = if (captureInitializerExpressions) base.withInitializerExpressions() else base
+            savedNavigation?.let(configured::withSavedNavigation) ?: configured
+        }
         if (testRead) return KotlinTestSourceReads.analyze(
             context, model, module, sourceSet, javaSet, kotlinOwner.sourceSet.sourceRoots,
-            kotlinEnvironment, toolchain, cancellation, snapshot, captureImportScope, captureExternalJavaFields, savedNavigation,
+            kotlinEnvironment, toolchain, cancellation, snapshot, captureImportScope, compiler,
         )
 
         val includeUpstream = captureImportScope || upstreamCursor != null
@@ -268,9 +275,6 @@ object MixedKotlinReadService {
         ) return unavailable("The upstream compile projection contains an unqualified workspace binary input")
         val javaModule = Module(module.id, workspace.resolve(module.root), javaRoots, javaClasspath,
             languageSettings = mapOf("java.sourceLevel" to environment.sourceLevel.toString()))
-        val compiler = KotlinCompilerDiagnostics(toolchain, captureLocalVariables, captureExternalJavaFields).let {
-            savedNavigation?.let(it::withSavedNavigation) ?: it
-        }
         val importScope = if (captureImportScope) {
             val standardLibrary = compiler.semanticStandardLibrary()
                 ?: return unavailable("Import analysis requires the compiler's attested Kotlin standard library")

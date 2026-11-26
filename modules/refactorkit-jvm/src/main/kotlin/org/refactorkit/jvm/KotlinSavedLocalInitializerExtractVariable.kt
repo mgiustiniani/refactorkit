@@ -33,7 +33,11 @@ object KotlinSavedLocalInitializerExtractVariable {
     const val REBIND_CAPABILITY = "kotlinSavedExtractVariableLocalInitializerLeaseRebind"
     const val APPLY_CAPABILITY = "kotlinSavedExtractVariableLocalInitializerVerifiedApply"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedExtractVariableLocalInitializerToolchain"
+    const val TEST_PREVIEW_CAPABILITY = "kotlinSavedTestExtractVariableLocalInitializer"
+    const val TEST_APPLY_CAPABILITY = "kotlinSavedTestExtractVariableLocalInitializerVerifiedApply"
+    const val TEST_ROLLBACK_CAPABILITY = "kotlinSavedTestExtractVariableLocalInitializerRollbackDiagnostics"
     const val LEASE_KIND = "kotlin-saved-extract-variable-local-initializer-v1"
+    const val TEST_EVIDENCE_ATTRIBUTE = "kotlinLocalInitializerTestSourceEvidence"
     const val STALE_CODE = "kotlin.extractVariableAuthorityStale"
     private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]{0,63}")
     private val keywords = setOf(
@@ -103,10 +107,10 @@ object KotlinSavedLocalInitializerExtractVariable {
 
         val after = binding.previewEvidence(staged) ?: return unproven()
         val transformed = after.value ?: return unproven()
-        if (after.javaOutputHash != before.javaOutputHash || !verifiesExtraction(transformed)) return unproven()
+        if (!after.sameClasspath(before) || !verifiesExtraction(transformed)) return unproven()
 
         val (lease, gate) = binding.authorize(
-            "extractVariable", LEASE_KIND, TOOLCHAIN_ATTRIBUTE, staged, edit, before.javaOutputHash,
+            "extractVariable", LEASE_KIND, TOOLCHAIN_ATTRIBUTE, staged, edit, before,
             verifiesBefore = { compiler ->
                 compiler.initializerExpressions.singleOrNull { !it.isEagerReference && it.location == location } == proof
             },
@@ -129,20 +133,43 @@ internal class KotlinSavedLocalInitializerAuthority(
     private val toolchain: KotlinSemanticToolchain,
     private val cancellation: SemanticCancellationToken,
 ) {
-    private fun analyze(snapshot: ProjectSnapshot, token: SemanticCancellationToken) =
-        KotlinSavedJvmCompiler.withoutOwnOutputs(snapshot).let { projected ->
-            KotlinSavedJvmCompiler.evaluate(context, projected, path, toolchain, token, captureInitializerExpressions = true) { adapter ->
-                var javaQualified = false
-                val result = adapter.compilerDiagnosticsWithOutput(projected) { kotlinOutput ->
-                    javaQualified = JdtJavaSemanticAnalyzer().analyze(projected, token, listOf(kotlinOutput)).warnings.isEmpty()
-                } as? KotlinCompilerDiagnosticsResult.Available
-                result?.takeIf {
-                    javaQualified && it.attestation.snapshotHash == projected.hash && it.attestation.process != null &&
-                        it.symbols != null && it.symbolFailure == null &&
-                        it.diagnostics.none { diagnostic -> diagnostic.severity == Diagnostic.Severity.ERROR }
-                }
-            }
+    private val testScope = MixedKotlinReadService.isOwnedTestSource(context.snapshot, path)
+
+    data class Compilation(
+        val value: KotlinCompilerDiagnosticsResult.Available?,
+        val javaOutputHash: String?,
+        val testEvidence: MixedKotlinJavaEvidence? = null,
+    ) {
+        fun sameClasspath(other: Compilation): Boolean =
+            javaOutputHash == other.javaOutputHash && testEvidence == other.testEvidence
+    }
+
+    private fun analyze(snapshot: ProjectSnapshot, token: SemanticCancellationToken): Compilation {
+        if (testScope) {
+            context.authority.requireCurrent()
+            val scope = MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, token,
+                testEditorDocuments = setOf(path), captureInitializerExpressions = true)
+            context.authority.requireCurrent()
+            val bound = scope as? MixedKotlinReadResult.Available
+            val compiler = (bound?.compiler as? KotlinCompilerDiagnosticsResult.Available)
+                ?.takeIf { bound?.testMainClasses != null && isComplete(it) }
+            val classpath = compiler?.attestation?.ephemeralClasspathHash?.takeIf(String::isNotBlank)
+            return Compilation(compiler?.takeIf { classpath != null }, classpath, bound?.javaEvidence)
         }
+        val projected = KotlinSavedJvmCompiler.withoutOwnOutputs(snapshot)
+        val main = KotlinSavedJvmCompiler.evaluate(context, projected, path, toolchain, token, captureInitializerExpressions = true) { adapter ->
+            var javaQualified = false
+            val result = adapter.compilerDiagnosticsWithOutput(projected) { kotlinOutput ->
+                javaQualified = JdtJavaSemanticAnalyzer().analyze(projected, token, listOf(kotlinOutput)).warnings.isEmpty()
+            } as? KotlinCompilerDiagnosticsResult.Available
+            result?.takeIf { javaQualified && it.attestation.snapshotHash == projected.hash && isComplete(it) }
+        }
+        return Compilation(main.value, main.javaOutputHash)
+    }
+
+    private fun isComplete(compiler: KotlinCompilerDiagnosticsResult.Available): Boolean =
+        compiler.attestation.process != null && compiler.symbols != null && compiler.symbolFailure == null &&
+            compiler.diagnostics.none { it.severity == Diagnostic.Severity.ERROR }
 
     fun previewEvidence(snapshot: ProjectSnapshot) = try {
         analyze(snapshot, cancellation)
@@ -157,15 +184,16 @@ internal class KotlinSavedLocalInitializerAuthority(
         toolchainAttribute: String,
         staged: ProjectSnapshot,
         edit: WorkspaceEdit,
-        javaOutputHash: String?,
+        before: Compilation,
         verifiesBefore: (KotlinCompilerDiagnosticsResult.Available) -> Boolean,
         verifiesAfter: (KotlinCompilerDiagnosticsResult.Available) -> Boolean,
     ): Pair<OperationAuthorityLease, DiagnosticsGate> {
         val saved = context.snapshot
         val editHash = WorkspaceEditIdentity.sha256(edit)
+        val cleanRollback = before.testEvidence != null && checkNotNull(before.value).diagnostics.isEmpty()
         val evidenceHash = MessageDigest.getInstance("SHA-256").digest(listOf(
             context.view.contextHash, saved.hash, staged.hash, toolchain.provenance.projectionHash,
-            javaOutputHash.orEmpty(), editHash,
+            before.javaOutputHash.orEmpty(), editHash,
         ).joinToString("\u0000").toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         val lease = OperationAuthorityLease(
             kind = leaseKind, operation = operation, snapshotHash = saved.hash,
@@ -175,18 +203,21 @@ internal class KotlinSavedLocalInitializerAuthority(
                 toolchainAttribute to toolchain.provenance.projectionHash,
                 "javaContextHash" to context.view.contextHash,
                 "javaContextSchemaVersion" to context.contextSchemaVersion,
-            ),
+            ) + (before.testEvidence?.let {
+                mapOf(KotlinSavedLocalInitializerExtractVariable.TEST_EVIDENCE_ATTRIBUTE to it.protocolId) +
+                    KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved, cleanRollback)
+            } ?: emptyMap()),
         )
         val changed = "kotlin.${operation}EvidenceChanged"
         val gate = DiagnosticsGate.authoritative(leaseKind, AuthoritativeDiagnosticsProvider { candidate ->
             val replay = analyze(candidate, SemanticCancellationToken.NONE)
             val compiled = checkNotNull(replay.value) { "$changed: compiler evidence is incomplete" }
             val verified = when (candidate.hash) {
-                saved.hash -> verifiesBefore(compiled)
+                saved.hash -> verifiesBefore(compiled) && (!cleanRollback || compiled.diagnostics.isEmpty())
                 staged.hash -> verifiesAfter(compiled)
                 else -> false
             }
-            check(verified && replay.javaOutputHash == javaOutputHash) {
+            check(verified && replay.sameClasspath(before)) {
                 "$changed: the Kotlin initializer differs from the reviewed evidence"
             }
             AuthoritativeDiagnosticsEvaluation(candidate, compiled.diagnostics)

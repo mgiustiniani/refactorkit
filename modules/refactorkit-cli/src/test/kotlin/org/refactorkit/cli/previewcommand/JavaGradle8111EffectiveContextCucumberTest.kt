@@ -87,7 +87,9 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-verifies-a-private-function-and-its-consumers or " +
         "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-test-safe-delete-verifies-a-file-private-function or " +
         "@REQ-KOTLIN-EXTRACT-VARIABLE-001#saved-kotlin-extract-variable-verifies-a-local-initializer or " +
+        "@REQ-KOTLIN-EXTRACT-VARIABLE-001#saved-kotlin-test-extract-variable-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-INLINE-VARIABLE-001#saved-kotlin-inline-variable-verifies-one-local-read or " +
+        "@REQ-KOTLIN-INLINE-VARIABLE-001#saved-kotlin-test-inline-variable-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-authorizes-only-a-closed-private-function-rename or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-authorizes-a-file-private-function-rename or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-rename-rollback-reports-the-verified-restored-image or " +
@@ -536,6 +538,7 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon extracts the saved Kotlin initializer expression with {string} evidence")
     fun extractSavedLocalInitializer(scope: String) {
+        if (scope.startsWith("test-extract-")) return savedKotlinTestReads(scope)
         val source = root.resolve(path)
         val base = Files.readString(source).trimEnd()
         val initializer = "    val result = /* 😀 */ (2 + 3) * probe() + next()"
@@ -629,6 +632,7 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon inlines the saved Kotlin local initializer with {string} evidence")
     fun inlineSavedLocalInitializer(scope: String) {
+        if (scope.startsWith("test-inline-")) return savedKotlinTestReads(scope)
         val source = root.resolve(path)
         val base = Files.readString(source).trimEnd()
         val local = "    val local = " + if (scope == "effects") "probe()" else "2 + 3"
@@ -1112,6 +1116,8 @@ class KotlinDraftAssistSteps {
         val testDelete = case.startsWith("test-delete-")
         val testOrganize = case.startsWith("test-organize-")
         val testFormat = case.startsWith("test-format-")
+        val extract = case.startsWith("test-extract-")
+        val localInitializer = extract || case.startsWith("test-inline-")
         val testNavigation = case.startsWith("test-navigation-")
         val testImport = case.startsWith("test-import-")
         val ambiguousImport = case == "test-import-ambiguous"
@@ -1120,7 +1126,7 @@ class KotlinDraftAssistSteps {
         val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven", "test-references-cold",
             "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
             "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused")
-        if (withoutOutputs || (testRename || testDelete || testOrganize || testFormat) && !case.endsWith("-warm")) {
+        if (withoutOutputs || (testRename || testDelete || testOrganize || testFormat || localInitializer) && !case.endsWith("-warm")) {
             prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
         }
         val module = if (maven) "app" else "lib"
@@ -1280,6 +1286,31 @@ class KotlinDraftAssistSteps {
             header + "object Probe {\n${indent}fun fromTest(): String {\n$lineIndent$comment\n" +
                 "${lineIndent}val value = $raw\n${lineIndent}return $expression\n$indent}\n}\n"
         } else null
+        val initializer = if (extract) "    val result = /* 😀 */ (2 + 3) * probe() + next()"
+            else "    val result = /* 😀 */ local * probe() + next()"
+        val declaration = "    val local = 2 + 3"
+        if (localInitializer) {
+            val original = buildString {
+                appendLine("package $namespace")
+                appendLine()
+                appendLine("import fixture.testonly.TestOnly as TestDependency")
+                appendLine()
+                appendLine("private var trace = 0")
+                appendLine("private fun probe(): Int { trace = trace * 10 + 4; return 4 }")
+                appendLine("private fun next(): Int { trace = trace * 10 + 2; return 2 }")
+                appendLine("fun calculate(): Int {")
+                if (!extract) appendLine(declaration)
+                appendLine(initializer)
+                appendLine("    check($owner.fromJava().isNotEmpty() && TestDependency.token() == \"test\")")
+                appendLine("    return result * 100 + trace")
+                appendLine("}")
+                if (!extract && case.endsWith("-refused")) {
+                    appendLine("fun multipleReads(): Int {\n    val many = 2 + 3\n    val result = many + many\n    return result\n}")
+                    appendLine("fun observable(): Int {\n    val effected = probe()\n    val result = effected * next()\n    return result\n}")
+                }
+            }
+            Files.writeString(root.resolve(testPath), original)
+        }
         val queriedPath = when (case) {
             "isolation", "main-isolated-error" -> "$mainPath/Isolation.kt".also { source ->
                 Files.writeString(root.resolve(source), "package $namespace\nimport fixture.testonly.TestOnly\nfun leak(): String = TestOnly.token()\n")
@@ -1297,6 +1328,10 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon(repository?.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
+            if (localInitializer) {
+                verifyKotlinTestLocalInitializer(daemon, start, authority, testPath, declaration, initializer, case, extract)
+                return@withSavedRefactoringDaemon
+            }
             if (testOrganize || testFormat) {
                 val formatter = if (testFormat) Path.of(requireNotNull(System.getenv("REFACTORKIT_KOTLIN_FORMATTER_JAR"))) else null
                 verifyKotlinTestDocument(daemon, start, authority, testPath, formatted ?: organized,
@@ -1501,6 +1536,95 @@ class KotlinDraftAssistSteps {
         if (withoutOutputs) Files.walk(root).use { paths ->
             assertFalse(paths.anyMatch { it.toString().endsWith(".class") || it.toString().endsWith(".kotlin_module") })
         }
+    }
+
+    private fun verifyKotlinTestLocalInitializer(
+        daemon: DaemonSession,
+        start: () -> JsonObject,
+        authority: JsonObject,
+        path: String,
+        declaration: String,
+        initializer: String,
+        mode: String,
+        extract: Boolean,
+    ) {
+        fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+        val operation = if (extract) "extractVariable" else "inlineVariable"
+        val feature = if (extract) "kotlinSavedTestExtractVariableLocalInitializer" else "kotlinSavedTestInlineVariableLocalInitializer"
+        val features = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+            .associate { it.getValue("name").jsonPrimitive.content to it["features"]?.jsonObject }
+        assertEquals(JsonPrimitive(true), features["refactor.preview"]?.get(feature))
+        assertEquals(JsonPrimitive(true), features["refactor.apply"]?.get("${feature}VerifiedApply"))
+        assertEquals(JsonPrimitive(true), features["patch.rollback"]?.get("${feature}RollbackDiagnostics"))
+        val file = root.resolve(path)
+        val journal = root.resolve(".refactorkit/transactions")
+        val original = Files.readString(file)
+        val lines = original.lines()
+        fun request(line: String, selected: String): JsonObject {
+            val row = lines.indexOf(line)
+            val column = line.indexOf(selected)
+            check(row >= 0 && column >= 0)
+            return JsonObject(authority + buildJsonObject {
+                put("operation", operation); put("languageId", "kotlin")
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                if (extract) {
+                    put("kotlinExtractVariableRange", buildJsonObject {
+                        put("path", path)
+                        put("range", buildJsonObject {
+                            put("start", position(column, row)); put("end", position(column + selected.length, row))
+                        })
+                    })
+                    put("arguments", buildJsonObject { put("newName", "extracted") })
+                } else put("kotlinInlineVariablePosition", buildJsonObject {
+                    put("path", path); put("position", position(column, row))
+                })
+            })
+        }
+        fun expectRefusal(method: String, params: JsonObject, reason: String) {
+            val refused = runCatching { call(method, params) }.exceptionOrNull() as? JsonRpcException
+            assertEquals(JsonPrimitive("kotlin.$operation$reason"), refused?.data?.jsonObject?.get("refusalCode"), refused.toString())
+            assertFalse(Files.exists(journal))
+            assertEquals(before, images())
+        }
+        if (mode.endsWith("-refused")) {
+            if (extract) {
+                expectRefusal("refactor.preview", request(initializer, "2 +"), "SelectionUnsupported")
+                expectRefusal("refactor.preview", request(initializer, "(2 + 3) * probe()"), "EvaluationOrderUnproven")
+            } else {
+                expectRefusal("refactor.preview", request("    val many = 2 + 3", "many"), "UsageCountUnsupported")
+                expectRefusal("refactor.preview", request("    val effected = probe()", "effected"), "EvaluationOrderUnproven")
+            }
+            return
+        }
+        val warm = mode.endsWith("-warm")
+        val target = if (extract || warm) initializer else declaration
+        val plan = call("refactor.preview", request(target, if (extract) "2 + 3" else "local"))
+        assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
+        assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
+        assertEquals(JsonPrimitive("test"), plan["sourceSetKind"])
+        assertEquals(JsonPrimitive(if (warm) "attested-main-output" else "saved-main-source-classes"), plan["javaEvidence"])
+        val edit = plan.getValue("structuredDiff").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("modifyFile"), edit["type"])
+        assertEquals(JsonPrimitive(path), edit["path"])
+        assertEquals(before, images())
+        assertFalse(Files.exists(journal))
+        val planId = "planId" to plan.getValue("planId")
+        assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+        expectRefusal("refactor.apply", JsonObject(authority + planId), "AuthorityStale")
+        val renewed = start()
+        assertEquals(authority["javaContext"], renewed["javaContext"])
+        val applied = call("refactor.apply", JsonObject(renewed + planId))
+        assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
+        assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
+        val expected = if (extract) original.replace(initializer, "    val extracted = 2 + 3\n" + initializer.replace("2 + 3", "extracted"))
+            else original.replace("$declaration\n", "").replace(initializer, initializer.replace("local", "(2 + 3)"))
+        assertEquals(expected, Files.readString(file))
+        assertEquals(before - setOf(Path.of(path)), images() - setOf(Path.of(path)))
+        val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+        assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
+        assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
+        assertEquals(before, images())
+        savedRefactoringRolledBack = true
     }
 
     private fun verifyKotlinTestDocument(

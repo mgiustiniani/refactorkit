@@ -18,7 +18,6 @@ import org.refactorkit.java.JavaEffectiveProjectContextProvider
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinCompilerExternalCallableUsage
-import org.refactorkit.kotlin.KotlinCompilerSavedNavigation
 import org.refactorkit.kotlin.KotlinJvmBuildModelIntegration
 import org.refactorkit.kotlin.KotlinJvmBuildModelProjector
 import org.refactorkit.kotlin.KotlinSemanticToolchain
@@ -51,11 +50,8 @@ internal object KotlinTestSourceReads {
         cancellation: SemanticCancellationToken,
         testSnapshot: ProjectSnapshot,
         captureImportScope: Boolean,
-        captureExternalJavaFields: Boolean,
-        savedNavigation: KotlinCompilerSavedNavigation?,
+        compiler: KotlinCompilerDiagnostics,
     ): MixedKotlinReadResult {
-        val baseCompiler = KotlinCompilerDiagnostics(toolchain, captureLocalVariables = false, captureExternalJavaFields = captureExternalJavaFields)
-        val compiler = savedNavigation?.let(baseCompiler::withSavedNavigation) ?: baseCompiler
         val saved = context.snapshot
         val workspace = saved.workspace.root
         fun unavailable(message: String) = MixedKotlinReadResult.Refused("kotlin.testReadScopeUnavailable", message)

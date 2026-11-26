@@ -25,6 +25,9 @@ object KotlinSavedLocalInitializerInlineVariable {
     const val REBIND_CAPABILITY = "kotlinSavedInlineVariableLocalInitializerLeaseRebind"
     const val APPLY_CAPABILITY = "kotlinSavedInlineVariableLocalInitializerVerifiedApply"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedInlineVariableLocalInitializerToolchain"
+    const val TEST_PREVIEW_CAPABILITY = "kotlinSavedTestInlineVariableLocalInitializer"
+    const val TEST_APPLY_CAPABILITY = "kotlinSavedTestInlineVariableLocalInitializerVerifiedApply"
+    const val TEST_ROLLBACK_CAPABILITY = "kotlinSavedTestInlineVariableLocalInitializerRollbackDiagnostics"
     const val LEASE_KIND = "kotlin-saved-inline-variable-local-initializer-v1"
     const val STALE_CODE = "kotlin.inlineVariableAuthorityStale"
 
@@ -109,9 +112,9 @@ object KotlinSavedLocalInitializerInlineVariable {
 
         val after = binding.previewEvidence(staged) ?: return unproven()
         val transformed = after.value ?: return unproven()
-        if (after.javaOutputHash != before.javaOutputHash || !verifiesInlining(transformed)) return unproven()
+        if (!after.sameClasspath(before) || !verifiesInlining(transformed)) return unproven()
         val (lease, gate) = binding.authorize(
-            "inlineVariable", LEASE_KIND, TOOLCHAIN_ATTRIBUTE, staged, edit, before.javaOutputHash,
+            "inlineVariable", LEASE_KIND, TOOLCHAIN_ATTRIBUTE, staged, edit, before,
             verifiesBefore = {
                 it.symbols?.symbols?.contains(local) == true && it.usages.filter { usage -> usage.targetId == local.id } == listOf(read) &&
                     initializer in it.initializerExpressions && consumer in it.initializerExpressions
