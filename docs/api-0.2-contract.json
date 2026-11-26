@@ -597,7 +597,9 @@
           "kotlinSavedPrivateCursorRename": true,
           "kotlinSavedPrivateRenameLeaseRebind": true,
           "kotlinSavedParameterCursorRename": true,
-          "kotlinSavedLocalVariableCursorRename": true
+          "kotlinSavedLocalVariableCursorRename": true,
+          "kotlinSavedOrganizeImports": true,
+          "kotlinSavedOrganizeImportsLeaseRebind": true
         }
       },
       {
@@ -3049,7 +3051,8 @@
         "requiresProject": true,
         "writesWorkspace": true,
         "features": {
-          "kotlinSavedPrivateRenameVerifiedApply": true
+          "kotlinSavedPrivateRenameVerifiedApply": true,
+          "kotlinSavedOrganizeImportsVerifiedApply": true
         }
       },
       {

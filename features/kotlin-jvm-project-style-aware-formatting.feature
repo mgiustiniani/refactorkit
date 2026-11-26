@@ -162,3 +162,16 @@ Business Need: Apply a snapshot-bound Kotlin import layout to retained directive
       | evidence condition                                            | refusal code                    |
       | stale because the style fingerprint changed after the snapshot | kotlin.classpathEvidenceChanged |
       | a symbolic link instead of a no-follow regular file            | kotlin.classpathEvidenceChanged |
+
+  @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-organize-imports-retains-alias-wildcard-and-style
+  Scenario Outline: Saved Kotlin organize imports retains alias wildcard and style
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon organizes Kotlin imports in a saved "<block>" import block
+    Then managed import organization preserves the expected bindings and workspace bytes
+
+    Examples:
+      | build  | block    |
+      | Gradle | plain    |
+      | Maven  | plain    |
+      | Gradle | comments |
+      | Maven  | comments |

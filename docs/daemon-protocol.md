@@ -330,6 +330,52 @@ changes require a new preview. Gradle synchronization can be reused for
 the identical context. After Apply, `patch.rollback` uses the returned
 `transactionId` to restore the original bytes and detects conflicting edits.
 
+Saved Kotlin/JVM Organize Imports
+
+Discover this row through `refactor.preview.features.kotlinSavedOrganizeImports`
+and enable Apply only when
+`refactor.apply.features.kotlinSavedOrganizeImportsVerifiedApply` is true.
+Use `refactor.preview` with `operation: "organizeImports"`,
+`languageId: "kotlin"`, `arguments: {"file": "<workspace-relative .kt>"}`
+and `sourceAuthority: {"kind": "saved-snapshot"}`. Supply the current
+`expectedSnapshotHash`, `expectedIndexGeneration`, `semanticLease` and
+evaluated Maven or synchronized Gradle `javaContext`.
+
+A successful preview returns `planId`, `managedWriteAuthority: "managed-stable"`
+and `contextHash`. K2 checks each explicit directive proposed for removal
+and compares ordered bindings for the complete staged edit. Retained
+aliased and wildcard directives preserve their bytes. Wildcards are
+retained. Layout follows captured `.editorconfig` with the supported
+`ij_kotlin_imports_layout` grammar or captured official Gradle style.
+An uncaptured ancestor style file or a comment inside or adjoining the
+import block produces a refusal. Comments elsewhere in the file are
+outside the edited range.
+
+Apply sends `planId`, the original snapshot and context, and a current
+Kotlin lease and index generation. When
+`refactor.preview.features.kotlinSavedOrganizeImportsLeaseRebind` is
+true, the same pending plan can be applied in the same daemon after
+`kotlin.semantic.stop` and `kotlin.semantic.start` with identical
+saved snapshot, JVM context and toolchain. Fetch the new generation from
+`index.status`. The old lease is refused and synchronized Gradle context
+can be reused. The gate rechecks bindings and style under the workspace
+lock. Use `patch.rollback` with the returned `transactionId` to restore
+the original bytes.
+
+Preview carries the project-style warning in `warnings` (array of
+strings). Its `diagnosticsAfterPreview` entries have `severity`
+(`ERROR`, `WARNING`, or `INFO`) and `message`, with optional `code`,
+`evidence`, `category`, `file` and one-based `line`. Apply carries
+verified `diagnostics` with `severity` (`error`, `warning`, or
+`information`) and `message`. Fields `code`, `path`, `line`,
+`column`, `evidence` and `category` are nullable. Line and column are
+one-based. `diagnosticsTruncated` is a boolean. The project-style warning
+belongs to the preview. For planning refusals, `error.data.refusalCode` distinguishes
+`kotlin.organizeImportsStyleUnavailable` and
+`kotlin.organizeImportsStyleUnsupported` from
+`kotlin.organizeImportsShapeUnsupported`.
+[ARC42](arc42/appendix-requirements.adoc) owns integrated qualification.
+
 Java `hover` returns the exact selected range, binding-derived Java
 signature, qualified identity, bounded Javadoc and warning-derived completeness.
 Java `references` uses the same authority, accepts `includeDeclaration`

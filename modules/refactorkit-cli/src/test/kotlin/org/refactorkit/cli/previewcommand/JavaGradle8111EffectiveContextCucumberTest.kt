@@ -43,6 +43,7 @@ import org.junit.platform.suite.api.Suite
 @SelectClasspathResource("kotlin-jvm-mixed-references.feature")
 @SelectClasspathResource("kotlin-jvm-draft-assist.feature")
 @SelectClasspathResource("kotlin-jvm-saved-private-rename.feature")
+@SelectClasspathResource("kotlin-jvm-project-style-aware-formatting.feature")
 @SelectClasspathResource("java-27-maven-semantic-analysis-refusal.feature")
 @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "org.refactorkit.cli.previewcommand")
 @ConfigurationParameter(
@@ -62,6 +63,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#managed-kotlin-apply-reports-the-transaction-compiler-attestation or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-parameter-rename-updates-proven-named-labels or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-local-rename-preserves-lexical-binding or " +
+        "@REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-organize-imports-retains-alias-wildcard-and-style or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-composite-resync-retains-parent-owned-artifacts-after-run or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-selected-context-retains-build-tree-project-path-across-compilation or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#aggregate-gradle-context-exports-the-evaluated-build-tree-project-path or " +
@@ -520,12 +522,127 @@ class KotlinDraftAssistSteps {
         assertEquals(before, images())
     }
 
+    @When("the daemon organizes Kotlin imports in a saved {string} import block")
+    fun organizeSavedImports(block: String) {
+        val file = root.resolve(path)
+        val packageLine = Files.readAllLines(file).first()
+        val java = if (maven) "Runner" else "Main"
+        val style = root.resolve(if (maven) "app/.editorconfig" else ".editorconfig")
+        Files.writeString(style, "root = true\n\n[*.kt]\nij_kotlin_imports_layout = ^,java.util.**,*\n")
+        val body = """
+            object Greeter {
+                @JvmStatic fun message(): String {
+                    // Preserve this comment and the Java call.
+                    return StringJoiner("|").add($java.fromJava()).add(Stamp.ofEpochSecond(0L).toString()).toString()
+                }
+            }
+        """.trimIndent() + "\n"
+        val comment = if (block == "comments") "// Keep attached to the following import\n" else ""
+        val original = "$packageLine\n\nimport java.util.*\n${comment}import java.time.LocalDate\nimport java.time.Instant as Stamp\n\n$body"
+        Files.writeString(file, original)
+        before = images()
+        val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
+        DaemonSession().use { daemon ->
+            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+            val opened = call("project.open", buildJsonObject {
+                put("root", root.toString())
+                if (maven) put("mavenRepository", setting("MAVEN_REPOSITORY"))
+            })
+            if (!maven) {
+                val sync = call("project.sync", buildJsonObject {
+                    put("buildSystem", "gradle")
+                    put("allowBuildExecution", true)
+                    put("expectedSnapshotHash", opened.getValue("snapshotHash"))
+                    put("gradleExecutable", setting("GRADLE"))
+                    put("gradleUserHome", Files.createDirectory(temp.resolve("gradle-import-home")).toString())
+                    put("sdkHome", compiler.getValue("jdkHome"))
+                })
+                assertEquals(JsonPrimitive("synchronized"), sync["status"], sync.toString())
+            }
+            fun start(): JsonObject {
+                val started = call("kotlin.semantic.start", compiler)
+                val snap = started.getValue("snapshotHash")
+                val context = call("project.context.aggregate", buildJsonObject {
+                    put("sdkHome", compiler.getValue("jdkHome"))
+                    put("expectedSnapshotHash", snap)
+                })
+                assertEquals(JsonPrimitive("available"), context["status"], context.toString())
+                return buildJsonObject {
+                    put("expectedSnapshotHash", snap)
+                    put("expectedIndexGeneration", call("index.status").getValue("generation"))
+                    put("semanticLease", started.getValue("semanticLease"))
+                    put("javaContext", buildJsonObject {
+                        put("sdkHome", compiler.getValue("jdkHome"))
+                        put("expectedContextHash", context.getValue("contextHash"))
+                        put("contextSchemaVersion", context.getValue("schemaVersion"))
+                    })
+                }
+            }
+            val authority = start()
+            val request = JsonObject(authority + buildJsonObject {
+                put("operation", "organizeImports")
+                put("languageId", "kotlin")
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                put("arguments", buildJsonObject { put("file", path) })
+            })
+            val journal = root.resolve(".refactorkit/transactions")
+            val preview = runCatching { call("refactor.preview", request) }
+            if (block == "comments") {
+                val refusal = preview.exceptionOrNull() as? JsonRpcException
+                    ?: error("Expected a comment-preserving refusal, observed ${preview.getOrNull()}")
+                assertEquals(JsonPrimitive("kotlin.organizeImportsShapeUnsupported"),
+                    refusal.data?.jsonObject?.get("refusalCode"), refusal.message)
+                assertFalse(Files.exists(journal))
+            } else {
+                val plan = preview.getOrThrow()
+                assertEquals(JsonPrimitive("PREVIEW"), plan["status"])
+                assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
+                assertTrue(plan.getValue("warnings").jsonArray.any { ".editorconfig" in it.jsonPrimitive.content })
+                assertEquals(before, images())
+                assertFalse(Files.exists(journal))
+                assertTrue(plan.getValue("diagnosticsAfterPreview").jsonArray.none {
+                    it.jsonObject["severity"] == JsonPrimitive("ERROR")
+                })
+                val planId = "planId" to plan.getValue("planId")
+                assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+                val refused = runCatching { call("refactor.apply", JsonObject(authority + planId)) }
+                    .exceptionOrNull() as? JsonRpcException ?: error("Expected old Kotlin lease refusal")
+                assertEquals(JsonPrimitive("kotlin.organizeImportsAuthorityStale"), refused.data?.jsonObject?.get("refusalCode"))
+                assertEquals(before, images())
+                assertFalse(Files.exists(journal))
+                val resumed = start()
+                assertEquals(authority["javaContext"], resumed["javaContext"])
+                assertEquals(authority["expectedSnapshotHash"], resumed["expectedSnapshotHash"])
+                assertTrue(authority["semanticLease"] != resumed["semanticLease"])
+                assertTrue(authority["expectedIndexGeneration"] != resumed["expectedIndexGeneration"])
+                val result = call("refactor.apply", JsonObject(resumed + planId))
+                assertEquals(JsonPrimitive("applied"), result["status"])
+                assertTrue(result.getValue("diagnostics").jsonArray.none {
+                    it.jsonObject["severity"] == JsonPrimitive("error")
+                }, result.toString())
+                assertEquals("$packageLine\n\nimport java.time.Instant as Stamp\n\nimport java.util.*\n\n$body", Files.readString(file))
+                val rolled = call("patch.rollback", buildJsonObject { put("transactionId", result.getValue("transactionId")) })
+                assertEquals(JsonPrimitive("rolledBack"), rolled["status"])
+            }
+            val caps = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+                .associateBy { it.getValue("name").jsonPrimitive.content }
+            assertEquals(JsonPrimitive(true), caps.getValue("refactor.preview")["features"]?.jsonObject?.get("kotlinSavedOrganizeImports"))
+            assertEquals(JsonPrimitive(true), caps.getValue("refactor.preview")["features"]?.jsonObject?.get("kotlinSavedOrganizeImportsLeaseRebind"))
+            assertEquals(JsonPrimitive(true), caps.getValue("refactor.apply")["features"]?.jsonObject?.get("kotlinSavedOrganizeImportsVerifiedApply"))
+        }
+    }
+
+    @Then("managed import organization preserves the expected bindings and workspace bytes")
+    fun verifyOrganizeImports() {
+        assertEquals(before, images())
+    }
+
     private fun position(column: Int, line: Int = 3) = buildJsonObject { put("line", line); put("character", column) }
 
     private fun range(start: Int, end: Int) = buildJsonObject { put("start", position(start)); put("end", position(end)) }
 
     private fun tracked(path: Path) = Files.isRegularFile(path) && (
-        path.fileName.toString() in setOf("pom.xml", "build.gradle", "settings.gradle") ||
+        path.fileName.toString() in setOf("pom.xml", "build.gradle", "settings.gradle", ".editorconfig") ||
             path.fileName.toString().substringAfterLast('.') in setOf("java", "kt", "class", "jar", "kotlin_module")
         )
 

@@ -1,16 +1,21 @@
 package org.refactorkit.kotlin
 
+import org.refactorkit.core.AuthoritativeDiagnosticsEvaluation
+import org.refactorkit.core.AuthoritativeDiagnosticsProvider
 import org.refactorkit.core.BuildModelStatus
 import org.refactorkit.core.ClasspathEvidence
 import org.refactorkit.core.ClasspathEvidenceKind
 import org.refactorkit.core.Diagnostic
+import org.refactorkit.core.DiagnosticsGate
 import org.refactorkit.core.FileEdit
 import org.refactorkit.core.PatchPlan
 import org.refactorkit.core.PatchStatus
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.RefactoringEvidence
 import org.refactorkit.core.RiskLevel
+import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourceFile
+import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourceRange
 import org.refactorkit.core.TextEdit
 import org.refactorkit.core.TextEdits
@@ -27,7 +32,43 @@ class KotlinOrganizeImportsPlanner(
 ) {
     fun diagnostics(snapshot: ProjectSnapshot): List<Diagnostic> = kotlin.diagnostics(snapshot)
 
-    fun preview(snapshot: ProjectSnapshot, path: Path): PatchPlan {
+    fun preview(snapshot: ProjectSnapshot, path: Path): PatchPlan =
+        plan(snapshot, path, kotlin::compilerDiagnostics)
+
+    /** Replays one compiler and one binding proof inside PatchEngine's authoritatively locked phases. */
+    fun previewWithGate(
+        snapshot: ProjectSnapshot,
+        path: Path,
+        cancellation: SemanticCancellationToken,
+        analyze: (ProjectSnapshot, SemanticCancellationToken) -> KotlinCompilerDiagnosticsResult?,
+    ): Pair<PatchPlan, DiagnosticsGate?> {
+        var previewFingerprint: SemanticFingerprint? = null
+        val plan = plan(snapshot, path, { analyze(it, cancellation) }) { previewFingerprint = it }
+        val expected = previewFingerprint ?: return plan to null
+        val staged = WorkspaceEditSimulator.apply(snapshot, plan.workspaceEdit)
+        val gate = DiagnosticsGate.authoritative("kotlin-saved-organize-imports-v1", AuthoritativeDiagnosticsProvider { candidate ->
+            val source = candidate.files.singleOrNull { it.path == path }
+            check(source != null && !hasUncapturedStyle(candidate, source) &&
+                candidate.hash in setOf(snapshot.hash, staged.hash)) {
+                "kotlin.organizeImportsEvidenceChanged: source or style no longer matches preview"
+            }
+            val compiler = analyze(candidate, SemanticCancellationToken.NONE) as? KotlinCompilerDiagnosticsResult.Available
+            check(compiler != null && compiler.symbolFailure == null && compiler.symbols != null &&
+                compiler.diagnostics.none { it.severity == Diagnostic.Severity.ERROR } &&
+                semanticFingerprint(compiler, candidate) == expected) {
+                "kotlin.organizeImportsEvidenceChanged: K2 bindings no longer match preview"
+            }
+            AuthoritativeDiagnosticsEvaluation(candidate, compiler.diagnostics)
+        })
+        return plan to gate
+    }
+
+    private fun plan(
+        snapshot: ProjectSnapshot,
+        path: Path,
+        analyze: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult?,
+        confirm: ((SemanticFingerprint) -> Unit)? = null,
+    ): PatchPlan {
         val normalizedPath = path.normalize()
         val source = snapshot.files.singleOrNull { it.path.normalize() == normalizedPath }
             ?: return refused(snapshot, "kotlin.organizeImportsFileMissing", "Kotlin organize imports target is absent")
@@ -40,7 +81,11 @@ class KotlinOrganizeImportsPlanner(
             snapshot, "kotlin.organizeImportsSourceOwnershipUnavailable",
             "Kotlin organize imports requires one authoritative non-generated source root",
         )
-        val before = when (val result = kotlin.compilerDiagnostics(snapshot)) {
+        if (confirm != null && hasUncapturedStyle(snapshot, source)) return refused(
+            snapshot, "kotlin.organizeImportsStyleUnavailable", "An ancestor style file has no captured project evidence",
+        )
+        val before = when (val result = analyze(snapshot)) {
+            null -> return refused(snapshot, "kotlin.organizeImportsEvidenceUnavailable", "Bound K2 evidence is unavailable")
             is KotlinCompilerDiagnosticsResult.Available -> result
             is KotlinCompilerDiagnosticsResult.Refused -> return refused(
                 snapshot, result.reason.code ?: "kotlin.organizeImportsEvidenceUnavailable", result.reason.message,
@@ -85,7 +130,8 @@ class KotlinOrganizeImportsPlanner(
             val counterfactual = runCatching { WorkspaceEditSimulator.apply(snapshot, removal) }.getOrElse {
                 return refused(snapshot, "kotlin.organizeImportsPreviewInvalid", it.message ?: "Invalid import preview")
             }
-            when (val result = kotlin.compilerDiagnostics(counterfactual)) {
+            when (val result = analyze(counterfactual)) {
+                null -> return refused(snapshot, "kotlin.organizeImportsCounterfactualUnavailable", "Bound K2 evidence is unavailable")
                 is KotlinCompilerDiagnosticsResult.Refused -> return refused(
                     snapshot, result.reason.code ?: "kotlin.organizeImportsCounterfactualUnavailable",
                     result.reason.message,
@@ -134,7 +180,8 @@ class KotlinOrganizeImportsPlanner(
         val staged = runCatching { WorkspaceEditSimulator.apply(snapshot, workspaceEdit) }.getOrElse {
             return refused(snapshot, "kotlin.organizeImportsPreviewInvalid", it.message ?: "Invalid import preview")
         }
-        val after = when (val result = kotlin.compilerDiagnostics(staged)) {
+        val after = when (val result = analyze(staged)) {
+            null -> return refused(snapshot, "kotlin.organizeImportsStagedEvidenceUnavailable", "Bound K2 evidence is unavailable")
             is KotlinCompilerDiagnosticsResult.Available -> result
             is KotlinCompilerDiagnosticsResult.Refused -> return refused(
                 snapshot, result.reason.code ?: "kotlin.organizeImportsStagedEvidenceUnavailable", result.reason.message,
@@ -157,6 +204,7 @@ class KotlinOrganizeImportsPlanner(
             snapshot, "kotlin.organizeImportsBindingSubstitution",
             "Organized imports change a compiler-resolved declaration or usage binding", after.diagnostics,
         )
+        confirm?.invoke(baselineFingerprint)
         return PatchPlan(
             operation = "organizeImports", status = PatchStatus.PREVIEW, snapshotHash = snapshot.hash,
             confidence = 0.99, requiresUserApproval = true,
@@ -192,25 +240,36 @@ class KotlinOrganizeImportsPlanner(
                 declaration.jvmName, declaration.jvmDescriptor,
             ).joinToString("\u0000")
         }
-        val internal = result.usages.filterNot { isImport(it.location.path, it.location.range) }.map {
-            listOf(it.location.path.normalize(), it.targetId.value, selection(it.location.path, it.location.range))
-                .joinToString("\u0000")
-        }.sorted()
-        val externalTypes = result.externalTypeUsages.filterNot {
-            isImport(it.location.path, it.location.range)
-        }.map {
-            listOf(it.location.path.normalize(), it.jvmBinaryName, selection(it.location.path, it.location.range))
-                .joinToString("\u0000")
-        }.sorted()
-        val externalCallables = result.externalCallableUsages.filterNot {
-            isImport(it.location.path, it.location.range)
-        }.map {
-            listOf(
-                it.location.path.normalize(), it.jvmOwner, it.callableName, it.jvmDescriptor,
-                selection(it.location.path, it.location.range),
-            ).joinToString("\u0000")
-        }.sorted()
+        fun <T> ordered(
+            uses: List<T>,
+            location: (T) -> SourceLocation,
+            binding: (T) -> List<String>,
+        ): List<String> = uses.mapNotNull {
+            val position = location(it)
+            if (isImport(position.path, position.range)) return@mapNotNull null
+            position to (listOf(position.path.normalize().toString()) + binding(it) +
+                selection(position.path, position.range)).joinToString("\u0000")
+        }.sortedWith(compareBy({ it.first.path.normalize().toString() }, { it.first.range.start }, { it.second }))
+            .map { it.second }
+        val internal = ordered(result.usages, { it.location }) { listOf(it.targetId.value) }
+        val externalTypes = ordered(result.externalTypeUsages, { it.location }) { listOf(it.jvmBinaryName) }
+        val externalCallables = ordered(result.externalCallableUsages, { it.location }) {
+            listOf(it.jvmOwner, it.callableName, it.jvmDescriptor)
+        }
         return SemanticFingerprint(symbols, internal, externalTypes, externalCallables)
+    }
+
+    private fun hasUncapturedStyle(snapshot: ProjectSnapshot, source: SourceFile): Boolean {
+        val root = snapshot.workspace.root.toAbsolutePath().normalize()
+        val captured = snapshot.classpathEvidence.filter { it.kind == ClasspathEvidenceKind.DECLARATION_FILE }
+            .mapTo(hashSetOf()) { root.resolve(it.path).normalize() }
+        val directory = root.resolve(source.path).normalize().parent
+        return generateSequence(directory) { it.parent }.takeWhile { it.startsWith(root) }.any { ancestor ->
+            STYLE_FILES.any { name ->
+                val style = ancestor.resolve(name)
+                !Files.notExists(style, LinkOption.NOFOLLOW_LINKS) && style !in captured
+            }
+        }
     }
 
     private fun projectStyle(snapshot: ProjectSnapshot, source: SourceFile): StyleResult {
