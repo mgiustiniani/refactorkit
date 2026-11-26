@@ -350,7 +350,7 @@ class KotlinCompilerDiagnostics private constructor(
         )
         val projectClasspath = resolveClasspath(snapshot, sourceSets.flatMap { it.classpathEntries }.distinct())
             .getOrElse { return KotlinCompilerDiagnosticsResult.Refused(it.asDiagnostic(), attestation()) }
-        val stdlib = compilerStdlib() ?: return refused(
+        val stdlib = semanticStandardLibrary() ?: return refused(
             "kotlin.compilerStdlibUnavailable",
             "Kotlin compiler semantics require an explicitly attested matching stdlib runtime",
             attestation(),
@@ -1183,7 +1183,8 @@ class KotlinCompilerDiagnostics private constructor(
         diagnostics.sortedWith(compareBy({ it.location?.path?.toString().orEmpty() }, { it.location?.range?.start?.line ?: -1 }, { it.code.orEmpty() }))
     }
 
-    private fun compilerStdlib(): Path? {
+    /** The attested runtime JAR added to the semantic JVM classpath. */
+    fun semanticStandardLibrary(): Path? {
         val expected = "kotlin-stdlib-${toolchain.provenance.kotlinVersion}.jar"
         return toolchain.compilerClasspath.singleOrNull { path ->
             path.fileName.toString() == expected && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) &&

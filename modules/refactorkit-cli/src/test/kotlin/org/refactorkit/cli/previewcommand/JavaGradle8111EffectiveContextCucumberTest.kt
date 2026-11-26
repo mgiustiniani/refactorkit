@@ -63,6 +63,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-imports-unique-types-from-the-selected-compile-scope or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-authorizes-only-a-closed-private-function-rename or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#managed-kotlin-apply-reports-the-transaction-compiler-attestation or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-parameter-rename-updates-proven-named-labels or " +
@@ -152,7 +153,12 @@ class KotlinDraftAssistSteps {
     @When("the daemon checks the missing Kotlin import in an immutable draft")
     fun missingImport() = runQueries(extended = false, quickFix = true)
 
-    private fun runQueries(extended: Boolean, quickFix: Boolean = false) {
+    @When("the daemon checks JAR and source imports, collisions and classpath drift in the selected compile scope")
+    fun scopedMissingImport() = runQueries(extended = false, quickFix = true, scopedImports = true)
+
+    private fun runQueries(extended: Boolean, quickFix: Boolean = false, scopedImports: Boolean = false) {
+        val importFixture = if (scopedImports) installScopedImportFixture() else null
+        if (scopedImports) before = images()
         val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
         DaemonSession().use { daemon ->
             fun call(method: String, params: JsonObject) = daemon.dispatch(method, params).jsonObject
@@ -160,7 +166,7 @@ class KotlinDraftAssistSteps {
                 .single { it["name"] == JsonPrimitive("intelligence.query") }
             val opened = call("project.open", buildJsonObject {
                 put("root", root.toString())
-                if (maven) put("mavenRepository", setting("MAVEN_REPOSITORY"))
+                if (maven) put("mavenRepository", importFixture?.first?.toString() ?: setting("MAVEN_REPOSITORY"))
             })
             if (!maven) {
                 val sync = call("project.sync", buildJsonObject {
@@ -201,6 +207,51 @@ class KotlinDraftAssistSteps {
                         "expectedDocumentVersion" to JsonPrimitive(version),
                         "expectedDocumentSha256" to JsonPrimitive(sha(text.toByteArray())),
                     )) to text
+                }
+                if (importFixture != null) {
+                    val allowed = linkedMapOf(
+                        "BinaryWidget" to "external.widgets.BinaryWidget",
+                        "SourceWidget" to "workspace.shared.SourceWidget",
+                        "LocalWidget" to "workspace.local.LocalWidget",
+                    )
+                    for ((name, expected) in allowed) {
+                        val (query, text) = missingType(name, 35)
+                        val result = call("intelligence.query", query)
+                        assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+                        val action = result.getValue("actions").jsonArray.single().jsonObject
+                        assertEquals(JsonPrimitive(expected), action["qualifiedName"])
+                        assertEquals(JsonPrimitive("editor-buffer"), action["writeAuthority"])
+                        assertEquals(JsonPrimitive("\nimport $expected\n"), action.getValue("edit").jsonObject["newText"])
+                        val document = result.getValue("sourceAuthority").jsonObject.getValue("documents").jsonArray.single().jsonObject
+                        assertEquals(JsonPrimitive(35), document["version"])
+                        assertEquals(JsonPrimitive(sha(text.toByteArray())), document["contentSha256"])
+                        assertFalse("planId" in result || "transactionId" in result)
+                    }
+                    assertEquals(JsonPrimitive(true), capability.getValue("features").jsonObject["kotlinDraftAddMissingImportJarAndWorkspaceTypes"])
+                    val denied = linkedMapOf(
+                        "Clash" to "kotlin.missingImportAmbiguous",
+                        "DuplicateWidget" to "kotlin.missingImportAmbiguous",
+                        "HiddenWidget" to "kotlin.missingImportUnavailable",
+                    )
+                    for ((name, expected) in denied) {
+                        val result = call("intelligence.query", missingType(name, 36).first)
+                        assertEquals(JsonPrimitive(expected), result.getValue("error").jsonObject["code"], result.toString())
+                        assertFalse("actions" in result)
+                    }
+                    val (query, _) = missingType("BinaryWidget", 37)
+                    val archive = importFixture.second
+                    val bytes = Files.readAllBytes(archive)
+                    try {
+                        Files.write(archive, byteArrayOf(1), StandardOpenOption.APPEND)
+                        val result = call("intelligence.query", query)
+                        assertEquals(JsonPrimitive("refused"), result["status"], result.toString())
+                        val code = result.getValue("error").jsonObject.getValue("code").jsonPrimitive.content
+                        assertTrue(code.endsWith("Stale") || code.endsWith("EvidenceChanged"), result.toString())
+                        assertFalse("actions" in result)
+                    } finally {
+                        Files.write(archive, bytes)
+                    }
+                    return
                 }
                 val (request, text) = missingType("LocalDate", 31)
                 val proposed = call("intelligence.query", request)
@@ -265,6 +316,92 @@ class KotlinDraftAssistSteps {
             staleContext = call("intelligence.query", JsonObject(hoverRequest + ("javaContext" to
                 JsonObject(authority + ("expectedContextHash" to old)))))
         }
+    }
+
+    private fun installScopedImportFixture(): Pair<Path, Path> {
+        val artifacts = linkedMapOf(
+            "import-types" to listOf("BinaryWidget", "Clash", "DuplicateWidget"),
+            "import-duplicate" to listOf("DuplicateWidget"),
+        ).mapValues { (artifact, classNames) ->
+            val classes = Files.createDirectory(temp.resolve(artifact))
+            val inputs = classNames.map { name ->
+                Files.writeString(classes.resolve("$name.java"), "package external.widgets; public final class $name {}")
+            }
+            val javac = requireNotNull(ToolProvider.getSystemJavaCompiler())
+            assertEquals(0, javac.run(null, null, null, "-d", classes.toString(), *inputs.map(Path::toString).toTypedArray()))
+            classes.resolve("$artifact.jar").also { jar ->
+                JarOutputStream(Files.newOutputStream(jar)).use { output ->
+                    for (name in classNames) {
+                        val entry = "external/widgets/$name.class"
+                        output.putNextEntry(JarEntry(entry))
+                        Files.copy(classes.resolve(entry), output)
+                        output.closeEntry()
+                    }
+                }
+            }
+        }
+        fun fixture(path: String, contents: String) {
+            val file = root.resolve(path)
+            Files.createDirectories(file.parent)
+            Files.writeString(file, contents)
+        }
+        fixture("shared/src/main/java/workspace/shared/SourceWidget.java",
+            "package workspace.shared; public final class SourceWidget {}")
+        fixture("shared/src/main/java/workspace/shared/Clash.java",
+            "package workspace.shared; public final class Clash {}")
+        val hidden = if (maven) "hidden" else "app"
+        fixture("$hidden/src/main/java/workspace/hidden/HiddenWidget.java",
+            "package workspace.hidden; public final class HiddenWidget {}")
+        val kotlinRoot = if (maven) "app" else "lib"
+        fixture("$kotlinRoot/src/main/kotlin/workspace/local/LocalWidget.kt",
+            "package workspace.local\nclass LocalWidget\nprivate val existing: LocalWidget? = null\n")
+
+        val offline = Path.of(setting("MAVEN_REPOSITORY"))
+        if (!maven) {
+            val settings = root.resolve("settings.gradle")
+            Files.writeString(settings, "\ninclude 'shared'\n", StandardOpenOption.APPEND)
+            fixture("shared/build.gradle", "plugins { id 'java-library' }\njava { toolchain { languageVersion = JavaLanguageVersion.of(21) } }\n")
+            val files = artifacts.values.joinToString(", ") { JsonPrimitive(it.toString()).toString() }
+            Files.writeString(root.resolve("lib/build.gradle"),
+                "\ndependencies { implementation project(':shared'); implementation files($files) }\n", StandardOpenOption.APPEND)
+            return offline to artifacts.getValue("import-types")
+        }
+        val reactor = root.resolve("pom.xml")
+        Files.writeString(reactor, Files.readString(reactor).replace("</modules>", "<module>shared</module><module>hidden</module></modules>"))
+        for (module in listOf("shared", "hidden")) {
+            fixture("$module/pom.xml", """
+                <project>
+                  <modelVersion>4.0.0</modelVersion>
+                  <parent><groupId>ide.mixed</groupId><artifactId>mixed-jvm</artifactId><version>1.0</version></parent>
+                  <artifactId>$module</artifactId>
+                  <properties><maven.compiler.release>21</maven.compiler.release></properties>
+                  <build><plugins><plugin><groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId><version>3.14.1</version>
+                  </plugin></plugins></build>
+                </project>
+            """.trimIndent())
+        }
+        val repository = Files.createDirectory(temp.resolve("import-maven-repository"))
+        Files.walk(offline).use { paths ->
+            paths.filter { Files.isRegularFile(it) }.forEach { source ->
+                val target = repository.resolve(offline.relativize(source))
+                Files.createDirectories(target.parent)
+                Files.copy(source, target)
+            }
+        }
+        val declarations = artifacts.entries.joinToString("\n") { (artifact, jar) ->
+            val location = Files.createDirectories(repository.resolve("fixture/imports/$artifact/1"))
+            Files.copy(jar, location.resolve("$artifact-1.jar"))
+            val coordinates = "<groupId>fixture.imports</groupId><artifactId>$artifact</artifactId><version>1</version>"
+            Files.writeString(location.resolve("$artifact-1.pom"), "<project><modelVersion>4.0.0</modelVersion>$coordinates</project>")
+            "<dependency>$coordinates</dependency>"
+        }
+        val pom = root.resolve("app/pom.xml")
+        val shared = "<dependency><groupId>ide.mixed</groupId><artifactId>shared</artifactId><version>1.0</version></dependency>"
+        Files.writeString(pom, Files.readString(pom).replace("</dependencies>", "$shared$declarations</dependencies>"))
+        val runner = root.resolve("app/src/main/java/pkg/Runner.java")
+        Files.writeString(runner, Files.readString(runner).replace("Greeter.message()", "fromJava()"))
+        return repository to repository.resolve("fixture/imports/import-types/1/import-types-1.jar")
     }
 
     @Then("draft assistance returns the exact ranges and refuses stale authority without writing the workspace")

@@ -1552,7 +1552,7 @@ class DaemonSession(
                     overlay, operation, path, SourcePosition(line, character), limit, context.view.contextHash, cancellation,
                     quickFixContext = context.takeIf { quickFix },
                 ) { snapshot ->
-                    MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, cancellation, namedDiagnostics = quickFix)
+                    MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, cancellation, captureImportScope = quickFix)
                 }
             }
             overlay to assist
@@ -5030,6 +5030,7 @@ class DaemonSession(
                     "kotlinDraftReceiverCompletion" to true,
                     "kotlinDraftJvmBindingHover" to true,
                     "kotlinDraftAddMissingImport" to true,
+                    "kotlinDraftAddMissingImportJarAndWorkspaceTypes" to true,
                     "mixedJvmJavaContext" to true,
                     "typeDefinitionAtPosition" to true,
                     "javaSavedSnapshotTypeDefinition" to true,

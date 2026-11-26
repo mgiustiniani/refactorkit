@@ -33,3 +33,14 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | build        |
       | Maven        |
       | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-imports-unique-types-from-the-selected-compile-scope
+  Scenario Outline: Draft Kotlin imports unique types from the selected compile scope
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon checks JAR and source imports, collisions and classpath drift in the selected compile scope
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

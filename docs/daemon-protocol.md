@@ -269,15 +269,25 @@ The daemon compares both against the supplied immutable overlay.
 response's overlay, version and content hash with the current buffers before
 displaying and again before applying the action.
 
-The first scope is a single K2 unresolved reference at an unqualified
-property type in a saved Kotlin source with an unsaved overlay. The proposed
-type must be an exported top-level class in the selected JDK. The provider
-checks for same-name JVM binaries in the qualified platform and captured
-classpath and refuses competing occurrences in the source snapshot with
-`kotlin.missingImportAmbiguous`. It compiles the corrected draft and a
-fully-qualified control and verifies the exact K2 binding in both.
-`kotlin.missingImportUnavailable` covers unsupported shapes, candidate
-evidence gaps and failed compiler proof.
+The query covers one K2 unresolved reference at an unqualified property
+type in a saved Kotlin source with an unsaved overlay. The
+`kotlinDraftAddMissingImportJarAndWorkspaceTypes` flag additionally qualifies
+top-level types in compile-classpath JARs and workspace sources. The scope
+includes Kotlin declarations in the selected compiler source set, Java
+main sources in that module, and Java-only upstream main source sets
+visible on the effective Maven or evaluated Gradle compile path at the same
+source level. Exported JDK top-level types remain supported.
+
+The daemon accepts a single candidate across these origins. It compiles the
+corrected draft and a fully qualified control, then verifies the exact K2
+binding in both and checks for changes to the other recorded bindings.
+`kotlin.missingImportAmbiguous` covers competing types, duplicate binary
+origins and versioned class alternatives. `kotlin.missingImportUnavailable`
+covers unsupported shapes, missing compiler proof and types outside the
+selected compile scope, including downstream and test-only sources. Generated
+inputs, Kotlin types in upstream workspace modules, and classpaths implied
+only by JAR manifests are outside the qualified scope. Stale classpath
+evidence invalidates the bound context before a proposal is returned.
 
 Ready responses use `providerId: "kotlin-k2-draft-assist-v1"` and return one
 entry in `actions` with `id: "kotlin.addMissingImport"`, `title`,

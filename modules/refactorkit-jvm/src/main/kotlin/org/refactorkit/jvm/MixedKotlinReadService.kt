@@ -1,6 +1,7 @@
 package org.refactorkit.jvm
 
 import org.refactorkit.core.BuildModelStatus
+import org.refactorkit.core.DependencyScope
 import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.Module
 import org.refactorkit.core.ProjectSnapshot
@@ -32,6 +33,12 @@ enum class MixedKotlinJavaEvidence(val protocolId: String) {
     KOTLIN_ERRORS_BEFORE_JAVA("kotlin-errors-before-java"),
 }
 
+data class KotlinImportCompileScope(
+    val javaPaths: Set<Path>,
+    val kotlinPaths: Set<Path>,
+    val externalClasspath: List<Path>,
+)
+
 sealed interface MixedKotlinReadResult {
     data class Available(
         val compiler: KotlinCompilerDiagnosticsResult,
@@ -39,6 +46,7 @@ sealed interface MixedKotlinReadResult {
         val javaOutputHash: String?,
         val javaEvidence: MixedKotlinJavaEvidence,
         val kotlinBinaries: KotlinReferenceBinaries? = null,
+        val importScope: KotlinImportCompileScope? = null,
     ) : MixedKotlinReadResult
 
     data class Refused(val code: String, val message: String) : MixedKotlinReadResult
@@ -62,14 +70,14 @@ object MixedKotlinReadService {
         cancellation: SemanticCancellationToken,
         captureLocalVariables: Boolean = false,
         captureExternalJavaFields: Boolean = false,
-        namedDiagnostics: Boolean = false,
+        captureImportScope: Boolean = false,
     ): MixedKotlinReadResult {
         val saved = context.snapshot
         require(draft.workspace == saved.workspace && draft.buildModels == saved.buildModels &&
             draft.classpathEvidence == saved.classpathEvidence) { "Draft must preserve the bound project context" }
         return analyzeSnapshot(context, draft, path, toolchain, cancellation, captureReferenceBinaries = false,
             captureLocalVariables = captureLocalVariables, captureExternalJavaFields = captureExternalJavaFields,
-            namedDiagnostics = namedDiagnostics)
+            captureImportScope = captureImportScope)
     }
 
     private fun analyzeSnapshot(
@@ -81,7 +89,7 @@ object MixedKotlinReadService {
         captureReferenceBinaries: Boolean,
         captureLocalVariables: Boolean = false,
         captureExternalJavaFields: Boolean = false,
-        namedDiagnostics: Boolean = false,
+        captureImportScope: Boolean = false,
     ): MixedKotlinReadResult {
         if (cancellation.isCancellationRequested()) return cancelled()
         val kotlinOwner = snapshot.owningBuildSourceRoots(path).singleOrNull {
@@ -118,33 +126,70 @@ object MixedKotlinReadService {
             return unavailable("The Java compiler environment is incompatible with the Kotlin toolchain")
         }
 
+        val upstream = if (captureImportScope) model.modules.asSequence().filter { it.id != module.id }
+            .flatMap { dependency -> dependency.sourceSets.asSequence().filter { it.kind == SourceSetKind.MAIN }
+                .map { dependency to it } }
+            .filter { (_, set) -> set.sourceRoots.any { it in environment.sourceRoots && it in kotlinEnvironment.sourceRoots } }
+            .toList() else emptyList()
+        val upstreamIds = upstream.map { it.first.id }.toSet()
+        if (captureImportScope && sourceSet.moduleDependencies.any {
+                it.scope in setOf(DependencyScope.COMPILE, DependencyScope.PROVIDED, DependencyScope.SYSTEM) &&
+                    it.targetModuleId != module.id && it.targetModuleId !in upstreamIds
+            }
+        ) return unavailable("Import analysis could not project every modeled compile dependency to workspace sources")
+        val upstreamRoots = upstream.flatMap { it.second.sourceRoots }
+            .filter { it in environment.sourceRoots && it in kotlinEnvironment.sourceRoots }
+        val upstreamPaths = snapshot.files.filter { file -> upstreamRoots.any(file.path::startsWith) }
+        if (upstreamPaths.any { it.languageId == "kotlin" || it.path.fileName.toString() == "module-info.java" } ||
+            upstream.any { (dependency, set) ->
+                context.view.environments[JavaEffectiveProjectContextProvider.key(provider, dependency.id, set.id)]?.sourceLevel != environment.sourceLevel
+            }
+        ) return unavailable("Import analysis requires visible Java-only upstream main source sets with the same source level")
+        val javaRoots = javaSet.sourceRoots + upstreamRoots
         val javaSources = snapshot.files.filter { file ->
-            file.languageId == "java" && javaSet.sourceRoots.any(file.path::startsWith) &&
+            file.languageId == "java" && javaRoots.any(file.path::startsWith) &&
                 environment.sourceRoots.any(file.path::startsWith)
         }
         val kotlinSources = snapshot.files.filter { file ->
             file.languageId == "kotlin" && file.path.toString().endsWith(".kt") &&
                 kotlinOwner.sourceSet.sourceRoots.any(file.path::startsWith)
         }
-        val generatedRoots = javaSet.generatedSourceRoots + sourceSet.generatedSourceRoots
+        val generatedRoots = javaSet.generatedSourceRoots + sourceSet.generatedSourceRoots + upstream.flatMap { it.second.generatedSourceRoots }
         if ((javaSources + kotlinSources).any { file -> generatedRoots.any(file.path::startsWith) }) {
             return unavailable("Bound Kotlin reads require non-generated sources")
         }
 
         val workspace = snapshot.workspace.root
         val ownOutputs = sourceSet.outputDirectories.map { workspace.resolve(it).normalize() }.toSet()
+        val upstreamOutputs = upstream.flatMap { (dependency, set) ->
+            set.outputDirectories + listOfNotNull(dependency.attributes["gradle.mainArtifact"]?.takeIf(String::isNotBlank)?.let(Path::of))
+        }.map { workspace.resolve(it).normalize() }.toSet()
+        val replacedOutputs = ownOutputs + upstreamOutputs
         val compilerSet = sourceSet.copy(
-            classpathEntries = kotlinEnvironment.classpathEntries.filterNot { workspace.resolve(it).normalize() in ownOutputs },
+            classpathEntries = kotlinEnvironment.classpathEntries.filterNot { workspace.resolve(it).normalize() in replacedOutputs },
+            // The edges have already been projected into source or JAR inputs. The synthetic
+            // single-module compiler snapshot cannot keep edges to modules it does not own.
+            moduleDependencies = if (captureImportScope) sourceSet.moduleDependencies.filter { it.targetModuleId == module.id }
+                else sourceSet.moduleDependencies,
         )
         if (compilerSet.classpathEntries.size > 128) return unavailable("The Kotlin compiler classpath exceeds the read limit")
-        val javaModule = Module(module.id, workspace.resolve(module.root), javaSet.sourceRoots, environment.classpathEntries,
+        val javaClasspath = environment.classpathEntries.filterNot { workspace.resolve(it).normalize() in upstreamOutputs }
+        val javaModule = Module(module.id, workspace.resolve(module.root), javaRoots, javaClasspath,
             languageSettings = mapOf("java.sourceLevel" to environment.sourceLevel.toString()))
+        val compiler = KotlinCompilerDiagnostics(toolchain, captureLocalVariables, captureExternalJavaFields)
+        val importScope = if (captureImportScope) {
+            val standardLibrary = compiler.semanticStandardLibrary()
+                ?: return unavailable("Import analysis requires the compiler's attested Kotlin standard library")
+            KotlinImportCompileScope(
+                javaSources.map { it.path }.toSet(), kotlinSources.map { it.path }.toSet(),
+                compilerSet.classpathEntries + listOf(standardLibrary),
+            )
+        } else null
         val scoped = snapshot.copy(
             files = javaSources + kotlinSources, modules = listOf(javaModule),
             buildModels = listOf(model.copy(modules = listOf(module.copy(sourceSets = listOf(compilerSet))))),
         )
         val kotlinSnapshot = KotlinJvmBuildModelIntegration.attach(scoped, toolchain)
-        val compiler = KotlinCompilerDiagnostics(toolchain, captureLocalVariables, captureExternalJavaFields)
         val evaluatedModuleName = if (provider == "gradle-effective-v1") {
             sourceSet.attributes["kotlin.moduleName"]
         } else module.attributes["java.maven.artifactId"]
@@ -154,7 +199,7 @@ object MixedKotlinReadService {
         var kotlinBinaries: KotlinReferenceBinaries? = null
         fun compileKotlin(javaClasspath: List<Path>): KotlinCompilerDiagnosticsResult {
             if (referenceModuleName == null) {
-                if (namedDiagnostics) return compiler.analyzeWithNamedDiagnostics(kotlinSnapshot, javaClasspath)
+                if (captureImportScope) return compiler.analyzeWithNamedDiagnostics(kotlinSnapshot, javaClasspath)
                 return if (javaClasspath.isEmpty()) compiler.analyze(kotlinSnapshot)
                     else compiler.analyzeWithAdditionalClasspath(kotlinSnapshot, javaClasspath)
             }
@@ -187,7 +232,7 @@ object MixedKotlinReadService {
                 return unavailable("The Kotlin compiler returned no scope-bound evidence")
             }
             return MixedKotlinReadResult.Available(
-                result, emptySet(), null, MixedKotlinJavaEvidence.NO_JAVA_SOURCES, kotlinBinaries,
+                result, emptySet(), null, MixedKotlinJavaEvidence.NO_JAVA_SOURCES, kotlinBinaries, importScope,
             )
         }
         var result: KotlinCompilerDiagnosticsResult? = null
@@ -204,7 +249,7 @@ object MixedKotlinReadService {
         if (java is JavaEphemeralCompilationResult.Refused) {
             if (java.code == "jvm.javaCompilationFailed") {
                 kotlinBeforeJava(scoped, kotlinSnapshot, compiler, ownOutputs, compilerSet.classpathEntries, cancellation)
-                    ?.let { return it }
+                    ?.let { return if (it is MixedKotlinReadResult.Available) it.copy(importScope = importScope) else it }
             }
             return MixedKotlinReadResult.Refused(java.code, java.message)
         }
@@ -213,7 +258,7 @@ object MixedKotlinReadService {
             ?: return unavailable("The Kotlin compiler returned no scope-bound evidence")
         return MixedKotlinReadResult.Available(
             captured, javaSources.map { it.path }.toSet(), (java as JavaEphemeralCompilationResult.Available).outputHash,
-            MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES, kotlinBinaries,
+            MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES, kotlinBinaries, importScope,
         )
     }
 
