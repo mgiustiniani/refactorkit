@@ -64,6 +64,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-parameter-rename-updates-proven-named-labels or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-local-rename-preserves-lexical-binding or " +
         "@REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-organize-imports-retains-alias-wildcard-and-style or " +
+        "@REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-imports-bind-the-reactor-root-editorconfig or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-composite-resync-retains-parent-owned-artifacts-after-run or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-selected-context-retains-build-tree-project-path-across-compilation or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#aggregate-gradle-context-exports-the-evaluated-build-tree-project-path or " +
@@ -101,7 +102,11 @@ class KotlinDraftAssistSteps {
         temp = Files.createTempDirectory("rk-kotlin-draft-")
         root = Files.createDirectory(temp.resolve("project"))
         maven = system == "Maven"
-        val folder = if (maven) "maven-reactor-baseline" else "gradle-single"
+        val folder = when (system) {
+            "Maven" -> "maven-reactor-baseline"
+            "Gradle multi" -> "gradle-multimodule-baseline"
+            else -> "gradle-single"
+        }
         val input = Path.of(setting("FIXTURES")).resolve("$folder/project")
         Files.walk(input).use { paths ->
             paths.filter(::tracked).forEach { source ->
@@ -110,7 +115,11 @@ class KotlinDraftAssistSteps {
                 Files.copy(source, target)
             }
         }
-        path = if (maven) "app/src/main/kotlin/pkg/Greeter.kt" else "src/main/kotlin/fixture/Greeter.kt"
+        path = when (system) {
+            "Maven" -> "app/src/main/kotlin/pkg/Greeter.kt"
+            "Gradle multi" -> "lib/src/main/kotlin/fixture/Greeter.kt"
+            else -> "src/main/kotlin/fixture/Greeter.kt"
+        }
         val packageLine = Files.readAllLines(root.resolve(path)).first()
         val java = if (maven) "Runner" else "Main"
         draft = """
@@ -526,8 +535,17 @@ class KotlinDraftAssistSteps {
     fun organizeSavedImports(block: String) {
         val file = root.resolve(path)
         val packageLine = Files.readAllLines(file).first()
-        val java = if (maven) "Runner" else "Main"
-        val style = root.resolve(if (maven) "app/.editorconfig" else ".editorconfig")
+        val java = when {
+            maven -> "Runner"
+            path.startsWith("lib/") -> "Helper"
+            else -> "Main"
+        }
+        val stylePath = when {
+            block == "module style" -> "lib/.editorconfig"
+            maven && block != "root style" -> "app/.editorconfig"
+            else -> ".editorconfig"
+        }
+        val style = root.resolve(stylePath)
         Files.writeString(style, "root = true\n\n[*.kt]\nij_kotlin_imports_layout = ^,java.util.**,*\n")
         val body = """
             object Greeter {
@@ -597,7 +615,7 @@ class KotlinDraftAssistSteps {
                 val plan = preview.getOrThrow()
                 assertEquals(JsonPrimitive("PREVIEW"), plan["status"])
                 assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
-                assertTrue(plan.getValue("warnings").jsonArray.any { ".editorconfig" in it.jsonPrimitive.content })
+                assertTrue(plan.getValue("warnings").jsonArray.any { it.jsonPrimitive.content == "Kotlin import layout is bound to $stylePath" })
                 assertEquals(before, images())
                 assertFalse(Files.exists(journal))
                 assertTrue(plan.getValue("diagnosticsAfterPreview").jsonArray.none {

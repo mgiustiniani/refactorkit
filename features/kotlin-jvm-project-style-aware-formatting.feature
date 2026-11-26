@@ -175,3 +175,15 @@ Business Need: Apply a snapshot-bound Kotlin import layout to retained directive
       | Maven  | plain    |
       | Gradle | comments |
       | Maven  | comments |
+
+  @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-imports-bind-the-reactor-root-editorconfig
+  Scenario Outline: Saved Kotlin imports bind the reactor root editorconfig
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon organizes Kotlin imports in a saved "<block>" import block
+    Then managed import organization preserves the expected bindings and workspace bytes
+
+    Examples:
+      | build        | block        |
+      | Maven        | root style   |
+      | Gradle multi | root style   |
+      | Gradle multi | module style |
