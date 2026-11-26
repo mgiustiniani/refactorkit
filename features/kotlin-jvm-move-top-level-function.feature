@@ -189,3 +189,18 @@ Business Need: Move one compiler-proven public top-level Kotlin function as move
       | typealias depth | refusal code                          |
       | nested          | kotlin.usageTypeAliasUnsupported      |
       | excessive       | kotlin.usageTypeDepthLimitExceeded    |
+
+  @REQ-KOTLIN-MOVE-FUNCTION-001#saved-daemon-move-verifies-a-top-level-function-and-its-consumers @daemon-saved-move
+  Scenario Outline: Saved daemon move verifies a top-level function and its consumers
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon moves the saved top-level function with a "<consumer>" consumer
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | consumer           |
+      | Maven        | direct Kotlin call |
+      | Gradle multi | direct Kotlin call |
+      | Maven        | callable reference |
+      | Gradle multi | callable reference |
+      | Maven        | Java call          |
+      | Gradle multi | Java call          |

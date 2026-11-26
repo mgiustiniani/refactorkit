@@ -369,6 +369,52 @@ changes require a new preview. Gradle synchronization can be reused for
 the identical context. After Apply, `patch.rollback` uses the returned
 `transactionId` to restore the original bytes and detects conflicting edits.
 
+### Move a saved Kotlin top-level function
+
+Discover `kotlinSavedTopLevelFunctionMove` and
+`kotlinSavedTopLevelFunctionMoveLeaseRebind` on `refactor.preview`, and
+`kotlinSavedTopLevelFunctionMoveVerifiedApply` on `refactor.apply`. The
+request adds the active Kotlin lease, expected saved snapshot and index
+generation, and an evaluated Maven or synchronized Gradle `javaContext` to
+this frame.
+
+```json
+{
+  "operation": "moveDeclaration",
+  "languageId": "kotlin",
+  "sourceAuthority": {"kind": "saved-snapshot"},
+  "kotlinMovePosition": {
+    "path": "src/main/kotlin/fixture/pricing/Invoice.kt",
+    "position": {"line": 2, "character": 4}
+  },
+  "arguments": {"targetPackage": "fixture.accounting", "acceptExternalConsumerRisk": true}
+}
+```
+
+The cursor is a zero-based UTF-16 position on the declaration name. The K5
+planner qualifies a public top-level function in a dedicated file, optional
+proven private helpers, and directly resolved Kotlin callers with simple
+explicit imports. It checks old and new JVM identities and refuses known
+Java consumers and callable references. Public JVM identity changes require
+the caller to accept unknown external-consumer risk.
+
+The review carries `managedWriteAuthority: "managed-stable"`.
+`affectedFiles` contains the source, destination, and edited consumer paths.
+`structuredDiff` includes one `renameFile` row with `path` and `newPath`.
+Its `modifyFile` rows record package or import edits, including an edit on
+the old path before relocation. Use all affected paths for the editor's
+dirty-buffer gate.
+
+Apply takes the retained `planId`, the preview context and snapshot, and
+the current Kotlin lease and index generation. A new semantic lease can
+rebind to the same plan when its context, snapshot and toolchain still
+match. The gate checks the exact relocation and re-evaluates mixed JVM
+diagnostics. Apply reports a `changedFiles` move row with the destination in
+`path` and the source in `previousPath`, together with the modify rows.
+`patch.rollback` takes the transaction ID and returns the inverse move with
+the same path fields. [ARC42](arc42/appendix-requirements.adoc) owns the
+integrated qualification record for `REQ-KOTLIN-MOVE-FUNCTION-001`.
+
 Saved Kotlin/JVM Organize Imports
 
 Discover this row through `refactor.preview.features.kotlinSavedOrganizeImports`
