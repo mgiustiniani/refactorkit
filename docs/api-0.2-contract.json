@@ -3045,7 +3045,10 @@
         "name": "refactor.apply",
         "stability": "beta-contract",
         "requiresProject": true,
-        "writesWorkspace": true
+        "writesWorkspace": true,
+        "features": {
+          "kotlinSavedPrivateRenameVerifiedApply": true
+        }
       },
       {
         "name": "refactor.discard",

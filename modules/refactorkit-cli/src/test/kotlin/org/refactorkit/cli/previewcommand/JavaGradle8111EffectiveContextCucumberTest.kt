@@ -328,8 +328,8 @@ class KotlinDraftAssistSteps {
         ))
         DaemonSession().use { daemon ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
-            val capabilities = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
-                .single { it["name"] == JsonPrimitive("refactor.preview") }
+            val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+            val capabilities = methods.single { it["name"] == JsonPrimitive("refactor.preview") }
             val opened = call("project.open", buildJsonObject {
                 put("root", root.toString())
                 if (maven) put("mavenRepository", setting("MAVEN_REPOSITORY"))
@@ -444,6 +444,10 @@ class KotlinDraftAssistSteps {
                 assertEquals(modified, Files.readString(source))
                 assertEquals(journalBefore, Files.list(journal).use { it.sorted().toList() })
                 Files.writeString(source, original)
+            }
+            if (consumer in setOf("attested Apply", "changed compiler")) {
+                val applyCapability = methods.single { it["name"] == JsonPrimitive("refactor.apply") }
+                assertEquals(JsonPrimitive(true), applyCapability["features"]?.jsonObject?.get("kotlinSavedPrivateRenameVerifiedApply"))
             }
         }
     }

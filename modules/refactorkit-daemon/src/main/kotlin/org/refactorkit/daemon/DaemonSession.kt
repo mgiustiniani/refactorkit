@@ -5016,7 +5016,9 @@ class DaemonSession(
             DaemonMethodCapability("refactor.editor.undo.confirm", "experimental", true, false, mapOf("editorOwnedEdits" to true,"planHashApproval" to true,"sdkAuthority" to true,"versionedDocuments" to true,"durableRecovery" to true,"qualifiedDirtyApply" to true)),
             DaemonMethodCapability("refactor.editor.recover","experimental",true,false,mapOf("durableRecovery" to true,"guardedInverse" to true)),
             DaemonMethodCapability("refactor.editor.transactions","experimental",true,false,mapOf("durableDiscovery" to true)),
-            DaemonMethodCapability("refactor.apply", "beta-contract", true, true),
+            DaemonMethodCapability("refactor.apply", "beta-contract", true, true, mapOf(
+                "kotlinSavedPrivateRenameVerifiedApply" to true,
+            )),
             DaemonMethodCapability("refactor.discard", "beta-contract", false, false),
             DaemonMethodCapability("patch.recover", "experimental", false, true),
             DaemonMethodCapability("patch.rollback", "beta-contract", true, true),

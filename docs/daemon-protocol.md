@@ -298,11 +298,14 @@ external reflection and general Kotlin mutation are outside this row.
 `refactor.apply` accepts the `planId`, the exact preview
 `expectedSnapshotHash` and `javaContext`, plus the active Kotlin
 `semanticLease` and current `expectedIndexGeneration` from `index.status`.
-The compiler binding gate runs again under the workspace lock for the
-baseline, staged edit and committed sources. A missing or changed proof
-blocks Apply or triggers transaction rollback. The successful response
-reports diagnostics verified by that transaction. Its `snapshotHash`
-identifies the refreshed workspace for subsequent requests.
+Clients enable managed Apply for this row when
+`refactor.apply.features.kotlinSavedPrivateRenameVerifiedApply` is true.
+That capability attests a compiler binding gate under the workspace lock
+for the baseline, staged edit and committed sources. Missing or changed
+proof before writing refuses Apply without a transaction or source
+changes. Evidence failure after writing triggers transaction rollback.
+The successful response reports diagnostics verified by that transaction.
+Its `snapshotHash` identifies the refreshed workspace for subsequent requests.
 `kotlinSavedPrivateRenameLeaseRebind` indicates that stopping and restarting
 Kotlin in the same daemon preserves the pending plan on an identical saved
 snapshot, build context and compiler toolchain projection. On restart,
