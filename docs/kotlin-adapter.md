@@ -89,6 +89,9 @@ compiler options still cause a typed refusal. The initial acceptance under
 `REQ-JAVA-GRADLE-KOTLIN-OWNERSHIP-001` covers one Kotlin-bearing Gradle module
 with Java sources present and an independent Kotlin body.
 
+The IDE qualifies the opt-in Gradle ownership projection separately. See
+[the requirement and AppImage acceptance in ARC42](arc42/appendix-requirements.adoc#gradle-kotlin-source-ownership).
+
 Two-way Java/Kotlin navigation and diagnostics through project dependencies
 need separate qualification. The next checks are Gradle producer ownership
 across modules under `REQ-JAVA-KOTLIN-DEFINITION-002`, Maven source and output
