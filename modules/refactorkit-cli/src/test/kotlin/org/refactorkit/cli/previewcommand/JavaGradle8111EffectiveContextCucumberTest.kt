@@ -99,6 +99,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-preserves-other-callable-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-reorder-int-parameters-preserves-argument-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-test-reorder-int-parameters-preserves-test-bindings or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-006#saved-kotlin-test-remove-int-parameter-preserves-test-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-006#saved-kotlin-remove-int-parameter-preserves-retained-arguments or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-005#saved-kotlin-add-int-parameter-preserves-existing-arguments or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-005#saved-kotlin-test-add-int-parameter-preserves-test-bindings or " +
@@ -721,125 +722,157 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon removes a saved Kotlin integer parameter with {string} evidence")
     fun removeSavedKotlinParameter(mode: String) {
+        if (mode.startsWith("test-remove-")) return savedKotlinTestReads(mode)
         val source = root.resolve(path)
         val file = source.resolveSibling("Removal.kt")
+        Files.writeString(file, removalFixture(Files.readAllLines(source).first(), mode))
+        before = images()
+        withSavedRefactoringDaemon { daemon, start -> verifyRemoveParameter(file, mode, daemon, start(), start) }
+    }
+
+    private fun removalFixture(packageLine: String, scope: String, testOwner: String? = null): String {
+        val mode = scope.removePrefix("test-remove-")
         val header = if (maven) "ignored: Int, value: Int" else "value: Int, ignored: Int"
         val discarded = if (mode == "effects") "effect(7)" else "7"
         val positional = if (maven) "$discarded, 4" else "4, $discarded"
         val named = if (maven) "value  =  4, ignored = 7" else "ignored = 7, value  =  4"
         val body = if (mode == "body-use") "value * 2 + ignored" else "value * 2"
-        val original = buildString {
-            appendLine(Files.readAllLines(source).first())
+        return buildString {
+            appendLine(packageLine)
+            if (testOwner != null) {
+                appendLine()
+                appendLine("import fixture.testonly.TestOnly as TestDependency")
+            }
             appendLine()
             appendLine("private fun scaleForRemoval($header): Int = $body")
             appendLine("fun positional(): Int = /* 😀 */ scaleForRemoval($positional)")
             appendLine("fun named(): Int = scaleForRemoval($named)")
+            if (testOwner != null) {
+                appendLine("fun dependency(): Boolean = $testOwner.fromJava().isNotEmpty() && TestDependency.token() == \"test\"")
+            }
             if (mode == "reference") appendLine("val reference = ::scaleForRemoval")
             if (mode == "effects") {
                 appendLine("private var trace = 0")
                 appendLine("private fun effect(input: Int): Int { trace += input; return input }")
             }
         }
-        Files.writeString(file, original)
-        before = images()
-        withSavedRefactoringDaemon { daemon, start ->
-            val authority = start()
-            val relative = root.relativize(file).joinToString("/")
-            val journal = root.resolve(".refactorkit/transactions")
-            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
-            val features = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
-                .associate { it.getValue("name").jsonPrimitive.content to it["features"]?.jsonObject }
-            assertEquals(JsonPrimitive(true), features["kotlin.changeSignatureParameters"]?.get("removeIntParameterTargets"))
-            assertEquals(JsonPrimitive(true), features["refactor.preview"]?.get("kotlinSavedRemoveIntParameter"))
-            assertEquals(JsonPrimitive(true), features["refactor.preview"]?.get("kotlinSavedRemoveIntParameterLeaseRebind"))
-            assertEquals(JsonPrimitive(true), features["refactor.apply"]?.get("kotlinSavedRemoveIntParameterVerifiedApply"))
-            val row = if (maven) 2 else 3
-            val selection = buildJsonObject {
-                put("languageId", "kotlin")
-                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
-                put("kotlinChangeSignaturePosition", buildJsonObject {
-                    put("path", relative)
-                    put("position", position(original.lines()[row].indexOf("scaleForRemoval"), row))
-                })
+    }
+
+    private fun verifyRemoveParameter(
+        file: Path, scope: String, daemon: DaemonSession, authority: JsonObject, start: () -> JsonObject,
+    ) {
+        val test = scope.startsWith("test-remove-")
+        val mode = scope.removePrefix("test-remove-")
+        val original = Files.readString(file)
+        val relative = root.relativize(file).joinToString("/")
+        val journal = root.resolve(".refactorkit/transactions")
+        fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+        val features = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+            .associate { it.getValue("name").jsonPrimitive.content to it["features"]?.jsonObject }
+        assertEquals(JsonPrimitive(true), features["kotlin.changeSignatureParameters"]?.get(if (test) "removeTestIntParameterTargets" else "removeIntParameterTargets"))
+        val capability = if (test) "kotlinSavedTestRemoveIntParameter" else "kotlinSavedRemoveIntParameter"
+        assertEquals(JsonPrimitive(true), features["refactor.preview"]?.get(capability))
+        assertEquals(JsonPrimitive(true), features["refactor.preview"]?.get("kotlinSavedRemoveIntParameterLeaseRebind"))
+        assertEquals(JsonPrimitive(true), features["refactor.apply"]?.get("${capability}VerifiedApply"))
+        val declarationRow = if (test) 4 else 2
+        val row = if (maven) declarationRow else declarationRow + 1
+        fun checkTestEvidence(result: JsonObject) {
+            if (test) {
+                assertEquals(JsonPrimitive("test"), result["sourceSetKind"])
+                assertEquals(JsonPrimitive(if (mode == "warm") "attested-main-output" else "saved-main-source-classes"),
+                    result["javaEvidence"])
             }
-            fun parameters(current: JsonObject): List<String> {
-                val result = call("kotlin.changeSignatureParameters", JsonObject(current + selection))
-                assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
-                assertEquals(current["expectedSnapshotHash"], result["snapshotHash"])
-                return result.getValue("parameters").jsonArray.mapIndexed { index, parameter ->
-                    val detail = parameter.jsonObject
-                    assertEquals(JsonPrimitive(index), detail["ordinal"])
-                    assertEquals(JsonPrimitive("kotlin.Int"), detail["type"])
-                    val name = detail.getValue("name").jsonPrimitive.content
-                    val range = detail.getValue("range").jsonObject
-                    val startRange = range.getValue("start").jsonObject
-                    val endRange = range.getValue("end").jsonObject
-                    assertEquals(JsonPrimitive(2), startRange["line"])
-                    assertEquals(JsonPrimitive(2), endRange["line"])
-                    assertEquals(name, Files.readAllLines(file)[2].substring(
-                        startRange.getValue("character").jsonPrimitive.int, endRange.getValue("character").jsonPrimitive.int))
-                    name
-                }
-            }
-            assertEquals(if (maven) listOf("ignored", "value") else listOf("value", "ignored"), parameters(authority))
-            val request = JsonObject(authority + selection + buildJsonObject {
-                put("operation", "changeSignature.removeParameter")
-                put("arguments", buildJsonObject { put("name", "ignored") })
-            })
-            fun refused(method: String, params: JsonObject, code: String) {
-                val failure = runCatching { call(method, params) }.exceptionOrNull() as? JsonRpcException
-                assertEquals(JsonPrimitive(code), failure?.data?.jsonObject?.get("refusalCode"), failure.toString())
-                assertFalse(Files.exists(journal))
-            }
-            val reason = when (mode) {
-                "body-use" -> "kotlin.removeIntParameterUsedInBody"
-                "effects" -> "kotlin.removeIntParameterEvaluationOrderUnproven"
-                "reference" -> "kotlin.reorderParametersReferencesIncomplete"
-                else -> null
-            }
-            if (reason != null) {
-                refused("refactor.preview", request, reason)
-                assertEquals(before, images())
-                return@withSavedRefactoringDaemon
-            }
-            val plan = call("refactor.preview", request)
-            assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
-            assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
-            val diff = plan.getValue("structuredDiff").jsonArray.single().jsonObject
-            assertEquals(JsonPrimitive("modifyFile"), diff["type"])
-            assertEquals(JsonPrimitive(relative), diff["path"])
-            assertEquals(before, images())
-            assertFalse(Files.exists(journal))
-            val id = "planId" to plan.getValue("planId")
-            if (mode == "drift") {
-                val changed = original.replace("value * 2", "value * 3")
-                Files.writeString(file, changed)
-                try {
-                    refused("refactor.apply", JsonObject(authority + id), "java.context.snapshotStale")
-                    assertEquals(changed, Files.readString(file))
-                } finally {
-                    Files.writeString(file, original)
-                }
-                return@withSavedRefactoringDaemon
-            }
-            assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
-            refused("refactor.apply", JsonObject(authority + id), "kotlin.removeIntParameterAuthorityStale")
-            val renewed = start()
-            assertEquals(authority["javaContext"], renewed["javaContext"])
-            val applied = call("refactor.apply", JsonObject(renewed + id))
-            assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
-            assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
-            val expected = original.replace("scaleForRemoval($header)", "scaleForRemoval(value: Int)")
-                .replace("scaleForRemoval($positional)", "scaleForRemoval(4)")
-                .replace("scaleForRemoval($named)", "scaleForRemoval(value  =  4)")
-            assertEquals(expected, Files.readString(file))
-            assertEquals(listOf("value"), parameters(start()))
-            val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
-            assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
-            assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
-            assertEquals(before, images())
-            savedRefactoringRolledBack = true
         }
+        val selection = buildJsonObject {
+            put("languageId", "kotlin")
+            put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+            put("kotlinChangeSignaturePosition", buildJsonObject {
+                put("path", relative)
+                put("position", position(original.lines()[row].indexOf("scaleForRemoval"), row))
+            })
+        }
+        fun parameters(current: JsonObject): List<String> {
+            val result = call("kotlin.changeSignatureParameters", JsonObject(current + selection))
+            assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+            assertEquals(current["expectedSnapshotHash"], result["snapshotHash"])
+            checkTestEvidence(result)
+            return result.getValue("parameters").jsonArray.mapIndexed { index, parameter ->
+                val detail = parameter.jsonObject
+                assertEquals(JsonPrimitive(index), detail["ordinal"])
+                assertEquals(JsonPrimitive("kotlin.Int"), detail["type"])
+                val name = detail.getValue("name").jsonPrimitive.content
+                val range = detail.getValue("range").jsonObject
+                val startRange = range.getValue("start").jsonObject
+                val endRange = range.getValue("end").jsonObject
+                assertEquals(JsonPrimitive(declarationRow), startRange["line"])
+                assertEquals(JsonPrimitive(declarationRow), endRange["line"])
+                assertEquals(name, Files.readAllLines(file)[declarationRow].substring(
+                    startRange.getValue("character").jsonPrimitive.int, endRange.getValue("character").jsonPrimitive.int))
+                name
+            }
+        }
+        assertEquals(if (maven) listOf("ignored", "value") else listOf("value", "ignored"), parameters(authority))
+        val request = JsonObject(authority + selection + buildJsonObject {
+            put("operation", "changeSignature.removeParameter")
+            put("arguments", buildJsonObject { put("name", "ignored") })
+        })
+        fun refused(method: String, params: JsonObject, code: String) {
+            val failure = runCatching { call(method, params) }.exceptionOrNull() as? JsonRpcException
+            assertEquals(JsonPrimitive(code), failure?.data?.jsonObject?.get("refusalCode"), failure.toString())
+            assertFalse(Files.exists(journal))
+        }
+        val reason = when (mode) {
+            "body-use" -> "kotlin.removeIntParameterUsedInBody"
+            "effects" -> "kotlin.removeIntParameterEvaluationOrderUnproven"
+            "reference" -> "kotlin.reorderParametersReferencesIncomplete"
+            else -> null
+        }
+        if (reason != null) {
+            refused("refactor.preview", request, reason)
+            assertEquals(before, images())
+            return
+        }
+        val plan = call("refactor.preview", request)
+        assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
+        assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
+        checkTestEvidence(plan)
+        val diff = plan.getValue("structuredDiff").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("modifyFile"), diff["type"])
+        assertEquals(JsonPrimitive(relative), diff["path"])
+        assertEquals(before, images())
+        assertFalse(Files.exists(journal))
+        val id = "planId" to plan.getValue("planId")
+        if (mode == "drift") {
+            val changed = original.replace("value * 2", "value * 3")
+            Files.writeString(file, changed)
+            try {
+                refused("refactor.apply", JsonObject(authority + id), "java.context.snapshotStale")
+                assertEquals(changed, Files.readString(file))
+            } finally {
+                Files.writeString(file, original)
+            }
+            return
+        }
+        assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+        refused("refactor.apply", JsonObject(authority + id), "kotlin.removeIntParameterAuthorityStale")
+        val renewed = start()
+        assertEquals(authority["javaContext"], renewed["javaContext"])
+        val applied = call("refactor.apply", JsonObject(renewed + id))
+        assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
+        assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
+        val header = if (maven) "ignored: Int, value: Int" else "value: Int, ignored: Int"
+        val positional = if (maven) "7, 4" else "4, 7"
+        val named = if (maven) "value  =  4, ignored = 7" else "ignored = 7, value  =  4"
+        val expected = original.replace("scaleForRemoval($header)", "scaleForRemoval(value: Int)")
+            .replace("scaleForRemoval($positional)", "scaleForRemoval(4)")
+            .replace("scaleForRemoval($named)", "scaleForRemoval(value  =  4)")
+        assertEquals(expected, Files.readString(file))
+        assertEquals(listOf("value"), parameters(start()))
+        val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+        assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
+        assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
+        assertEquals(before, images())
+        savedRefactoringRolledBack = true
     }
 
     @When("the daemon adds a saved Kotlin integer parameter with {string} evidence")
@@ -1709,6 +1742,7 @@ class KotlinDraftAssistSteps {
         val testDelete = case.startsWith("test-delete-")
         val testReorder = case.startsWith("test-reorder-")
         val testAdd = case.startsWith("test-add-")
+        val testRemove = case.startsWith("test-remove-")
         val testOrganize = case.startsWith("test-organize-")
         val testFormat = case.startsWith("test-format-")
         val extractMethod = case.startsWith("test-extract-method-")
@@ -1723,7 +1757,7 @@ class KotlinDraftAssistSteps {
         val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven", "test-references-cold",
             "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
             "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused")
-        if (withoutOutputs || (testRename || testDelete || testOrganize || testFormat || localInitializer || testMethod || testReorder || testAdd) && !case.endsWith("-warm")) {
+        if (withoutOutputs || (testRename || testDelete || testOrganize || testFormat || localInitializer || testMethod || testReorder || testAdd || testRemove) && !case.endsWith("-warm")) {
             prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
         }
         val module = if (maven) "app" else "lib"
@@ -1934,6 +1968,7 @@ class KotlinDraftAssistSteps {
         }
         if (testReorder) Files.writeString(root.resolve(testPath), reorderFixture("package $namespace", case, owner))
         if (testAdd) Files.writeString(root.resolve(testPath), additionFixture("package $namespace", case, owner))
+        if (testRemove) Files.writeString(root.resolve(testPath), removalFixture("package $namespace", case, owner))
         val queriedPath = when (case) {
             "isolation", "main-isolated-error" -> "$mainPath/Isolation.kt".also { source ->
                 Files.writeString(root.resolve(source), "package $namespace\nimport fixture.testonly.TestOnly\nfun leak(): String = TestOnly.token()\n")
@@ -1951,6 +1986,10 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon(repository?.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
+            if (testRemove) {
+                verifyRemoveParameter(root.resolve(testPath), case, daemon, authority, start)
+                return@withSavedRefactoringDaemon
+            }
             if (testAdd) {
                 verifyAddParameter(root.resolve(testPath), case, daemon, authority, start)
                 return@withSavedRefactoringDaemon

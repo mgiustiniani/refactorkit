@@ -49,6 +49,9 @@ object KotlinSavedReorderParameters {
     const val REMOVE_REBIND_CAPABILITY = "kotlinSavedRemoveIntParameterLeaseRebind"
     const val REMOVE_APPLY_CAPABILITY = "kotlinSavedRemoveIntParameterVerifiedApply"
     const val REMOVE_TARGET_FEATURE = "removeIntParameterTargets"
+    const val TEST_REMOVE_TARGET_FEATURE = "removeTestIntParameterTargets"
+    const val TEST_REMOVE_PREVIEW_CAPABILITY = "kotlinSavedTestRemoveIntParameter"
+    const val TEST_REMOVE_APPLY_CAPABILITY = "kotlinSavedTestRemoveIntParameterVerifiedApply"
     const val REMOVE_TOOLCHAIN_ATTRIBUTE = "kotlinSavedRemoveIntParameterToolchain"
     const val REMOVE_LEASE_KIND = "kotlin-saved-remove-int-parameter-v1"
     const val REMOVE_STALE_CODE = "kotlin.removeIntParameterAuthorityStale"
@@ -209,9 +212,6 @@ object KotlinSavedReorderParameters {
     ): Pair<PatchPlan, DiagnosticsGate> {
         requireKotlinFile(path)
         val saved = context.snapshot
-        if (MixedKotlinReadService.isOwnedTestSource(saved, path)) {
-            refuse("kotlin.removeIntParameterTargetUnsupported", "Remove Parameter requires an owned Kotlin MAIN source")
-        }
         val authority = KotlinSavedLocalInitializerAuthority(context, path, toolchain, cancellation)
         val before = authority.previewEvidence(saved) ?: evidenceUnavailable()
         val compiler = before.value ?: evidenceUnavailable()
@@ -273,7 +273,9 @@ object KotlinSavedReorderParameters {
         val (lease, gate) = authority.authorize(REMOVE_OPERATION, REMOVE_LEASE_KIND, REMOVE_TOOLCHAIN_ATTRIBUTE, staged, edit, before,
             verifiesBefore = { KotlinSavedMethodAuthority.sameCompilerEvidence(it, compiler) },
             verifiesAfter = { KotlinSavedMethodAuthority.sameCompilerEvidence(it, transformed) },
-            additionalAttributes = KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved, compiler.diagnostics.isEmpty()),
+            additionalAttributes = if (before.testEvidence == null) {
+                KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved, compiler.diagnostics.isEmpty())
+            } else emptyMap(),
         )
         return PatchPlan(
             operation = REMOVE_OPERATION, status = PatchStatus.PREVIEW, snapshotHash = saved.hash, confidence = 1.0,

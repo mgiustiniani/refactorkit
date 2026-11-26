@@ -831,7 +831,7 @@ on `refactor.apply`. The shared reader takes no `arguments`, returns
 declared parameter order and UTF-16 name ranges, and includes targets
 shared with the other Change Signature operations. Remove Parameter
 qualifies two explicit `Int` parameters on a saved private top-level
-Kotlin function returning `Int` in the owning MAIN source set.
+Kotlin function returning `Int` in the owning MAIN or TEST source set.
 
 Send `operation: "changeSignature.removeParameter"`, `languageId: "kotlin"`,
 the same `kotlinChangeSignaturePosition` and saved-snapshot authority as
@@ -850,6 +850,15 @@ to the selected function or incomplete reference evidence returns
 `kotlin.reorderParametersReferencesIncomplete`. Apply rechecks K2 evidence
 under lock and can reuse the approved plan ID with a renewed lease for
 the same authority. Rollback restores the original file by transaction ID.
+
+For owning TEST, discover `removeTestIntParameterTargets` on the read
+method, `kotlinSavedTestRemoveIntParameter` on `refactor.preview`, and
+`kotlinSavedTestRemoveIntParameterVerifiedApply` on `refactor.apply`.
+The request, lease rebind, and rollback are the same. The read and
+preview carry `sourceSetKind: "test"` and `javaEvidence`. The latter
+distinguishes temporary MAIN classes (`saved-main-source-classes`)
+from captured build outputs (`attested-main-output`). Analysis uses
+the isolated TEST classpath and the bound MAIN class image.
 
 Saved Kotlin/JVM Extract Method
 
