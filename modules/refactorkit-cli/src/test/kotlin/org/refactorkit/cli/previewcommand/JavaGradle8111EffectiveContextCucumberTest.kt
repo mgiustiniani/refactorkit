@@ -67,6 +67,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-implementation-lookup-reports-bounded-coverage or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-implementation-lookup-works-before-a-first-mixed-build or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-type-hierarchy-reports-bound-relations or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-call-hierarchy-reports-exact-callers-and-sites or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
@@ -888,6 +889,100 @@ class KotlinDraftAssistSteps {
                 assertEquals(JsonPrimitive(digest), symbol["contentSha256"])
                 name to pair.getValue("relation").jsonPrimitive.content
             })
+        }
+    }
+
+    @When("the daemon requests the saved Kotlin call hierarchy with {string} evidence")
+    fun savedKotlinCallHierarchy(case: String) {
+        prepareSavedKotlinCycle()
+        val source = root.resolve(path)
+        val base = Files.readString(source).trimEnd()
+        val packageLine = base.lineSequence().first()
+        val focus = "fun focus(value: Int): Int = helper(value) + /* 😀 */ helper(value + 1)"
+        val entry = "fun entry(): Int = focus(10) + /* 😀 */ focus(11)"
+        val original = "$base\n\n$focus\nfun focus(value: String): String = value\nfun alone(): Int = 0\n" +
+            if (case == "unavailable") "val brokenCall: Int = \"wrong\"\n" else ""
+        Files.writeString(source, original)
+        val other = source.resolveSibling("Calls.kt")
+        val otherText = "$packageLine\nfun helper(value: Int): Int = value\n$entry\nfun overload(): String = focus(\"text\")\n"
+        Files.writeString(other, otherText)
+        before = images()
+        val outgoing = case == "outgoing"
+        val selectedLine = if (outgoing) entry else if (case == "isolated") "fun alone(): Int = 0" else focus
+        val selectedName = if (case == "isolated") "alone" else "focus"
+        val row = (if (outgoing) otherText else original).lines().indexOf(selectedLine)
+        val pathSelected = if (outgoing) root.relativize(other).toString() else path
+        withSavedRefactoringDaemon { daemon, start ->
+            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+            val authority = start()
+            val request = JsonObject(authority + buildJsonObject {
+                put("requestId", "kotlin-call-hierarchy")
+                put("kind", "callHierarchy")
+                put("languageId", "kotlin")
+                put("direction", if (outgoing) "outgoing" else "incoming")
+                put("path", pathSelected)
+                put("position", position(selectedLine.indexOf(selectedName), row))
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+            })
+            val capability = call("server.capabilities").getValue("methods").jsonArray.first {
+                it.jsonObject["name"] == JsonPrimitive("intelligence.query")
+            }.jsonObject.getValue("features").jsonObject
+            assertEquals(JsonPrimitive(true), capability["kotlinSavedSnapshotCallHierarchy"])
+            val response = call("intelligence.query", request)
+            Files.walk(root).use { entries -> assertFalse(entries.anyMatch { it.toString().endsWith(".class") }) }
+            if (case == "unavailable") {
+                assertEquals(JsonPrimitive("refused"), response["status"], response.toString())
+                assertEquals(JsonPrimitive("kotlin.callHierarchyUnavailable"), response["error"]?.jsonObject?.get("code"))
+                assertFalse("items" in response)
+                assertFalse("scopeComplete" in response)
+                return@withSavedRefactoringDaemon
+            }
+            assertEquals(JsonPrimitive("ready"), response["status"], response.toString())
+            assertEquals(JsonPrimitive("kotlin-k2-fir-call-hierarchy-v1"), response["providerId"])
+            assertEquals(JsonPrimitive("kotlin-source-set-direct-calls"), response["scope"])
+            assertEquals(JsonPrimitive(if (outgoing) "outgoing" else "incoming"), response["direction"])
+            assertEquals(JsonPrimitive(false), response["complete"])
+            assertEquals(JsonPrimitive(true), response["scopeComplete"])
+            assertEquals(authority["expectedSnapshotHash"], response["snapshotHash"])
+            val rootSymbol = response.getValue("root").jsonObject
+            assertEquals(JsonPrimitive(selectedName), rootSymbol["name"])
+            assertEquals(JsonPrimitive(sha(Files.readAllBytes(source))), rootSymbol["contentSha256"])
+            val items = response.getValue("items").jsonArray
+            if (case == "isolated") {
+                assertEquals(JsonPrimitive(0), response["total"])
+                assertTrue(items.isEmpty())
+                return@withSavedRefactoringDaemon
+            }
+            assertEquals(JsonPrimitive(1), response["total"])
+            val item = items.single().jsonObject
+            val method = item.getValue("method").jsonObject
+            val methodName = if (outgoing) "helper" else "entry"
+            assertEquals(JsonPrimitive(methodName), method["name"])
+            assertEquals(JsonPrimitive(sha(Files.readAllBytes(other))), method["contentSha256"])
+            val methodLocation = method.getValue("location").jsonObject
+            assertEquals(JsonPrimitive(root.relativize(other).toString()), methodLocation["path"])
+            val identity = item.getValue("methodIdentity").jsonObject
+            assertEquals(JsonPrimitive("kotlin-callable-binding-identity-v1"), identity["schemaVersion"])
+            assertEquals(JsonPrimitive(if (outgoing) "(I)I" else "()I"), identity.getValue("jvmIdentity").jsonObject["descriptor"])
+            assertEquals(methodLocation, item.getValue("sourceNavigation").jsonObject["location"])
+            val callFile = if (outgoing) source else other
+            val callLine = if (outgoing) focus else entry
+            val callName = if (outgoing) "helper" else "focus"
+            val callRow = Files.readAllLines(callFile).indexOf(callLine)
+            val columns = Regex("$callName\\(").findAll(callLine).map { it.range.first }.toList()
+            val callDigest = sha(Files.readAllBytes(callFile))
+            val sites = item.getValue("callSites").jsonArray
+            assertEquals(2, sites.size)
+            assertEquals(columns.size, sites.size)
+            for ((site, column) in sites.zip(columns)) {
+                val location = site.jsonObject
+                assertEquals(JsonPrimitive(root.relativize(callFile).toString()), location["path"])
+                assertEquals(JsonPrimitive(callDigest), location["contentSha256"])
+                assertEquals(buildJsonObject {
+                    put("start", position(column, callRow))
+                    put("end", position(column + callName.length, callRow))
+                }, location["range"])
+            }
         }
     }
 

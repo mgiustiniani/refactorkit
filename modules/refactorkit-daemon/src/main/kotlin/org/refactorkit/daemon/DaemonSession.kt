@@ -95,11 +95,11 @@ import org.refactorkit.jvm.KotlinSavedTopLevelFunctionMove
 import org.refactorkit.jvm.KotlinSavedLocalInitializerExtractVariable
 import org.refactorkit.jvm.KotlinSavedLocalInitializerInlineVariable
 import org.refactorkit.jvm.KotlinSavedPrivateFunctionSafeDelete
-import org.refactorkit.jvm.KotlinHierarchyDirection
-import org.refactorkit.jvm.MixedKotlinTypeItem
-import org.refactorkit.jvm.MixedKotlinTypeNavigation
-import org.refactorkit.jvm.MixedKotlinTypeNavigationResult
-import org.refactorkit.jvm.MixedKotlinTypeQuery
+import org.refactorkit.jvm.KotlinNavigationDirection
+import org.refactorkit.jvm.MixedKotlinNavigationItem
+import org.refactorkit.jvm.MixedKotlinSavedNavigation
+import org.refactorkit.jvm.MixedKotlinNavigationResult
+import org.refactorkit.jvm.MixedKotlinNavigationQuery
 import org.refactorkit.jvm.MixedKotlinReferences
 import org.refactorkit.java.JavaChangeSignaturePlanner
 import org.refactorkit.java.JavaCreateMavenModulePlanner
@@ -654,7 +654,7 @@ class DaemonSession(
     ): JsonElement {
         val p = params ?: missing("params")
         if (p.string("kind") == "entryPoints") return javaEntryPointQuery(p, cancellation)
-        if (p.string("kind") in setOf("implementations", "typeHierarchy") && p.string("languageId") == "kotlin") {
+        if (p.string("kind") in setOf("implementations", "typeHierarchy", "callHierarchy") && p.string("languageId") == "kotlin") {
             return mixedKotlinNavigation(p, cancellation)
         }
         if ("javaContext" in p) {
@@ -1634,16 +1634,28 @@ class DaemonSession(
         val requestId = params.string("requestId") ?: missing("requestId")
         val kind = params.string("kind") ?: missing("kind")
         val references = kind == "references"
-        val typeQuery = MixedKotlinTypeQuery.entries.singleOrNull { it.wire == kind }
-        val direction = if (typeQuery == MixedKotlinTypeQuery.HIERARCHY) {
-            val requested = if ("direction" in params) params.string("direction") else "both"
-            KotlinHierarchyDirection.entries.singleOrNull { it.wire == requested }
-                ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Kotlin type hierarchy direction is invalid")
-        } else null
+        val navigationQuery = MixedKotlinNavigationQuery.entries.singleOrNull { it.wire == kind }
+        val direction = when (navigationQuery) {
+            MixedKotlinNavigationQuery.HIERARCHY -> {
+                val requested = if ("direction" in params) params.string("direction") else "both"
+                when (requested) {
+                    "supertypes" -> KotlinNavigationDirection.SUPERTYPES
+                    "subtypes" -> KotlinNavigationDirection.SUBTYPES
+                    "both" -> KotlinNavigationDirection.BOTH
+                    else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Kotlin type hierarchy direction is invalid")
+                }
+            }
+            MixedKotlinNavigationQuery.CALL_HIERARCHY -> when (params.string("direction") ?: missing("direction")) {
+                "incoming" -> KotlinNavigationDirection.INCOMING
+                "outgoing" -> KotlinNavigationDirection.OUTGOING
+                else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Kotlin call hierarchy direction is invalid")
+            }
+            else -> null
+        }
         val limit = params.string("limit")?.toIntOrNull()
-            ?: if ((references || typeQuery != null) && "limit" in params) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "$kind limit must be an integer")
+            ?: if ((references || navigationQuery != null) && "limit" in params) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "$kind limit must be an integer")
             else ProtocolLimits.MAX_REFERENCE_RESULTS
-        if ((references || typeQuery != null) && limit !in 1..ProtocolLimits.MAX_REFERENCE_RESULTS) {
+        if ((references || navigationQuery != null) && limit !in 1..ProtocolLimits.MAX_REFERENCE_RESULTS) {
             throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "$kind limit is outside the supported range")
         }
         val includeDeclaration = if (references) {
@@ -1660,7 +1672,7 @@ class DaemonSession(
         if ((params.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")) != index.snapshotHash) {
             return refuse("intelligence.snapshotStale", "Expected Kotlin snapshot is stale")
         }
-        if (typeQuery != null) {
+        if (navigationQuery != null) {
             val generation = params.string("expectedIndexGeneration")?.toLongOrNull()
                 ?: missing("expectedIndexGeneration")
             if (generation != index.generation) return refuse("intelligence.indexStale", "Expected Kotlin index generation is stale")
@@ -1689,14 +1701,14 @@ class DaemonSession(
         val cursor = SourceLocation(path, SourceRange(point, point))
         val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
             val evidence = MixedKotlinReadService.analyze(context, path, toolchain, cancellation,
-                captureReferenceBinaries = references, typeNavigation = typeQuery?.mode)
+                captureReferenceBinaries = references, savedNavigation = navigationQuery?.mode)
             val available = evidence as? MixedKotlinReadResult.Available
             val compiler = available?.compiler as? KotlinCompilerDiagnosticsResult.Available
             val usages = if (references && available != null && compiler != null) {
                 MixedKotlinReferences.find(context, cursor, available, compiler, cancellation)
             } else null
-            val lookup = if (typeQuery != null && compiler != null) {
-                MixedKotlinTypeNavigation.find(cursor, compiler, typeQuery, direction, cancellation)
+            val lookup = if (navigationQuery != null && compiler != null) {
+                MixedKotlinSavedNavigation.find(cursor, compiler, navigationQuery, direction, cancellation)
             } else null
             Triple(evidence, usages, lookup)
         }
@@ -1711,20 +1723,30 @@ class DaemonSession(
             is KotlinCompilerDiagnosticsResult.Error -> return refuse(result.failure.code ?: "kotlin.usagesUnavailable", result.failure.message)
         }
         if (cancellation.isCancellationRequested()) return refuse("intelligence.cancelled", "Interactive semantic query was cancelled")
-        if (typeQuery != null) {
-            if (lookup is MixedKotlinTypeNavigationResult.Refused) return refuse(lookup.code, lookup.message)
-            val ready = lookup as? MixedKotlinTypeNavigationResult.Available
-                ?: return refuse("kotlin.${kind}Unavailable", "The compiler did not attest Kotlin type relations")
+        if (navigationQuery != null) {
+            if (lookup is MixedKotlinNavigationResult.Refused) return refuse(lookup.code, lookup.message)
+            val ready = lookup as? MixedKotlinNavigationResult.Available
+                ?: return refuse("kotlin.${kind}Unavailable", "The compiler did not attest Kotlin navigation relations")
             val items = ready.items.take(limit)
-            val savedPaths = (listOf(ready.target) + items.map { it.symbol }).map { it.location.path.normalize() }.toSet()
+            val savedPaths = buildSet {
+                add(ready.target.location.path.normalize())
+                items.forEach { item ->
+                    add(item.symbol.location.path.normalize())
+                    if (item is MixedKotlinNavigationItem.Call) item.sites.forEach { add(it.path.normalize()) }
+                }
+            }
             val hashes = index.sources.filter { it.path.normalize() in savedPaths }
                 .associate { it.path.normalize() to it.contentSha256 }
             if (hashes.keys != savedPaths) return refuse(
-                if (typeQuery == MixedKotlinTypeQuery.IMPLEMENTATIONS) "kotlin.implementationSourceUnavailable" else "kotlin.typeHierarchySourceUnavailable",
+                when (navigationQuery) {
+                    MixedKotlinNavigationQuery.IMPLEMENTATIONS -> "kotlin.implementationSourceUnavailable"
+                    MixedKotlinNavigationQuery.HIERARCHY -> "kotlin.typeHierarchySourceUnavailable"
+                    MixedKotlinNavigationQuery.CALL_HIERARCHY -> "kotlin.callHierarchySourceUnavailable"
+                },
                 "A destination is absent from the attested saved snapshot",
             )
-            return kotlinTypeNavigationResponse(requestId, index, source.path, source.contentSha256, bound.context,
-                evidence, compiler, typeQuery, direction, ready.target, items, ready.items.size, hashes)
+            return kotlinSavedNavigationResponse(requestId, index, source.path, source.contentSha256, bound.context,
+                evidence, compiler, navigationQuery, direction, ready.target, items, ready.items.size, hashes)
         }
         if (references && usages == null) {
             return refuse("kotlin.mixedReferencesUnqualified", "No unique compiler-proven saved Kotlin declaration exists at this position")
@@ -1773,7 +1795,7 @@ class DaemonSession(
         }
     }
 
-    private fun kotlinTypeNavigationResponse(
+    private fun kotlinSavedNavigationResponse(
         requestId: String,
         index: WorkspaceIndex,
         sourcePath: Path,
@@ -1781,10 +1803,10 @@ class DaemonSession(
         context: JavaBoundContext,
         evidence: MixedKotlinReadResult.Available,
         compiler: KotlinCompilerDiagnosticsResult.Available,
-        query: MixedKotlinTypeQuery,
-        direction: KotlinHierarchyDirection?,
+        query: MixedKotlinNavigationQuery,
+        direction: KotlinNavigationDirection?,
         target: Symbol,
-        items: List<MixedKotlinTypeItem>,
+        items: List<MixedKotlinNavigationItem>,
         total: Int,
         hashes: Map<Path, String>,
     ): JsonObject = buildJsonObject {
@@ -1809,14 +1831,53 @@ class DaemonSession(
             put("kind", "saved-snapshot"); put("path", ProtocolPath.serialize(sourcePath)); put("contentSha256", sourceSha256)
         })
         if (direction == null) put("targetKind", "type") else put("direction", direction.wire)
+        if (query == MixedKotlinNavigationQuery.CALL_HIERARCHY) put("targetScope", "kotlin-source-set")
         put("root", symbol(target))
         put("scope", query.scope); put("scopeComplete", items.size == total)
         put("complete", false); put("warningCount", 1)
         put("total", total); put("returned", items.size); put("truncated", items.size < total)
         put("items", buildJsonArray {
-            items.forEach { item -> add(buildJsonObject { put("relation", item.relation); put("symbol", symbol(item.symbol)) }) }
+            items.forEach { item ->
+                add(when (item) {
+                    is MixedKotlinNavigationItem.Type -> buildJsonObject {
+                        put("relation", item.relation); put("symbol", symbol(item.symbol))
+                    }
+                    is MixedKotlinNavigationItem.Call -> kotlinCallHierarchyItem(item, symbol(item.symbol), hashes)
+                })
+            }
         })
         put("cache", buildJsonObject { put("entries", 1); put("hits", 0); put("misses", 1) })
+    }
+
+    private fun kotlinCallHierarchyItem(
+        item: MixedKotlinNavigationItem.Call,
+        method: JsonObject,
+        hashes: Map<Path, String>,
+    ): JsonObject = buildJsonObject {
+        val declaration = item.declaration
+        put("method", method)
+        put("methodIdentity", buildJsonObject {
+            put("schemaVersion", "kotlin-callable-binding-identity-v1")
+            put("name", item.symbol.name)
+            put("qualifiedName", declaration.jvmIdentity)
+            put("bindingKey", item.symbol.id.value)
+            put("jvmIdentity", buildJsonObject {
+                put("kind", "callable")
+                put("ownerBinaryName", declaration.jvmOwner)
+                put("memberName", declaration.jvmName)
+                put("descriptor", declaration.jvmDescriptor)
+            })
+        })
+        put("sourceNavigation", buildJsonObject {
+            put("status", "available")
+            put("location", intelligenceLocationToJson(item.symbol.location))
+        })
+        put("callSites", buildJsonArray {
+            item.sites.forEach { location ->
+                add(JsonObject(intelligenceLocationToJson(location).jsonObject +
+                    ("contentSha256" to JsonPrimitive(hashes.getValue(location.path.normalize())))))
+            }
+        })
     }
 
     private fun kotlinUsageNavigation(
@@ -5256,6 +5317,7 @@ class DaemonSession(
                     "javaImmutableEditorOverlayTypeHierarchy" to true,
                     "callHierarchyAtPosition" to true,
                     "javaSavedSnapshotCallHierarchy" to true,
+                    "kotlinSavedSnapshotCallHierarchy" to true,
                     "javaImmutableEditorOverlayCallHierarchy" to true,
                     "javaResolvedClasspathCallHierarchyTargets" to true,
                     "implementationsAtPosition" to true,

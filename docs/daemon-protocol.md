@@ -300,6 +300,48 @@ owns executable coverage under `REQ-KOTLIN-CAPABILITY-BOUNDARY-001`.
 The [ARC42 crosscutting view](arc42/08-crosscutting-concepts.adoc) describes
 the shared authority model.
 
+Saved Kotlin/JVM Call Hierarchy
+
+Discover `intelligence.query.features.kotlinSavedSnapshotCallHierarchy`.
+Send `intelligence.query` with `kind: "callHierarchy"`,
+`languageId: "kotlin"` and `direction: "incoming"` or `"outgoing"`.
+Select a named function declaration or a compiler-bound use in a saved
+`.kt` file. Use the same `requestId`, `path`, UTF-16 `position`,
+`sourceAuthority`, snapshot, generation, semantic lease and bound Maven
+or Gradle `javaContext` as Type Hierarchy. Optional `limit` caps the
+number of related functions.
+
+Provider `kotlin-k2-fir-call-hierarchy-v1` groups explicit calls between
+named top-level or member functions by the exact FIR-bound declaration.
+The scope is `kotlin-source-set-direct-calls` in the evaluated main Kotlin
+source set. The scope covers direct named calls in named function bodies,
+including qualified calls and imported function aliases. It excludes constructors, callable
+references, implicit operators, calls in anonymous or local functions and
+property accessors, and calls through Java, binaries or other source sets.
+For virtual calls the relation is to the statically resolved declaration.
+The same-module mixed bootstrap works before the first build.
+
+A ready response supplies `root`, `direction` and `items`. Each item includes
+`method` with the function's exact saved name range and `contentSha256`,
+`methodIdentity` with schema `kotlin-callable-binding-identity-v1` and the
+verified JVM identity, and `sourceNavigation.status: "available"`.
+Each `callSites` entry contains `path`, an exact UTF-16 range on the callee
+name, and `contentSha256` for the file containing that call. A single related
+function can have multiple call sites. Compare each digest with the file
+bytes before navigating. `total` counts related functions before limiting.
+`scopeComplete` is true when the result is untruncated in the requested
+direction. `complete: false` and `completeness: "partial"` describe the
+workspace coverage.
+
+A completed search can return `ready` with `items: []`. Insufficient evidence
+returns `refused` with a typed status such as
+`kotlin.callHierarchyUnavailable`; an unsupported target returns
+`kotlin.callHierarchyTargetUnsupported`. Refusals carry no `items`.
+The [navigation feature](../features/kotlin-jvm-mixed-references.feature)
+owns executable coverage under `REQ-KOTLIN-CAPABILITY-BOUNDARY-001`.
+The [ARC42 crosscutting view](arc42/08-crosscutting-concepts.adoc) describes
+the shared authority model.
+
 Kotlin draft assistance is discovered independently on
 `intelligence.query` through `kotlinImmutableEditorOverlayCompletion`,
 `kotlinImmutableEditorOverlayHover` and `kotlinImmutableEditorOverlaySignatureHelp`.

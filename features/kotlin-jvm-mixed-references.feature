@@ -63,3 +63,18 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | Gradle multi | isolated    |
       | Maven        | unavailable |
       | Gradle multi | unavailable |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-call-hierarchy-reports-exact-callers-and-sites
+  Scenario Outline: Saved Kotlin call hierarchy reports exact callers and sites
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon requests the saved Kotlin call hierarchy with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case        |
+      | Maven        | incoming    |
+      | Gradle multi | outgoing    |
+      | Maven        | isolated    |
+      | Gradle multi | isolated    |
+      | Maven        | unavailable |
+      | Gradle multi | unavailable |

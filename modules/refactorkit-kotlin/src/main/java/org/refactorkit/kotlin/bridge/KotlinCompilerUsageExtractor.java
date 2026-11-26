@@ -32,6 +32,8 @@ import org.jetbrains.kotlin.fir.declarations.FirRegularClass;
 import org.jetbrains.kotlin.fir.declarations.FirResolvedImport;
 import org.jetbrains.kotlin.fir.declarations.FirTypeParameter;
 import org.jetbrains.kotlin.fir.expressions.FirFunctionCall;
+import org.jetbrains.kotlin.fir.expressions.FirFunctionCallOrigin;
+import org.jetbrains.kotlin.fir.expressions.FirImplicitInvokeCall;
 import org.jetbrains.kotlin.fir.expressions.FirIntegerLiteralOperatorCall;
 import org.jetbrains.kotlin.fir.expressions.FirNamedArgumentExpression;
 import org.jetbrains.kotlin.fir.expressions.FirResolvedQualifier;
@@ -82,6 +84,7 @@ import org.jetbrains.kotlin.psi.KtConstructor;
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression;
 import org.jetbrains.kotlin.psi.KtEnumEntry;
 import org.jetbrains.kotlin.psi.KtFile;
+import org.jetbrains.kotlin.psi.KtFunctionLiteral;
 import org.jetbrains.kotlin.psi.KtImportDirective;
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression;
 import org.jetbrains.kotlin.psi.KtNamedFunction;
@@ -90,6 +93,7 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration;
 import org.jetbrains.kotlin.psi.KtOperationReferenceExpression;
 import org.jetbrains.kotlin.psi.KtParameter;
 import org.jetbrains.kotlin.psi.KtProperty;
+import org.jetbrains.kotlin.psi.KtPropertyAccessor;
 import org.jetbrains.kotlin.psi.KtSimpleNameExpression;
 import org.jetbrains.kotlin.psi.KtTypeReference;
 import org.jetbrains.kotlin.psi.KtTypeParameter;
@@ -199,9 +203,10 @@ final class KotlinCompilerUsageExtractor {
             final Map<PsiElement, String> initializerArithmetic = Boolean.getBoolean("refactorkit.kotlin.captureInitializerExpressions")
                 ? new HashMap<PsiElement, String>() : null;
             final Set<String> identities = new HashSet<String>();
-            final String typeNavigation = System.getProperty("refactorkit.kotlin.typeNavigation", "");
-            final boolean captureHierarchy = "hierarchy".equals(typeNavigation);
-            final boolean captureImplementations = "implementations".equals(typeNavigation);
+            final String navigation = System.getProperty("refactorkit.kotlin.savedNavigation", "");
+            final boolean captureHierarchy = "hierarchy".equals(navigation);
+            final boolean captureImplementations = "implementations".equals(navigation);
+            final boolean captureCalls = "calls".equals(navigation);
             final ExternalJavaFields externalFields = Boolean.getBoolean("refactorkit.kotlin.captureExternalJavaFields")
                 ? new ExternalJavaFields(jdkHome, classpath) : null;
             final Map<FirTypeParameterSymbol, KotlinCompilerSymbolExtractor.ExtractedSymbol> typeParameters =
@@ -246,6 +251,7 @@ final class KotlinCompilerUsageExtractor {
                 @Override public void visitFunctionCall(FirFunctionCall call) {
                     collectNamedArguments(call, declarationTargets, identities, usages);
                     collectImplicitFunctionBinding(call, declarationTargets, identities, usages);
+                    if (captureCalls) collectCallSite(call, declarationTargets, identities, usages);
                     if (initializerArithmetic != null) collectInitializerArithmetic(call, initializerArithmetic);
                     call.acceptChildren(this);
                 }
@@ -484,6 +490,63 @@ final class KotlinCompilerUsageExtractor {
             }
         }
         return true;
+    }
+
+    private static void collectCallSite(
+        FirFunctionCall call,
+        Map<String, KotlinCompilerSymbolExtractor.ExtractedSymbol> targets,
+        Set<String> identities,
+        List<ExtractedUsage> usages
+    ) {
+        if (call.getOrigin() != FirFunctionCallOrigin.Regular || call instanceof FirImplicitInvokeCall ||
+            !(call.getCalleeReference() instanceof FirResolvedNamedReference)) return;
+        FirResolvedNamedReference reference = (FirResolvedNamedReference) call.getCalleeReference();
+        if (!(reference.getResolvedSymbol() instanceof FirNamedFunctionSymbol) ||
+            !(reference.getSource() instanceof KtPsiSourceElement) ||
+            !(reference.getResolvedSymbol().getSource() instanceof KtPsiSourceElement)) return;
+        PsiElement source = ((KtPsiSourceElement) reference.getSource()).getPsi();
+        if (!(source instanceof KtNameReferenceExpression) || !(source.getParent() instanceof KtCallExpression)) return;
+        KtCallExpression invocation = (KtCallExpression) source.getParent();
+        if (invocation.getCalleeExpression() != source) return;
+
+        PsiElement resolved = ((KtPsiSourceElement) reference.getResolvedSymbol().getSource()).getPsi();
+        if (!(resolved instanceof KtNamedFunction)) return;
+        KotlinCompilerSymbolExtractor.ExtractedSymbol callee = callFunction((KtNamedFunction) resolved, targets);
+        PsiElement identifier = ((KtNameReferenceExpression) source).getReferencedNameElement();
+        if (callee == null || identifier == null) return;
+
+        KtNamedFunction declaration = enclosingCallFunction(invocation);
+        if (declaration == null || declaration.getBodyExpression() == null ||
+            !PsiTreeUtil.isAncestor(declaration.getBodyExpression(), invocation, false)) return;
+        KotlinCompilerSymbolExtractor.ExtractedSymbol caller = callFunction(declaration, targets);
+        if (caller == null) return;
+        Path path = canonicalPath(declaration.getContainingKtFile());
+        int start = identifier.getTextRange().getStartOffset();
+        int end = identifier.getTextRange().getEndOffset();
+        String key = "kotlin-direct-call-v1:" + caller.startOffset() + ":" + callee.identity();
+        if (!identities.add(path + "\u0000" + start + "\u0000" + end + "\u0000" + key)) return;
+        if (usages.size() >= MAX_USAGES) throw failure("kotlin.usageLimitExceeded");
+        usages.add(new ExtractedUsage(path.toString(), key, identifier.getText(), start, end));
+    }
+
+    private static KtNamedFunction enclosingCallFunction(KtCallExpression invocation) {
+        for (PsiElement element = invocation.getParent(); element != null; element = element.getParent()) {
+            if (element instanceof KtNamedFunction) return (KtNamedFunction) element;
+            if (element instanceof KtFunctionLiteral || element instanceof KtPropertyAccessor ||
+                element instanceof KtClassOrObject || element instanceof KtFile) return null;
+        }
+        return null;
+    }
+
+    private static KotlinCompilerSymbolExtractor.ExtractedSymbol callFunction(
+        KtNamedFunction function,
+        Map<String, KotlinCompilerSymbolExtractor.ExtractedSymbol> targets
+    ) {
+        PsiElement name = function.getNameIdentifier();
+        if (name == null || parent(function, KtBlockExpression.class) != null) return null;
+        return targets.get(declarationTargetKey(
+            canonicalPath(function.getContainingKtFile()), name.getTextRange().getStartOffset(), "FUNCTION"
+        ));
     }
 
     private static void collectTypeInheritance(
