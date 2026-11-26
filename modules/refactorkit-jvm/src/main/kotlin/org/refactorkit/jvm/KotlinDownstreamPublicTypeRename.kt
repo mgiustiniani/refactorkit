@@ -6,9 +6,14 @@ import org.refactorkit.core.BuildModule
 import org.refactorkit.core.BuildSourceSet
 import org.refactorkit.core.DependencyScope
 import org.refactorkit.core.Diagnostic
+import org.refactorkit.core.ImmutableEditorOverlay
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.SemanticCancellationToken
+import org.refactorkit.core.SemanticCompletionItem
 import org.refactorkit.core.SourceLocation
+import org.refactorkit.core.SourcePosition
+import org.refactorkit.core.SourceRange
+import org.refactorkit.core.TextEdits
 import org.refactorkit.core.SourceSetKind
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.owningBuildSourceRoots
@@ -61,7 +66,7 @@ internal object KotlinDownstreamPublicTypeRename {
 
         val compiler = KotlinCompilerDiagnostics(toolchain)
         var consumer: ConsumerBindings? = null
-        val owner = compiler.compileLibrary(pair.library, cancellation) { jar, classes ->
+        val owner = compiler.compileLibrary(pair.library, cancellation) { jar, classes, _ ->
             if (identity.ownerBinaryName in classes) {
                 consumer = proveConsumer(compiler, pair.application, jar, identity, cancellation)
             }
@@ -88,7 +93,7 @@ internal object KotlinDownstreamPublicTypeRename {
         var captured: KotlinCompilerDiagnosticsResult.Available? = null
         var identity: JdtJavaJvmIdentity? = null
         var refusal: MixedKotlinReadResult.Refused? = null
-        val owner = compiler.compileLibrary(pair.library, cancellation) { jar, classes ->
+        val owner = compiler.compileLibrary(pair.library, cancellation) { jar, classes, _ ->
             val candidate = compiler.analyzeWithAdditionalClasspath(pair.application, listOf(jar)).clean()
                 ?: return@compileLibrary
             val binding = definitionBinding(candidate, cursor, classes) ?: return@compileLibrary
@@ -118,16 +123,10 @@ internal object KotlinDownstreamPublicTypeRename {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
     ): MixedKotlinReadResult? {
-        val pair = scopedPair(context, draft, path, fromConsumer = true, allowUnrelatedModules = true) ?: return null
-        val libraryPaths = pair.library.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet()
-        val applicationPaths = pair.application.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet()
-        if (path !in documents || path !in applicationPaths || documents.none { it in libraryPaths } ||
-            documents.any { !it.toString().endsWith(".kt") || it !in libraryPaths && it !in applicationPaths }
-        ) return null
-
+        val pair = draftPair(context, draft, path, documents) ?: return null
         val compiler = KotlinCompilerDiagnostics(toolchain).withDraftDiagnosticRanges()
         var analysis: KotlinCompilerDiagnosticsResult? = null
-        val library = compiler.compileLibrary(pair.library, cancellation) { jar, classes ->
+        val library = compiler.compileLibrary(pair.library, cancellation) { jar, classes, _ ->
             if (classes.none(pair::competingClass)) {
                 analysis = compiler.analyzeWithAdditionalClasspath(pair.application, listOf(jar))
             }
@@ -142,6 +141,92 @@ internal object KotlinDownstreamPublicTypeRename {
             result, emptySet(), null, MixedKotlinJavaEvidence.NO_JAVA_SOURCES,
             draftMainDependencyScope = pair.scope,
         )
+    }
+
+    fun draftCompletion(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        path: Path,
+        replacement: SourceRange,
+        receiverStart: SourcePosition,
+        prefix: String,
+        limit: Int,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        documentAuthorityVerified: Boolean,
+    ): KotlinDraftAssistResult? {
+        val draft = overlay.providerSnapshot
+        val pair = draftPair(context, draft, path, overlay.documents.map { it.path }.toSet()) ?: return null
+        if (!documentAuthorityVerified) return KotlinDraftAssistResult.Refused(
+            "kotlin.draftAuthorityStale", "Expected Kotlin document version and digest are required",
+        )
+        val text = overlay.document(path)?.content ?: return null
+        val start = TextEdits.offsetOf(text, replacement.start)
+        val end = TextEdits.offsetOf(text, replacement.end)
+        val receiver = TextEdits.offsetOf(text, receiverStart)
+        val compiler = KotlinCompilerDiagnostics(toolchain)
+        var completion: KotlinDraftAssistResult.Ready? = null
+        val library = compiler.compileLibrary(pair.library, cancellation) { jar, classes, catalogue ->
+            if (classes.any(pair::competingClass)) return@compileLibrary
+            val repaired = KotlinDraftAssist.withSource(pair.application, path, text.replaceRange(receiver, end, "kotlin.Unit"))
+            val baseline = compiler.analyzeWithAdditionalClasspath(repaired, listOf(jar)).clean() ?: return@compileLibrary
+            val candidates = catalogue.symbols?.symbols.orEmpty().filter { symbol ->
+                val declaration = catalogue.declarations[symbol.id]
+                symbol.kind == Symbol.Kind.FUNCTION && symbol.name.startsWith(prefix) &&
+                    declaration?.visibility == KotlinDeclarationVisibility.PUBLIC && !declaration.isTopLevelFunction &&
+                    declaration.jvmOwner in classes && declaration.jvmName == symbol.name &&
+                    declaration.jvmDescriptor.startsWith("()")
+            }.groupBy(Symbol::name)
+            val proofs = mutableListOf(baseline.attestation.snapshotHash, baseline.attestation.ephemeralClasspathHash)
+            val items = candidates.toSortedMap().entries.take(limit).mapNotNull { (name, declarations) ->
+                if (cancellation.isCancellationRequested()) return@mapNotNull null
+                val insertion = "$name()"
+                val probe = KotlinDraftAssist.withSource(pair.application, path, text.replaceRange(start, end, insertion))
+                val verified = compiler.analyzeWithAdditionalClasspath(probe, listOf(jar)).clean() ?: return@mapNotNull null
+                val range = SourceRange(replacement.start,
+                    SourcePosition(replacement.start.line, replacement.start.character + name.length))
+                val call = verified.externalCallableUsages.singleOrNull {
+                    it.location == SourceLocation(path, range) && it.callableName == name
+                } ?: return@mapNotNull null
+                val target = declarations.singleOrNull {
+                    val declaration = catalogue.declarations.getValue(it.id)
+                    declaration.jvmOwner == call.jvmOwner && declaration.jvmDescriptor == call.jvmDescriptor
+                } ?: return@mapNotNull null
+                val signature = KotlinDraftAssist.signature(pair.library, target) ?: return@mapNotNull null
+                proofs += verified.attestation.snapshotHash
+                SemanticCompletionItem(name, Symbol.Kind.FUNCTION, detail = signature.label,
+                    insertText = insertion, replacementRange = replacement)
+            }
+            completion = KotlinDraftAssistResult.Ready(
+                KotlinDraftAssistPayload.Completion(items),
+                KotlinDraftAssist.hash(listOf(context.view.contextHash, overlay.baseSnapshotHash, overlay.overlayHash,
+                    "completion", path.toString(), replacement.toString(), toolchain.provenance.projectionHash) + proofs),
+                null,
+                pair.scope,
+            )
+        }
+        if (cancellation.isCancellationRequested()) return KotlinDraftAssistResult.Refused(
+            "intelligence.cancelled", "Interactive semantic query was cancelled",
+        )
+        return completion?.takeIf { library != null } ?: KotlinDraftAssistResult.Refused(
+            "kotlin.draftMainDependencyUnavailable", "The Kotlin MAIN dependency or consumer receiver could not be compiled with a unique classpath origin",
+        )
+    }
+
+    private fun draftPair(
+        context: JavaBoundContext,
+        draft: ProjectSnapshot,
+        path: Path,
+        documents: Set<Path>,
+    ): ScopedPair? {
+        val pair = scopedPair(context, draft, path, fromConsumer = true, allowUnrelatedModules = true) ?: return null
+        val libraryPaths = pair.library.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet()
+        val applicationPaths = pair.application.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet()
+        if (path !in documents || path !in applicationPaths || documents.none { it in libraryPaths } ||
+            documents.any { !it.toString().endsWith(".kt") || it !in libraryPaths && it !in applicationPaths }
+        ) return null
+
+        return pair
     }
 
     private fun definitionBinding(
@@ -168,12 +253,12 @@ internal object KotlinDownstreamPublicTypeRename {
     private fun KotlinCompilerDiagnostics.compileLibrary(
         library: ProjectSnapshot,
         cancellation: SemanticCancellationToken,
-        consume: (Path, Set<String>) -> Unit,
-    ): KotlinCompilerDiagnosticsResult.Available? = analyzeWithCompiledOutput(library) { output ->
-        if (!cancellation.isCancellationRequested()) {
+        consume: (Path, Set<String>, KotlinCompilerDiagnosticsResult.Available) -> Unit,
+    ): KotlinCompilerDiagnosticsResult.Available? = analyzeWithCompiledSymbolOutput(library) { output, catalogue ->
+        if (!cancellation.isCancellationRequested() && catalogue.symbolFailure == null) {
             val jar = output.parent.resolve(".refactorkit-downstream-library.jar")
             val classes = KotlinTestSourceReads.archive(listOf(output), jar, cancellation)
-            consume(jar, classes)
+            consume(jar, classes, catalogue)
         }
     }.clean()
 

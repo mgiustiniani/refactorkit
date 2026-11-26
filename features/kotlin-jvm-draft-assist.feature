@@ -169,3 +169,14 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | build        |
       | Maven        |
       | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-completion-resolves-a-receiver-from-the-direct-main-dependency
+  Scenario Outline: Kotlin draft completion resolves a receiver from the direct MAIN dependency
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon completes a Kotlin receiver from its direct MAIN dependency draft
+    Then the dependency draft completion preserves the saved workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

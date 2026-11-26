@@ -260,6 +260,12 @@ class KotlinCompilerDiagnostics private constructor(
         consumer: (Path) -> Unit,
     ): KotlinCompilerDiagnosticsResult = analyzeInternal(snapshot, emptyList(), consumer)
 
+    /** Supplies the declarations and their disposable class output from the same compiler pass. */
+    fun analyzeWithCompiledSymbolOutput(
+        snapshot: ProjectSnapshot,
+        consumer: (Path, KotlinCompilerDiagnosticsResult.Available) -> Unit,
+    ): KotlinCompilerDiagnosticsResult = analyzeInternal(snapshot, emptyList(), null, compiledSymbolsConsumer = consumer)
+
     /** Include K2 diagnostic identifiers when checking an independent compilation stage. */
     fun analyzeWithNamedDiagnosticsAndCompiledOutput(
         snapshot: ProjectSnapshot,
@@ -336,6 +342,7 @@ class KotlinCompilerDiagnostics private constructor(
         moduleName: String? = null,
         namedDiagnostics: Boolean = false,
         javaSources: List<Path> = emptyList(),
+        compiledSymbolsConsumer: ((Path, KotlinCompilerDiagnosticsResult.Available) -> Unit)? = null,
     ): KotlinCompilerDiagnosticsResult {
         var ephemeralClasspathHash = ""
         val model = snapshot.buildModels.singleOrNull { it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID }
@@ -465,10 +472,12 @@ class KotlinCompilerDiagnostics private constructor(
             val mutations = overlay.verifySourcesUnchanged()
             if (mutations.isNotEmpty()) return KotlinCompilerDiagnosticsResult.Error(mutations.first(), attestation(execution.provenance))
             val parsed = parse(execution.output, snapshot, overlay, attestation(execution.provenance))
-            if (compiledOutputConsumer != null && parsed is KotlinCompilerDiagnosticsResult.Available &&
+            if ((compiledOutputConsumer != null || compiledSymbolsConsumer != null) &&
+                parsed is KotlinCompilerDiagnosticsResult.Available &&
                 parsed.diagnostics.none { it.severity == Diagnostic.Severity.ERROR }) {
                 try {
-                    compiledOutputConsumer(outputDirectory)
+                    compiledOutputConsumer?.invoke(outputDirectory)
+                    compiledSymbolsConsumer?.invoke(outputDirectory, parsed)
                 } catch (failure: Exception) {
                     throw CompiledOutputConsumerException(failure)
                 }

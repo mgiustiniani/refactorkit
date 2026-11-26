@@ -587,6 +587,19 @@ An unproven dependency image returns `kotlin.draftMainDependencyUnavailable`.
 The qualified cell uses consumer Kotlin that can compile independently of
 local Java. This capability applies to diagnostics.
 
+Discover `intelligence.query.features.kotlinDraftMainDependencyCompletion`
+for completion at the end of a simple receiver member prefix, such as
+`answer.va`, in the same consumer overlay scope. Include a UTF-16 position
+and the selected document's expected version and SHA-256. The provider
+uses the library draft's public zero-argument functions as candidates and
+recompiles the proposed call in the consumer to verify its JVM binding.
+The ready response uses the existing completion items and adds
+`draftMainDependencyScope`. For example, a verified candidate can return
+`label: "value"` and `insertText: "value()"` over the prefix range.
+The response attests both documents. A stale expected overlay or selected
+document returns `kotlin.draftAuthorityStale`. A dependency or receiver
+that cannot be compiled returns `kotlin.draftMainDependencyUnavailable`.
+
 Discover `kotlinDraftSameSourceSetOverlayDocuments` together with the
 advertised completion, hover, or diagnostics capability. Send the selected
 document and the other unsaved Kotlin files in the same

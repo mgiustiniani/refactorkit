@@ -15,6 +15,7 @@ import org.refactorkit.core.TextEdit
 import org.refactorkit.core.TextEdits
 import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
+import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Path
 import java.security.MessageDigest
 
@@ -93,6 +94,29 @@ object KotlinDraftAssist {
         return KotlinDraftAssistResult.Ready(
             KotlinDraftAssistPayload.Diagnostics(path, values.take(limit), values.size),
             fingerprint, mixed.javaEvidence.takeIf { mixed.testMainClasses != null }, mixed.draftMainDependencyScope,
+        )
+    }
+
+    fun mainDependencyCompletion(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        path: Path,
+        point: SourcePosition,
+        limit: Int,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        documentAuthorityVerified: Boolean,
+    ): KotlinDraftAssistResult? {
+        if (scopeRefusal(overlay, path) == null) return null
+        val text = overlay.document(path)?.content ?: return null
+        val line = text.splitToSequence('\n').drop(point.line).firstOrNull()?.removeSuffix("\r") ?: return null
+        if (point.character != line.length || line.length > MAX_LINE_LENGTH) return null
+        val slot = receiverSlot.find(line) ?: return null
+        val prefix = slot.groupValues[1]
+        val replacement = SourceRange(SourcePosition(point.line, point.character - prefix.length), point)
+        return KotlinDownstreamPublicTypeRename.draftCompletion(
+            context, overlay, path, replacement, SourcePosition(point.line, slot.range.first), prefix, minOf(limit, MAX_PROBES),
+            toolchain, cancellation, documentAuthorityVerified,
         )
     }
 
@@ -217,7 +241,7 @@ object KotlinDraftAssist {
         MixedKotlinReadService.draftScopeRefusal(overlay.providerSnapshot, selected, overlay.documents.map { it.path }.toSet())
             ?.let { refused(it.code, it.message) }
 
-    private fun hash(values: List<String>): String = MessageDigest.getInstance("SHA-256")
+    internal fun hash(values: List<String>): String = MessageDigest.getInstance("SHA-256")
         .digest(values.joinToString("\u0000").toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
 
@@ -404,7 +428,7 @@ object KotlinDraftAssist {
         return KotlinDraftAssistPayload.Hover(type.location.range, type.jvmBinaryName)
     }
 
-    private fun withSource(snapshot: ProjectSnapshot, path: Path, content: String): ProjectSnapshot =
+    internal fun withSource(snapshot: ProjectSnapshot, path: Path, content: String): ProjectSnapshot =
         snapshot.copy(files = snapshot.files.map { if (it.path == path) it.copy(content = content) else it })
 
     private fun contains(location: SourceLocation, path: Path, point: SourcePosition) =
@@ -416,7 +440,7 @@ object KotlinDraftAssist {
         return result.symbols?.symbols?.singleOrNull { it.id == target && it.kind == Symbol.Kind.FUNCTION }
     }
 
-    private fun signature(snapshot: ProjectSnapshot, symbol: Symbol): SemanticSignature? {
+    internal fun signature(snapshot: ProjectSnapshot, symbol: Symbol): SemanticSignature? {
         val text = snapshot.files.singleOrNull { it.path == symbol.location.path }?.content ?: return null
         val offset = TextEdits.offsetOf(text, symbol.location.range.start)
         val declaration = text.substring(offset, (offset + MAX_HEADER_LENGTH).coerceAtMost(text.length))

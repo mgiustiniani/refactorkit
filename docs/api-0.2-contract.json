@@ -429,6 +429,7 @@
           "kotlinImmutableEditorOverlayCompletion": true,
           "kotlinImmutableEditorOverlayHover": true,
           "kotlinDraftMainDependencyDiagnostics": true,
+          "kotlinDraftMainDependencyCompletion": true,
           "kotlinImmutableEditorOverlaySignatureHelp": true,
           "kotlinDraftOpenCallSignatureHelp": true,
           "kotlinDraftReceiverCompletion": true,
