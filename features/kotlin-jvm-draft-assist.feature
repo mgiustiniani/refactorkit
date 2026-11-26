@@ -180,3 +180,14 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | build        |
       | Maven        |
       | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-call-assistance-uses-the-direct-main-dependency
+  Scenario Outline: Kotlin draft call assistance uses the direct MAIN dependency
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon reads Kotlin call signatures from its direct MAIN dependency draft
+    Then the dependency draft call assistance preserves the saved workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

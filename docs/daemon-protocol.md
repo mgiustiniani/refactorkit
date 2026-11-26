@@ -600,6 +600,19 @@ The response attests both documents. A stale expected overlay or selected
 document returns `kotlin.draftAuthorityStale`. A dependency or receiver
 that cannot be compiled returns `kotlin.draftMainDependencyUnavailable`.
 
+Discover `kotlinDraftMainDependencyHover` and
+`kotlinDraftMainDependencySignatureHelp` for reads in the same direct MAIN
+dependency overlay. Send the selected consumer version and digest. Hover
+returns the K2-bound member's signature in `contents` and its UTF-16 token
+range. Signature help returns one `signatures` entry, UTF-16 parameter
+label offsets, and a zero-based `activeParameter` for supported positional
+calls. An incomplete call immediately after the opening parenthesis or a
+comma requires a unique library declaration and a K2-verified continuation.
+The result uses the names from the current library draft, even when the JVM
+descriptor is unchanged. An unsupported or ambiguous call returns
+`kotlin.draftShapeUnsupported`. Both operations attest the overlay and return
+`draftMainDependencyScope`.
+
 Discover `kotlinDraftSameSourceSetOverlayDocuments` together with the
 advertised completion, hover, or diagnostics capability. Send the selected
 document and the other unsaved Kotlin files in the same

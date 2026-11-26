@@ -48,8 +48,12 @@ object KotlinDraftAssist {
     private const val IDENTIFIER = "[A-Za-z_][A-Za-z_0-9]*"
     private const val TYPE = "[A-Za-z_][A-Za-z_0-9.]*\\??"
     private val argument = Regex("""(?:"[^"\\]*"|[+-]?\d{1,19}|true|false|null)""")
-    private val call = Regex("""(?<![\w.@])($IDENTIFIER)[ \t]*\(([ \t]*(?:${argument.pattern}(?:[ \t]*,[ \t]*${argument.pattern}){0,7})?[ \t]*)\)""")
-    private val openCall = Regex("""(?<![\w.@])($IDENTIFIER)[ \t]*\(([ \t]*(?:${argument.pattern}[ \t]*,[ \t]*){0,7})$""")
+    private val callSlot = """($IDENTIFIER)[ \t]*\(([ \t]*(?:${argument.pattern}(?:[ \t]*,[ \t]*${argument.pattern}){0,7})?[ \t]*)\)"""
+    private val openCallSlot = """($IDENTIFIER)[ \t]*\(([ \t]*(?:${argument.pattern}[ \t]*,[ \t]*){0,7})$"""
+    private val call = Regex("""(?<![\w.@])$callSlot""")
+    private val openCall = Regex("""(?<![\w.@])$openCallSlot""")
+    private val memberCall = Regex("""(?<![\w.@])$IDENTIFIER\.$callSlot""")
+    private val openMemberCall = Regex("""(?<![\w.@])$IDENTIFIER\.$openCallSlot""")
     private val receiverSlot = Regex("""(?<![\w.@])$IDENTIFIER\.($IDENTIFIER|)$""")
     private val identifier = Regex(IDENTIFIER)
     private val missingImportProperty = Regex("""[ 	]*(?:private[ 	]+)?(?:val|var)[ 	]+$IDENTIFIER[ 	]*:[ 	]*($IDENTIFIER)\??[ 	]*(?:=.*)?""")
@@ -97,9 +101,10 @@ object KotlinDraftAssist {
         )
     }
 
-    fun mainDependencyCompletion(
+    fun mainDependencyAssist(
         context: JavaBoundContext,
         overlay: ImmutableEditorOverlay,
+        kind: KotlinDraftAssistKind,
         path: Path,
         point: SourcePosition,
         limit: Int,
@@ -110,7 +115,14 @@ object KotlinDraftAssist {
         if (scopeRefusal(overlay, path) == null) return null
         val text = overlay.document(path)?.content ?: return null
         val line = text.splitToSequence('\n').drop(point.line).firstOrNull()?.removeSuffix("\r") ?: return null
-        if (point.character != line.length || line.length > MAX_LINE_LENGTH) return null
+        if (point.character > line.length || line.length > MAX_LINE_LENGTH) return null
+        if (kind == KotlinDraftAssistKind.HOVER || kind == KotlinDraftAssistKind.SIGNATURE_HELP) {
+            val call = if (kind == KotlinDraftAssistKind.SIGNATURE_HELP) memberCallSlot(text, line, point) else null
+            return KotlinDownstreamPublicTypeRename.draftCallAssist(
+                context, overlay, kind, path, point, call, toolchain, cancellation, documentAuthorityVerified,
+            )
+        }
+        if (kind != KotlinDraftAssistKind.COMPLETION || point.character != line.length) return null
         val slot = receiverSlot.find(line) ?: return null
         val prefix = slot.groupValues[1]
         val replacement = SourceRange(SourcePosition(point.line, point.character - prefix.length), point)
@@ -119,6 +131,40 @@ object KotlinDraftAssist {
             toolchain, cancellation, documentAuthorityVerified,
         )
     }
+
+    internal data class MemberCallSlot(
+        val name: String,
+        val nameRange: SourceRange,
+        val argumentCount: Int,
+        val activeParameter: Int?,
+        val openSuffixRange: IntRange?,
+    )
+
+    private fun memberCallSlot(text: String, line: String, point: SourcePosition): MemberCallSlot? {
+        val closed = memberCall.findAll(line).singleOrNull {
+            val args = requireNotNull(it.groups[2])
+            point.character in args.range.first..(args.range.last + 1)
+        }
+        if (closed != null) {
+            val name = requireNotNull(closed.groups[1])
+            val args = requireNotNull(closed.groups[2])
+            val arguments = argument.findAll(args.value).toList()
+            val active = arguments.indexOfFirst { point.character <= args.range.first + it.range.last }
+                .takeIf { it >= 0 } ?: arguments.lastIndex.takeIf { it >= 0 }
+            return MemberCallSlot(name.value, memberNameRange(point.line, name), arguments.size, active, null)
+        }
+        val tail = line.substring(point.character).trim(' ', '\t')
+        if (tail.isNotEmpty() && tail != ")") return null
+        val open = openMemberCall.find(line.substring(0, point.character)) ?: return null
+        val offset = TextEdits.offsetOf(text, point)
+        val name = requireNotNull(open.groups[1])
+        val count = argument.findAll(open.groupValues[2]).count()
+        return MemberCallSlot(name.value, memberNameRange(point.line, name), count, count,
+            offset until offset + line.length - point.character)
+    }
+
+    private fun memberNameRange(line: Int, name: MatchGroup) =
+        SourceRange(SourcePosition(line, name.range.first), SourcePosition(line, name.range.last + 1))
 
     fun query(
         overlay: ImmutableEditorOverlay,

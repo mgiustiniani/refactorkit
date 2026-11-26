@@ -114,6 +114,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-signatures-and-imports-attest-companion-buffers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-drafts-share-an-attested-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-completion-resolves-a-receiver-from-the-direct-main-dependency or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-call-assistance-uses-the-direct-main-dependency or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-diagnostics-use-the-direct-main-dependency-overlay or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-draft-diagnostics-report-compiler-ranges or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-int-to-long-preserves-test-bindings or " +
@@ -4078,6 +4079,14 @@ class KotlinDraftAssistSteps {
         assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
     }
 
+    @When("the daemon reads Kotlin call signatures from its direct MAIN dependency draft")
+    fun downstreamKotlinDraftCallAssist() =
+        publicJvmRename(type = true, intConstructor = true, explicitImports = true, downstream = true,
+            draftDependencyCallAssist = true)
+
+    @Then("the dependency draft call assistance preserves the saved workspace")
+    fun verifyDownstreamKotlinDraftCallAssist() = verifyDownstreamKotlinDraftCompletion()
+
     private fun publicJvmRename(
         type: Boolean,
         intConstructor: Boolean = false,
@@ -4089,6 +4098,7 @@ class KotlinDraftAssistSteps {
         includeTypeTokens: Boolean = false,
         draftDependencyDiagnostics: Boolean = false,
         draftDependencyCompletion: Boolean = false,
+        draftDependencyCallAssist: Boolean = false,
     ) {
         val pkg = if (maven) "pkg" else "fixture"
         val javaName = if (maven) "Runner" else "Main"
@@ -4225,6 +4235,12 @@ class KotlinDraftAssistSteps {
 
             val journal = root.resolve(".refactorkit/transactions")
             val authority = start()
+            if (draftDependencyCallAssist) {
+                checkCapability("intelligence.query", "kotlinDraftMainDependencyHover")
+                checkCapability("intelligence.query", "kotlinDraftMainDependencySignatureHelp")
+                verifyDraftDependencyCallAssist(::call, authority, pkg, declaration, caller, inputs)
+                return@use
+            }
             if (draftDependencyCompletion) {
                 checkCapability("intelligence.query", "kotlinDraftMainDependencyCompletion")
                 verifyDraftDependencyCompletion(::call, authority, pkg, declaration, caller, inputs)
@@ -4425,6 +4441,101 @@ class KotlinDraftAssistSteps {
         assertTrue(partial.getValue("references").jsonArray.isEmpty())
         assertEquals(broken, Files.readString(caller))
         Files.writeString(caller, original)
+    }
+
+    private fun verifyDraftDependencyCallAssist(
+        call: (String, JsonObject) -> JsonObject,
+        authority: JsonObject,
+        pkg: String,
+        library: String,
+        caller: String,
+        inputs: Map<String, String>,
+    ) {
+        val lib = inputs.getValue(library) +
+            "\nclass DraftAnswer { fun render(count: Int, text: String): String = text.repeat(count) }\n"
+        val renamed = lib.replace("text", "label")
+        val app = inputs.getValue(caller) + "\nval receiver = $pkg.DraftAnswer()\n"
+        val prefix = "val draftResult = /* 😀 */ receiver.render"
+        val row = app.lines().lastIndex
+        fun request(kind: String, entry: String, caret: Int, appVersion: Int, libVersion: Int, libText: String): JsonObject {
+            val content = "$app$entry\n"
+            return JsonObject(authority + buildJsonObject {
+                put("requestId", "dependency-$kind-$appVersion-$libVersion")
+                put("kind", kind)
+                put("languageId", "kotlin")
+                put("path", caller)
+                put("position", position(caret, row))
+                put("expectedDocumentVersion", appVersion)
+                put("expectedDocumentSha256", sha(content.toByteArray(Charsets.UTF_8)))
+                put("sourceAuthority", buildJsonObject {
+                    put("kind", "immutable-editor-overlay")
+                    put("documents", buildJsonArray {
+                        add(buildJsonObject { put("path", library); put("version", libVersion); put("content", libText) })
+                        add(buildJsonObject { put("path", caller); put("version", appVersion); put("content", content) })
+                    })
+                })
+            })
+        }
+        fun attest(params: JsonObject, result: JsonObject): JsonElement {
+            assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+            val scope = result.getValue("draftMainDependencyScope").jsonObject
+            assertEquals(JsonPrimitive(if (maven) "lib" else ":lib"), scope["ownerModuleId"])
+            assertEquals(JsonPrimitive(if (maven) "app" else ":app"), scope["consumerModuleId"])
+            val source = result.getValue("sourceAuthority").jsonObject
+            val sent = params.getValue("sourceAuthority").jsonObject.getValue("documents").jsonArray
+            val observed = source.getValue("documents").jsonArray.map { it.jsonObject }.associateBy { it.getValue("path") }
+            assertEquals(2, observed.size)
+            sent.map { it.jsonObject }.forEach { document ->
+                val actual = observed.getValue(document.getValue("path"))
+                assertEquals(document["version"], actual["version"])
+                assertEquals(JsonPrimitive(sha(document.getValue("content").jsonPrimitive.content.toByteArray(Charsets.UTF_8))),
+                    actual["contentSha256"])
+            }
+            return source.getValue("overlayHash")
+        }
+        fun hover(args: JsonObject, name: String): JsonElement {
+            val result = call("intelligence.query", args)
+            val hash = attest(args, result)
+            val label = result.getValue("contents").jsonArray.single().jsonObject["value"]
+            assertEquals(JsonPrimitive("fun render(count: Int, $name: String): String"), label)
+            assertEquals(buildJsonObject {
+                put("start", position(prefix.length - "render".length, row))
+                put("end", position(prefix.length, row))
+            }, result["range"])
+            return hash
+        }
+        val complete = "$prefix(1, \"x\")"
+        val hoverCaret = prefix.length - 2
+        val firstHash = hover(request("hover", complete, hoverCaret, 10, 11, lib), "text")
+        val renamedHover = request("hover", complete, hoverCaret, 10, 12, renamed)
+        val stale = call("intelligence.query", JsonObject(renamedHover + ("expectedOverlayHash" to firstHash)))
+        assertEquals(JsonPrimitive("kotlin.draftAuthorityStale"), stale["error"]?.jsonObject?.get("code"))
+        assertTrue(firstHash != hover(renamedHover, "label"))
+        fun signature(entry: String, caret: Int, version: Int, libVersion: Int, libText: String, name: String, active: Int) {
+            val args = request("signatureHelp", entry, caret, version, libVersion, libText)
+            val result = call("intelligence.query", args)
+            attest(args, result)
+            assertEquals(JsonPrimitive(active), result["activeParameter"])
+            assertEquals(JsonPrimitive(0), result["activeSignature"])
+            val signature = result.getValue("signatures").jsonArray.single().jsonObject
+            val label = signature.getValue("label").jsonPrimitive.content
+            assertEquals("fun render(count: Int, $name: String): String", label)
+            val parameters = signature.getValue("parameters").jsonArray.map { span ->
+                val bounds = span.jsonObject
+                label.substring(bounds.getValue("labelStart").jsonPrimitive.content.toInt(),
+                    bounds.getValue("labelEnd").jsonPrimitive.content.toInt())
+            }
+            assertEquals(listOf("count: Int", "$name: String"), parameters)
+        }
+        val open = "$prefix(1, )"
+        signature(open, open.lastIndex, 13, 12, renamed, "label", 1)
+        signature(open, open.lastIndex, 13, 14, lib, "text", 1)
+        signature("$prefix(", prefix.length + 1, 15, 14, lib, "text", 0)
+        signature(complete, complete.indexOf("\"x\"") + 1, 16, 14, lib, "text", 1)
+        val overload = lib.trimEnd().dropLast(1) + "\nfun render(count: Int, enabled: Boolean): String = enabled.toString()\n}\n"
+        val refused = call("intelligence.query", request("signatureHelp", open, open.lastIndex, 17, 18, overload))
+        assertEquals(JsonPrimitive("kotlin.draftShapeUnsupported"), refused["error"]?.jsonObject?.get("code"))
+        assertFalse("signatures" in refused)
     }
 
     private fun verifyDraftDependencyCompletion(

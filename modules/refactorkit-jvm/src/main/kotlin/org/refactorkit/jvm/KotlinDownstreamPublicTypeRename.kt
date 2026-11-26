@@ -26,6 +26,7 @@ import org.refactorkit.java.JdtJavaSemanticAnalyzer
 import org.refactorkit.java.JdtJavaSemanticAnalysisResult
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
+import org.refactorkit.kotlin.KotlinCompilerExternalCallableUsage
 import org.refactorkit.kotlin.KotlinDeclarationVisibility
 import org.refactorkit.kotlin.KotlinJvmBuildModelProjector
 import org.refactorkit.kotlin.KotlinSemanticToolchain
@@ -211,6 +212,85 @@ internal object KotlinDownstreamPublicTypeRename {
         return completion?.takeIf { library != null } ?: KotlinDraftAssistResult.Refused(
             "kotlin.draftMainDependencyUnavailable", "The Kotlin MAIN dependency or consumer receiver could not be compiled with a unique classpath origin",
         )
+    }
+
+    fun draftCallAssist(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        kind: KotlinDraftAssistKind,
+        path: Path,
+        point: SourcePosition,
+        slot: KotlinDraftAssist.MemberCallSlot?,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        documentAuthorityVerified: Boolean,
+    ): KotlinDraftAssistResult? {
+        val pair = draftPair(context, overlay.providerSnapshot, path, overlay.documents.map { it.path }.toSet()) ?: return null
+        if (!documentAuthorityVerified) return KotlinDraftAssistResult.Refused(
+            "kotlin.draftAuthorityStale", "Expected Kotlin document version and digest are required",
+        )
+        val unsupported = KotlinDraftAssistResult.Refused(
+            "kotlin.draftShapeUnsupported", "The position has no proven Kotlin dependency member or positional call signature",
+        )
+        if (kind == KotlinDraftAssistKind.SIGNATURE_HELP && slot == null) return unsupported
+        val text = overlay.document(path)?.content ?: return null
+        val compiler = KotlinCompilerDiagnostics(toolchain)
+        var response: KotlinDraftAssistResult = KotlinDraftAssistResult.Refused(
+            "kotlin.draftMainDependencyUnavailable", "The Kotlin MAIN dependency or consumer draft could not be compiled with a unique classpath origin",
+        )
+        compiler.compileLibrary(pair.library, cancellation) { jar, classes, catalogue ->
+            if (classes.any(pair::competingClass)) return@compileLibrary
+            response = unsupported
+            val probe = if (slot?.openSuffixRange != null) {
+                val candidates = catalogue.symbols?.symbols.orEmpty().filter { it.kind == Symbol.Kind.FUNCTION && it.name == slot.name }
+                val candidate = candidates.singleOrNull() ?: return@compileLibrary
+                val signature = KotlinDraftAssist.signature(pair.library, candidate) ?: return@compileLibrary
+                val missing = signature.parameters.size - slot.argumentCount
+                if (missing <= 0) return@compileLibrary
+                val suffix = List(missing) { "kotlin.TODO()" }.joinToString(", ") + ")"
+                KotlinDraftAssist.withSource(pair.application, path, text.replaceRange(slot.openSuffixRange, suffix))
+            } else pair.application
+            val verified = compiler.analyzeWithAdditionalClasspath(probe, listOf(jar)).clean() ?: return@compileLibrary
+            val binding = verified.externalCallableUsages.filter { usage ->
+                usage.location.path == path && if (slot != null) usage.location.range == slot.nameRange
+                else point >= usage.location.range.start && point < usage.location.range.end
+            }.distinct().singleOrNull() ?: return@compileLibrary
+            val member = draftLibraryMember(catalogue, classes, binding) ?: return@compileLibrary
+            val signature = KotlinDraftAssist.signature(pair.library, member) ?: return@compileLibrary
+            val payload = if (slot == null) KotlinDraftAssistPayload.Hover(binding.location.range, signature.label)
+            else {
+                if (slot.openSuffixRange == null && slot.argumentCount != signature.parameters.size) return@compileLibrary
+                KotlinDraftAssistPayload.SignatureHelp(signature, slot.activeParameter)
+            }
+            val evidence = verified.attestation
+            response = KotlinDraftAssistResult.Ready(
+                payload,
+                KotlinDraftAssist.hash(listOf(context.view.contextHash, overlay.baseSnapshotHash, overlay.overlayHash,
+                    kind.name, path.toString(), point.toString(), toolchain.provenance.projectionHash,
+                    evidence.snapshotHash, evidence.ephemeralClasspathHash)),
+                null,
+                pair.scope,
+            )
+        }
+        if (cancellation.isCancellationRequested()) return KotlinDraftAssistResult.Refused(
+            "intelligence.cancelled", "Interactive semantic query was cancelled",
+        )
+        return response
+    }
+
+    private fun draftLibraryMember(
+        catalogue: KotlinCompilerDiagnosticsResult.Available,
+        classes: Set<String>,
+        binding: KotlinCompilerExternalCallableUsage,
+    ): Symbol? {
+        if (binding.jvmOwner !in classes) return null
+        return catalogue.symbols?.symbols.orEmpty().singleOrNull { symbol ->
+            val declaration = catalogue.declarations[symbol.id]
+            symbol.kind == Symbol.Kind.FUNCTION && symbol.name == binding.callableName &&
+                declaration?.visibility == KotlinDeclarationVisibility.PUBLIC && !declaration.isTopLevelFunction &&
+                declaration.jvmOwner == binding.jvmOwner && declaration.jvmName == binding.callableName &&
+                declaration.jvmDescriptor == binding.jvmDescriptor
+        }
     }
 
     private fun draftPair(
