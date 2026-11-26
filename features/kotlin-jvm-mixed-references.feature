@@ -160,3 +160,18 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | Gradle multi | test-references-cold |
       | Maven        | test-references-warm |
       | Gradle multi | test-references-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-function-references-stay-in-the-owning-test-source-set
+  Scenario Outline: Saved Kotlin TEST function references stay in the owning test source set
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                        |
+      | Maven        | test-owned-references-cold |
+      | Gradle multi | test-owned-references-cold |
+      | Maven        | test-owned-references-warm |
+      | Gradle multi | test-owned-references-warm |
+      | Maven        | test-owned-references-bad  |
+      | Gradle multi | test-owned-references-bad  |

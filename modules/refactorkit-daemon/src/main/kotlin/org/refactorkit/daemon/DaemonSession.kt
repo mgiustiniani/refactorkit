@@ -1755,13 +1755,14 @@ class DaemonSession(
             return kotlinSavedNavigationResponse(requestId, index, source.path, source.contentSha256, bound.context,
                 evidence, compiler, navigationQuery, direction, ready.target, items, ready.items.size, hashes)
         }
+        val testScope = evidence.testMainClasses != null
         if (references && usages == null) {
-            return refuse("kotlin.mixedReferencesUnqualified", "No unique compiler-proven saved Kotlin declaration exists at this position")
+            return if (testScope) refuse("kotlin.testReferencesUnqualified", "No compiler-proven function can be selected in the owned Kotlin TEST sources")
+            else refuse("kotlin.mixedReferencesUnqualified", "No unique compiler-proven saved Kotlin declaration exists at this position")
         }
         val target = usages?.declaration ?: upstream?.location ?: projectedLocalDefinition
             ?: MixedKotlinReadService.definition(bound.context, cursor, evidence, compiler)
             ?: return refuse("kotlin.mixedDefinitionUnqualified", "No unique compiler-proven saved declaration exists at this Kotlin position")
-        val testScope = evidence.testMainClasses != null
         val definitionDigest = if (upstream != null || testScope) {
             index.sources.singleOrNull { it.path.normalize() == target.path.normalize() }
                 ?.contentSha256 ?: return refuse(
@@ -1816,7 +1817,10 @@ class DaemonSession(
                 put("total", allReferences.size); put("returned", returnedReferences.size)
                 put("truncated", returnedReferences.size < allReferences.size)
                 put("complete", false); put("warningCount", 1)
-                put("sameModuleKotlinTestsAnalyzed", requireNotNull(usages).sameModuleKotlinTestsAnalyzed)
+                if (testScope) {
+                    put("sourceSetKind", "test")
+                    put("javaEvidence", evidence.javaEvidence.protocolId)
+                } else put("sameModuleKotlinTestsAnalyzed", requireNotNull(usages).sameModuleKotlinTestsAnalyzed)
                 put("references", buildJsonArray { returnedReferences.forEach { add(intelligenceLocationToJson(it)) } })
                 put("referenceContentSha256", requireNotNull(referenceHashes))
             }
@@ -5335,6 +5339,7 @@ class DaemonSession(
                     "mixedJvmReferences" to true,
                     "mixedJvmReferenceContentHashes" to true,
                     "mixedJvmMainToTestReferences" to true,
+                    "mixedJvmTestSourceReferences" to true,
                     "kotlinImmutableEditorOverlayCompletion" to true,
                     "kotlinImmutableEditorOverlayHover" to true,
                     "kotlinImmutableEditorOverlaySignatureHelp" to true,

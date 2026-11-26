@@ -78,6 +78,10 @@ object MixedKotlinReferences {
         val target = compiler.symbols?.symbols.orEmpty().singleOrNull { it.id in selectedUses || contains(it.location) }
             ?: return null
         val kotlinUses = compiler.usages.filter { it.targetId == target.id }.map { it.location }
+        if (evidence.testMainClasses != null) {
+            if (target.kind != Symbol.Kind.FUNCTION) return null
+            return MixedKotlinReferenceResult(target.location, kotlinUses.distinct(), sameModuleKotlinTestsAnalyzed = false)
+        }
         val javaUses = javaConsumers(context, target, compiler, evidence.kotlinBinaries, cancellation)
         val tests = testConsumers(target, compiler, evidence.testReferenceEvidence)
         return MixedKotlinReferenceResult(target.location, (kotlinUses + javaUses + tests.orEmpty()).distinct(), tests != null)

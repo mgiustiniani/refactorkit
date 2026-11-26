@@ -150,7 +150,7 @@ object MixedKotlinReadService {
         if (testRead && upstreamCursor != null) return MixedKotlinReadResult.Refused(
             KotlinUpstreamJavaDefinition.NOT_APPLICABLE, "Upstream definition applies to MAIN",
         )
-        if (testRead && (snapshot !== context.snapshot || captureReferenceBinaries || savedNavigation != null)) {
+        if (testRead && (snapshot !== context.snapshot || savedNavigation != null)) {
             return unavailable("This Kotlin query requires a qualified MAIN source set")
         }
         val expectedKind = if (testRead) SourceSetKind.TEST else SourceSetKind.MAIN

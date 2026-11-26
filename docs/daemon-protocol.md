@@ -245,6 +245,18 @@ establishes evidence for the selected function. References remain partial and
 each returned destination has its saved `referenceContentSha256`. Existing
 qualified MAIN Kotlin and Java references remain in the response.
 
+Discover `mixedJvmTestSourceReferences` on `intelligence.query` for
+`kind: "references"` with a saved-snapshot cursor on a Kotlin TEST function
+declaration or use. Results contain `sourceSetKind: "test"` and `javaEvidence`
+with the same MAIN class authority as TEST diagnostics. They omit
+`sameModuleKotlinTestsAnalyzed`, which describes the additional TEST scan for a
+MAIN query. Results report `completeness: "partial"` and `complete: false`,
+with exact UTF-16 locations and saved `referenceContentSha256`. This cell covers
+Kotlin-to-Kotlin occurrences inside the selected module's owning TEST source set.
+Use `includeDeclaration` to include the saved TEST declaration. An unqualified
+TEST function or unproven TEST usages return `kotlin.testReferencesUnqualified`.
+Project-context and MAIN compilation failures carry their existing refusal codes.
+
 Discover saved Kotlin-to-upstream-Java method definitions through
 `intelligence.query.features.kotlinSavedUpstreamJavaDefinition`. Send the
 same Kotlin `kind: "definition"` query with the saved cursor and evaluated

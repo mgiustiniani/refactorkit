@@ -74,6 +74,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-reports-persistent-errors-in-an-uncompiled-jvm-cycle or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-checks-a-valid-jvm-cycle-before-build or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-references-include-bound-same-module-kotlin-tests or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-function-references-stay-in-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
@@ -1092,7 +1093,9 @@ class KotlinDraftAssistSteps {
     fun savedKotlinTestReads(case: String) {
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
         val testReferences = case.startsWith("test-references-")
-        val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven", "test-references-cold")
+        val ownedReferences = case.startsWith("test-owned-references-")
+        val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven", "test-references-cold",
+            "test-owned-references-cold", "test-owned-references-bad")
         if (withoutOutputs) prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
         val module = if (maven) "app" else "lib"
         val namespace = if (maven) "pkg" else "fixture"
@@ -1157,6 +1160,16 @@ class KotlinDraftAssistSteps {
             Files.writeString(root.resolve(mainCaller), "package $namespace\n$mainCallLine\n")
             Files.writeString(root.resolve(testPath), "package $namespace\n$testCallLine\nobject Shadow { fun message() = \"shadow\" }\n")
         }
+        val ownedDeclaration = "fun lookupValue(): String = Greeter.message() + fixture.testonly.TestOnly.token()"
+        val ownedUse = "fun savedTestCaller(): String = /* 😀 */ lookupValue() + Other.lookupValue()"
+        val testCaller = "$module/src/test/kotlin/$namespace/Caller.kt"
+        if (ownedReferences) {
+            Files.writeString(root.resolve(testPath), "package $namespace\n$ownedDeclaration\n")
+            val bad = if (case.endsWith("-bad")) "\nval badTest: Int = \"bad\"\n" else ""
+            Files.writeString(root.resolve(testCaller), "package $namespace\n$ownedUse\nobject Other { fun lookupValue() = \"other\" }\n$bad")
+            Files.writeString(root.resolve(mainCaller),
+                "package $namespace\nobject MainPeer { fun lookupValue() = \"main\" }\nfun mainPeer() = MainPeer.lookupValue()\n")
+        }
         val queriedPath = when (case) {
             "isolation", "main-isolated-error" -> "$mainPath/Isolation.kt".also { source ->
                 Files.writeString(root.resolve(source), "package $namespace\nimport fixture.testonly.TestOnly\nfun leak(): String = TestOnly.token()\n")
@@ -1201,6 +1214,51 @@ class KotlinDraftAssistSteps {
                         put("path", file)
                         put("range", buildJsonObject { put("start", position(start, 1)); put("end", position(start + 7, 1)) })
                     }, refs.single { it["path"] == JsonPrimitive(file) }, results.toString())
+                }
+                return@withSavedRefactoringDaemon
+            }
+            if (ownedReferences) {
+                val flags = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+                    .single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
+                assertEquals(JsonPrimitive(true), flags["mixedJvmTestSourceReferences"])
+                val sites = listOf(testPath to ownedDeclaration, testCaller to ownedUse)
+                for ((source, selectedLine) in sites) {
+                    val results = call("intelligence.query", JsonObject(authority + buildJsonObject {
+                        put("requestId", "owned-test-references")
+                        put("kind", "references")
+                        put("languageId", "kotlin")
+                        put("path", source)
+                        put("includeDeclaration", true)
+                        put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                        put("position", position(selectedLine.indexOf("lookupValue"), 1))
+                    }))
+                    if (case.endsWith("-bad")) {
+                        assertEquals(JsonPrimitive("refused"), results["status"], results.toString())
+                        assertEquals(JsonPrimitive("kotlin.testReferencesUnqualified"), results["error"]?.jsonObject?.get("code"))
+                        assertFalse("references" in results)
+                        continue
+                    }
+                    assertEquals(JsonPrimitive("ready"), results["status"], results.toString())
+                    assertEquals(JsonPrimitive("test"), results["sourceSetKind"])
+                    assertEquals(JsonPrimitive(if (withoutOutputs) "saved-main-source-classes" else "attested-main-output"), results["javaEvidence"])
+                    assertEquals(JsonPrimitive(false), results["complete"])
+                    assertEquals(JsonPrimitive("partial"), results["completeness"])
+                    assertFalse("sameModuleKotlinTestsAnalyzed" in results)
+                    val refs = results.getValue("references").jsonArray.map { it.jsonObject }
+                    assertEquals(2, refs.size, results.toString())
+                    val hashes = results.getValue("referenceContentSha256").jsonObject
+                    assertEquals(sites.map { it.first }.toSet(), hashes.keys)
+                    for ((file, use) in sites) {
+                        val start = use.indexOf("lookupValue")
+                        assertEquals(buildJsonObject {
+                            put("path", file)
+                            put("range", buildJsonObject {
+                                put("start", position(start, 1))
+                                put("end", position(start + "lookupValue".length, 1))
+                            })
+                        }, refs.single { it["path"] == JsonPrimitive(file) })
+                        assertEquals(sha(Files.readAllBytes(root.resolve(file))), hashes.getValue(file).jsonPrimitive.content)
+                    }
                 }
                 return@withSavedRefactoringDaemon
             }
