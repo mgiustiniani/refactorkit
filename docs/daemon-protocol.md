@@ -663,7 +663,11 @@ external reflection and general Kotlin mutation are outside this row.
 For Kotlin TEST, discover `kotlinSavedTestPrivateCursorRename` on
 `refactor.preview` and `kotlinSavedTestPrivateRenameVerifiedApply` on
 `refactor.apply`. The same saved-cursor request targets a plain top-level
-`private fun` or its direct call in the same owned TEST file. Preview reports
+`private fun` or its direct call in the same owned TEST file. Discover
+`kotlinSavedTestParameterCursorRename` for its value parameters and named
+argument labels, and `kotlinSavedTestLocalVariableCursorRename` for simple
+local `val` and `var` declarations and their uses. Both preview features use
+the same verified TEST Apply, lease rebind, and rollback capabilities. Preview reports
 `sourceSetKind: "test"` and `javaEvidence`. Maven CUSTOM test and Gradle TEST
 use the evaluated TEST classpath and the same module's attested MAIN classes,
 built temporarily from saved MAIN before the first build. The gate rechecks

@@ -123,6 +123,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-INLINE-VARIABLE-001#saved-kotlin-test-inline-variable-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-authorizes-only-a-closed-private-function-rename or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-authorizes-a-file-private-function-rename or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-parameters-and-local-variables or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-rename-rollback-reports-the-verified-restored-image or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#managed-kotlin-apply-reports-the-transaction-compiler-attestation or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-parameter-rename-updates-proven-named-labels or " +
@@ -2341,6 +2342,7 @@ class KotlinDraftAssistSteps {
         val companionDraft = case.startsWith("companion-test")
         val inferredOpen = case.startsWith("inferred-open-test")
         val testRename = case.startsWith("test-rename-")
+        val lexicalTestRename = case.startsWith("test-rename-lexical-")
         val testDelete = case.startsWith("test-delete-")
         val testReorder = case.startsWith("test-reorder-")
         val testAdd = case.startsWith("test-add-")
@@ -2474,7 +2476,31 @@ class KotlinDraftAssistSteps {
             "private fun ownedSeed(): String = Greeter.message() + fixture.testonly.TestOnly.token()",
             "private object Peer { fun ownedSeed(): String = \"same-name\" }",
             "fun callTest(): String = /* 😀 */ ownedSeed() + Peer.ownedSeed()")
-        if (testRename) {
+        if (lexicalTestRename) {
+            Files.writeString(root.resolve(testPath), """
+                package $namespace
+                private fun ownedLexical(lexicalTestParameter: Int): Int = lexicalTestParameter + Greeter.message().length
+                fun callLexical(): Int = /* 😀 */ ownedLexical(lexicalTestParameter = 1)
+                fun sampleLexical(): Int {
+                    val lexicalTestVal = fixture.testonly.TestOnly.token().length
+                    var lexicalTestCounter = 2
+                    lexicalTestCounter = lexicalTestCounter + 1
+                    return lexicalTestVal + lexicalTestCounter
+                }
+            """.trimIndent() + "\n")
+            for ((homonym, function) in listOf(mainCaller to "lexicalMainDecoy",
+                root.resolve(testPath).resolveSibling("SeparateTest.kt").let(root::relativize).toString() to "lexicalTestDecoy")) {
+                Files.writeString(root.resolve(homonym), """
+                    package $namespace
+                    private fun $function(lexicalTestParameter: Int): Int {
+                        val lexicalTestVal = lexicalTestParameter
+                        var lexicalTestCounter = 2
+                        lexicalTestCounter = lexicalTestCounter + 1
+                        return lexicalTestVal + lexicalTestCounter
+                    }
+                """.trimIndent() + "\n")
+            }
+        } else if (testRename) {
             val opaque = if (case.endsWith("-opaque")) "private val opaque = ::ownedSeed\n" else ""
             Files.writeString(root.resolve(testPath), renameLines.joinToString("\n", postfix = "\n") + opaque)
             Files.writeString(root.resolve(testPath).resolveSibling("SeparateTest.kt"),
@@ -2648,6 +2674,10 @@ class KotlinDraftAssistSteps {
             }
             if (testDelete) {
                 verifyKotlinTestDelete(daemon, start, authority, testPath, unused, case)
+                return@withSavedRefactoringDaemon
+            }
+            if (lexicalTestRename) {
+                verifyKotlinTestLexicalRename(daemon, start, authority, testPath, cold = !case.endsWith("-warm"))
                 return@withSavedRefactoringDaemon
             }
             if (testRename) {
@@ -3183,6 +3213,75 @@ class KotlinDraftAssistSteps {
         assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
         assertEquals(before, images())
         savedRefactoringRolledBack = true
+        if (cold) Files.walk(root).use { paths ->
+            assertFalse(paths.anyMatch { it.toString().endsWith(".class") || it.toString().endsWith(".kotlin_module") })
+        }
+    }
+
+    private fun verifyKotlinTestLexicalRename(
+        daemon: DaemonSession,
+        start: () -> JsonObject,
+        authority: JsonObject,
+        path: String,
+        cold: Boolean,
+    ) {
+        fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+        val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+        for ((method, flag) in listOf(
+            "refactor.preview" to "kotlinSavedTestParameterCursorRename",
+            "refactor.preview" to "kotlinSavedTestLocalVariableCursorRename",
+            "refactor.preview" to "kotlinSavedPrivateRenameLeaseRebind",
+            "refactor.apply" to "kotlinSavedTestPrivateRenameVerifiedApply",
+        )) {
+            val features = methods.single { it["name"] == JsonPrimitive(method) }.getValue("features").jsonObject
+            assertEquals(JsonPrimitive(true), features[flag])
+        }
+        val file = root.resolve(path)
+        val original = Files.readString(file)
+        val lines = original.lines()
+        val journal = root.resolve(".refactorkit/transactions")
+        val selections = listOf(
+            Triple("lexicalTestParameter", "ownedLexical(lexicalTestParameter =", 3),
+            Triple("lexicalTestVal", "return lexicalTestVal", 2),
+            Triple("lexicalTestCounter", "lexicalTestCounter = lexicalTestCounter", 4),
+        )
+        var current = authority
+        for ((token, occurrence, count) in selections) {
+            val row = lines.indexOfFirst { occurrence in it }
+            val newName = token + "Renamed"
+            val plan = call("refactor.preview", JsonObject(current + buildJsonObject {
+                put("operation", "renameSymbol"); put("languageId", "kotlin")
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                put("kotlinRenamePosition", buildJsonObject {
+                    put("path", path); put("position", position(lines[row].indexOf(token) + 1, row))
+                })
+                put("arguments", buildJsonObject { put("newName", newName) })
+            }))
+            assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
+            assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
+            assertEquals(JsonPrimitive("test"), plan["sourceSetKind"])
+            assertEquals(JsonPrimitive(if (cold) "saved-main-source-classes" else "attested-main-output"), plan["javaEvidence"])
+            assertEquals(JsonPrimitive(count), plan["provenRenameTokenCount"])
+            assertEquals(listOf(JsonPrimitive(path)), plan.getValue("affectedFiles").jsonArray.toList())
+            assertEquals(before, images())
+            val planId = "planId" to plan.getValue("planId")
+            assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+            val renewed = start()
+            assertEquals(current["javaContext"], renewed["javaContext"])
+            assertEquals(current["expectedSnapshotHash"], renewed["expectedSnapshotHash"])
+            assertTrue(current["semanticLease"] != renewed["semanticLease"])
+            val applied = call("refactor.apply", JsonObject(renewed + planId))
+            assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
+            assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
+            assertEquals(original.replace(token, newName), Files.readString(file))
+            assertEquals(before - setOf(Path.of(path)), images() - setOf(Path.of(path)))
+            val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+            assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
+            assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
+            assertEquals(before, images())
+            current = start()
+        }
+        assertTrue(Files.isDirectory(journal))
         if (cold) Files.walk(root).use { paths ->
             assertFalse(paths.anyMatch { it.toString().endsWith(".class") || it.toString().endsWith(".kotlin_module") })
         }

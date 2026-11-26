@@ -47,6 +47,8 @@ object KotlinSavedPrivateRename {
     const val TEST_APPLY_CAPABILITY = "kotlinSavedTestPrivateRenameVerifiedApply"
     const val LOCAL_VARIABLE_CAPABILITY = "kotlinSavedLocalVariableCursorRename"
     const val PARAMETER_CAPABILITY = "kotlinSavedParameterCursorRename"
+    const val TEST_PARAMETER_CAPABILITY = "kotlinSavedTestParameterCursorRename"
+    const val TEST_LOCAL_VARIABLE_CAPABILITY = "kotlinSavedTestLocalVariableCursorRename"
     const val REBIND_CAPABILITY = "kotlinSavedPrivateRenameLeaseRebind"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedPrivateRenameToolchain"
     private const val GATE = "kotlin-saved-private-function-rename-v1"
@@ -80,15 +82,17 @@ object KotlinSavedPrivateRename {
         val testScope = catalogue.testScope
         val bindingPath = path.takeIf { testScope != null }
         val indexed = selectedSymbol(catalogue.compiler, path, cursor)
-        if (testScope != null && indexed?.kind != Symbol.Kind.FUNCTION) return refused(
-            "kotlin.renameTestTargetUnsupported", "Select a file-private top-level function or its direct call in saved Kotlin TEST",
-        )
         val captureLocalVariables = indexed == null
         val compiler = if (captureLocalVariables) {
             compile(context, before, path, toolchain, cancellation, captureLocalVariables = true)?.compiler ?: return unavailable()
         } else catalogue.compiler
-        val selection = indexed ?: selectedSymbol(compiler, path, cursor) ?: return unsupported()
-        if (selection.kind !in setOf(Symbol.Kind.FUNCTION, Symbol.Kind.PARAMETER, Symbol.Kind.VARIABLE)) return unsupported()
+        val selection = indexed ?: selectedSymbol(compiler, path, cursor)
+        if (selection == null || selection.kind !in setOf(Symbol.Kind.FUNCTION, Symbol.Kind.PARAMETER, Symbol.Kind.VARIABLE)) {
+            return if (testScope == null) unsupported() else refused(
+                "kotlin.renameTestTargetUnsupported",
+                "Select a private top-level function, its value parameter, a simple local val or var, or a proven reference in saved Kotlin TEST",
+            )
+        }
         val evidence = compiler.declarations[selection.id] ?: return unavailable()
         if (evidence.visibility != KotlinDeclarationVisibility.PRIVATE) return refused(
             "kotlin.renameVisibilityUnsupported", "Saved-cursor rename requires a file-private Kotlin function or its value parameter",

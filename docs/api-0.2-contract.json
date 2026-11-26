@@ -614,6 +614,8 @@
           "kotlinSavedPrivateRenameLeaseRebind": true,
           "kotlinSavedParameterCursorRename": true,
           "kotlinSavedLocalVariableCursorRename": true,
+          "kotlinSavedTestParameterCursorRename": true,
+          "kotlinSavedTestLocalVariableCursorRename": true,
           "kotlinSavedOrganizeImports": true,
           "kotlinSavedOrganizeImportsLeaseRebind": true,
           "kotlinSavedFormatDocument": true,

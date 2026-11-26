@@ -5704,6 +5704,8 @@ class DaemonSession(
             DaemonMethodCapability("refactor.preview", "beta-contract", true, false, mapOf(
                 KotlinSavedPrivateRename.CAPABILITY to true, KotlinSavedPrivateRename.REBIND_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_CAPABILITY to true,
+                KotlinSavedPrivateRename.TEST_PARAMETER_CAPABILITY to true,
+                KotlinSavedPrivateRename.TEST_LOCAL_VARIABLE_CAPABILITY to true,
                 KotlinSavedPrivateRename.PARAMETER_CAPABILITY to true,
                 KotlinSavedPrivateRename.LOCAL_VARIABLE_CAPABILITY to true,
                 KotlinSavedOrganizeImports.PREVIEW_CAPABILITY to true,

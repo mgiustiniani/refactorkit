@@ -80,3 +80,16 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | Gradle multi | test-rename-rollback-warm |
       | Maven        | test-rename-rollback-drift |
       | Gradle multi | test-rename-rollback-drift |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-parameters-and-local-variables
+  Scenario Outline: Saved Kotlin TEST cursor renames parameters and local variables
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When a saved Kotlin function rename is requested with "<authority>"
+    Then only the compiler-closed rename can apply and roll back exactly
+
+    Examples:
+      | build        | authority               |
+      | Maven        | test-rename-lexical-cold |
+      | Gradle multi | test-rename-lexical-cold |
+      | Maven        | test-rename-lexical-warm |
+      | Gradle multi | test-rename-lexical-warm |
