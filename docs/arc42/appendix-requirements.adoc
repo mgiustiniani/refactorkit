@@ -3461,6 +3461,16 @@ The reconciled source set covers twenty-eight feature documents, 60 repository-u
 |`@partial`. Linux candidate `2a2d265f93837305e8f7b545d563089caba91a14c351a4d78e6c76063f6f312e` passed two Cucumber examples and packaged Maven and Gradle replays before the first build on JDK 21. Same-source-set MAIN and TEST regressions passed.
 |The IDE accepted four scenarios and 40 steps on X11 (`run-1C3KBH`) and KWin Wayland (`run-ynmkiH`) with AppImage `d251295c`. Both backends checked all 226 files, the UTF-16 unresolved marker, the unchanged consumer version and digest, the changed library authority, preservation of saved state and clean shutdown.
 
+|[[kotlin-main-dependency-draft-completion]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Complete a receiver member in a Kotlin MAIN consumer from its direct Kotlin MAIN dependency draft.
+|IDE and daemon consumers using versioned immutable overlays with evaluated Maven or Gradle contexts.
+|K2 verifies each proposed public zero-argument member call against a disposable library image compiled from the same overlay. The response attests the module scopes, overlay hash, and both document versions and digests.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-completion-resolves-a-receiver-from-the-direct-main-dependency`
+|Discover `kotlinDraftMainDependencyCompletion` and read `draftMainDependencyScope`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `f5256d5028265fa55fb96f26549da9bb0a362b84c4eb4f38d2460a540a59766c` passed two Cucumber examples and packaged Maven and Gradle replays before the first build on JDK 21. Both returned `value`, `variant`, and `value` as the dependency draft changed, with exact UTF-16 replacement ranges. Both refused stale authority, an unrelated module, and a missing receiver class. Sources and build outputs were preserved, and the dependency draft diagnostic regression passed.
+|The IDE accepted four Maven and Gradle scenarios and 40 steps on X11 (`run-oPSpzm`) and KWin Wayland (`run-C5wcNz`) with AppImage `e125195d`. The semantic-signature replay repeated the four scenarios and 40 steps on X11 (`run-JDE0fn`) and KWin Wayland (`run-egTGqt`). Both backends verified all 226 runtime files, the unchanged consumer authority, three library versions and overlay hashes, and exact prefix replacement in the unsaved consumer buffer.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.
