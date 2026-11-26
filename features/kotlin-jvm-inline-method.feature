@@ -32,3 +32,18 @@ Feature: Inline a private Kotlin integer expression at its only saved direct cal
       | Gradle multi | test-inline-method-warm |
       | Maven        | test-inline-method-refused |
       | Gradle multi | test-inline-method-refused |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-preserves-other-callable-bindings
+  Scenario Outline: Saved Kotlin Inline Method preserves other callable bindings
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon inlines the saved private Kotlin integer helper with "<scope>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | scope                             |
+      | Maven        | same-file                         |
+      | Gradle multi | other-file                        |
+      | Maven        | test-inline-method-other-file     |
+      | Gradle multi | test-inline-method-other-file     |
+      | Maven        | unproven                          |
+      | Gradle multi | unproven                          |

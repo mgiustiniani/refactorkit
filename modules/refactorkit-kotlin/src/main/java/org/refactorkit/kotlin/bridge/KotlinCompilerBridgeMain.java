@@ -149,7 +149,7 @@ public final class KotlinCompilerBridgeMain {
 
     private static String renderSymbols(
         java.util.List<KotlinCompilerSymbolExtractor.ExtractedSymbol> symbols,
-        java.util.List<KotlinCompilerUsageExtractor.ExtractedUsage> usages
+        KotlinCompilerUsageExtractor.UsageProof proof
     ) {
         StringBuilder json = new StringBuilder("\"symbolsComplete\":true,\"symbols\":[");
         for (int index = 0; index < symbols.size(); index++) {
@@ -188,7 +188,17 @@ public final class KotlinCompilerBridgeMain {
                 .append(",\"startOffset\":").append(symbol.startOffset())
                 .append(",\"endOffset\":").append(symbol.endOffset()).append('}');
         }
-        json.append("],\"usagesComplete\":true,\"usages\":[");
+        json.append("],\"usagesComplete\":true,\"usages\":");
+        renderUsages(json, proof.usages);
+        if (proof.callableReferences != null) {
+            json.append(",\"callableReferences\":");
+            renderUsages(json, proof.callableReferences);
+        }
+        return json.toString();
+    }
+
+    private static void renderUsages(StringBuilder json, java.util.List<KotlinCompilerUsageExtractor.ExtractedUsage> usages) {
+        json.append('[');
         for (int index = 0; index < usages.size(); index++) {
             if (index > 0) json.append(',');
             KotlinCompilerUsageExtractor.ExtractedUsage usage = usages.get(index);
@@ -198,7 +208,7 @@ public final class KotlinCompilerBridgeMain {
                 .append("\",\"startOffset\":").append(usage.startOffset())
                 .append(",\"endOffset\":").append(usage.endOffset()).append('}');
         }
-        return json.append(']').toString();
+        json.append(']');
     }
 
     private static java.util.List<Path> validateClasspath(String value) throws IOException {

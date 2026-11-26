@@ -42,6 +42,7 @@ import org.jetbrains.kotlin.fir.pipeline.FirResult;
 import org.jetbrains.kotlin.fir.pipeline.ModuleCompilerAnalyzedOutput;
 import org.jetbrains.kotlin.fir.scopes.jvm.SignatureUtilsKt;
 import org.jetbrains.kotlin.fir.java.declarations.FirJavaField;
+import org.jetbrains.kotlin.fir.references.FirResolvedCallableReference;
 import org.jetbrains.kotlin.fir.references.FirResolvedNamedReference;
 import org.jetbrains.kotlin.fir.resolve.LookupTagUtilsKt;
 import org.jetbrains.kotlin.fir.types.AbbreviatedTypeAttributeKt;
@@ -135,7 +136,7 @@ final class KotlinCompilerUsageExtractor {
 
     private KotlinCompilerUsageExtractor() {}
 
-    static List<ExtractedUsage> extract(
+    static UsageProof extract(
         List<Path> sources,
         Path jdkHome,
         List<Path> classpath,
@@ -200,6 +201,7 @@ final class KotlinCompilerUsageExtractor {
             }
 
             final List<ExtractedUsage> usages = new ArrayList<ExtractedUsage>();
+            final CallableReferences callableReferences = new CallableReferences(environment.getSourceFiles());
             final Map<PsiElement, String> initializerArithmetic = Boolean.getBoolean("refactorkit.kotlin.captureInitializerExpressions")
                 ? new HashMap<PsiElement, String>() : null;
             final Set<String> identities = new HashSet<String>();
@@ -245,7 +247,12 @@ final class KotlinCompilerUsageExtractor {
                     declaration.acceptChildren(this);
                 }
                 @Override public void visitResolvedNamedReference(FirResolvedNamedReference reference) {
+                    callableReferences.record(reference, declarationTargets);
                     collectNamedReference(reference, declarationTargets, importAliases, identities, usages, externalFields);
+                    reference.acceptChildren(this);
+                }
+                @Override public void visitResolvedCallableReference(FirResolvedCallableReference reference) {
+                    callableReferences.record(reference, declarationTargets);
                     reference.acceptChildren(this);
                 }
                 @Override public void visitFunctionCall(FirFunctionCall call) {
@@ -289,7 +296,7 @@ final class KotlinCompilerUsageExtractor {
             usages.sort(Comparator.comparing(ExtractedUsage::path)
                 .thenComparingInt(ExtractedUsage::startOffset)
                 .thenComparing(ExtractedUsage::targetIdentity));
-            return usages;
+            return new UsageProof(usages, callableReferences.evidence());
         } catch (KotlinCompilerSymbolExtractor.SymbolExtractionException problem) {
             throw problem;
         } catch (Throwable problem) {
@@ -600,6 +607,81 @@ final class KotlinCompilerUsageExtractor {
                 return true;
             default:
                 return false;
+        }
+    }
+
+    static final class UsageProof {
+        final List<ExtractedUsage> usages;
+        final List<ExtractedUsage> callableReferences;
+
+        UsageProof(List<ExtractedUsage> usages, List<ExtractedUsage> callableReferences) {
+            this.usages = usages;
+            this.callableReferences = callableReferences;
+        }
+    }
+
+    /** Keeps a separate, bounded result so ordinary symbol and usage queries keep their existing contract. */
+    private static final class CallableReferences {
+        private static final int MAX_SITES = 512;
+        private static final String UNPROVEN = "unproven";
+        private final Map<PsiElement, Set<String>> targetsBySite = new HashMap<>();
+        private boolean complete = true;
+
+        CallableReferences(List<KtFile> files) {
+            for (KtFile file : files) {
+                for (KtCallableReferenceExpression reference : PsiTreeUtil.findChildrenOfType(file, KtCallableReferenceExpression.class)) {
+                    PsiElement name = reference.getCallableReference().getReferencedNameElement();
+                    if (name == null || targetsBySite.size() == MAX_SITES) {
+                        targetsBySite.clear();
+                        complete = false;
+                        return;
+                    }
+                    targetsBySite.put(name, new HashSet<>());
+                }
+            }
+        }
+
+        void record(FirResolvedNamedReference reference, Map<String, KotlinCompilerSymbolExtractor.ExtractedSymbol> targets) {
+            if (targetsBySite.isEmpty() || !(reference.getSource() instanceof KtPsiSourceElement)) return;
+            PsiElement psi = ((KtPsiSourceElement) reference.getSource()).getPsi();
+            KtCallableReferenceExpression expression = psi instanceof KtCallableReferenceExpression
+                ? (KtCallableReferenceExpression) psi : parent(psi, KtCallableReferenceExpression.class);
+            if (expression == null) return;
+            KtSimpleNameExpression callable = expression.getCallableReference();
+            PsiElement name = callable.getReferencedNameElement();
+            Set<String> identities = targetsBySite.get(name);
+            if (identities == null || (psi != expression && psi != callable && psi != name) ||
+                !reference.getName().asString().equals(callable.getReferencedName())) return;
+
+            KtSourceElement source = reference.getResolvedSymbol().getSource();
+            if (!(reference.getResolvedSymbol() instanceof FirNamedFunctionSymbol) || !(source instanceof KtPsiSourceElement)) {
+                identities.add(UNPROVEN);
+                return;
+            }
+            PsiElement targetPsi = ((KtPsiSourceElement) source).getPsi();
+            KtNamedFunction function = targetPsi instanceof KtNamedFunction
+                ? (KtNamedFunction) targetPsi : parent(targetPsi, KtNamedFunction.class);
+            PsiElement declarationName = function == null ? null : function.getNameIdentifier();
+            KotlinCompilerSymbolExtractor.ExtractedSymbol target = declarationName == null ? null : targets.get(declarationTargetKey(
+                canonicalPath(function.getContainingKtFile()), declarationName.getTextRange().getStartOffset(), "FUNCTION"
+            ));
+            identities.add(target == null ? UNPROVEN : target.identity());
+        }
+
+        List<ExtractedUsage> evidence() {
+            if (!complete) return null;
+            List<ExtractedUsage> result = new ArrayList<>();
+            for (Map.Entry<PsiElement, Set<String>> site : targetsBySite.entrySet()) {
+                PsiElement name = site.getKey();
+                Set<String> identities = site.getValue();
+                result.add(new ExtractedUsage(
+                    canonicalPath((KtFile) name.getContainingFile()).toString(),
+                    identities.size() == 1 ? identities.iterator().next() : UNPROVEN, name.getText(),
+                    name.getTextRange().getStartOffset(), name.getTextRange().getEndOffset()
+                ));
+            }
+            result.sort(Comparator.comparing(ExtractedUsage::path).thenComparingInt(ExtractedUsage::startOffset));
+            return result;
         }
     }
 

@@ -29,7 +29,7 @@ class KotlinInlineMethodPlanner(
         snapshot: ProjectSnapshot,
         cursor: SourceLocation,
         analyze: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult?,
-    ): PatchPlan = plan(snapshot, analyze) { before ->
+    ): PatchPlan = plan(snapshot, analyze, requireCallableProof = true) { before ->
         fun selected(location: SourceLocation): Boolean = location.path.normalize() == cursor.path.normalize() &&
             cursor.range.start >= location.range.start && cursor.range.start < location.range.end
         val declarations = before.symbols.symbols.filter { it.kind == Symbol.Kind.FUNCTION && selected(it.location) }.map { it.id }
@@ -40,6 +40,7 @@ class KotlinInlineMethodPlanner(
     private fun plan(
         snapshot: ProjectSnapshot,
         analyze: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult?,
+        requireCallableProof: Boolean = false,
         select: (Evidence) -> SymbolId?,
     ): PatchPlan {
         val before = available(analyze(snapshot)) ?: return refused(
@@ -56,9 +57,13 @@ class KotlinInlineMethodPlanner(
             snapshot, "kotlin.inlineShapeUnsupported",
             "Kotlin inline accepts one private top-level zero-argument integer-expression helper",
         )
-        if (snapshot.files.any { "::" in it.content }) return refused(
+        val unsupportedCallable = if (requireCallableProof) {
+            before.callableReferences?.any { it.targetId == null || it.targetId == target.id } != false ||
+                snapshot.files.any { (it.languageId != "kotlin" || !it.path.toString().endsWith(".kt")) && "::" in it.content }
+        } else snapshot.files.any { "::" in it.content }
+        if (unsupportedCallable) return refused(
             snapshot, "kotlin.inlineCallableReferenceUnsupported",
-            "Kotlin inline refuses snapshots containing an unqualified callable-reference token",
+            "Kotlin inline refuses a callable reference to the target or a callable reference without binding evidence",
         )
         val calls = before.usages.filter { it.targetId == target.id }
         if (calls.size != 1) return refused(
@@ -118,6 +123,9 @@ class KotlinInlineMethodPlanner(
             snapshot, "kotlin.inlineStagedEvidenceUnavailable",
             "K2 did not return complete error-free evidence for the inlined post-image",
         )
+        if (requireCallableProof && after.callableReferences?.any { it.targetId == null || it.targetId == target.id } != false) {
+            return refused(snapshot, "kotlin.inlineCallableReferenceUnsupported", "The staged Kotlin source lacks complete callable-reference evidence")
+        }
         if (target.id in after.declarations ||
             before.declarations.keys.filterNot { it == target.id }.toSet() != after.declarations.keys) return refused(
             snapshot, "kotlin.inlinePostImageIdentityMismatch",
@@ -182,6 +190,9 @@ class KotlinInlineMethodPlanner(
             evidence.externalTypes.filterNot { insideExcluded(it.location) }.forEach {
                 add("T\u0000${it.location.path.normalize()}\u0000${it.jvmBinaryName}\u0000${selected(it.location.path, it.location.range)}")
             }
+            evidence.callableReferences.orEmpty().forEach {
+                add("R\u0000${it.location.path.normalize()}\u0000${it.targetId?.value}\u0000${selected(it.location.path, it.location.range)}")
+            }
             evidence.externalCallables.filterNot { insideExcluded(it.location) }.forEach {
                 add("C\u0000${it.location.path.normalize()}\u0000${it.jvmOwner}\u0000${it.callableName}\u0000${it.jvmDescriptor}\u0000${selected(it.location.path, it.location.range)}")
             }
@@ -194,7 +205,7 @@ class KotlinInlineMethodPlanner(
             result.diagnostics.none { it.severity == Diagnostic.Severity.ERROR }
         ) Evidence(
             result.symbols, result.declarations, result.usages, result.externalTypeUsages,
-            result.externalCallableUsages, result.diagnostics,
+            result.externalCallableUsages, result.diagnostics, result.callableReferences,
         ) else null
         is KotlinCompilerDiagnosticsResult.Refused -> null
         is KotlinCompilerDiagnosticsResult.Error, null -> null
@@ -222,6 +233,7 @@ class KotlinInlineMethodPlanner(
         val externalTypes: List<KotlinCompilerExternalTypeUsage>,
         val externalCallables: List<KotlinCompilerExternalCallableUsage>,
         val diagnostics: List<Diagnostic>,
+        val callableReferences: List<KotlinCompilerCallableReference>?,
     )
 
     companion object {

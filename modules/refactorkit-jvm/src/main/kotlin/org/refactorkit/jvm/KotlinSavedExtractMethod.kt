@@ -86,7 +86,8 @@ internal object KotlinSavedMethodAuthority {
     ): Boolean = observed.declarations == reviewed.declarations && observed.usages == reviewed.usages &&
         observed.externalTypeUsages == reviewed.externalTypeUsages &&
         observed.externalCallableUsages == reviewed.externalCallableUsages &&
-        observed.externalFieldUsages == reviewed.externalFieldUsages && observed.diagnostics == reviewed.diagnostics
+        observed.externalFieldUsages == reviewed.externalFieldUsages &&
+        observed.callableReferences == reviewed.callableReferences && observed.diagnostics == reviewed.diagnostics
 
     private fun refused(operation: String, snapshotHash: String, code: String, message: String) = PatchPlan(
         operation = operation, status = PatchStatus.REFUSED, snapshotHash = snapshotHash,

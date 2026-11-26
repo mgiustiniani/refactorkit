@@ -92,6 +92,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-extract-method-verifies-a-private-integer-expression or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-extract-method-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-verifies-a-private-integer-expression or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-preserves-other-callable-bindings or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-inline-method-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-EXTRACT-VARIABLE-001#saved-kotlin-test-extract-variable-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-INLINE-VARIABLE-001#saved-kotlin-inline-variable-verifies-one-local-read or " +
@@ -631,10 +632,16 @@ class KotlinDraftAssistSteps {
         val extra = when (mode) {
             "multiple" -> "fun another(): Int = seed()\n"
             "callable" -> "val reference = ::seed\n"
+            "same-file" -> "private fun alternate(): Int = 7\nval reference = ::alternate\n"
+            "unproven" -> "val reference: (String) -> Boolean = String::isEmpty\n"
             else -> ""
         }
         val original = "$packageLine\n\n$helper\n\n$caller\n$extra"
         Files.writeString(source, original)
+        if (mode == "other-file") {
+            Files.writeString(source.resolveSibling("Peer.kt"),
+                "$packageLine\nprivate fun seed(): Int = 7\nval reference = ::seed\n")
+        }
         before = images()
         val journal = root.resolve(".refactorkit/transactions")
         withSavedRefactoringDaemon { daemon, start ->
@@ -660,7 +667,7 @@ class KotlinDraftAssistSteps {
                 assertEquals(JsonPrimitive(code), failure?.data?.jsonObject?.get("refusalCode"), failure.toString())
                 assertFalse(Files.exists(journal))
             }
-            if (mode == "multiple" || mode == "callable") {
+            if (mode in setOf("multiple", "callable", "unproven")) {
                 val code = if (mode == "multiple") "kotlin.inlineUsageCardinalityUnsupported" else "kotlin.inlineCallableReferenceUnsupported"
                 refused("refactor.preview", request, code)
                 assertEquals(before, images())
@@ -1499,6 +1506,10 @@ class KotlinDraftAssistSteps {
                     appendLine(if (maven) "fun another(): Int = seed()" else "val reference = ::seed")
                 }
             })
+            if (case.endsWith("-other-file")) {
+                Files.writeString(root.resolve(testPath).resolveSibling("Peer.kt"),
+                    "package $namespace\nprivate fun seed(): Int = 7\nval reference = ::seed\n")
+            }
         }
         val queriedPath = when (case) {
             "isolation", "main-isolated-error" -> "$mainPath/Isolation.kt".also { source ->

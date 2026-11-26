@@ -60,6 +60,8 @@ data class KotlinCompilerResolvedUsage(
     val location: SourceLocation,
 )
 
+data class KotlinCompilerCallableReference(val targetId: SymbolId?, val location: SourceLocation)
+
 data class KotlinCompilerExternalTypeUsage(
     val jvmBinaryName: String,
     val location: SourceLocation,
@@ -141,6 +143,7 @@ private data class ParsedKotlinSymbols(
     val initializerExpressions: List<KotlinCompilerInitializerExpression>,
     val typeInheritance: List<KotlinCompilerTypeInheritance>,
     val callSites: List<KotlinCompilerCallSite>,
+    val callableReferences: List<KotlinCompilerCallableReference>?,
 )
 
 sealed interface KotlinCompilerDiagnosticsResult {
@@ -160,6 +163,7 @@ sealed interface KotlinCompilerDiagnosticsResult {
         val initializerExpressions: List<KotlinCompilerInitializerExpression> = emptyList(),
         val typeInheritance: List<KotlinCompilerTypeInheritance>? = null,
         val callSites: List<KotlinCompilerCallSite>? = null,
+        val callableReferences: List<KotlinCompilerCallableReference>? = null,
     ) : KotlinCompilerDiagnosticsResult
 
     data class Refused(
@@ -677,6 +681,7 @@ class KotlinCompilerDiagnostics private constructor(
             callSites = symbols.getOrNull()?.callSites?.takeIf { execution.savedNavigation == KotlinCompilerSavedNavigation.CALL_HIERARCHY },
             declarations = symbols.getOrNull()?.declarations.orEmpty(),
             symbolFailure = symbols.exceptionOrNull()?.asSymbolDiagnostic(),
+            callableReferences = symbols.getOrNull()?.callableReferences,
         )
     }
 
@@ -928,7 +933,7 @@ class KotlinCompilerDiagnostics private constructor(
         val index = SymbolIndex(symbols)
         val usages = parseUsages(payload, sourcePaths, overlayRoot, identityIds, offsetMappers)
         ParsedKotlinSymbols(index, usages.internal, usages.externalTypes, usages.externalCallables, declarations.toMap(),
-            usages.externalFields, usages.initializerExpressions, usages.typeInheritance, usages.callSites)
+            usages.externalFields, usages.initializerExpressions, usages.typeInheritance, usages.callSites, usages.callableReferences)
     }
 
     private data class ParsedUsageEvidence(
@@ -939,6 +944,7 @@ class KotlinCompilerDiagnostics private constructor(
         val initializerExpressions: List<KotlinCompilerInitializerExpression>,
         val typeInheritance: List<KotlinCompilerTypeInheritance>,
         val callSites: List<KotlinCompilerCallSite>,
+        val callableReferences: List<KotlinCompilerCallableReference>?,
     )
 
     private fun parseUsages(
@@ -962,7 +968,11 @@ class KotlinCompilerDiagnostics private constructor(
         val initializerExpressions = mutableListOf<KotlinCompilerInitializerExpression>()
         val typeInheritance = mutableListOf<KotlinCompilerTypeInheritance>()
         val calls = mutableListOf<KotlinCompilerCallSite>()
-        encoded.forEach { item ->
+        val callableEntries = (payload["callableReferences"] as? JsonArray)?.takeIf { it.size <= 512 }
+        val references = callableEntries?.let { mutableListOf<KotlinCompilerCallableReference>() }
+        val entries = encoded.asSequence().map { it to false } +
+            callableEntries.orEmpty().asSequence().map { it to true }
+        entries.forEach { (item, callableReference) ->
             val value = item as? JsonObject
                 ?: throw SymbolPayloadException("kotlin.compilerUsageFieldsInvalid")
             if (value.keys != USAGE_FIELDS) throw SymbolPayloadException("kotlin.compilerUsageFieldsInvalid")
@@ -1015,7 +1025,8 @@ class KotlinCompilerDiagnostics private constructor(
                 if (callerStart != null && callee != null) callerStart to callee else null
             }
             if (targetId == null && externalTypeIdentity == null && externalCallableIdentity == null &&
-                externalFieldIdentity == null && initializerDeclaration == null && inheritanceParent == null && call == null
+                externalFieldIdentity == null && initializerDeclaration == null && inheritanceParent == null && call == null &&
+                !(callableReference && targetIdentity == "unproven")
             ) {
                 throw SymbolPayloadException("kotlin.compilerUsageTargetInvalid")
             }
@@ -1057,11 +1068,17 @@ class KotlinCompilerDiagnostics private constructor(
             val targetKey = targetId?.value ?: externalTypeIdentity ?: externalCallableIdentity?.let {
                 "${it.first}#${it.second}${it.third}"
             } ?: targetIdentity
-            if (!unique.add("$relative\u0000$start\u0000$end\u0000$targetKey")) {
+            if (!unique.add("$callableReference\u0000$relative\u0000$start\u0000$end\u0000$targetKey")) {
                 throw SymbolPayloadException("kotlin.compilerUsageDuplicate")
             }
             val location = SourceLocation(relative, SourceRange(position(source.content, start), position(source.content, end)))
             when {
+                callableReference -> {
+                    if (targetId == null && targetIdentity != "unproven") {
+                        throw SymbolPayloadException("kotlin.compilerUsageTargetInvalid")
+                    }
+                    checkNotNull(references).add(KotlinCompilerCallableReference(targetId, location))
+                }
                 targetId != null -> internal += KotlinCompilerResolvedUsage(targetId, location)
                 externalTypeIdentity != null -> externalTypes += KotlinCompilerExternalTypeUsage(externalTypeIdentity, location)
                 externalFieldIdentity != null -> {
@@ -1103,7 +1120,7 @@ class KotlinCompilerDiagnostics private constructor(
                 { it.location.range.start.character }, { it.jvmOwner }, { it.fieldName }, { it.jvmDescriptor })),
             initializerExpressions.toList(),
             typeInheritance.toList(),
-            calls.toList(),
+            calls.toList(), references?.toList(),
         )
     }
 

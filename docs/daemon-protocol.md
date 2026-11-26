@@ -791,7 +791,9 @@ in a saved MAIN file or its owning TEST source set. K2 must resolve exactly
 one direct call in that file.
 One `modifyFile` replaces the call with the parenthesized expression and
 removes the helper. Multiple calls yield `kotlin.inlineUsageCardinalityUnsupported`.
-Callable-reference tokens yield `kotlin.inlineCallableReferenceUnsupported`.
+A callable reference to the target or a reference without binding proof yields
+`kotlin.inlineCallableReferenceUnsupported`. References to other Kotlin
+functions are preserved when K2 proves their identities in both images.
 Apply checks both images under lock. The same plan can rebind after a Kotlin
 restart with unchanged snapshot, context and toolchain. A stale lease or indexed
 snapshot returns `kotlin.inlineMethodAuthorityStale`. A change first detected
