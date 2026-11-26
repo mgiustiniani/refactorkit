@@ -2991,6 +2991,10 @@ class DaemonSession(
                 put("contextHash", proved.context.view.contextHash)
                 put("semanticLease", lease)
                 put("indexGeneration", generation)
+                proved.value.testJavaEvidence?.let { evidence ->
+                    put("sourceSetKind", "test")
+                    put("javaEvidence", evidence)
+                }
                 put("function", buildJsonObject {
                     put("name", proved.value.function.name)
                     put("location", intelligenceLocationToJson(proved.value.function.location))
@@ -5530,7 +5534,8 @@ class DaemonSession(
             ),
             DaemonMethodCapability(
                 KotlinSavedReorderParameters.PARAMETERS_METHOD, "beta-contract", true, false,
-                mapOf("savedCursor" to true, "declaredParameterOrder" to true, "semanticLease" to true),
+                mapOf("savedCursor" to true, "declaredParameterOrder" to true, "semanticLease" to true,
+                    KotlinSavedReorderParameters.TEST_PARAMETERS_FEATURE to true),
             ),
             DaemonMethodCapability(
                 "kotlin.symbols", "experimental", true, false,
@@ -5568,6 +5573,7 @@ class DaemonSession(
                 KotlinSavedInlineMethod.TEST_PREVIEW_CAPABILITY to true,
                 KotlinSavedInlineMethod.REBIND_CAPABILITY to true,
                 KotlinSavedReorderParameters.PREVIEW_CAPABILITY to true,
+                KotlinSavedReorderParameters.TEST_PREVIEW_CAPABILITY to true,
                 KotlinSavedReorderParameters.REBIND_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.PREVIEW_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.TEST_PREVIEW_CAPABILITY to true,
@@ -5598,6 +5604,7 @@ class DaemonSession(
                 KotlinSavedExtractMethod.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedInlineMethod.APPLY_CAPABILITY to true,
                 KotlinSavedReorderParameters.APPLY_CAPABILITY to true,
+                KotlinSavedReorderParameters.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedInlineMethod.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.APPLY_CAPABILITY to true,
                 KotlinSavedLocalInitializerExtractVariable.TEST_APPLY_CAPABILITY to true,

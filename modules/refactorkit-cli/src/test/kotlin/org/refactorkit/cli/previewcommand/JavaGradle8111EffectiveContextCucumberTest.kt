@@ -95,6 +95,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-verifies-a-private-integer-expression or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-preserves-other-callable-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-reorder-int-parameters-preserves-argument-bindings or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-test-reorder-int-parameters-preserves-test-bindings or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-inline-method-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-EXTRACT-VARIABLE-001#saved-kotlin-test-extract-variable-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-INLINE-VARIABLE-001#saved-kotlin-inline-variable-verifies-one-local-read or " +
@@ -714,117 +715,143 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon reads and reorders the saved Kotlin integer parameters with {string} evidence")
     fun reorderSavedKotlinParameters(mode: String) {
-        val file = root.resolve(path).resolveSibling("Order.kt")
-        val relative = root.relativize(file).joinToString("/")
-        val packageLine = Files.readAllLines(root.resolve(path)).first()
-        val function = "private fun scoreForReorder(left: Int, right: Int): Int = left * 10 + right"
-        val positional = "fun positional(): Int = /* 😀 */ scoreForReorder(2, 7)"
-        val original = buildString {
-            appendLine(packageLine)
-            appendLine()
-            appendLine(function)
-            appendLine(positional)
-            appendLine("fun locals(): Int {")
-            appendLine("    val first = 2")
-            appendLine("    val second = 7")
-            appendLine("    return scoreForReorder(first, second)")
-            appendLine("}")
-            appendLine("fun named(): Int = scoreForReorder(right = 7, left = 2)")
-            if (mode == "effects") {
-                appendLine("private var trace = 0")
-                appendLine("private fun effect(value: Int): Int { trace = trace * 10 + value; return value }")
-                appendLine("fun effects(): Int = scoreForReorder(effect(2), effect(7))")
-            }
-        }
-        Files.writeString(file, original)
+        if (mode.startsWith("test-reorder-")) return savedKotlinTestReads(mode)
+        val source = root.resolve(path)
+        val file = source.resolveSibling("Order.kt")
+        Files.writeString(file, reorderFixture(Files.readAllLines(source).first(), mode))
         before = images()
-        val journal = root.resolve(".refactorkit/transactions")
-        withSavedRefactoringDaemon { daemon, start ->
-            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
-            val authority = start()
-            val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
-                .associate { it.getValue("name").jsonPrimitive.content to it["features"]?.jsonObject }
-            val discovery = "kotlinSavedReorderIntParameters"
-            assertEquals(JsonPrimitive(true), methods["refactor.preview"]?.get(discovery))
-            assertEquals(JsonPrimitive(true), methods["refactor.preview"]?.get("${discovery}LeaseRebind"))
-            assertEquals(JsonPrimitive(true), methods["refactor.apply"]?.get("${discovery}VerifiedApply"))
-            assertEquals(JsonPrimitive(true), methods["kotlin.changeSignatureParameters"]?.get("declaredParameterOrder"))
-            val line = if (maven) function else positional
-            val selection = buildJsonObject {
-                put("languageId", "kotlin")
-                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
-                put("kotlinChangeSignaturePosition", buildJsonObject {
-                    put("path", relative)
-                    put("position", position(line.indexOf("scoreForReorder"), original.lines().indexOf(line)))
-                })
-            }
-            fun checkParameters(current: JsonObject, names: List<String>) {
-                val result = call("kotlin.changeSignatureParameters", JsonObject(current + selection))
-                assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
-                assertEquals(current["expectedSnapshotHash"], result["snapshotHash"])
-                assertEquals(current["semanticLease"], result["semanticLease"])
-                assertEquals(JsonPrimitive("scoreForReorder"), result.getValue("function").jsonObject["name"])
-                val parameters = result.getValue("parameters").jsonArray.map { it.jsonObject }
-                assertEquals(names, parameters.map { it.getValue("name").jsonPrimitive.content })
-                assertEquals(listOf(JsonPrimitive(0), JsonPrimitive(1)), parameters.map { it["ordinal"] })
-                assertTrue(parameters.all { it["type"] == JsonPrimitive("kotlin.Int") && "range" in it }, result.toString())
-            }
-            checkParameters(authority, listOf("left", "right"))
-            assertEquals(before, images())
-            assertFalse(Files.exists(journal))
-            val request = JsonObject(authority + selection + buildJsonObject {
-                put("operation", "changeSignature.reorderParameters")
-                put("arguments", buildJsonObject { put("order", buildJsonArray { add(JsonPrimitive("right")); add(JsonPrimitive("left")) }) })
-            })
-            fun refused(method: String, parameters: JsonObject, code: String) {
-                val failure = runCatching { call(method, parameters) }.exceptionOrNull() as? JsonRpcException
-                assertEquals(JsonPrimitive(code), failure?.data?.jsonObject?.get("refusalCode"), failure.toString())
-                assertFalse(Files.exists(journal))
-            }
-            if (mode == "effects") {
-                refused("refactor.preview", request, "kotlin.reorderParametersEvaluationOrderUnproven")
-                assertEquals(before, images())
-                return@withSavedRefactoringDaemon
-            }
-            val plan = call("refactor.preview", request)
-            assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
-            assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
-            val diff = plan.getValue("structuredDiff").jsonArray.single().jsonObject
-            assertEquals(JsonPrimitive("modifyFile"), diff["type"])
-            assertEquals(JsonPrimitive(relative), diff["path"])
-            assertEquals(before, images())
-            assertFalse(Files.exists(journal))
-            val id = "planId" to plan.getValue("planId")
-            if (mode == "drift") {
-                val changed = original.replace("left * 10", "left * 100")
-                Files.writeString(file, changed)
-                try {
-                    refused("refactor.apply", JsonObject(authority + id), "java.context.snapshotStale")
-                    assertEquals(changed, Files.readString(file))
-                } finally {
-                    Files.writeString(file, original)
-                }
-                return@withSavedRefactoringDaemon
-            }
-            assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
-            refused("refactor.apply", JsonObject(authority + id), "kotlin.reorderParametersAuthorityStale")
-            val renewed = start()
-            assertEquals(authority["javaContext"], renewed["javaContext"])
-            val applied = call("refactor.apply", JsonObject(renewed + id))
-            assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
-            assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
-            val expected = original.replace("left: Int, right: Int", "right: Int, left: Int")
-                .replace("scoreForReorder(2, 7)", "scoreForReorder(7, 2)")
-                .replace("scoreForReorder(first, second)", "scoreForReorder(second, first)")
-            assertEquals(expected, Files.readString(file))
-            assertEquals(before - setOf(Path.of(relative)), images() - setOf(Path.of(relative)))
-            checkParameters(start(), listOf("right", "left"))
-            val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
-            assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
-            assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
-            assertEquals(before, images())
-            savedRefactoringRolledBack = true
+        withSavedRefactoringDaemon { daemon, start -> verifyReorderParameters(file, mode, daemon, start(), start) }
+    }
+
+    private fun reorderFixture(
+        packageLine: String,
+        mode: String,
+        testOwner: String? = null,
+    ): String = buildString {
+        appendLine(packageLine)
+        appendLine()
+        if (testOwner != null) {
+            appendLine("import fixture.testonly.TestOnly as TestDependency")
+            appendLine()
         }
+        appendLine("private fun scoreForReorder(left: Int, right: Int): Int = left * 10 + right")
+        appendLine("fun positional(): Int = /* 😀 */ scoreForReorder(2, 7)")
+        appendLine("fun locals(): Int {")
+        if (testOwner != null) appendLine("    check($testOwner.fromJava().isNotEmpty() && TestDependency.token() == \"test\")")
+        appendLine("    val first = 2")
+        appendLine("    val second = 7")
+        appendLine("    return scoreForReorder(first, second)")
+        appendLine("}")
+        appendLine("fun named(): Int = scoreForReorder(right = 7, left = 2)")
+        if (mode.endsWith("effects")) {
+            appendLine("private var trace = 0")
+            appendLine("private fun effect(value: Int): Int { trace = trace * 10 + value; return value }")
+            appendLine("fun effects(): Int = scoreForReorder(effect(2), effect(7))")
+        }
+    }
+
+    private fun verifyReorderParameters(
+        file: Path, mode: String, daemon: DaemonSession, authority: JsonObject, start: () -> JsonObject,
+    ) {
+        val relative = root.relativize(file).joinToString("/")
+        val original = Files.readString(file)
+        val journal = root.resolve(".refactorkit/transactions")
+        val test = mode.startsWith("test-reorder-")
+        val testEvidence = JsonPrimitive(if (mode.endsWith("-warm")) "attested-main-output" else "saved-main-source-classes")
+        fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+        val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+            .associate { it.getValue("name").jsonPrimitive.content to it["features"]?.jsonObject }
+        val discovery = if (test) "kotlinSavedTestReorderIntParameters" else "kotlinSavedReorderIntParameters"
+        assertEquals(JsonPrimitive(true), methods["refactor.preview"]?.get(discovery))
+        assertEquals(JsonPrimitive(true), methods["refactor.preview"]?.get("kotlinSavedReorderIntParametersLeaseRebind"))
+        assertEquals(JsonPrimitive(true), methods["refactor.apply"]?.get("${discovery}VerifiedApply"))
+        assertEquals(JsonPrimitive(true), methods["kotlin.changeSignatureParameters"]?.get("declaredParameterOrder"))
+        if (test) assertEquals(JsonPrimitive(true), methods["kotlin.changeSignatureParameters"]?.get("declaredTestParameterOrder"))
+        val line = original.lineSequence().single {
+            if (maven) it.startsWith("private fun scoreForReorder(") else it.startsWith("fun positional()")
+        }
+        val selection = buildJsonObject {
+            put("languageId", "kotlin")
+            put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+            put("kotlinChangeSignaturePosition", buildJsonObject {
+                put("path", relative)
+                put("position", position(line.indexOf("scoreForReorder"), original.lines().indexOf(line)))
+            })
+        }
+        fun checkParameters(current: JsonObject, names: List<String>) {
+            val result = call("kotlin.changeSignatureParameters", JsonObject(current + selection))
+            assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+            assertEquals(current["expectedSnapshotHash"], result["snapshotHash"])
+            assertEquals(current["semanticLease"], result["semanticLease"])
+            if (test) {
+                assertEquals(JsonPrimitive("test"), result["sourceSetKind"])
+                assertEquals(testEvidence, result["javaEvidence"])
+            }
+            assertEquals(JsonPrimitive("scoreForReorder"), result.getValue("function").jsonObject["name"])
+            val parameters = result.getValue("parameters").jsonArray.map { it.jsonObject }
+            assertEquals(names, parameters.map { it.getValue("name").jsonPrimitive.content })
+            assertEquals(listOf(JsonPrimitive(0), JsonPrimitive(1)), parameters.map { it["ordinal"] })
+            assertTrue(parameters.all { it["type"] == JsonPrimitive("kotlin.Int") && "range" in it }, result.toString())
+        }
+        checkParameters(authority, listOf("left", "right"))
+        assertEquals(before, images())
+        assertFalse(Files.exists(journal))
+        val request = JsonObject(authority + selection + buildJsonObject {
+            put("operation", "changeSignature.reorderParameters")
+            put("arguments", buildJsonObject { put("order", buildJsonArray { add(JsonPrimitive("right")); add(JsonPrimitive("left")) }) })
+        })
+        fun refused(method: String, parameters: JsonObject, code: String) {
+            val failure = runCatching { call(method, parameters) }.exceptionOrNull() as? JsonRpcException
+            assertEquals(JsonPrimitive(code), failure?.data?.jsonObject?.get("refusalCode"), failure.toString())
+            assertFalse(Files.exists(journal))
+        }
+        if (mode.endsWith("effects")) {
+            refused("refactor.preview", request, "kotlin.reorderParametersEvaluationOrderUnproven")
+            assertEquals(before, images())
+            return
+        }
+        val plan = call("refactor.preview", request)
+        assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
+        assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
+        if (test) {
+            assertEquals(JsonPrimitive("test"), plan["sourceSetKind"])
+            assertEquals(testEvidence, plan["javaEvidence"])
+        }
+        val diff = plan.getValue("structuredDiff").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("modifyFile"), diff["type"])
+        assertEquals(JsonPrimitive(relative), diff["path"])
+        assertEquals(before, images())
+        assertFalse(Files.exists(journal))
+        val id = "planId" to plan.getValue("planId")
+        if (mode == "drift") {
+            val changed = original.replace("left * 10", "left * 100")
+            Files.writeString(file, changed)
+            try {
+                refused("refactor.apply", JsonObject(authority + id), "java.context.snapshotStale")
+                assertEquals(changed, Files.readString(file))
+            } finally {
+                Files.writeString(file, original)
+            }
+            return
+        }
+        assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+        refused("refactor.apply", JsonObject(authority + id), "kotlin.reorderParametersAuthorityStale")
+        val renewed = start()
+        assertEquals(authority["javaContext"], renewed["javaContext"])
+        val applied = call("refactor.apply", JsonObject(renewed + id))
+        assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
+        assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
+        val expected = original.replace("left: Int, right: Int", "right: Int, left: Int")
+            .replace("scoreForReorder(2, 7)", "scoreForReorder(7, 2)")
+            .replace("scoreForReorder(first, second)", "scoreForReorder(second, first)")
+        assertEquals(expected, Files.readString(file))
+        assertEquals(before - setOf(Path.of(relative)), images() - setOf(Path.of(relative)))
+        checkParameters(start(), listOf("right", "left"))
+        val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+        assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
+        assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
+        assertEquals(before, images())
+        savedRefactoringRolledBack = true
     }
 
     @When("the daemon extracts the saved Kotlin initializer expression with {string} evidence")
@@ -1405,6 +1432,7 @@ class KotlinDraftAssistSteps {
         val testEditor = case.startsWith("editor-test-")
         val testRename = case.startsWith("test-rename-")
         val testDelete = case.startsWith("test-delete-")
+        val testReorder = case.startsWith("test-reorder-")
         val testOrganize = case.startsWith("test-organize-")
         val testFormat = case.startsWith("test-format-")
         val extractMethod = case.startsWith("test-extract-method-")
@@ -1419,7 +1447,7 @@ class KotlinDraftAssistSteps {
         val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven", "test-references-cold",
             "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
             "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused")
-        if (withoutOutputs || (testRename || testDelete || testOrganize || testFormat || localInitializer || testMethod) && !case.endsWith("-warm")) {
+        if (withoutOutputs || (testRename || testDelete || testOrganize || testFormat || localInitializer || testMethod || testReorder) && !case.endsWith("-warm")) {
             prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
         }
         val module = if (maven) "app" else "lib"
@@ -1628,6 +1656,7 @@ class KotlinDraftAssistSteps {
                     "package $namespace\nprivate fun seed(): Int = 7\nval reference = ::seed\n")
             }
         }
+        if (testReorder) Files.writeString(root.resolve(testPath), reorderFixture("package $namespace", case, owner))
         val queriedPath = when (case) {
             "isolation", "main-isolated-error" -> "$mainPath/Isolation.kt".also { source ->
                 Files.writeString(root.resolve(source), "package $namespace\nimport fixture.testonly.TestOnly\nfun leak(): String = TestOnly.token()\n")
@@ -1645,6 +1674,10 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon(repository?.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
+            if (testReorder) {
+                verifyReorderParameters(root.resolve(testPath), case, daemon, authority, start)
+                return@withSavedRefactoringDaemon
+            }
             if (testMethod) {
                 verifyKotlinTestMethod(daemon, start, authority, testPath, helper, caller, case, extractMethod)
                 return@withSavedRefactoringDaemon

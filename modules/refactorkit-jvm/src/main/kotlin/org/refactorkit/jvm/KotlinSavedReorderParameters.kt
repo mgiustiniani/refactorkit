@@ -30,12 +30,15 @@ object KotlinSavedReorderParameters {
     const val PREVIEW_CAPABILITY = "kotlinSavedReorderIntParameters"
     const val REBIND_CAPABILITY = "kotlinSavedReorderIntParametersLeaseRebind"
     const val APPLY_CAPABILITY = "kotlinSavedReorderIntParametersVerifiedApply"
+    const val TEST_PREVIEW_CAPABILITY = "kotlinSavedTestReorderIntParameters"
+    const val TEST_APPLY_CAPABILITY = "kotlinSavedTestReorderIntParametersVerifiedApply"
+    const val TEST_PARAMETERS_FEATURE = "declaredTestParameterOrder"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedReorderIntParametersToolchain"
     const val LEASE_KIND = "kotlin-saved-reorder-int-parameters-v1"
     const val STALE_CODE = "kotlin.reorderParametersAuthorityStale"
 
     data class Parameter(val name: String, val ordinal: Int, val range: SourceRange)
-    data class Parameters(val function: Symbol, val parameters: List<Parameter>)
+    data class Parameters(val function: Symbol, val parameters: List<Parameter>, val testJavaEvidence: String?)
 
     fun parameters(
         context: JavaBoundContext,
@@ -44,13 +47,15 @@ object KotlinSavedReorderParameters {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
     ): Parameters {
-        requireMain(context, path)
+        requireKotlinFile(path)
         val authority = KotlinSavedLocalInitializerAuthority(context, path, toolchain, cancellation)
-        val compiler = authority.previewEvidence(context.snapshot)?.value ?: evidenceUnavailable()
+        val compilation = authority.previewEvidence(context.snapshot) ?: evidenceUnavailable()
+        val compiler = compilation.value ?: evidenceUnavailable()
         val target = resolveTarget(context.snapshot, path, cursor, compiler)
-        return Parameters(target.function, target.parameters.mapIndexed { ordinal, parameter ->
+        val ordered = target.parameters.mapIndexed { ordinal, parameter ->
             Parameter(parameter.symbol.name, ordinal, parameter.symbol.location.range)
-        })
+        }
+        return Parameters(target.function, ordered, compilation.testEvidence?.protocolId)
     }
 
     fun preview(
@@ -61,7 +66,7 @@ object KotlinSavedReorderParameters {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
     ): Pair<PatchPlan, DiagnosticsGate> {
-        requireMain(context, path)
+        requireKotlinFile(path)
         val saved = context.snapshot
         val authority = KotlinSavedLocalInitializerAuthority(context, path, toolchain, cancellation)
         val before = authority.previewEvidence(saved) ?: evidenceUnavailable()
@@ -91,7 +96,9 @@ object KotlinSavedReorderParameters {
         val (lease, gate) = authority.authorize(OPERATION, LEASE_KIND, TOOLCHAIN_ATTRIBUTE, staged, edit, before,
             verifiesBefore = { KotlinSavedMethodAuthority.sameCompilerEvidence(it, compiler) },
             verifiesAfter = { KotlinSavedMethodAuthority.sameCompilerEvidence(it, transformed) },
-            additionalAttributes = KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved, compiler.diagnostics.isEmpty()),
+            additionalAttributes = if (before.testEvidence == null) {
+                KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved, compiler.diagnostics.isEmpty())
+            } else emptyMap(),
         )
         return PatchPlan(
             operation = OPERATION, status = PatchStatus.PREVIEW, snapshotHash = saved.hash, confidence = 1.0,
@@ -102,10 +109,8 @@ object KotlinSavedReorderParameters {
         ) to gate
     }
 
-    private fun requireMain(context: JavaBoundContext, path: Path) {
-        if (!path.toString().endsWith(".kt") || MixedKotlinReadService.isOwnedTestSource(context.snapshot, path)) {
-            unsupported()
-        }
+    private fun requireKotlinFile(path: Path) {
+        if (!path.toString().endsWith(".kt")) unsupported()
     }
 
     private fun resolveTarget(

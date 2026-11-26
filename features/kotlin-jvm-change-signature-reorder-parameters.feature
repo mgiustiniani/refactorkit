@@ -18,3 +18,18 @@ Feature: Reorder two saved private Kotlin Int parameters with exact call binding
       | Gradle multi | effects  |
       | Maven        | drift    |
       | Gradle multi | drift    |
+
+  @REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-test-reorder-int-parameters-preserves-test-bindings
+  Scenario Outline: Saved Kotlin TEST reorder Int parameters preserves TEST bindings
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon reads and reorders the saved Kotlin integer parameters with "<scope>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | scope               |
+      | Maven        | test-reorder-cold    |
+      | Gradle multi | test-reorder-cold    |
+      | Maven        | test-reorder-warm    |
+      | Gradle multi | test-reorder-warm    |
+      | Maven        | test-reorder-effects |
+      | Gradle multi | test-reorder-effects |

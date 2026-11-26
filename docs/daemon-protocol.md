@@ -767,7 +767,7 @@ For preview, discover `kotlinSavedReorderIntParameters` and
 Reuse the read authority and selection with `operation: "changeSignature.reorderParameters"`
 and `arguments.order` as a JSON array containing the names in reversed order.
 
-The bounded MAIN operation accepts a saved private top-level function
+The bounded MAIN and owning TEST operation accepts a saved private top-level function
 with two explicit `Int` parameters and an `Int` return. It reorders whole
 parameter declarations and positional argument values after proving
 plain decimal literals or direct, immutable local reads. Calls with
@@ -777,6 +777,15 @@ purity proof returns `kotlin.reorderParametersEvaluationOrderUnproven`.
 Apply retains the original plan ID, accepts a renewed lease for the
 reviewed snapshot, and replays the K2 bindings under lock. Rollback uses
 the Apply transaction ID.
+
+For TEST, discover `declaredTestParameterOrder` on the read method,
+`kotlinSavedTestReorderIntParameters` on `refactor.preview` and
+`kotlinSavedTestReorderIntParametersVerifiedApply` on `refactor.apply`.
+Reuse the same request, lease rebind and rollback. The read and preview
+report `sourceSetKind: "test"` and `javaEvidence`. Values
+`saved-main-source-classes` and `attested-main-output` distinguish temporary
+MAIN classes from captured build outputs. The compiler proof uses the
+isolated TEST classpath and the bound MAIN class image.
 
 Saved Kotlin/JVM Extract Method
 

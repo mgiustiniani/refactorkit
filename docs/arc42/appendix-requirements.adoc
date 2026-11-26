@@ -3388,7 +3388,7 @@ The reconciled source set covers twenty-eight feature documents, 60 repository-u
 |`@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-reorder-int-parameters-preserves-argument-bindings`
 |`UC-KOTLIN-CHANGE-SIGNATURE`, `UC-APPLY-PATCH`, and `UC-ROLLBACK`.
 |`features/kotlin-jvm-change-signature-reorder-parameters.feature`
-|`@partial`. Linux daemon evidence covers evaluated Maven and synchronized Gradle MAIN with JDK 21. The contract is recorded in link:../daemon-protocol.md[the daemon protocol].
+|`@partial`. Linux daemon evidence covers evaluated Maven and synchronized Gradle MAIN and owning Kotlin TEST source sets with JDK 21. TEST is qualified before the first build and with MAIN outputs present. The contract is recorded in link:../daemon-protocol.md[the daemon protocol].
 |The acceptance compares declaration order across Apply, exact named argument text, direct literal and local reads, effect refusal, stale authority, and rollback.
 
 |REQ-KOTLIN-IMPORT-STYLE-001
