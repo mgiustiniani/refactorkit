@@ -1758,7 +1758,7 @@ class DaemonSession(
             val available = evidence as? MixedKotlinReadResult.Available
             val compiler = available?.compiler as? KotlinCompilerDiagnosticsResult.Available
             val usages = if (references && available != null && compiler != null) {
-                MixedKotlinReferences.find(context, cursor, available, compiler, cancellation)
+                MixedKotlinReferences.find(context, cursor, available, compiler, toolchain, cancellation)
             } else null
             val lookup = if (navigationQuery != null && compiler != null) {
                 MixedKotlinSavedNavigation.find(cursor, compiler, navigationQuery, direction, cancellation)
@@ -1871,6 +1871,16 @@ class DaemonSession(
                     put("sourceSetKind", "test")
                     put("javaEvidence", evidence.javaEvidence.protocolId)
                 } else put("sameModuleKotlinTestsAnalyzed", requireNotNull(usages).sameModuleKotlinTestsAnalyzed)
+                usages.downstreamMainScope?.let { scope ->
+                    put("downstreamMainScope", buildJsonObject {
+                        put("buildModelProviderId", scope.buildModelProviderId)
+                        put("ownerModuleId", scope.ownerModuleId)
+                        put("ownerSourceSetId", scope.ownerSourceSetId)
+                        put("consumerModuleId", scope.consumerModuleId)
+                        put("javaSourceSetId", scope.javaSourceSetId)
+                        put("kotlinSourceSetId", scope.kotlinSourceSetId)
+                    })
+                }
                 put("references", buildJsonArray { returnedReferences.forEach { add(intelligenceLocationToJson(it)) } })
                 put("referenceContentSha256", requireNotNull(referenceHashes))
             }
@@ -5578,6 +5588,7 @@ class DaemonSession(
                     "kotlinSavedUpstreamJavaDefinition" to true,
                     "mixedJvmReferences" to true,
                     "mixedJvmReferenceContentHashes" to true,
+                    "mixedJvmDownstreamMainTypeReferences" to true,
                     "mixedJvmMainToTestReferences" to true,
                     "mixedJvmTestSourceReferences" to true,
                     "kotlinImmutableEditorOverlayCompletion" to true,

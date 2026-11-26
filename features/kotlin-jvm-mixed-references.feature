@@ -234,3 +234,14 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | build                 |
       | Maven reciprocal TEST |
       | Gradle reciprocal TEST |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-type-references-include-qualified-downstream-main-callers
+  Scenario Outline: Saved Kotlin type references include qualified downstream MAIN callers
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon requests saved references across the declared MAIN dependency
+    Then downstream references are attested and the saved workspace is preserved
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

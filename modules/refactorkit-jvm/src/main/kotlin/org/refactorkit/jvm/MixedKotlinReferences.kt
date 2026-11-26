@@ -17,6 +17,7 @@ import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.java.JdtJavaSemanticEvidence
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
+import org.refactorkit.kotlin.KotlinSemanticToolchain
 import org.refactorkit.kotlin.KotlinDeclarationVisibility
 import java.io.InputStream
 import java.nio.file.Files
@@ -38,6 +39,7 @@ data class MixedKotlinReferenceResult(
     val declaration: SourceLocation,
     val uses: List<SourceLocation>,
     val sameModuleKotlinTestsAnalyzed: Boolean,
+    val downstreamMainScope: KotlinDownstreamMainReferenceScope? = null,
 )
 
 /** Reuse only compiler-resolved locations and require binary origin before adding a Java consumer. */
@@ -69,6 +71,7 @@ object MixedKotlinReferences {
         cursor: SourceLocation,
         evidence: MixedKotlinReadResult.Available,
         compiler: KotlinCompilerDiagnosticsResult.Available,
+        toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
     ): MixedKotlinReferenceResult? {
         if (compiler.symbolFailure != null || compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return null
@@ -84,7 +87,21 @@ object MixedKotlinReferences {
         }
         val javaUses = javaConsumers(context, target, compiler, evidence.kotlinBinaries, cancellation)
         val tests = testConsumers(target, compiler, evidence.testReferenceEvidence)
-        return MixedKotlinReferenceResult(target.location, (kotlinUses + javaUses + tests.orEmpty()).distinct(), tests != null)
+        val downstream = compiler.declarations[target.id]?.takeIf {
+            target.kind == Symbol.Kind.CLASS && contains(target.location) && it.isTopLevelDeclaration &&
+                it.visibility == KotlinDeclarationVisibility.PUBLIC && it.jvmIdentity == it.jvmOwner
+        }?.let { declaration ->
+            val owner = declaration.jvmOwner
+            val identity = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.TYPE, owner, "", "L${owner.replace('.', '/')};")
+            KotlinDownstreamPublicTypeRename.prove(context, context.snapshot, target.location.path, identity, toolchain, cancellation)
+                ?.takeIf { it.bindings.declaration == target.location }
+        }
+        return MixedKotlinReferenceResult(
+            target.location,
+            (kotlinUses + javaUses + tests.orEmpty() + downstream?.bindings?.locations.orEmpty().filterNot { it == target.location }).distinct(),
+            tests != null,
+            downstream?.scope,
+        )
     }
 
     private fun testConsumers(

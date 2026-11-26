@@ -71,6 +71,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#uncompiled-java-consumer-retains-proven-kotlin-errors or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#uncompiled-java-consumer-retains-an-unresolved-kotlin-call or " +
         "@REQ-JAVA-KOTLIN-DEFINITION-002#saved-java-definition-follows-the-owned-kotlin-gradle-project-artifact or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-type-references-include-qualified-downstream-main-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-references-report-exact-qualified-java-and-kotlin-usages or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#returned-kotlin-reference-paths-carry-saved-content-hashes or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-implementation-lookup-reports-bounded-coverage or " +
@@ -4022,12 +4023,23 @@ class KotlinDraftAssistSteps {
         }
     }
 
+    @When("the daemon requests saved references across the declared MAIN dependency")
+    fun publicDownstreamReferences() =
+        publicJvmRename(type = true, intConstructor = true, explicitImports = true, downstream = true, referencesOnly = true)
+
+    @Then("downstream references are attested and the saved workspace is preserved")
+    fun verifyPublicDownstreamReferences() {
+        assertEquals(before, images())
+        assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+    }
+
     private fun publicJvmRename(
         type: Boolean,
         intConstructor: Boolean = false,
         explicitImports: Boolean = false,
         aliasedImport: Boolean = false,
         downstream: Boolean = false,
+        referencesOnly: Boolean = false,
     ) {
         val pkg = if (maven) "pkg" else "fixture"
         val javaName = if (maven) "Runner" else "Main"
@@ -4163,6 +4175,11 @@ class KotlinDraftAssistSteps {
 
             val journal = root.resolve(".refactorkit/transactions")
             val authority = start()
+            if (referencesOnly) {
+                checkCapability("intelligence.query", "mixedJvmDownstreamMainTypeReferences")
+                verifyDownstreamReferences(::call, ::start, authority, declaration, caller, java, inputs)
+                return@use
+            }
             for (consent in listOf(null, JsonPrimitive(false))) {
                 val refused = assertRefusal("refactor.preview", preview(authority, consent))
                 assertEquals(JsonPrimitive("jvm.renameExternalConsumerApprovalRequired"), refused.data?.jsonObject?.get("refusalCode"))
@@ -4235,6 +4252,72 @@ class KotlinDraftAssistSteps {
             assertEquals(journalBefore, Files.list(journal).use { it.sorted().toList() })
             Files.writeString(root.resolve(java), inputs.getValue(java))
         }
+    }
+
+    private fun verifyDownstreamReferences(
+        call: (String, JsonObject) -> JsonObject,
+        start: () -> JsonObject,
+        authority: JsonObject,
+        declaration: String,
+        kotlinCaller: String,
+        javaCaller: String,
+        inputs: Map<String, String>,
+    ) {
+        val name = "PublicAnswer"
+        val column = inputs.getValue(declaration).lines()[1].indexOf(name)
+        fun find(binding: JsonObject, id: String) = call("intelligence.query", JsonObject(binding + buildJsonObject {
+            put("requestId", id)
+            put("kind", "references")
+            put("languageId", "kotlin")
+            put("path", declaration)
+            put("position", position(column, 1))
+            put("includeDeclaration", false)
+            put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+        }))
+        val result = find(authority, "downstream-main")
+        assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+        assertEquals(JsonPrimitive("partial"), result["completeness"])
+        assertEquals(JsonPrimitive(false), result["complete"])
+        val scope = result.getValue("downstreamMainScope").jsonObject
+        assertEquals(JsonPrimitive(if (maven) "maven-effective-v1" else "gradle-effective-v1"), scope["buildModelProviderId"])
+        assertEquals(JsonPrimitive(if (maven) "lib" else ":lib"), scope["ownerModuleId"])
+        assertEquals(JsonPrimitive(if (maven) "app" else ":app"), scope["consumerModuleId"])
+        assertEquals(JsonPrimitive("main"), scope["javaSourceSetId"])
+        assertEquals(scope["ownerSourceSetId"], scope["kotlinSourceSetId"])
+        val expected = listOf(kotlinCaller, javaCaller).flatMap { file ->
+            inputs.getValue(file).lines().flatMapIndexed { line, content ->
+                Regex("""\b$name\b""").findAll(content).map { token ->
+                    buildJsonObject {
+                        put("path", file)
+                        put("range", buildJsonObject {
+                            put("start", position(token.range.first, line))
+                            put("end", position(token.range.last + 1, line))
+                        })
+                    }
+                }.toList()
+            }
+        }
+        assertEquals(8, expected.size)
+        assertEquals(expected.toSet(), result.getValue("references").jsonArray.toSet())
+        assertEquals(JsonPrimitive(8), result["total"])
+        assertEquals(JsonPrimitive(false), result["truncated"])
+        assertEquals(JsonObject(listOf(kotlinCaller, javaCaller).associateWith { JsonPrimitive(before.getValue(Path.of(it))) }),
+            result["referenceContentSha256"])
+        assertEquals(before, images())
+
+        val caller = root.resolve(kotlinCaller)
+        val original = inputs.getValue(kotlinCaller)
+        val broken = original + "\nval downstreamBroken: Int = \"wrong\"\n"
+        call("kotlin.semantic.stop", buildJsonObject {})
+        Files.writeString(caller, broken)
+        call("workspace.refresh", buildJsonObject {})
+        val partial = find(start(), "downstream-main-unavailable")
+        assertEquals(JsonPrimitive("ready"), partial["status"], partial.toString())
+        assertEquals(JsonPrimitive(false), partial["complete"])
+        assertFalse("downstreamMainScope" in partial)
+        assertTrue(partial.getValue("references").jsonArray.isEmpty())
+        assertEquals(broken, Files.readString(caller))
+        Files.writeString(caller, original)
     }
 
     private fun preparePublicDownstreamModules() {

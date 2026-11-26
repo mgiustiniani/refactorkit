@@ -297,6 +297,21 @@ Results omitted by the limit do not add entries, and an empty result has
 an empty map. Consumers compare the digest to the file bytes before opening
 a returned range.
 
+Discover `intelligence.query.features.mixedJvmDownstreamMainTypeReferences`
+for saved references at a public Kotlin class declaration in a qualified
+MAIN library. The same request can return exact imports, type signatures
+and construction sites from one direct evaluated MAIN consumer with Kotlin
+and Java callers. A ready response includes `downstreamMainScope` when that
+proof succeeds. Its fields are `buildModelProviderId`, `ownerModuleId`,
+`ownerSourceSetId`, `consumerModuleId`, `javaSourceSetId` and
+`kotlinSourceSetId`. The scope describes the evaluated modules and remains
+present when the reference limit truncates their results. The response
+reports `complete: false` and `completeness: "partial"`. Local references
+can still be returned when the downstream compilation cannot be proven,
+with `downstreamMainScope` absent. The operation uses saved authority and
+returns UTF-16 locations with saved content hashes. It requires no consent
+or refactoring plan.
+
 This response always reports `completeness: "partial"` and `complete: false`.
 `total` counts the proven locations before the requested limit. Other Kotlin
 source sets, Java imports, unqualified usages and external consumers are

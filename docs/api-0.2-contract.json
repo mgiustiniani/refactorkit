@@ -423,6 +423,7 @@
           "kotlinDefinitionToolchain": true,
           "mixedJvmReferences": true,
           "mixedJvmReferenceContentHashes": true,
+          "mixedJvmDownstreamMainTypeReferences": true,
           "kotlinImmutableEditorOverlayCompletion": true,
           "kotlinImmutableEditorOverlayHover": true,
           "kotlinImmutableEditorOverlaySignatureHelp": true,

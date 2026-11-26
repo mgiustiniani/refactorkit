@@ -72,7 +72,7 @@ internal object KotlinSavedPublicJvmRename {
             KotlinJavaPublicTypeRenamePlanner.SavedBindings? {
             val scoped = scopedMain(snapshot, path) ?: return KotlinDownstreamPublicTypeRename.prove(
                 context, snapshot, path, member, toolchain, token,
-            )
+            )?.bindings?.takeIf { it.closes(snapshot, member.ownerBinaryName.substringAfterLast('.')) }
             // K2 can bootstrap Java from source, but the rename catalogue needs stable binary JVM bindings.
             return KotlinSavedJvmCompiler.evaluate(context, scoped, path, toolchain, token) { adapter ->
                 KotlinJavaPublicTypeRenamePlanner(adapter).savedBindings(snapshot, scoped, member)

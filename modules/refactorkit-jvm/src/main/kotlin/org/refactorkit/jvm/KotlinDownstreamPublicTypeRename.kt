@@ -27,10 +27,24 @@ import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Files
 import java.nio.file.Path
 
+data class KotlinDownstreamMainReferenceScope(
+    val buildModelProviderId: String,
+    val ownerModuleId: String,
+    val ownerSourceSetId: String,
+    val consumerModuleId: String,
+    val javaSourceSetId: String,
+    val kotlinSourceSetId: String,
+)
+
 /** Proves a public Kotlin type across one evaluated, direct MAIN module dependency. */
 internal object KotlinDownstreamPublicTypeRename {
     private const val CONSTRUCTOR = "(I)V"
     private val compileScopes = setOf(DependencyScope.COMPILE, DependencyScope.PROVIDED)
+
+    data class Evidence(
+        val bindings: KotlinJavaPublicTypeRenamePlanner.SavedBindings,
+        val scope: KotlinDownstreamMainReferenceScope,
+    )
 
     fun prove(
         context: JavaBoundContext,
@@ -39,7 +53,7 @@ internal object KotlinDownstreamPublicTypeRename {
         identity: JdtJavaJvmIdentity,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
-    ): KotlinJavaPublicTypeRenamePlanner.SavedBindings? {
+    ): Evidence? {
         if (identity.kind != JdtJavaJvmIdentityKind.TYPE || cancellation.isCancellationRequested()) return null
         val kotlinModel = snapshot.buildModels.singleOrNull {
             it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && it.status == BuildModelStatus.AVAILABLE
@@ -109,9 +123,15 @@ internal object KotlinDownstreamPublicTypeRename {
             constructor.jvmDescriptor != CONSTRUCTOR
         ) return null
         val uses = consumer ?: return null
-        return KotlinJavaPublicTypeRenamePlanner.SavedBindings(
-            target.location, uses.kotlinTypes, uses.javaTypes, CONSTRUCTOR, uses.kotlinConstructors, uses.javaConstructors,
-        ).takeIf { it.closes(snapshot, name) }
+        return Evidence(
+            KotlinJavaPublicTypeRenamePlanner.SavedBindings(
+                target.location, uses.kotlinTypes, uses.javaTypes, CONSTRUCTOR, uses.kotlinConstructors, uses.javaConstructors,
+            ),
+            KotlinDownstreamMainReferenceScope(
+                provider, library.module.id, library.baseKotlin.id, application.module.id,
+                application.java.id, application.baseKotlin.id,
+            ),
+        )
     }
 
     private data class ConsumerBindings(
