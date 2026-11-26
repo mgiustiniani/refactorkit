@@ -66,6 +66,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-organize-imports-retains-alias-wildcard-and-style or " +
         "@REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-imports-bind-the-reactor-root-editorconfig or " +
         "@REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-format-preserves-comments-and-literal-content or " +
+        "@REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-gradle-organize-imports-captures-root-properties or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-composite-resync-retains-parent-owned-artifacts-after-run or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-selected-context-retains-build-tree-project-path-across-compilation or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#aggregate-gradle-context-exports-the-evaluated-build-tree-project-path or " +
@@ -546,6 +547,12 @@ class KotlinDraftAssistSteps {
             maven && block != "root style" -> "app/.editorconfig"
             else -> ".editorconfig"
         }
+        if (block == "root properties") Files.writeString(root.resolve("gradle.properties"), """
+            org.gradle.daemon=false
+            org.gradle.workers.max=2
+            kotlin.compiler.execution.strategy=in-process
+            org.gradle.java.installations.auto-download=false
+        """.trimIndent() + "\n")
         val style = root.resolve(stylePath)
         Files.writeString(style, "root = true\n\n[*.kt]\nij_kotlin_imports_layout = ^,java.util.**,*\n")
         val body = """
@@ -771,7 +778,7 @@ class KotlinDraftAssistSteps {
     private fun range(start: Int, end: Int) = buildJsonObject { put("start", position(start)); put("end", position(end)) }
 
     private fun tracked(path: Path) = Files.isRegularFile(path) && (
-        path.fileName.toString() in setOf("pom.xml", "build.gradle", "settings.gradle", ".editorconfig") ||
+        path.fileName.toString() in setOf("pom.xml", "build.gradle", "settings.gradle", ".editorconfig", "gradle.properties") ||
             path.fileName.toString().substringAfterLast('.') in setOf("java", "kt", "class", "jar", "kotlin_module")
         )
 

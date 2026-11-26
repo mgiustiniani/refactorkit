@@ -566,11 +566,14 @@ class JavaProjectScanner(
                 add(ClasspathEvidence.capture(normalizedRoot, evidencePath(normalizedRoot, pom),
                     ClasspathEvidenceKind.DECLARATION_FILE))
             }
-            val editorConfigRoots = listOf(normalizedRoot) + reactorPoms.mapNotNull(Path::getParent) +
-                gradleBuildModel?.takeIf { it.providerId == "gradle-effective-v1" }?.modules.orEmpty().map { it.root }
-            editorConfigRoots.asSequence().map { normalizedRoot.resolve(it).normalize() }
+            val evaluatedGradle = gradleBuildModel?.takeIf { it.providerId == "gradle-effective-v1" }
+            val gradleRoots = if (evaluatedGradle == null) emptyList()
+                else listOf(normalizedRoot) + evaluatedGradle.modules.map { it.root }
+            val editorConfigRoots = listOf(normalizedRoot) + reactorPoms.mapNotNull(Path::getParent) + gradleRoots
+            val styleInputs = editorConfigRoots.map { it.resolve(".editorconfig") } +
+                gradleRoots.map { it.resolve("gradle.properties") }
+            styleInputs.asSequence().map { normalizedRoot.resolve(it).normalize() }
                 .filter { it.startsWith(normalizedRoot) }.distinct()
-                .map { it.resolve(".editorconfig") }
                 .filter { Files.isRegularFile(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) }
                 .forEach { style ->
                     add(ClasspathEvidence.capture(normalizedRoot, normalizedRoot.relativize(style), ClasspathEvidenceKind.DECLARATION_FILE))

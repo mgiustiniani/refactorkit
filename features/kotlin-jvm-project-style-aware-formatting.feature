@@ -198,3 +198,9 @@ Business Need: Apply a snapshot-bound Kotlin import layout to retained directive
       | build  |
       | Maven  |
       | Gradle multi |
+
+  @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-gradle-organize-imports-captures-root-properties
+  Scenario: Saved Kotlin Gradle organize imports captures root properties
+    Given a Kotlin draft assistance fixture on evaluated "Gradle multi"
+    When the daemon organizes Kotlin imports in a saved "root properties" import block
+    Then managed import organization preserves the expected bindings and workspace bytes

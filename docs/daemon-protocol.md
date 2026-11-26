@@ -347,6 +347,8 @@ and compares ordered bindings for the complete staged edit. Retained
 aliased and wildcard directives preserve their bytes. Wildcards are
 retained. Layout follows captured `.editorconfig` with the supported
 `ij_kotlin_imports_layout` grammar or captured official Gradle style.
+Evaluated Gradle captures `gradle.properties` at the workspace root and
+project directories as declaration evidence alongside `.editorconfig`.
 An uncaptured ancestor style file or a comment inside or adjoining the
 import block produces a refusal. Comments elsewhere in the file are
 outside the edited range.
