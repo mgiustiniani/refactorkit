@@ -213,3 +213,14 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | build        |
       | Maven        |
       | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-main-source-set
+  Scenario Outline: Kotlin draft definition navigates within the MAIN source set
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon resolves a Kotlin draft call in the same MAIN source set
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

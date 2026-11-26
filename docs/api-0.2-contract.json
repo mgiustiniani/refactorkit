@@ -434,6 +434,7 @@
           "kotlinDraftMainDependencySignatureHelp": true,
           "kotlinDraftMainDependencyAddMissingImport": true,
           "kotlinDraftMainDependencyDefinition": true,
+          "kotlinDraftSameSourceSetDefinition": true,
           "kotlinImmutableEditorOverlaySignatureHelp": true,
           "kotlinDraftOpenCallSignatureHelp": true,
           "kotlinDraftReceiverCompletion": true,

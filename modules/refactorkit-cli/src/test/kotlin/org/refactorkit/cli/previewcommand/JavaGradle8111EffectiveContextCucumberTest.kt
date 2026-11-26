@@ -117,6 +117,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-call-assistance-uses-the-direct-main-dependency or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-missing-import-uses-the-direct-main-dependency or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-the-direct-main-dependency or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-main-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-diagnostics-use-the-direct-main-dependency-overlay or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-draft-diagnostics-report-compiler-ranges or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-int-to-long-preserves-test-bindings or " +
@@ -977,6 +978,102 @@ class KotlinDraftAssistSteps {
         Files.writeString(first, "$packageLine\nfun savedOnlyOffer(value: Int): Int = value\n")
         Files.writeString(second, "$packageLine\nval savedUse: String = \"disk\"\n")
         return first to second
+    }
+
+    @When("the daemon resolves a Kotlin draft call in the same MAIN source set")
+    fun mainDraftDefinition() {
+        prepareSavedKotlinCycle()
+        val source = root.resolve(path)
+        val packageLine = Files.readAllLines(source).first()
+        val files = prepareDraftDocuments(source.parent, source.parent, packageLine)
+        before = images()
+        withSavedRefactoringDaemon { daemon, start -> verifyMainDraftDefinition(files, packageLine, daemon, start()) }
+    }
+
+    private fun verifyMainDraftDefinition(
+        files: Pair<Path, Path>, packageLine: String, daemon: DaemonSession, authority: JsonObject,
+    ) {
+        val (declarations, uses) = files
+        val declarationPath = root.relativize(declarations).joinToString("/")
+        val usePath = root.relativize(uses).joinToString("/")
+        val pkg = packageLine.removePrefix("package ")
+        fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+        val features = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+            .single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
+        assertEquals(JsonPrimitive(true), features["kotlinDraftSameSourceSetDefinition"])
+        fun document(file: String, version: Int, text: String) = buildJsonObject {
+            put("path", file); put("version", version); put("content", text)
+        }
+        fun request(name: String, use: JsonObject, companion: JsonObject? = null): JsonObject {
+            val text = use.getValue("content").jsonPrimitive.content
+            val line = text.lines().indexOfFirst { it.startsWith("val draftUse") }
+            val point = text.lines()[line].indexOf(name) + 2
+            return JsonObject(authority + buildJsonObject {
+                put("requestId", "same-main-definition-" + use.getValue("version") + "-" + companion?.get("version"))
+                put("kind", "definition"); put("languageId", "kotlin"); put("path", usePath)
+                put("expectedDocumentVersion", use.getValue("version"))
+                put("expectedDocumentSha256", sha(text.toByteArray(Charsets.UTF_8)))
+                put("position", position(point, line))
+                put("sourceAuthority", buildJsonObject {
+                    put("kind", "immutable-editor-overlay")
+                    put("documents", buildJsonArray { add(use); companion?.let(::add) })
+                })
+            })
+        }
+        fun ready(args: JsonObject, target: JsonObject, name: String, owner: String): JsonElement {
+            val response = call("intelligence.query", args)
+            assertEquals(JsonPrimitive("ready"), response["status"], response.toString())
+            assertEquals(JsonPrimitive("same-source-set-kotlin-draft"), response["definitionOrigin"])
+            assertFalse("draftMainDependencyScope" in response)
+            assertEquals(buildJsonObject {
+                put("kind", "callable"); put("ownerBinaryName", "$pkg.$owner"); put("memberName", name)
+                put("descriptor", "(Ljava/lang/String;)Ljava/lang/String;")
+            }, response["jvmIdentity"])
+            val location = response.getValue("locations").jsonArray.single().jsonObject
+            assertEquals(target["path"], location["path"])
+            val lines = target.getValue("content").jsonPrimitive.content.lines()
+            val row = lines.indexOfFirst { "fun $name(" in it }
+            val column = lines[row].indexOf(name)
+            assertEquals(buildJsonObject {
+                put("start", position(column, row)); put("end", position(column + name.length, row))
+            }, location["range"])
+            val source = response.getValue("sourceAuthority").jsonObject
+            val expected = args.getValue("sourceAuthority").jsonObject.getValue("documents").jsonArray.map { it.jsonObject }
+            val actual = source.getValue("documents").jsonArray.map { it.jsonObject }.associateBy { it.getValue("path") }
+            assertEquals(expected.size, actual.size)
+            for (doc in expected) {
+                val observed = actual.getValue(doc.getValue("path"))
+                assertEquals(doc["version"], observed["version"])
+                assertEquals(JsonPrimitive(sha(doc.getValue("content").jsonPrimitive.content.toByteArray(Charsets.UTF_8))),
+                    observed["contentSha256"])
+            }
+            return source.getValue("overlayHash")
+        }
+        fun refuse(args: JsonObject, code: String) {
+            val response = call("intelligence.query", args)
+            assertEquals(JsonPrimitive("refused"), response["status"], response.toString())
+            assertEquals(JsonPrimitive(code), response["error"]?.jsonObject?.get("code"))
+            assertFalse("locations" in response)
+        }
+        val local = "draftOnlyLocal"
+        val peer = "draftOnlyPeer"
+        fun declaration(name: String) = "/* 😀 */ fun $name(text: String): String = text"
+        fun use(name: String) = "val draftUse: String = /* 😀 */ $name(\"x\")"
+        val single = document(usePath, 10, "$packageLine\n${declaration(local)}\n${use(local)}\n")
+        ready(request(local, single), single, local, "DraftUseKt")
+        val selected = document(usePath, 11, "$packageLine\n${use(peer)}\n")
+        val initial = document(declarationPath, 20, "$packageLine\n${declaration(peer)}\n")
+        val moved = document(declarationPath, 21, "$packageLine\n\n\n${declaration(peer)}\n")
+        val first = ready(request(peer, selected, initial), initial, peer, "DraftDeclarationKt")
+        val changed = request(peer, selected, moved)
+        refuse(JsonObject(changed + ("expectedOverlayHash" to first)), "kotlin.draftAuthorityStale")
+        refuse(JsonObject(changed + ("expectedDocumentVersion" to JsonPrimitive(10))), "kotlin.draftAuthorityStale")
+        assertNotEquals(first, ready(changed, moved, peer, "DraftDeclarationKt"))
+        refuse(request(peer, selected, document(declarationPath, 22, "$packageLine\n${declaration("other")}\n")),
+            "kotlin.draftDefinitionUnavailable")
+        val savedCall = "savedOnlyOffer"
+        val uncaptured = document(usePath, 12, "$packageLine\nval draftUse = $savedCall(1)\n")
+        refuse(request(savedCall, uncaptured), "kotlin.draftDefinitionUnavailable")
     }
 
     private fun verifyKotlinDraftDocuments(

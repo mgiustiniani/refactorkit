@@ -15,6 +15,7 @@ import org.refactorkit.core.TextEdit
 import org.refactorkit.core.TextEdits
 import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JdtJavaJvmIdentity
+import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Path
@@ -213,7 +214,12 @@ object KotlinDraftAssist {
         }
         val project = overlay.providerSnapshot
         val payload = when (kind) {
-            KotlinDraftAssistKind.DEFINITION -> return draftDefinitionUnavailable()
+            KotlinDraftAssistKind.DEFINITION -> {
+                if (MixedKotlinReadService.isOwnedTestSource(project, path)) return draftDefinitionUnavailable()
+                val compiler = compile(project)
+                    ?: return if (cancellation.isCancellationRequested()) cancelled() else draftDefinitionUnavailable()
+                localDefinition(overlay, path, point, compiler) ?: return draftDefinitionUnavailable()
+            }
             KotlinDraftAssistKind.ADD_MISSING_IMPORT -> {
                 try {
                     missingImport(
@@ -524,6 +530,26 @@ object KotlinDraftAssist {
         return result.symbols?.symbols?.singleOrNull { it.id == target && it.kind == Symbol.Kind.FUNCTION }
     }
 
+    private fun localDefinition(
+        overlay: ImmutableEditorOverlay,
+        path: Path,
+        point: SourcePosition,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+    ): KotlinDraftAssistPayload.Definition? {
+        val usage = compiler.usages.filter { contains(it.location, path, point) }.distinct().singleOrNull()
+            ?: return null
+        val target = compiler.symbols?.symbols.orEmpty().singleOrNull {
+            it.id == usage.targetId && it.kind == Symbol.Kind.FUNCTION
+        } ?: return null
+        if (overlay.document(target.location.path) == null) return null
+        val declaration = compiler.declarations[target.id]?.takeIf {
+            it.isTopLevelFunction && it.jvmOwner.isNotBlank() && it.jvmName.isNotBlank() && it.jvmDescriptor.startsWith("(")
+        } ?: return null
+        return KotlinDraftAssistPayload.Definition(target.location, JdtJavaJvmIdentity(
+            JdtJavaJvmIdentityKind.CALLABLE, declaration.jvmOwner, declaration.jvmName, declaration.jvmDescriptor,
+        ))
+    }
+
     internal fun signature(snapshot: ProjectSnapshot, symbol: Symbol): SemanticSignature? {
         val text = snapshot.files.singleOrNull { it.path == symbol.location.path }?.content ?: return null
         val offset = TextEdits.offsetOf(text, symbol.location.range.start)
@@ -543,7 +569,7 @@ object KotlinDraftAssist {
 
     private fun compilationUnavailable() = refused("kotlin.draftCompilationUnavailable", "The draft could not be proven by K2")
     internal fun draftDefinitionUnavailable() =
-        refused("kotlin.draftDefinitionUnavailable", "The call has no compiler-proven declaration in the direct Kotlin MAIN dependency draft")
+        refused("kotlin.draftDefinitionUnavailable", "The call has no compiler-proven declaration in a captured Kotlin MAIN buffer")
     private fun shapeUnavailable() = refused("kotlin.draftShapeUnsupported", "The selected position has no supported Kotlin function or positional call")
     private fun cancelled() = refused("intelligence.cancelled", "Interactive semantic query was cancelled")
     private fun refused(code: String, message: String) = KotlinDraftAssistResult.Refused(code, message)

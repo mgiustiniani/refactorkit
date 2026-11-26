@@ -640,6 +640,15 @@ An unresolved or unproven call returns `kotlin.draftDefinitionUnavailable`.
 A stale expected document or overlay returns `kotlin.draftAuthorityStale`.
 An unrelated overlay document returns `kotlin.draftSourceSetScopeUnavailable`.
 
+Discover `kotlinDraftSameSourceSetDefinition` for calls to a top-level
+Kotlin function in a captured buffer of the same MAIN source set. Send
+`kind: "definition"` with the selected document version, digest, and
+UTF-16 position. Include the declaration's buffer when it differs from the
+selected buffer. The response carries the same callable `jvmIdentity`
+and single `locations` entry, with
+`definitionOrigin: "same-source-set-kotlin-draft"` and no dependency scope.
+The returned range selects the name in the attested draft.
+
 Discover `kotlinDraftSameSourceSetOverlayDocuments` together with the
 advertised completion, hover, or diagnostics capability. Send the selected
 document and the other unsaved Kotlin files in the same

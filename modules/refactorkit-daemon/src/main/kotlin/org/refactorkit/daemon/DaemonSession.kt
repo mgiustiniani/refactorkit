@@ -1670,7 +1670,7 @@ class DaemonSession(
                     }) })
                 }
                 is KotlinDraftAssistPayload.Definition -> {
-                    put("definitionOrigin", "upstream-kotlin-draft")
+                    put("definitionOrigin", if (assist.mainDependencyScope != null) "upstream-kotlin-draft" else "same-source-set-kotlin-draft")
                     put("completeness", "semantic")
                     put("locations", JsonArray(listOf(intelligenceLocationToJson(payload.location))))
                     put("jvmIdentity", buildJsonObject {
@@ -5626,6 +5626,7 @@ class DaemonSession(
                     "kotlinDraftMainDependencySignatureHelp" to true,
                     "kotlinDraftMainDependencyAddMissingImport" to true,
                     "kotlinDraftMainDependencyDefinition" to true,
+                    "kotlinDraftSameSourceSetDefinition" to true,
                     "kotlinDraftSameSourceSetOverlaySignatureHelp" to true,
                     "kotlinDraftSameSourceSetOverlayAddMissingImport" to true,
                     "kotlinTestDraftSameSourceSetOverlayAddMissingImport" to true,
