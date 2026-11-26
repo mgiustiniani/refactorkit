@@ -1,0 +1,165 @@
+package org.refactorkit.jvm
+
+import org.refactorkit.core.AuthoritativeDiagnosticsEvaluation
+import org.refactorkit.core.AuthoritativeDiagnosticsProvider
+import org.refactorkit.core.Diagnostic
+import org.refactorkit.core.DiagnosticsGate
+import org.refactorkit.core.FileEdit
+import org.refactorkit.core.OperationAuthorityLease
+import org.refactorkit.core.PatchPlan
+import org.refactorkit.core.PatchStatus
+import org.refactorkit.core.ProjectSnapshot
+import org.refactorkit.core.RefactoringEvidence
+import org.refactorkit.core.SemanticCancellationToken
+import org.refactorkit.core.SourceLocation
+import org.refactorkit.core.SourceRange
+import org.refactorkit.core.Symbol
+import org.refactorkit.core.TextEdit
+import org.refactorkit.core.TextEdits
+import org.refactorkit.core.WorkspaceEdit
+import org.refactorkit.core.WorkspaceEditIdentity
+import org.refactorkit.core.WorkspaceEditSimulator
+import org.refactorkit.java.JavaBoundContext
+import org.refactorkit.java.JavaContextAuthorityException
+import org.refactorkit.java.JdtJavaSemanticAnalyzer
+import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
+import org.refactorkit.kotlin.KotlinSemanticToolchain
+import java.nio.file.Path
+import java.security.MessageDigest
+
+/** Extracts primitive Int addition on an eager left operand path in a saved local initializer. */
+object KotlinSavedLocalInitializerExtractVariable {
+    const val PREVIEW_CAPABILITY = "kotlinSavedExtractVariableLocalInitializer"
+    const val REBIND_CAPABILITY = "kotlinSavedExtractVariableLocalInitializerLeaseRebind"
+    const val APPLY_CAPABILITY = "kotlinSavedExtractVariableLocalInitializerVerifiedApply"
+    const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedExtractVariableLocalInitializerToolchain"
+    const val LEASE_KIND = "kotlin-saved-extract-variable-local-initializer-v1"
+    const val STALE_CODE = "kotlin.extractVariableAuthorityStale"
+    private const val CHANGED = "kotlin.extractVariableEvidenceChanged"
+    private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]{0,63}")
+    private val keywords = setOf(
+        "as", "break", "class", "continue", "do", "else", "false", "for", "fun", "if", "in",
+        "interface", "is", "null", "object", "package", "return", "super", "this", "throw", "true",
+        "try", "typealias", "typeof", "val", "var", "when", "while",
+    )
+
+    fun preview(
+        context: JavaBoundContext,
+        path: Path,
+        range: SourceRange,
+        newName: String,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): Pair<PatchPlan, DiagnosticsGate?> {
+        val saved = context.snapshot
+        fun refuse(code: String, message: String) = PatchPlan(
+            operation = "extractVariable", status = PatchStatus.REFUSED, snapshotHash = saved.hash,
+            confidence = 0.0, summary = message, affectedFiles = emptySet(), workspaceEdit = WorkspaceEdit(),
+            refusalCode = "kotlin.extractVariable$code",
+        ) to null
+        fun unsupported() = refuse("SelectionUnsupported", "Select one complete expression in a saved Kotlin local initializer")
+        fun unproven() = refuse("EvaluationOrderUnproven", "The compiler could not prove extraction preserves evaluation and binding")
+        if (context.view.sdk.none { it.platformHome == toolchain.jdkHome }) return unproven()
+        val source = saved.files.singleOrNull { it.path == path && it.languageId == "kotlin" && path.toString().endsWith(".kt") }
+            ?: return refuse("SavedSourceRequired", "Extract Variable requires a saved Kotlin source file")
+        if (!identifier.matches(newName) || newName in keywords || newName.all { it == '_' }) {
+            return refuse("InvalidName", "Extract Variable requires a plain Kotlin variable name")
+        }
+        val token = Regex("(?<![\\p{L}\\p{M}\\p{N}_])" + Regex.escape(newName) + "(?![\\p{L}\\p{M}\\p{N}_])")
+        if (token.containsMatchIn(source.content)) return refuse("NameConflict", "The requested name already occurs in the Kotlin source")
+        val start = runCatching { TextEdits.offsetOf(source.content, range.start) }.getOrElse { return unsupported() }
+        val end = runCatching { TextEdits.offsetOf(source.content, range.end) }.getOrElse { return unsupported() }
+        if (end <= start) return unsupported()
+        val expression = source.content.substring(start, end)
+
+        fun analyze(snapshot: ProjectSnapshot, token: SemanticCancellationToken) =
+            KotlinSavedJvmCompiler.withoutOwnOutputs(snapshot).let { projected ->
+                KotlinSavedJvmCompiler.evaluate(context, projected, path, toolchain, token, captureInitializerExpressions = true) { adapter ->
+                    var javaQualified = false
+                    val result = adapter.compilerDiagnosticsWithOutput(projected) { kotlinOutput ->
+                        javaQualified = JdtJavaSemanticAnalyzer().analyze(projected, token, listOf(kotlinOutput)).warnings.isEmpty()
+                    } as? KotlinCompilerDiagnosticsResult.Available
+                    result?.takeIf {
+                        javaQualified && it.attestation.snapshotHash == projected.hash && it.attestation.process != null &&
+                            it.symbols != null && it.symbolFailure == null &&
+                            it.diagnostics.none { diagnostic -> diagnostic.severity == Diagnostic.Severity.ERROR }
+                    }
+                }
+            }
+        fun previewEvidence(snapshot: ProjectSnapshot) = try {
+            analyze(snapshot, cancellation)
+        } catch (failure: JavaContextAuthorityException) {
+            if (failure.code.startsWith("java.context.") || failure.code == "intelligence.cancelled") throw failure
+            null
+        }
+
+        val before = previewEvidence(saved) ?: return unproven()
+        val original = before.value ?: return unproven()
+        val location = SourceLocation(path, range)
+        val proof = original.initializerExpressions.singleOrNull { it.location == location } ?: return unsupported()
+        val insertion = proof.insertionPoint ?: return unproven()
+        val offset = TextEdits.offsetOf(source.content, insertion)
+        val indent = source.content.substring(offset - insertion.character, offset)
+        if (indent.any { it != ' ' && it != '\t' }) return unproven()
+        val lineEnd = source.content.indexOf('\n', offset)
+        val newline = if (lineEnd > 0 && source.content[lineEnd - 1] == '\r') "\r\n" else "\n"
+        val declarationPrefix = "val $newName = "
+        val inserted = "$declarationPrefix$expression$newline$indent"
+        val edit = WorkspaceEdit(listOf(FileEdit.Modify(path, listOf(
+            TextEdit(SourceRange(insertion, insertion), inserted),
+            TextEdit(range, newName),
+        ))))
+        val staged = WorkspaceEditSimulator.apply(saved, edit)
+        val stagedText = staged.files.single { it.path == path }.content
+        val namePosition = SourceLocation(path, TextEdits.rangeForOffset(stagedText, offset + "val ".length, newName.length))
+        val initializer = SourceLocation(path, TextEdits.rangeForOffset(stagedText, offset + declarationPrefix.length, expression.length))
+        val replacement = SourceLocation(path, TextEdits.rangeForOffset(stagedText, start + inserted.length, newName.length))
+        fun verifiesExtraction(compiled: KotlinCompilerDiagnosticsResult.Available): Boolean {
+            val created = compiled.symbols?.symbols?.singleOrNull {
+                it.kind == Symbol.Kind.VARIABLE && it.name == newName && it.location == namePosition
+            } ?: return false
+            return compiled.initializerExpressions.singleOrNull { it.location == initializer }?.insertionPoint == insertion &&
+                compiled.usages.singleOrNull { it.location == replacement }?.targetId == created.id
+        }
+
+        val after = previewEvidence(staged) ?: return unproven()
+        val transformed = after.value ?: return unproven()
+        if (after.javaOutputHash != before.javaOutputHash || !verifiesExtraction(transformed)) return unproven()
+
+        val editHash = WorkspaceEditIdentity.sha256(edit)
+        val evidenceHash = MessageDigest.getInstance("SHA-256").digest(listOf(
+            context.view.contextHash, saved.hash, staged.hash, toolchain.provenance.projectionHash,
+            before.javaOutputHash.orEmpty(), editHash,
+        ).joinToString("\u0000").toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        val lease = OperationAuthorityLease(
+            kind = LEASE_KIND, operation = "extractVariable", snapshotHash = saved.hash,
+            evidenceHash = evidenceHash, workspaceEditSha256 = editHash,
+            requiredClasspathEvidence = saved.classpathEvidence.distinctBy { it.path.normalize() to it.kind },
+            attributes = mapOf(
+                TOOLCHAIN_ATTRIBUTE to toolchain.provenance.projectionHash,
+                "javaContextHash" to context.view.contextHash,
+                "javaContextSchemaVersion" to context.contextSchemaVersion,
+            ),
+        )
+        val gate = DiagnosticsGate.authoritative(LEASE_KIND, AuthoritativeDiagnosticsProvider { candidate ->
+            val replay = analyze(candidate, SemanticCancellationToken.NONE)
+            val compiled = checkNotNull(replay.value) { "$CHANGED: compiler evidence is incomplete" }
+            val verified = when (candidate.hash) {
+                saved.hash -> compiled.initializerExpressions.singleOrNull { it.location == location } == proof
+                staged.hash -> verifiesExtraction(compiled)
+                else -> false
+            }
+            check(verified && replay.javaOutputHash == before.javaOutputHash) {
+                "$CHANGED: the Kotlin initializer differs from the reviewed evidence"
+            }
+            AuthoritativeDiagnosticsEvaluation(candidate, compiled.diagnostics)
+        })
+        return PatchPlan(
+            operation = "extractVariable", status = PatchStatus.PREVIEW, snapshotHash = saved.hash, confidence = 1.0,
+            summary = "Extract local Kotlin variable '$newName'.",
+            affectedFiles = edit.affectedFiles(), workspaceEdit = edit, authorityLease = lease,
+            diagnosticsBefore = original.diagnostics, diagnosticsAfterPreview = transformed.diagnostics,
+            evidence = RefactoringEvidence.NATIVE_AST,
+        ) to gate
+    }
+}

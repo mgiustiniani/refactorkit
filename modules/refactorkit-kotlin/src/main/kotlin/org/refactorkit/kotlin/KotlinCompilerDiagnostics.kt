@@ -111,6 +111,11 @@ data class KotlinCompilerDeclarationEvidence(
 
 private class CompiledOutputConsumerException(cause: Throwable) : RuntimeException(cause)
 
+data class KotlinCompilerInitializerExpression(
+    val location: SourceLocation,
+    val insertionPoint: SourcePosition?,
+)
+
 private data class ParsedKotlinSymbols(
     val index: SymbolIndex,
     val usages: List<KotlinCompilerResolvedUsage>,
@@ -118,6 +123,7 @@ private data class ParsedKotlinSymbols(
     val externalCallableUsages: List<KotlinCompilerExternalCallableUsage>,
     val declarations: Map<SymbolId, KotlinCompilerDeclarationEvidence>,
     val externalFields: List<KotlinCompilerExternalFieldUsage>,
+    val initializerExpressions: List<KotlinCompilerInitializerExpression>,
 )
 
 sealed interface KotlinCompilerDiagnosticsResult {
@@ -134,6 +140,7 @@ sealed interface KotlinCompilerDiagnosticsResult {
         val declarations: Map<SymbolId, KotlinCompilerDeclarationEvidence> = emptyMap(),
         val symbolFailure: Diagnostic? = null,
         val externalFieldUsages: List<KotlinCompilerExternalFieldUsage> = emptyList(),
+        val initializerExpressions: List<KotlinCompilerInitializerExpression> = emptyList(),
     ) : KotlinCompilerDiagnosticsResult
 
     data class Refused(
@@ -204,6 +211,10 @@ class KotlinCompilerDiagnostics private constructor(
         requestTimeoutMillis: Long,
         bridgeClass: Class<*>,
     ) : this(toolchain, ExecutionConfiguration(requestTimeoutMillis, bridgeClass))
+    fun withInitializerExpressions(): KotlinCompilerDiagnostics = KotlinCompilerDiagnostics(
+        toolchain, execution.copy(captureLocalVariables = true, captureInitializerExpressions = true),
+    )
+
     /** Keep qualified disposable JVM inputs bound for every analysis by this instance. */
     fun withEphemeralClasspath(classpath: List<Path>): KotlinCompilerDiagnostics =
         KotlinCompilerDiagnostics(toolchain, execution.copy(ephemeralClasspath = classpath.toList()))
@@ -498,6 +509,7 @@ class KotlinCompilerDiagnostics private constructor(
         Files.createDirectories(homeDirectory)
         writeLauncherClasspathJar(launcherClasspath, processClasspath)
         val evidenceOptions = buildList {
+            if (execution.captureInitializerExpressions) add("-Drefactorkit.kotlin.captureInitializerExpressions=true")
             if (execution.captureLocalVariables) add("-Drefactorkit.kotlin.captureLocalVariables=true")
             if (execution.captureExternalJavaFields) add("-Drefactorkit.kotlin.captureExternalJavaFields=true")
         }
@@ -634,6 +646,7 @@ class KotlinCompilerDiagnostics private constructor(
             externalTypeUsages = symbols.getOrNull()?.externalTypeUsages.orEmpty(),
             externalCallableUsages = symbols.getOrNull()?.externalCallableUsages.orEmpty(),
             externalFieldUsages = symbols.getOrNull()?.externalFields.orEmpty(),
+            initializerExpressions = symbols.getOrNull()?.initializerExpressions.orEmpty(),
             declarations = symbols.getOrNull()?.declarations.orEmpty(),
             symbolFailure = symbols.exceptionOrNull()?.asSymbolDiagnostic(),
         )
@@ -886,7 +899,8 @@ class KotlinCompilerDiagnostics private constructor(
         }.sortedBy { it.id.value }
         val index = SymbolIndex(symbols)
         val usages = parseUsages(payload, sourcePaths, overlayRoot, identityIds, offsetMappers)
-        ParsedKotlinSymbols(index, usages.internal, usages.externalTypes, usages.externalCallables, declarations.toMap(), usages.externalFields)
+        ParsedKotlinSymbols(index, usages.internal, usages.externalTypes, usages.externalCallables, declarations.toMap(),
+            usages.externalFields, usages.initializerExpressions)
     }
 
     private data class ParsedUsageEvidence(
@@ -894,6 +908,7 @@ class KotlinCompilerDiagnostics private constructor(
         val externalTypes: List<KotlinCompilerExternalTypeUsage>,
         val externalCallables: List<KotlinCompilerExternalCallableUsage>,
         val externalFields: List<KotlinCompilerExternalFieldUsage>,
+        val initializerExpressions: List<KotlinCompilerInitializerExpression>,
     )
 
     private fun parseUsages(
@@ -914,6 +929,7 @@ class KotlinCompilerDiagnostics private constructor(
         val externalTypes = mutableListOf<KotlinCompilerExternalTypeUsage>()
         val externalCallables = mutableListOf<KotlinCompilerExternalCallableUsage>()
         val externalFields = mutableListOf<KotlinCompilerExternalFieldUsage>()
+        val initializerExpressions = mutableListOf<KotlinCompilerInitializerExpression>()
         encoded.forEach { item ->
             val value = item as? JsonObject
                 ?: throw SymbolPayloadException("kotlin.compilerUsageFieldsInvalid")
@@ -951,7 +967,12 @@ class KotlinCompilerDiagnostics private constructor(
                     SYMBOL_IDENTITY.matches(owner) && JVM_NAME.matches(name) && JVM_FIELD_DESCRIPTOR.matches(descriptor)
                 }
             }
-            if (targetId == null && externalTypeIdentity == null && externalCallableIdentity == null && externalFieldIdentity == null) {
+            val initializerDeclaration = if (execution.captureInitializerExpressions &&
+                targetIdentity.startsWith(INITIALIZER_EXPRESSION_PREFIX)
+            ) targetIdentity.removePrefix(INITIALIZER_EXPRESSION_PREFIX).toIntOrNull()?.takeIf { it >= -1 } else null
+            if (targetId == null && externalTypeIdentity == null && externalCallableIdentity == null &&
+                externalFieldIdentity == null && initializerDeclaration == null
+            ) {
                 throw SymbolPayloadException("kotlin.compilerUsageTargetInvalid")
             }
             val selectionText = value.string("selectionText")?.takeIf {
@@ -1004,6 +1025,15 @@ class KotlinCompilerDiagnostics private constructor(
                     if (selectionText != name) throw SymbolPayloadException("kotlin.compilerUsageSelectionInvalid")
                     externalFields += KotlinCompilerExternalFieldUsage(owner, name, descriptor, location)
                 }
+                initializerDeclaration != null -> {
+                    val insertion = if (initializerDeclaration == -1) null else {
+                        val declaration = offsetMapper.sourceOffset(initializerDeclaration)
+                            ?.takeIf { it in 0 until start }
+                            ?: throw SymbolPayloadException("kotlin.compilerUsageRangeInvalid")
+                        position(source.content, declaration)
+                    }
+                    initializerExpressions += KotlinCompilerInitializerExpression(location, insertion)
+                }
                 else -> externalCallables += KotlinCompilerExternalCallableUsage(
                     externalCallableIdentity!!.first,
                     externalCallableIdentity.second,
@@ -1021,6 +1051,7 @@ class KotlinCompilerDiagnostics private constructor(
                 { it.location.range.start.character }, { it.jvmOwner }, { it.callableName }, { it.jvmDescriptor })),
             externalFields.sortedWith(compareBy({ it.location.path.toString() }, { it.location.range.start.line },
                 { it.location.range.start.character }, { it.jvmOwner }, { it.fieldName }, { it.jvmDescriptor })),
+            initializerExpressions.toList(),
         )
     }
 
@@ -1374,6 +1405,7 @@ class KotlinCompilerDiagnostics private constructor(
         val captureLocalVariables: Boolean = false,
         val captureExternalJavaFields: Boolean = false,
         val ephemeralClasspath: List<Path> = emptyList(),
+        val captureInitializerExpressions: Boolean = false,
     ) {
         init {
             require(requestTimeoutMillis in 1..REQUEST_TIMEOUT_MILLIS)
@@ -1407,6 +1439,7 @@ class KotlinCompilerDiagnostics private constructor(
         private const val MAX_EPHEMERAL_CLASS_FILES = 10_000
         private const val MAX_EPHEMERAL_CLASS_BYTES = 128L * 1024L * 1024L
         private const val EXTERNAL_JVM_TYPE_PREFIX = "external-jvm-type-v1:"
+        private const val INITIALIZER_EXPRESSION_PREFIX = "local-initializer-expression-v1:"
         private const val EXTERNAL_JVM_FIELD_PREFIX = "external-jvm-field-v1:"
         private const val EXTERNAL_JVM_CALLABLE_PREFIX = "external-jvm-callable-v1:"
         private const val MAX_XML_BYTES = 6 * 1024 * 1024

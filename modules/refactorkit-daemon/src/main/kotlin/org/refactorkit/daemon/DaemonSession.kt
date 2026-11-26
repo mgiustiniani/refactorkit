@@ -92,6 +92,7 @@ import org.refactorkit.jvm.KotlinSavedOrganizeImports
 import org.refactorkit.jvm.KotlinSavedPrivateRename
 import org.refactorkit.jvm.KotlinSavedPrivateRenameResult
 import org.refactorkit.jvm.KotlinSavedTopLevelFunctionMove
+import org.refactorkit.jvm.KotlinSavedLocalInitializerExtractVariable
 import org.refactorkit.jvm.KotlinSavedPrivateFunctionSafeDelete
 import org.refactorkit.jvm.MixedKotlinReferences
 import org.refactorkit.java.JavaChangeSignaturePlanner
@@ -2683,33 +2684,62 @@ class DaemonSession(
         ))
     }
 
-    private fun kotlinSavedFunctionMutationPreview(p: JsonObject, operation: String, cancellation: SemanticCancellationToken): JsonElement {
+    private fun kotlinSavedSelectionMutationPreview(
+        p: JsonObject, operation: String, selectionKey: String, cancellation: SemanticCancellationToken,
+    ): JsonElement {
         val move = operation == "moveDeclaration"
-        val family = if (move) "kotlin.move" else "kotlin.safeDelete"
-        val cursorKey = if (move) "kotlinMovePosition" else "kotlinSafeDeletePosition"
+        val extraction = operation == "extractVariable"
+        val family = when {
+            move -> "kotlin.move"
+            extraction -> "kotlin.extractVariable"
+            else -> "kotlin.safeDelete"
+        }
         fun refuse(code: String, message: String): Nothing = throw JsonRpcException(
             JsonRpcErrorCodes.PLAN_REFUSED, message, buildJsonObject { put("refusalCode", code) },
         )
         if ((p["sourceAuthority"] as? JsonObject) != JsonObject(mapOf("kind" to JsonPrimitive("saved-snapshot")))) {
-            refuse("${family}SavedSourceRequired", "Kotlin cursor mutation requires exact saved-source authority")
+            refuse("${family}SavedSourceRequired", "Kotlin mutation requires exact saved-source authority")
         }
-        val selection = p[cursorKey] as? JsonObject ?: missing(cursorKey)
-        val point = selection["position"] as? JsonObject ?: missing("$cursorKey.position")
-        val line = point.string("line")?.toIntOrNull()
-        val character = point.string("character")?.toIntOrNull()
-        if (selection.keys != setOf("path", "position") || point.keys != setOf("line", "character") ||
-            line == null || character == null || line < 0 || character < 0 || "symbol" in p || "javaSelection" in p ||
-            "kotlinRenamePosition" in p || ("kotlinMovePosition" in p && "kotlinSafeDeletePosition" in p)
-        ) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Provide only a saved Kotlin path and UTF-16 cursor")
-        val path = protocolRelativePath(selection.string("path") ?: missing("$cursorKey.path"))
-        val arguments = p["arguments"] as? JsonObject ?: if ("arguments" in p || move) missing("arguments") else buildJsonObject {}
+        val selection = p[selectionKey] as? JsonObject ?: missing(selectionKey)
+        val locationKey = if (extraction) "range" else "position"
+        val locations = selection[locationKey] as? JsonObject ?: missing("$selectionKey.$locationKey")
+        if (selection.keys != setOf("path", locationKey) || "symbol" in p ||
+            "javaSelection" in p || "kotlinRenamePosition" in p
+        ) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Provide only one saved Kotlin UTF-16 selection")
+        fun position(point: JsonObject): SourcePosition {
+            val line = point.string("line")?.toIntOrNull()
+            val character = point.string("character")?.toIntOrNull()
+            if (point.keys != setOf("line", "character") || line == null || character == null || line < 0 || character < 0) {
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid Kotlin UTF-16 position")
+            }
+            return SourcePosition(line, character)
+        }
+        val range = if (extraction) {
+            val start = locations["start"] as? JsonObject ?: missing("$selectionKey.range.start")
+            val end = locations["end"] as? JsonObject ?: missing("$selectionKey.range.end")
+            if (locations.keys != setOf("start", "end")) {
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid Kotlin UTF-16 range")
+            }
+            val from = position(start)
+            val to = position(end)
+            if (from >= to) refuse("${family}SelectionUnsupported", "Select a nonempty saved Kotlin expression")
+            SourceRange(from, to)
+        } else {
+            val cursor = position(locations)
+            SourceRange(cursor, cursor)
+        }
+        val path = protocolRelativePath(selection.string("path") ?: missing("$selectionKey.path"))
+        val arguments = p["arguments"] as? JsonObject ?: if ("arguments" in p || move || extraction) missing("arguments") else buildJsonObject {}
         val destination = (arguments["targetPackage"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
         val risk = (arguments["acceptExternalConsumerRisk"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.booleanOrNull
-        if (move && (arguments.keys != setOf("targetPackage", "acceptExternalConsumerRisk") || destination == null || risk == null)) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin move requires a target package and explicit risk acceptance")
-        }
-        if (!move && arguments.isNotEmpty()) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin Safe Delete accepts no operation arguments")
+        val newName = (arguments["newName"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
+        when {
+            move && (arguments.keys != setOf("targetPackage", "acceptExternalConsumerRisk") || destination == null || risk == null) ->
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin move requires a target package and explicit risk acceptance")
+            extraction && (arguments.keys != setOf("newName") || newName == null) ->
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin Extract Variable requires arguments.newName")
+            !move && !extraction && arguments.isNotEmpty() ->
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin Safe Delete accepts no operation arguments")
         }
         val expected = p.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")
         val generation = p.string("expectedIndexGeneration")?.toLongOrNull() ?: missing("expectedIndexGeneration")
@@ -2721,10 +2751,13 @@ class DaemonSession(
         if (toolchain == null || !currentAuthority()) refuse("${family}AuthorityStale", "Saved Kotlin mutation authority is stale")
         val root = workspaceRoot ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
         val read = JavaBoundContext.read(javaContextRequest(p), { scanWorkspace(root) }, cancellation) { context ->
-            val position = SourcePosition(line, character)
-            if (move) KotlinSavedTopLevelFunctionMove.preview(context, path, position, checkNotNull(destination),
-                checkNotNull(risk), toolchain, cancellation)
-            else KotlinSavedPrivateFunctionSafeDelete.preview(context, path, position, toolchain, cancellation)
+            when {
+                move -> KotlinSavedTopLevelFunctionMove.preview(context, path, range.start, checkNotNull(destination),
+                    checkNotNull(risk), toolchain, cancellation)
+                extraction -> KotlinSavedLocalInitializerExtractVariable.preview(context, path, range, checkNotNull(newName),
+                    toolchain, cancellation)
+                else -> KotlinSavedPrivateFunctionSafeDelete.preview(context, path, range.start, toolchain, cancellation)
+            }
         }
         if (read is JavaBoundReadResult.Refused) refuse(read.code, read.message)
         val bound = read as JavaBoundReadResult.Available
@@ -2808,16 +2841,22 @@ class DaemonSession(
         val operation = p.string("operation") ?: missing("operation")
         var symbol = p.string("symbol")
         val requestedLanguage = p.string("languageId") ?: "java"
+        val savedSelections = mapOf(
+            "kotlinMovePosition" to "moveDeclaration",
+            "kotlinSafeDeletePosition" to "safeDelete",
+            "kotlinExtractVariableRange" to "extractVariable",
+        ).filterKeys { it in p }
+        if (savedSelections.isNotEmpty()) {
+            val selected = savedSelections.entries.singleOrNull()
+            if (selected == null || operation != selected.value || requestedLanguage != "kotlin") {
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "The saved Kotlin selection must match the requested operation")
+            }
+            return kotlinSavedSelectionMutationPreview(p, operation, selected.key, cancellation)
+        }
+        if (requestedLanguage == "kotlin" && operation == "extractVariable") missing("kotlinExtractVariableRange")
         if (requestedLanguage == "kotlin" && (operation == "formatFile" ||
             operation == "organizeImports" && ("javaContext" in p || "sourceAuthority" in p))
         ) return kotlinSavedDocumentPreview(p, operation, cancellation)
-        if ("kotlinMovePosition" in p || "kotlinSafeDeletePosition" in p) {
-            val cursorOperation = if ("kotlinMovePosition" in p) "moveDeclaration" else "safeDelete"
-            if (operation != cursorOperation || requestedLanguage != "kotlin") {
-                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "The cursor frame requires Kotlin $cursorOperation")
-            }
-            return kotlinSavedFunctionMutationPreview(p, operation, cancellation)
-        }
         if ("kotlinRenamePosition" in p) {
             if (operation != "renameSymbol" || requestedLanguage != "kotlin") {
                 throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "kotlinRenamePosition requires Kotlin renameSymbol")
@@ -3637,12 +3676,14 @@ class DaemonSession(
         val savedKotlinImports = plan.authorityLease?.kind == KotlinSavedOrganizeImports.LEASE_KIND
         val savedKotlinFormat = plan.authorityLease?.kind == KotlinSavedFormatDocument.LEASE_KIND
         val savedKotlinMove = plan.authorityLease?.kind == KotlinSavedTopLevelFunctionMove.LEASE_KIND
+        val savedKotlinExtraction = plan.authorityLease?.kind == KotlinSavedLocalInitializerExtractVariable.LEASE_KIND
         val savedKotlinSafeDelete = plan.authorityLease?.kind == KotlinSavedPrivateFunctionSafeDelete.LEASE_KIND
         val boundKotlinToolchain = cursorToolchain
             ?: plan.authorityLease?.attributes?.get(KotlinSavedOrganizeImports.TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedFormatDocument.TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedTopLevelFunctionMove.TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedPrivateFunctionSafeDelete.TOOLCHAIN_ATTRIBUTE)
+            ?: plan.authorityLease?.attributes?.get(KotlinSavedLocalInitializerExtractVariable.TOOLCHAIN_ATTRIBUTE)
         if (pending.languageId == "kotlin") {
             val lease = values.string("semanticLease") ?: missing("semanticLease")
             val generation = values.string("expectedIndexGeneration")?.toLongOrNull()
@@ -3658,6 +3699,7 @@ class DaemonSession(
                         savedKotlinFormat -> "kotlin.formatDocumentAuthorityStale"
                         savedKotlinMove -> "kotlin.moveAuthorityStale"
                         savedKotlinSafeDelete -> "kotlin.safeDeleteAuthorityStale"
+                        savedKotlinExtraction -> KotlinSavedLocalInitializerExtractVariable.STALE_CODE
                         else -> "kotlin.renameAuthorityStale"
                     }
                     throw JsonRpcException(JsonRpcErrorCodes.PLAN_VALIDATION_FAILED, "Saved Kotlin mutation authority is stale",
@@ -5199,6 +5241,8 @@ class DaemonSession(
                 KotlinSavedTopLevelFunctionMove.REBIND_CAPABILITY to true,
                 KotlinSavedPrivateFunctionSafeDelete.PREVIEW_CAPABILITY to true,
                 KotlinSavedPrivateFunctionSafeDelete.REBIND_CAPABILITY to true,
+                KotlinSavedLocalInitializerExtractVariable.PREVIEW_CAPABILITY to true,
+                KotlinSavedLocalInitializerExtractVariable.REBIND_CAPABILITY to true,
             )),
             DaemonMethodCapability("c.preview", "experimental", true, false),
             DaemonMethodCapability("refactor.editor.preview", "experimental", true, false, mapOf("sdkAuthority" to true,"immutableEditorOverlay" to true,"versionedDocumentChanges" to true,"fileRename" to true,"renderedDiff" to true,"retainedPlanHash" to true,"apply" to false,"exactEditorCursorSelection" to true,"durableEditorMutationMode" to true,"qualifiedDirtyApply" to true)),
@@ -5214,6 +5258,7 @@ class DaemonSession(
                 KotlinSavedFormatDocument.APPLY_CAPABILITY to true,
                 KotlinSavedTopLevelFunctionMove.APPLY_CAPABILITY to true,
                 KotlinSavedPrivateFunctionSafeDelete.APPLY_CAPABILITY to true,
+                KotlinSavedLocalInitializerExtractVariable.APPLY_CAPABILITY to true,
             )),
             DaemonMethodCapability("refactor.discard", "beta-contract", false, false),
             DaemonMethodCapability("patch.recover", "experimental", false, true),

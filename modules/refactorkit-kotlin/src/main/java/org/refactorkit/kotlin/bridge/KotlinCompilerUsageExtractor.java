@@ -31,6 +31,7 @@ import org.jetbrains.kotlin.fir.declarations.FirReceiverParameter;
 import org.jetbrains.kotlin.fir.declarations.FirResolvedImport;
 import org.jetbrains.kotlin.fir.declarations.FirTypeParameter;
 import org.jetbrains.kotlin.fir.expressions.FirFunctionCall;
+import org.jetbrains.kotlin.fir.expressions.FirIntegerLiteralOperatorCall;
 import org.jetbrains.kotlin.fir.expressions.FirNamedArgumentExpression;
 import org.jetbrains.kotlin.fir.expressions.FirResolvedQualifier;
 import org.jetbrains.kotlin.fir.expressions.impl.FirResolvedArgumentList;
@@ -65,8 +66,13 @@ import org.jetbrains.kotlin.load.java.JvmAbi;
 import org.jetbrains.kotlin.load.kotlin.JvmPackagePartSource;
 import org.jetbrains.kotlin.resolve.jvm.JvmClassName;
 import org.jetbrains.kotlin.serialization.deserialization.descriptors.DeserializedContainerSource;
+import org.jetbrains.kotlin.psi.KtBinaryExpression;
+import org.jetbrains.kotlin.psi.KtConstantExpression;
+import org.jetbrains.kotlin.psi.KtExpression;
+import org.jetbrains.kotlin.psi.KtParenthesizedExpression;
 import org.jetbrains.kotlin.psi.KtBlockExpression;
 import org.jetbrains.kotlin.psi.KtCallableReferenceExpression;
+import org.jetbrains.kotlin.psi.KtCallExpression;
 import org.jetbrains.kotlin.psi.KtClass;
 import org.jetbrains.kotlin.psi.KtClassOrObject;
 import org.jetbrains.kotlin.psi.KtConstructor;
@@ -187,6 +193,8 @@ final class KotlinCompilerUsageExtractor {
             }
 
             final List<ExtractedUsage> usages = new ArrayList<ExtractedUsage>();
+            final Map<PsiElement, String> initializerArithmetic = Boolean.getBoolean("refactorkit.kotlin.captureInitializerExpressions")
+                ? new HashMap<PsiElement, String>() : null;
             final Set<String> identities = new HashSet<String>();
             final ExternalJavaFields externalFields = Boolean.getBoolean("refactorkit.kotlin.captureExternalJavaFields")
                 ? new ExternalJavaFields(jdkHome, classpath) : null;
@@ -226,6 +234,11 @@ final class KotlinCompilerUsageExtractor {
                 @Override public void visitFunctionCall(FirFunctionCall call) {
                     collectNamedArguments(call, declarationTargets, identities, usages);
                     collectImplicitFunctionBinding(call, declarationTargets, identities, usages);
+                    if (initializerArithmetic != null) collectInitializerArithmetic(call, initializerArithmetic);
+                    call.acceptChildren(this);
+                }
+                @Override public void visitIntegerLiteralOperatorCall(FirIntegerLiteralOperatorCall call) {
+                    if (initializerArithmetic != null) collectInitializerArithmetic(call, initializerArithmetic);
                     call.acceptChildren(this);
                 }
                 @Override public void visitTypeParameter(FirTypeParameter parameter) {
@@ -247,6 +260,9 @@ final class KotlinCompilerUsageExtractor {
             };
             for (ModuleCompilerAnalyzedOutput output : result.getOutputs()) {
                 for (org.jetbrains.kotlin.fir.declarations.FirFile file : output.getFir()) file.accept(visitor);
+            }
+            if (initializerArithmetic != null) {
+                collectInitializerExpressions(environment.getSourceFiles(), initializerArithmetic, usages);
             }
             // A bounded typealias usage (a typealias that the callable identity depends on but whose
             // expansion chain is not excessive) makes the file unsupported: kotlin.usageTypeAliasUnsupported.
@@ -365,6 +381,93 @@ final class KotlinCompilerUsageExtractor {
             }
             addUsage(label, target, identities, usages);
         }
+    }
+
+    private static void collectInitializerArithmetic(FirFunctionCall call, Map<PsiElement, String> arithmetic) {
+        if (!(call.getSource() instanceof KtPsiSourceElement) ||
+            !(call.getCalleeReference() instanceof FirResolvedNamedReference)) return;
+        PsiElement psi = ((KtPsiSourceElement) call.getSource()).getPsi();
+        if (!(psi instanceof KtBinaryExpression)) return;
+        FirResolvedNamedReference reference = (FirResolvedNamedReference) call.getCalleeReference();
+        if (!(reference.getResolvedSymbol() instanceof FirNamedFunctionSymbol)) return;
+        FirNamedFunctionSymbol symbol = (FirNamedFunctionSymbol) reference.getResolvedSymbol();
+        ClassId owner = symbol.getCallableId().getClassId();
+        if (owner == null || !owner.asSingleFqName().asString().equals("kotlin.Int")) return;
+        String operation = ((KtBinaryExpression) psi).getOperationReference().getText();
+        String name;
+        switch (operation) {
+            case "+": name = "plus"; break;
+            case "-": name = "minus"; break;
+            case "*": name = "times"; break;
+            case "/": name = "div"; break;
+            case "%": name = "rem"; break;
+            default: return;
+        }
+        if (symbol.getName().asString().equals(name) && jvmDescriptor(symbol.getFir(), name).equals("(I)I")) {
+            arithmetic.put(psi, operation);
+        }
+    }
+
+    private static void collectInitializerExpressions(
+        List<KtFile> files, Map<PsiElement, String> arithmetic, List<ExtractedUsage> usages
+    ) {
+        for (KtFile file : files) {
+            Path path = canonicalPath(file);
+            Set<String> ranges = new HashSet<String>();
+            for (KtProperty property : PsiTreeUtil.collectElementsOfType(file, KtProperty.class)) {
+                KtExpression initializer = property.getInitializer();
+                if (!property.isLocal() || !(property.getParent() instanceof KtBlockExpression) || initializer == null) continue;
+                int declaration = property.getTextRange().getStartOffset();
+                for (KtExpression expression : PsiTreeUtil.collectElementsOfType(initializer, KtExpression.class)) {
+                    if (PsiTreeUtil.getParentOfType(expression, KtProperty.class, true) != property) continue;
+                    if (!(expression instanceof KtBinaryExpression) &&
+                        !(expression instanceof KtCallExpression) &&
+                        !(expression instanceof KtParenthesizedExpression)) continue;
+                    String selection = expression.getText();
+                    if (selection.isEmpty() || selection.length() > 256 || selection.indexOf('\n') >= 0) continue;
+                    int start = expression.getTextRange().getStartOffset();
+                    int end = expression.getTextRange().getEndOffset();
+                    if (!ranges.add(start + ":" + end)) continue;
+                    if (usages.size() >= MAX_USAGES) throw failure("kotlin.usageLimitExceeded");
+                    PsiElement block = property.getParent();
+                    boolean eligible = !property.isVar() && property.getAnnotationEntries().isEmpty() &&
+                        block.getParent() instanceof KtNamedFunction &&
+                        ((KtNamedFunction) block.getParent()).getBodyExpression() == block &&
+                        literalIntAddition(expression, arithmetic) &&
+                        isEagerLeftOperand(expression, initializer, arithmetic);
+                    String target = "local-initializer-expression-v1:" + (eligible ? declaration : -1);
+                    usages.add(new ExtractedUsage(path.toString(), target, selection, start, end));
+                }
+            }
+        }
+    }
+
+    private static boolean literalIntAddition(KtExpression expression, Map<PsiElement, String> arithmetic) {
+        if (!(expression instanceof KtBinaryExpression) || !"+".equals(arithmetic.get(expression))) return false;
+        KtBinaryExpression binary = (KtBinaryExpression) expression;
+        return decimalInt(binary.getLeft()) && decimalInt(binary.getRight()) &&
+            expression.getText().matches("[0-9]+[ \t]*[+][ \t]*[0-9]+");
+    }
+
+    private static boolean decimalInt(KtExpression expression) {
+        return expression instanceof KtConstantExpression && expression.getText().matches("0|[1-9][0-9]{0,9}");
+    }
+
+    private static boolean isEagerLeftOperand(
+        KtExpression expression, KtExpression initializer, Map<PsiElement, String> arithmetic
+    ) {
+        PsiElement current = expression;
+        while (current != initializer) {
+            PsiElement parent = current.getParent();
+            if (parent instanceof KtParenthesizedExpression && ((KtParenthesizedExpression) parent).getExpression() == current ||
+                parent instanceof KtBinaryExpression && ((KtBinaryExpression) parent).getLeft() == current &&
+                    arithmetic.containsKey(parent)) {
+                current = parent;
+            } else {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static void collectNamedReference(

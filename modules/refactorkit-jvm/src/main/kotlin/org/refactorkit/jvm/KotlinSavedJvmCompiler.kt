@@ -27,6 +27,7 @@ internal object KotlinSavedJvmCompiler {
         selectionPath: Path,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
+        captureInitializerExpressions: Boolean = false,
         action: (KotlinLanguageAdapter) -> T,
     ): Evaluation<T> {
         fun requireActive() {
@@ -36,7 +37,9 @@ internal object KotlinSavedJvmCompiler {
             context.authority.requireCurrent()
         }
         requireActive()
-        val compiler = KotlinCompilerDiagnostics(toolchain)
+        val compiler = KotlinCompilerDiagnostics(toolchain).let {
+            if (captureInitializerExpressions) it.withInitializerExpressions() else it
+        }
         val java = localJavaSnapshot(context, snapshot, selectionPath)
         if (java.files.isEmpty()) {
             val result = action(KotlinLanguageAdapter(compiler))

@@ -47,6 +47,7 @@ import org.junit.platform.suite.api.Suite
 @SelectClasspathResource("kotlin-jvm-draft-assist.feature")
 @SelectClasspathResource("kotlin-jvm-move-top-level-function.feature")
 @SelectClasspathResource("kotlin-jvm-safe-delete-private-function.feature")
+@SelectClasspathResource("kotlin-jvm-extract-variable.feature")
 @SelectClasspathResource("kotlin-jvm-saved-private-rename.feature")
 @SelectClasspathResource("kotlin-jvm-project-style-aware-formatting.feature")
 @SelectClasspathResource("java-27-maven-semantic-analysis-refusal.feature")
@@ -68,6 +69,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-imports-unique-types-from-the-selected-compile-scope or " +
         "@REQ-KOTLIN-MOVE-FUNCTION-001#saved-daemon-move-verifies-a-top-level-function-and-its-consumers or " +
         "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-verifies-a-private-function-and-its-consumers or " +
+        "@REQ-KOTLIN-EXTRACT-VARIABLE-001#saved-kotlin-extract-variable-verifies-a-local-initializer or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-authorizes-only-a-closed-private-function-rename or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#managed-kotlin-apply-reports-the-transaction-compiler-attestation or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-parameter-rename-updates-proven-named-labels or " +
@@ -500,6 +502,99 @@ class KotlinDraftAssistSteps {
             assertTrue(applied.getValue("diagnostics").jsonArray.none { it.jsonObject["severity"] == JsonPrimitive("error") })
             assertEquals("$base\n\n$untouched", Files.readString(source))
             val restored = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+            assertEquals(JsonPrimitive("rolledBack"), restored["status"], restored.toString())
+            assertEquals(applied["transactionId"], restored["transactionId"])
+            savedRefactoringRolledBack = true
+        }
+    }
+
+    @When("the daemon extracts the saved Kotlin initializer expression with {string} evidence")
+    fun extractSavedLocalInitializer(scope: String) {
+        val source = root.resolve(path)
+        val base = Files.readString(source).trimEnd()
+        val initializer = "    val result = /* 😀 */ (2 + 3) * probe() + next()"
+        val function = """
+            |private var trace = 0
+            |private fun probe(): Int { trace = trace * 10 + 4; return 4 }
+            |private fun next(): Int { trace = trace * 10 + 2; return 2 }
+            |fun localExtraction(): Int {
+            |$initializer
+            |    return result * 100 + trace
+            |}
+        """.trimMargin()
+        val original = "$base\n\n$function\n"
+        Files.writeString(source, original)
+        before = images()
+        val row = original.lines().indexOf(initializer)
+        check(row >= 0)
+        val selected = when (scope) {
+            "partial" -> "2 +"
+            "unproven" -> "(2 + 3) * probe()"
+            else -> "2 + 3"
+        }
+        val column = initializer.indexOf(selected)
+        withSavedRefactoringDaemon { daemon, start ->
+            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+            val authority = start()
+            val request = JsonObject(authority + buildJsonObject {
+                put("operation", "extractVariable")
+                put("languageId", "kotlin")
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                put("kotlinExtractVariableRange", buildJsonObject {
+                    put("path", path)
+                    put("range", buildJsonObject {
+                        put("start", position(column, row))
+                        put("end", position(column + selected.length, row))
+                    })
+                })
+                put("arguments", buildJsonObject { put("newName", "extracted") })
+            })
+            val journal = root.resolve(".refactorkit/transactions")
+            fun expectRefusal(method: String, params: JsonObject, code: String) {
+                val refusal = runCatching { call(method, params) }.exceptionOrNull() as? JsonRpcException
+                    ?: error("Expected a typed Extract Variable refusal")
+                assertEquals(JsonPrimitive(code), refusal.data?.jsonObject?.get("refusalCode"), refusal.message)
+                assertFalse(Files.exists(journal))
+                assertEquals(before, images())
+            }
+            if (scope != "eligible") {
+                val code = if (scope == "partial") "SelectionUnsupported" else "EvaluationOrderUnproven"
+                expectRefusal("refactor.preview", request, "kotlin.extractVariable$code")
+                return@withSavedRefactoringDaemon
+            }
+            expectRefusal("refactor.preview", JsonObject(request + ("arguments" to buildJsonObject { put("newName", "result") })),
+                "kotlin.extractVariableNameConflict")
+            val plan = call("refactor.preview", request)
+            assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
+            val fileEdit = plan.getValue("structuredDiff").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive("modifyFile"), fileEdit["type"])
+            assertEquals(JsonPrimitive(path), fileEdit["path"])
+            val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+                .associateBy { it.getValue("name").jsonPrimitive.content }
+            val flags = methods.getValue("refactor.preview").getValue("features").jsonObject
+            assertEquals(JsonPrimitive(true), flags["kotlinSavedExtractVariableLocalInitializer"])
+            assertEquals(JsonPrimitive(true), flags["kotlinSavedExtractVariableLocalInitializerLeaseRebind"])
+            assertEquals(JsonPrimitive(true), methods.getValue("refactor.apply").getValue("features").jsonObject[
+                "kotlinSavedExtractVariableLocalInitializerVerifiedApply"])
+            assertEquals(before, images())
+            assertFalse(Files.exists(journal))
+            assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+            val id = "planId" to plan.getValue("planId")
+            expectRefusal("refactor.apply", JsonObject(authority + id), "kotlin.extractVariableAuthorityStale")
+            val resumed = start()
+            assertEquals(authority["expectedSnapshotHash"], resumed["expectedSnapshotHash"])
+            assertEquals(authority["javaContext"], resumed["javaContext"])
+            val applied = call("refactor.apply", JsonObject(resumed + id))
+            assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
+            assertTrue(applied.getValue("diagnostics").jsonArray.none { it.jsonObject["severity"] == JsonPrimitive("error") })
+            assertEquals(original.replace(initializer, "    val extracted = 2 + 3\n${initializer.replace("2 + 3", "extracted")}"),
+                Files.readString(source))
+            val restored = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+            for (result in listOf(applied, restored)) {
+                val change = result.getValue("changedFiles").jsonArray.single().jsonObject
+                assertEquals(JsonPrimitive("modify"), change["change"])
+                assertEquals(JsonPrimitive(path), change["path"])
+            }
             assertEquals(JsonPrimitive("rolledBack"), restored["status"], restored.toString())
             assertEquals(applied["transactionId"], restored["transactionId"])
             savedRefactoringRolledBack = true

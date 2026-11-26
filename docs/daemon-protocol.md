@@ -468,6 +468,49 @@ owns the executable contract for `REQ-KOTLIN-SAFE-DELETE-001`. The
 [ARC42 crosscutting view](arc42/08-crosscutting-concepts.adoc) owns the
 shared transaction boundary.
 
+Saved Kotlin/JVM Extract Variable
+
+Discover `refactor.preview.features.kotlinSavedExtractVariableLocalInitializer`
+and `kotlinSavedExtractVariableLocalInitializerLeaseRebind`. Enable Apply
+when `refactor.apply.features.kotlinSavedExtractVariableLocalInitializerVerifiedApply`
+is present and true.
+
+Use `refactor.preview` with `operation: "extractVariable"`,
+`languageId: "kotlin"`, `sourceAuthority: {"kind": "saved-snapshot"}`,
+`arguments: {"newName": "extracted"}` and
+`kotlinExtractVariableRange: {"path": "<workspace-relative .kt>", "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 5}}}`.
+Supply the current `expectedSnapshotHash`, `expectedIndexGeneration`,
+`semanticLease` and evaluated Maven or synchronized Gradle `javaContext`.
+The start and exclusive end are zero-based UTF-16 positions.
+
+The first scope is a decimal literal addition that K2 binds to
+`kotlin.Int.plus(Int)` inside an unannotated local `val` initializer
+in a named function body. The selection can be the whole initializer or
+follow its eager left operand through parentheses and primitive `Int`
+arithmetic. For example, selecting only `2 + 3` in
+`val result = (2 + 3) * probe()` inserts `val extracted = 2 + 3`
+before the original declaration and replaces the selected text with the
+new local. Surrounding source bytes are preserved.
+
+Partial selections return `kotlin.extractVariableSelectionUnsupported`.
+Recognized expressions without a proof of eager evaluation return
+`kotlin.extractVariableEvaluationOrderUnproven`. Existing occurrences of
+the requested name return `kotlin.extractVariableNameConflict`. The
+selected source set must compile with the qualified Kotlin toolchain.
+
+Preview returns one `modifyFile` in `structuredDiff`. Apply accepts the
+original `planId` after Kotlin stop/start on the reviewed snapshot,
+toolchain and context, using the current generation and semantic lease.
+It rechecks the source and staged binding under lock. An outdated lease
+returns `kotlin.extractVariableAuthorityStale`. Apply and `patch.rollback`
+report one `modify` in `changedFiles`, and rollback restores the original
+bytes for the Apply transaction ID.
+
+The [Extract Variable feature](../features/kotlin-jvm-extract-variable.feature)
+owns the executable contract for `REQ-KOTLIN-EXTRACT-VARIABLE-001`.
+The [ARC42 crosscutting view](arc42/08-crosscutting-concepts.adoc) owns
+the shared transaction boundary.
+
 Saved Kotlin/JVM Organize Imports
 
 Discover this row through `refactor.preview.features.kotlinSavedOrganizeImports`
