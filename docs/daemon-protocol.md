@@ -860,6 +860,41 @@ distinguishes temporary MAIN classes (`saved-main-source-classes`)
 from captured build outputs (`attested-main-output`). Analysis uses
 the isolated TEST classpath and the bound MAIN class image.
 
+Saved Kotlin/JVM Change Signature Change Parameter Type
+
+Discover `changeIntToLongParameterTargets` on
+`kotlin.changeSignatureParameters`, `kotlinSavedChangeIntToLongParameterType`
+and `kotlinSavedChangeIntToLongParameterTypeLeaseRebind` on
+`refactor.preview`, and `kotlinSavedChangeIntToLongParameterTypeVerifiedApply`
+on `refactor.apply`. The parameter reader uses the saved cursor and authority
+used by Reorder Parameters. It takes no `arguments` and returns an exact
+`kotlin.Int` parameter name and UTF-16 range for the supported signature.
+
+Send `operation: "changeSignature.changeParameterType"`, `languageId: "kotlin"`,
+the same saved cursor and authority, and `arguments: {"name":"value","type":"Long"}`.
+The initial scope is a private top-level function with one explicit `Int`
+parameter in the owning Kotlin MAIN source set. Direct positional and named
+calls from the same file keep their original argument bytes and labels,
+and each admitted Int literal or plain local Int read gains `.toLong()`.
+
+An `Int` body reads the parameter directly or multiplies it by a signed
+decimal Int literal. The new body uses `java.lang.Math.toIntExact` before
+the original Int operation. The preview warns that new Long arguments
+outside `-2147483648..2147483647` throw `ArithmeticException`. A `Long`
+body starts with the verified built-in `Int.toLong()` and may multiply by
+a signed decimal Long literal. After widening, it uses the Long parameter
+directly and follows Long arithmetic for the full Long range. K2 checks
+the JVM descriptor, existing references, numeric operators, and conversion
+bindings before issuing a plan. Apply verifies the same bindings under
+lock with the original plan ID, and Undo uses its transaction ID.
+
+Unsupported body shapes return
+`kotlin.changeIntToLongParameterBodyUnsupported`. An argument without the
+required local or literal evidence returns
+`kotlin.changeIntToLongParameterArgumentUnproven`. Callable references
+and incomplete reference coverage use
+`kotlin.reorderParametersReferencesIncomplete`.
+
 Saved Kotlin/JVM Extract Method
 
 Discover `kotlinSavedExtractMethodIntExpression` and

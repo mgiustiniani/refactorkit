@@ -3411,6 +3411,16 @@ The reconciled source set covers twenty-eight feature documents, 60 repository-u
 |`@partial`. Maven and Gradle MAIN and owning Kotlin TEST on JDK 21. TEST covers temporary MAIN classes and compiled MAIN outputs. See link:../daemon-protocol.md[the daemon protocol].
 |Acceptance covers both parameter positions, reversed named calls, body use, effects, callable references, stale authority, and rollback.
 
+|REQ-KOTLIN-CHANGE-SIGNATURE-007
+|Widen one explicit Int parameter to Long in a saved private top-level Kotlin function
+|Kotlin JVM daemon consumer with an authoritative saved cursor and parameter read.
+|K2 verifies the changed descriptor and preserves caller and numeric operator bindings. Int results retain checked narrowing and the original Int operation. Long results retain the Long operation across the Long range.
+|`@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-int-to-long-preserves-existing-results`
+|`UC-KOTLIN-CHANGE-SIGNATURE`, `UC-APPLY-PATCH`, and `UC-ROLLBACK`.
+|`features/kotlin-jvm-change-signature-parameter-type.feature`
+|`@partial`. Kotlin MAIN in Maven and Gradle on JDK 21. See link:../daemon-protocol.md[the daemon protocol].
+|Acceptance covers both return types, explicit caller conversion, range disclosure, unsupported bodies, effects, callable references, stale authority, and rollback.
+
 |REQ-KOTLIN-IMPORT-STYLE-001
 |Apply a snapshot-bound Kotlin import layout to retained directives (default official layout and bounded `.editorconfig` grouping)
 |Kotlin JVM workspace maintainer through the Kotlin adapter; bounded snapshot-bound import-layout preview with read-only behavior and managed apply/rollback.

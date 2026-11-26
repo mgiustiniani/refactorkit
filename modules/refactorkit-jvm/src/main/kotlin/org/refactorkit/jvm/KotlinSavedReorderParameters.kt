@@ -19,6 +19,8 @@ import org.refactorkit.core.WorkspaceEditSimulator
 import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JavaContextAuthorityException
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
+import org.refactorkit.kotlin.KotlinCompilerExternalCallableUsage
+import org.refactorkit.kotlin.KotlinCompilerExternalTypeUsage
 import org.refactorkit.kotlin.KotlinDeclarationVisibility
 import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Path
@@ -55,6 +57,14 @@ object KotlinSavedReorderParameters {
     const val REMOVE_TOOLCHAIN_ATTRIBUTE = "kotlinSavedRemoveIntParameterToolchain"
     const val REMOVE_LEASE_KIND = "kotlin-saved-remove-int-parameter-v1"
     const val REMOVE_STALE_CODE = "kotlin.removeIntParameterAuthorityStale"
+    const val WIDEN_OPERATION = "changeSignature.changeParameterType"
+    const val WIDEN_PREVIEW_CAPABILITY = "kotlinSavedChangeIntToLongParameterType"
+    const val WIDEN_REBIND_CAPABILITY = "kotlinSavedChangeIntToLongParameterTypeLeaseRebind"
+    const val WIDEN_APPLY_CAPABILITY = "kotlinSavedChangeIntToLongParameterTypeVerifiedApply"
+    const val WIDEN_TARGET_FEATURE = "changeIntToLongParameterTargets"
+    const val WIDEN_TOOLCHAIN_ATTRIBUTE = "kotlinSavedChangeIntToLongParameterTypeToolchain"
+    const val WIDEN_LEASE_KIND = "kotlin-saved-change-int-to-long-parameter-type-v1"
+    const val WIDEN_STALE_CODE = "kotlin.changeIntToLongParameterAuthorityStale"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedReorderIntParametersToolchain"
     const val LEASE_KIND = "kotlin-saved-reorder-int-parameters-v1"
     const val STALE_CODE = "kotlin.reorderParametersAuthorityStale"
@@ -73,7 +83,7 @@ object KotlinSavedReorderParameters {
         val authority = KotlinSavedLocalInitializerAuthority(context, path, toolchain, cancellation)
         val compilation = authority.previewEvidence(context.snapshot) ?: evidenceUnavailable()
         val compiler = compilation.value ?: evidenceUnavailable()
-        val target = resolveTarget(context.snapshot, path, cursor, compiler)
+        val target = resolveTarget(context.snapshot, path, cursor, compiler, acceptedDescriptors = READ_DESCRIPTORS)
         val ordered = target.parameters.mapIndexed { ordinal, parameter ->
             Parameter(parameter.symbol.name, ordinal, parameter.symbol.location.range)
         }
@@ -286,6 +296,184 @@ object KotlinSavedReorderParameters {
         ) to gate
     }
 
+    fun previewWidening(
+        context: JavaBoundContext,
+        path: Path,
+        cursor: SourcePosition,
+        name: String,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): Pair<PatchPlan, DiagnosticsGate> {
+        requireKotlinFile(path)
+        val saved = context.snapshot
+        if (MixedKotlinReadService.isOwnedTestSource(saved, path)) {
+            refuse("kotlin.changeIntToLongParameterTargetUnsupported", "Change Parameter Type requires an owned Kotlin MAIN source")
+        }
+        val authority = KotlinSavedLocalInitializerAuthority(context, path, toolchain, cancellation)
+        val before = authority.previewEvidence(saved) ?: evidenceUnavailable()
+        val compiler = before.value ?: evidenceUnavailable()
+        val target = resolveTarget(saved, path, cursor, compiler, 1, WIDENING_INPUT_DESCRIPTORS)
+        val parameter = target.parameters.single()
+        if (name != parameter.symbol.name) {
+            refuse("kotlin.changeIntToLongParameterNameUnknown", "Choose the declared parameter name")
+        }
+        val declaration = compiler.declarations.getValue(target.function.id)
+        val intReturn = declaration.jvmDescriptor == "(I)I"
+        val body = wideningBody(target, compiler, declaration.bodyRange, intReturn)
+        val beforeCalls = calls(saved, target, compiler, cancellation, signed = true, requirePlainLocals = true) {
+            refuse("kotlin.changeIntToLongParameterArgumentUnproven", "Call migration requires an Int literal or a plain local Int read")
+        }
+        if (beforeCalls.isEmpty()) referenceUnavailable()
+
+        val typeChange = WideningEdit(parameter.typeToken.first, parameter.typeToken.count(), "Long")
+        val checkedConversion = WideningEdit(body.parameterOffset, 0, "java.lang.Math.toIntExact(")
+        val calleeEdits = if (intReturn) {
+            listOf(checkedConversion, WideningEdit(body.parameterOffset + name.length, 0, ")"))
+        } else {
+            listOf(WideningEdit(body.parameterOffset + name.length, ".toLong()".length, ""))
+        }
+        val callerStarts = beforeCalls.map { call -> WideningEdit(call.operands.single().range.first, 0, "(") }
+        val callerConversions = beforeCalls.map { call ->
+            WideningEdit(call.operands.single().range.last + 1, 0, ").toLong()")
+        }
+        val changes = (listOf(typeChange) + calleeEdits + callerStarts + callerConversions).sortedBy(WideningEdit::offset)
+        val edit = WorkspaceEdit(listOf(FileEdit.Modify(path, changes.map {
+            TextEdit(TextEdits.rangeForOffset(target.text, it.offset, it.length), it.text)
+        })))
+        val staged = WorkspaceEditSimulator.apply(saved, edit)
+        val after = authority.previewEvidence(staged) ?: evidenceUnavailable()
+        val transformed = after.value ?: evidenceUnavailable()
+        val stagedText = staged.files.single { it.path == path }.content
+        val projection = WideningProjection(path, target.text, stagedText, changes)
+        val stagedCursor = projection.location(target.function.location).range.start
+        val descriptor = if (intReturn) "(J)I" else "(J)J"
+        val stagedTarget = resolveTarget(staged, path, stagedCursor, transformed, 1, setOf(descriptor))
+        val stagedDeclaration = transformed.declarations.getValue(stagedTarget.function.id)
+        val stagedParameter = stagedTarget.parameters.single().symbol
+        val identities = mapOf(target.function.id to stagedTarget.function.id, parameter.symbol.id to stagedParameter.id)
+        val addedCallables = callerConversions.map {
+            KotlinCompilerExternalCallableUsage("kotlin.Int", "toLong", projection.generated(it, "toLong"), "()J")
+        }.toSet() + if (intReturn) {
+            setOf(KotlinCompilerExternalCallableUsage(
+                "java.lang.Math", "toIntExact", projection.generated(checkedConversion, "toIntExact"), "(J)I",
+            ))
+        } else emptySet()
+        val addedTypes = setOf(KotlinCompilerExternalTypeUsage("kotlin.Long", projection.generated(typeChange, "Long"))) +
+            if (intReturn) setOf(KotlinCompilerExternalTypeUsage("java.lang.Math", projection.generated(checkedConversion, "Math")))
+            else emptySet()
+        val oldTypeRange = TextEdits.rangeForOffset(target.text, parameter.typeToken.first, parameter.typeToken.count())
+        val typeBefore = KotlinCompilerExternalTypeUsage("kotlin.Int", SourceLocation(path, oldTypeRange))
+        if (!after.sameClasspath(before) || declaration.jvmOwner != stagedDeclaration.jvmOwner ||
+            declaration.jvmName != stagedDeclaration.jvmName || stagedParameter.name != name ||
+            !preservesWideningBindings(compiler, transformed, projection, identities, typeBefore, body.conversion, addedTypes, addedCallables)
+        ) {
+            refuse("kotlin.changeIntToLongParameterBindingChanged", "K2 could not prove the retained numeric operations and argument bindings")
+        }
+
+        val (lease, gate) = authority.authorize(WIDEN_OPERATION, WIDEN_LEASE_KIND, WIDEN_TOOLCHAIN_ATTRIBUTE, staged, edit, before,
+            verifiesBefore = { KotlinSavedMethodAuthority.sameCompilerEvidence(it, compiler) },
+            verifiesAfter = { KotlinSavedMethodAuthority.sameCompilerEvidence(it, transformed) },
+            additionalAttributes = KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved, compiler.diagnostics.isEmpty()),
+        )
+        return PatchPlan(
+            operation = WIDEN_OPERATION, status = PatchStatus.PREVIEW, snapshotHash = saved.hash, confidence = 1.0,
+            requiresUserApproval = true, summary = "Widen parameter '$name' of '${target.function.name}' from Int to Long.",
+            affectedFiles = edit.affectedFiles(), workspaceEdit = edit, authorityLease = lease,
+            diagnosticsBefore = compiler.diagnostics, diagnosticsAfterPreview = transformed.diagnostics,
+            warnings = if (intReturn) listOf(
+                "The body uses Int arithmetic. New Long arguments outside -2147483648..2147483647 throw ArithmeticException.",
+            ) else emptyList(),
+            evidence = RefactoringEvidence.NATIVE_AST,
+        ) to gate
+    }
+
+    private data class WideningBody(val parameterOffset: Int, val conversion: KotlinCompilerExternalCallableUsage?)
+
+    private fun wideningBody(
+        target: Target,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        range: SourceRange?,
+        intReturn: Boolean,
+    ): WideningBody {
+        fun unsupportedBody(): Nothing = refuse(
+            "kotlin.changeIntToLongParameterBodyUnsupported",
+            "The body must read the selected Int or convert it directly to Long, optionally multiplying by a literal of the same type",
+        )
+        if (range == null) unsupportedBody()
+        val file = target.function.location.path
+        val text = target.text
+        val bodyStart = TextEdits.offsetOf(text, range.start)
+        val bodyEnd = TextEdits.offsetOf(text, range.end)
+        val parameterEnd = TextEdits.offsetOf(text, target.parameterList.end)
+        val returnType = if (intReturn) "Int" else "Long"
+        if (!Regex("[ \\t]*:[ \\t]*$returnType[ \\t]*=[ \\t]*").matches(text.substring(parameterEnd, bodyStart))) unsupportedBody()
+        val shape = (if (intReturn) WIDENING_INT_BODY else WIDENING_LONG_BODY)
+            .matchEntire(text.substring(bodyStart, bodyEnd)) ?: unsupportedBody()
+        val parameter = target.parameters.single().symbol
+        val read = checkNotNull(shape.groups[1])
+        val readOffset = bodyStart + read.range.first
+        val readLocation = SourceLocation(file, TextEdits.rangeForOffset(text, readOffset, read.value.length))
+        if (read.value != parameter.name || compiler.usages.none { it.targetId == parameter.id && it.location == readLocation }) {
+            unsupportedBody()
+        }
+        if (intReturn) return WideningBody(readOffset, null)
+        val callLocation = SourceLocation(file, TextEdits.rangeForOffset(text, readOffset + read.value.length + 1, "toLong".length))
+        val conversion = KotlinCompilerExternalCallableUsage("kotlin.Int", "toLong", callLocation, "()J")
+        if (conversion !in compiler.externalCallableUsages) unsupportedBody()
+        return WideningBody(readOffset, conversion)
+    }
+
+    private data class WideningEdit(val offset: Int, val length: Int, val text: String) {
+        val delta: Int get() = text.length - length
+    }
+
+    private class WideningProjection(
+        private val file: Path,
+        private val before: String,
+        private val after: String,
+        private val changes: List<WideningEdit>,
+    ) {
+        fun location(location: SourceLocation): SourceLocation {
+            if (location.path != file) return location
+            val start = TextEdits.offsetOf(before, location.range.start)
+            val end = TextEdits.offsetOf(before, location.range.end)
+            val projectedStart = start + changes.filter { it.offset + it.length <= start }.sumOf(WideningEdit::delta)
+            val projectedEnd = end + changes.filter { it.offset < end && it.offset + it.length <= end }.sumOf(WideningEdit::delta)
+            return SourceLocation(file, TextEdits.rangeForOffset(after, projectedStart, projectedEnd - projectedStart))
+        }
+
+        fun generated(edit: WideningEdit, token: String): SourceLocation {
+            val start = edit.offset + changes.takeWhile { it !== edit }.sumOf(WideningEdit::delta) + edit.text.indexOf(token)
+            return SourceLocation(file, TextEdits.rangeForOffset(after, start, token.length))
+        }
+    }
+
+    private fun preservesWideningBindings(
+        before: KotlinCompilerDiagnosticsResult.Available,
+        after: KotlinCompilerDiagnosticsResult.Available,
+        projection: WideningProjection,
+        identities: Map<SymbolId, SymbolId>,
+        oldType: KotlinCompilerExternalTypeUsage,
+        oldConversion: KotlinCompilerExternalCallableUsage?,
+        addedTypes: Set<KotlinCompilerExternalTypeUsage>,
+        addedCallables: Set<KotlinCompilerExternalCallableUsage>,
+    ): Boolean {
+        fun mapped(id: SymbolId) = identities[id] ?: id
+        val symbols = before.symbols?.symbols.orEmpty().map { it.copy(id = mapped(it.id), location = projection.location(it.location)) }
+        val usages = before.usages.map { it.copy(targetId = mapped(it.targetId), location = projection.location(it.location)) }
+        val types = before.externalTypeUsages.filterNot { it == oldType }.map { it.copy(location = projection.location(it.location)) }
+        val calls = before.externalCallableUsages.filterNot { it == oldConversion }.map { it.copy(location = projection.location(it.location)) }
+        return oldType in before.externalTypeUsages &&
+            symbols.toSet() == after.symbols?.symbols.orEmpty().toSet() &&
+            usages.toSet() == after.usages.toSet() &&
+            (types.toSet() + addedTypes) == after.externalTypeUsages.toSet() &&
+            (calls.toSet() + addedCallables) == after.externalCallableUsages.toSet() &&
+            before.externalFieldUsages.map { it.copy(location = projection.location(it.location)) }.toSet() ==
+                after.externalFieldUsages.toSet() &&
+            before.callableReferences?.map { it.copy(location = projection.location(it.location)) }?.toSet() ==
+                after.callableReferences?.toSet()
+    }
+
     private fun removedItemRange(items: List<IntRange>, index: Int): IntRange =
         if (index == 0) items.first().first until items.last().first
         else (items.first().last + 1)..items.last().last
@@ -357,6 +545,7 @@ object KotlinSavedReorderParameters {
         cursor: SourcePosition,
         compiler: KotlinCompilerDiagnosticsResult.Available,
         requiredArity: Int? = null,
+        acceptedDescriptors: Set<String> = INT_PARAMETER_DESCRIPTORS,
     ): Target {
         val source = snapshot.files.singleOrNull { it.path == path && it.languageId == "kotlin" } ?: unsupported()
         val symbols = compiler.symbols?.symbols ?: evidenceUnavailable()
@@ -368,16 +557,20 @@ object KotlinSavedReorderParameters {
         val function = symbols.singleOrNull { it.id == id && it.kind == Symbol.Kind.FUNCTION && it.location.path == path }
             ?: unsupported()
         val declaration = compiler.declarations[function.id] ?: unsupported()
-        val arity = when (declaration.jvmDescriptor) {
-            "(I)I" -> 1
-            "(II)I" -> 2
-            else -> unsupported()
-        }
+        val descriptor = declaration.jvmDescriptor
+        if (descriptor !in acceptedDescriptors) unsupported()
+        val arity = if (descriptor == "(II)I") 2 else 1
+        val parameterType = if (descriptor.startsWith("(J)")) "Long" else "Int"
         if ((requiredArity != null && requiredArity != arity) || declaration.visibility != KotlinDeclarationVisibility.PRIVATE ||
             !KotlinSavedPrivateRename.plainFunction(function, declaration, source.content)
         ) unsupported()
         val nameEnd = TextEdits.offsetOf(source.content, function.location.range.end)
-        val header = (if (arity == 1) SINGLE_PARAMETER else PARAMETERS).matchAt(source.content, nameEnd) ?: unsupported()
+        val grammar = when {
+            arity == 2 -> PARAMETERS
+            parameterType == "Long" -> SINGLE_LONG_PARAMETER
+            else -> SINGLE_PARAMETER
+        }
+        val header = grammar.matchAt(source.content, nameEnd) ?: unsupported()
         val parameters = symbols.filter { symbol ->
             symbol.kind == Symbol.Kind.PARAMETER && symbol.location.path == path && compiler.declarations[symbol.id]?.let {
                 it.jvmOwner == declaration.jvmOwner && it.jvmName == declaration.jvmName &&
@@ -392,7 +585,7 @@ object KotlinSavedReorderParameters {
                 symbol.name == name.value && symbol.location.range == range &&
                     compiler.declarations[symbol.id]?.jvmDescriptor?.substringAfterLast('@') == index.toString()
             } ?: unsupported()
-            ParameterSite(parameter, chunk.range)
+            ParameterSite(parameter, chunk.range, (chunk.range.last + 1 - parameterType.length)..chunk.range.last)
         }
         if (parameters.size != arity || sites.map { it.symbol.name }.distinct().size != arity) unsupported()
         return Target(function, source.content, sites, TextEdits.rangeForOffset(source.content, header.range.first, header.value.length))
@@ -473,7 +666,7 @@ object KotlinSavedReorderParameters {
         return calls
     }
 
-    private data class ParameterSite(val symbol: Symbol, val chunk: IntRange)
+    private data class ParameterSite(val symbol: Symbol, val chunk: IntRange, val typeToken: IntRange)
     private data class Target(val function: Symbol, val text: String, val parameters: List<ParameterSite>, val parameterList: SourceRange)
     private data class ArgumentValue(val text: String, val local: SymbolId?)
     private data class Operand(
@@ -537,7 +730,13 @@ object KotlinSavedReorderParameters {
     private val SIGNED_DECIMAL = Regex(SIGNED_INT)
     private val LOCAL_VAL = Regex("[ \\t]*val[ \\t]+")
     private val PLAIN_LOCAL_INITIALIZER = Regex("[ \t]*(?::[ \t]*(?:kotlin\\.)?Int[ \t]*)?=")
+    private val INT_PARAMETER_DESCRIPTORS = setOf("(I)I", "(II)I")
+    private val WIDENING_INPUT_DESCRIPTORS = setOf("(I)I", "(I)J")
+    private val READ_DESCRIPTORS = INT_PARAMETER_DESCRIPTORS + WIDENING_INPUT_DESCRIPTORS
+    private val WIDENING_INT_BODY = Regex("($NAME)(?:[ \t]*\\*[ \t]*$SIGNED_INT)?")
+    private val WIDENING_LONG_BODY = Regex("($NAME)\\.toLong\\(\\)(?:[ \t]*\\*[ \t]*-?(?:0|[1-9][0-9]{0,18})L)?")
     private val SINGLE_PARAMETER = Regex("[ \\t]*\\([ \\t]*(($NAME)[ \\t]*:[ \\t]*Int)[ \\t]*\\)")
+    private val SINGLE_LONG_PARAMETER = Regex("[ \t]*\\([ \t]*(($NAME)[ \t]*:[ \t]*Long)[ \t]*\\)")
     private val PARAMETERS = Regex("[ \\t]*\\([ \\t]*(($NAME)[ \\t]*:[ \\t]*Int)[ \\t]*,[ \\t]*(($NAME)[ \\t]*:[ \\t]*Int)[ \\t]*\\)")
     private const val ARGUMENT = "(?:($NAME)[ \\t]*=[ \\t]*)?($NAME|$INT)"
     private const val SIGNED_ARGUMENT = "(?:($NAME)[ \\t]*=[ \\t]*)?($NAME|$SIGNED_INT)"
