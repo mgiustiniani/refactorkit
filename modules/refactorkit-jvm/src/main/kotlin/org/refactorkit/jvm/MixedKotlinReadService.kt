@@ -3,6 +3,7 @@ package org.refactorkit.jvm
 import org.refactorkit.core.BuildModelStatus
 import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.Module
+import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourceSetKind
@@ -29,6 +30,7 @@ sealed interface MixedKotlinReadResult {
         val compiler: KotlinCompilerDiagnosticsResult,
         val javaPaths: Set<Path>,
         val javaOutputHash: String?,
+        val checkedJavaConsumer: Boolean = false,
     ) : MixedKotlinReadResult
 
     data class Refused(val code: String, val message: String) : MixedKotlinReadResult
@@ -132,15 +134,55 @@ object MixedKotlinReadService {
             }
         }
         if (cancellation.isCancellationRequested()) return cancelled()
-        if (java is JavaEphemeralCompilationResult.Refused) return MixedKotlinReadResult.Refused(java.code, java.message)
-        if (binaryCollision) return MixedKotlinReadResult.Refused(
-            "kotlin.mixedJavaBinaryAmbiguous", "A Java class compiled in the saved source set also exists on the Kotlin classpath",
-        )
+        if (java is JavaEphemeralCompilationResult.Refused) {
+            if (java.code == "jvm.javaCompilationFailed") {
+                kotlinBeforeJava(scoped, kotlinSnapshot, compiler, ownOutputs, compilerSet.classpathEntries, cancellation)
+                    ?.let { return it }
+            }
+            return MixedKotlinReadResult.Refused(java.code, java.message)
+        }
+        if (binaryCollision) return ambiguousJavaBinary()
         val captured = result?.takeIf { it.attestation.snapshotHash == kotlinSnapshot.hash }
             ?: return unavailable("The Kotlin compiler returned no scope-bound evidence")
         return MixedKotlinReadResult.Available(
             captured, javaSources.map { it.path }.toSet(), (java as JavaEphemeralCompilationResult.Available).outputHash,
         )
+    }
+
+    private fun kotlinBeforeJava(
+        snapshot: ProjectSnapshot,
+        kotlinSnapshot: ProjectSnapshot,
+        compiler: KotlinCompilerDiagnostics,
+        ownOutputs: Set<Path>,
+        kotlinClasspath: List<Path>,
+        cancellation: SemanticCancellationToken,
+    ): MixedKotlinReadResult? {
+        val workspace = snapshot.workspace.root
+        val module = snapshot.modules.single()
+        val cleanClasspath = module.classpathEntries.filterNot { workspace.resolve(it).normalize() in ownOutputs }
+        if ((cleanClasspath + kotlinClasspath).any { workspace.resolve(it).normalize().startsWith(workspace) }) {
+            return null
+        }
+        var java: JavaEphemeralCompilationResult? = null
+        var binaryCollision = false
+        val kotlin = compiler.analyzeWithCompiledOutput(kotlinSnapshot) { compiledKotlin ->
+            if (!cancellation.isCancellationRequested()) {
+                val javaSnapshot = snapshot.copy(
+                    modules = listOf(module.copy(classpathEntries = cleanClasspath + listOf(compiledKotlin))),
+                )
+                java = JavaEphemeralCompiler().compile(javaSnapshot) { javaJar ->
+                    binaryCollision = hasJavaClassCollision(javaJar, kotlinClasspath, workspace)
+                }
+            }
+        }
+        if (cancellation.isCancellationRequested()) return cancelled()
+        val checkedJava = java as? JavaEphemeralCompilationResult.Available ?: return null
+        if (binaryCollision) return ambiguousJavaBinary()
+        if (kotlin !is KotlinCompilerDiagnosticsResult.Available ||
+            kotlin.attestation.snapshotHash != kotlinSnapshot.hash || kotlin.attestation.process == null ||
+            kotlin.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }
+        ) return null
+        return MixedKotlinReadResult.Available(kotlin, emptySet(), checkedJava.outputHash, checkedJavaConsumer = true)
     }
 
     private fun hasJavaClassCollision(javaJar: Path, classpath: List<Path>, workspace: Path): Boolean {
@@ -192,6 +234,10 @@ object MixedKotlinReadService {
             evidence.compiler.attestation.toolchainProjectionHash, evidence.compiler.attestation.buildProjectionHash,
             location.path, location.range,
         ).joinToString("\u0000").toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+    private fun ambiguousJavaBinary() = MixedKotlinReadResult.Refused(
+        "kotlin.mixedJavaBinaryAmbiguous", "A Java class compiled in the saved source set also exists on the Kotlin classpath",
+    )
 
     private fun unavailable(message: String) = MixedKotlinReadResult.Refused("kotlin.mixedContextUnavailable", message)
     private fun cancelled() = MixedKotlinReadResult.Refused("intelligence.cancelled", "Interactive semantic query was cancelled")

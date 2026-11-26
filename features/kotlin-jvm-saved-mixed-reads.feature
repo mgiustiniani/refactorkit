@@ -25,3 +25,15 @@ Feature: Saved Kotlin reads use Java compiler evidence from the bound project
       | Gradle Kotlin only          | exact Kotlin method              |
       | Maven Kotlin only reactor   | exact Kotlin method              |
       | Gradle opaque Java classpath | mixed Java authority unavailable |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-reads-support-an-uncompiled-java-consumer
+  Scenario Outline: Saved Kotlin reads support an uncompiled Java consumer
+    Given a saved mixed JVM project with "<layout>"
+    When the daemon reads Kotlin definition and diagnostics with the active lease and Java context
+    Then mixed Kotlin reads report "<outcome>" and preserve the workspace sources and binaries
+
+    Examples:
+      | layout                        | outcome                              |
+      | Gradle uncompiled Java caller | exact Kotlin method with Java caller |
+      | Maven uncompiled Java caller  | exact Kotlin method with Java caller |
+      | Gradle uncompiled JVM cycle   | mixed JVM compilation refused        |

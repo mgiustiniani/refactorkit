@@ -169,9 +169,19 @@ entries. The same request works in both cases. Unknown Java or workspace inputs
 retain the typed refusal `kotlin.mixedContextUnavailable`.
 
 Context-bound diagnostics return `contextHash` and `providerSnapshotHash`.
-The `javaEvidence` field is `saved-source-classes` for the mixed route and
-`no-java-sources` for the Kotlin-only route. `ephemeralClasspathHash` is
-present when the compiler attests the disposable Java classes. A `ready`
+The `javaEvidence` field describes how the compiler evidence was established.
+
+- `saved-source-classes` means K2 used classes built from the saved Java
+  sources. `ephemeralClasspathHash` attests those disposable classes.
+- `no-java-sources` means the qualified source set used K2 directly.
+- `checked-java-consumer` means K2 compiled the Kotlin source set independently
+  and the Java compiler then checked the saved caller against those disposable
+  Kotlin classes. This route supplies definitions inside Kotlin and omits
+  `ephemeralClasspathHash`. It is available when Java-first compilation
+  refuses and the reverse order succeeds without workspace classpath inputs.
+
+If neither order can build an independent first stage, the compiler refusal
+remains. A `ready`
 response can include compiler errors from the saved Kotlin source. The selected main
 source set may belong to one module of an evaluated Gradle or Maven reactor.
 Cross-module Kotlin callers of Java, generated sources, script hosts and

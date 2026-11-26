@@ -3810,7 +3810,11 @@ class DaemonSession(
             mixedEvidence?.let { (hash, evidence) ->
                 put("contextHash", hash)
                 put("providerSnapshotHash", result.attestation.snapshotHash)
-                put("javaEvidence", if (evidence.javaOutputHash == null) "no-java-sources" else "saved-source-classes")
+                put("javaEvidence", when {
+                    evidence.checkedJavaConsumer -> "checked-java-consumer"
+                    evidence.javaOutputHash == null -> "no-java-sources"
+                    else -> "saved-source-classes"
+                })
                 result.attestation.ephemeralClasspathHash.takeIf(String::isNotEmpty)?.let { put("ephemeralClasspathHash", it) }
             }
             put("backend", result.attestation.backend)

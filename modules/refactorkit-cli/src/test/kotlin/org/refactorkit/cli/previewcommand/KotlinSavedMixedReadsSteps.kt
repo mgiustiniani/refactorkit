@@ -47,9 +47,11 @@ class KotlinSavedMixedReadsSteps {
         root = Files.createDirectory(temp.resolve("project"))
         maven = layout.startsWith("Maven ")
         val folder = when (layout) {
-            "Gradle mixed module", "Gradle Kotlin only", "Gradle opaque Java classpath" -> "gradle-single"
+            "Gradle mixed module", "Gradle Kotlin only", "Gradle opaque Java classpath",
+            "Gradle uncompiled Java caller", "Gradle uncompiled JVM cycle" -> "gradle-single"
             "Gradle mixed multimodule" -> "gradle-multimodule-baseline"
-            "Maven mixed reactor", "Maven saved Kotlin error", "Maven Kotlin only reactor" -> "maven-reactor-baseline"
+            "Maven mixed reactor", "Maven saved Kotlin error", "Maven Kotlin only reactor",
+            "Maven uncompiled Java caller" -> "maven-reactor-baseline"
             else -> error("Unknown mixed JVM layout: $layout")
         }
         val input = Path.of(setting("FIXTURES")).resolve(folder).resolve("project")
@@ -95,6 +97,18 @@ class KotlinSavedMixedReadsSteps {
                     "    private fun localValue(): String = \"java-kotlin\"\n}\n")
             }
             Files.delete(binary)
+        }
+        if (" uncompiled " in layout) {
+            val output = root.resolve(if (maven) "app/target" else "build")
+            assertTrue(output.toFile().deleteRecursively())
+            if (layout.endsWith("Java caller")) {
+                token = "localValue"
+                val kotlin = root.resolve(kotlinPath)
+                val packageLine = Files.readAllLines(kotlin).first()
+                Files.writeString(kotlin, "$packageLine\nobject Greeter {\n" +
+                    "    @JvmStatic fun message(): String = localValue()\n" +
+                    "    private fun localValue(): String = \"java-kotlin\"\n}\n")
+            }
         }
         before = images()
     }
@@ -154,9 +168,10 @@ class KotlinSavedMixedReadsSteps {
             val method = methods.single { it["name"]?.jsonPrimitive?.content == name }
             assertEquals(JsonPrimitive(true), method.getValue("features").jsonObject["mixedJvmJavaContext"], name)
         }
-        if (outcome == "mixed Java authority unavailable") {
+        if (outcome in setOf("mixed Java authority unavailable", "mixed JVM compilation refused")) {
             assertEquals("refused", diagnostics["status"]?.jsonPrimitive?.content, diagnostics.toString())
-            val code = JsonPrimitive("kotlin.mixedContextUnavailable")
+            val code = JsonPrimitive(if (outcome == "mixed JVM compilation refused") "jvm.javaCompilationFailed"
+                else "kotlin.mixedContextUnavailable")
             assertEquals(code, diagnostics.getValue("failure").jsonObject["code"])
             assertTrue(diagnostics.getValue("diagnostics").jsonArray.isEmpty())
             assertEquals("refused", definition["status"]?.jsonPrimitive?.content, definition.toString())
@@ -167,21 +182,22 @@ class KotlinSavedMixedReadsSteps {
         }
         assertEquals("ready", diagnostics["status"]?.jsonPrimitive?.content, diagnostics.toString())
         assertEquals(contextHash, diagnostics["contextHash"])
-        val kotlinOnly = outcome == "exact Kotlin method"
-        if (kotlinOnly) {
-            assertEquals(JsonPrimitive("no-java-sources"), diagnostics["javaEvidence"])
+        val kotlinTarget = outcome in setOf("exact Kotlin method", "exact Kotlin method with Java caller")
+        if (kotlinTarget) {
+            val evidence = if (outcome == "exact Kotlin method with Java caller") "checked-java-consumer" else "no-java-sources"
+            assertEquals(JsonPrimitive(evidence), diagnostics["javaEvidence"])
             assertFalse("ephemeralClasspathHash" in diagnostics)
         } else {
             assertTrue(diagnostics["ephemeralClasspathHash"]?.jsonPrimitive?.content?.matches(Regex("[a-f0-9]{64}")) == true)
         }
         val records = diagnostics.getValue("diagnostics").jsonArray.map { it.jsonObject }
-        if (outcome in setOf("exact Java method", "exact Kotlin method")) {
+        if (outcome == "exact Java method" || kotlinTarget) {
             assertFalse(records.any { it["severity"]?.jsonPrimitive?.content == "error" }, diagnostics.toString())
             assertEquals("ready", definition["status"]?.jsonPrimitive?.content, definition.toString())
             assertEquals(contextHash, definition["contextHash"])
-            val target = if (kotlinOnly) kotlinPath else javaPath
+            val target = if (kotlinTarget) kotlinPath else javaPath
             val lines = Files.readAllLines(root.resolve(target))
-            val declaration = if (kotlinOnly) "fun $token" else token
+            val declaration = if (kotlinTarget) "fun $token" else token
             val line = lines.indexOfFirst { declaration in it }
             val column = lines[line].indexOf(token)
             val expected = buildJsonObject {
