@@ -71,6 +71,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-definition-binds-a-declared-upstream-java-method or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-reads-preserve-the-main-classpath-boundary or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-reads-bootstrap-main-without-project-outputs or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-reports-persistent-errors-in-an-uncompiled-jvm-cycle or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
@@ -1087,7 +1088,8 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon qualifies saved Kotlin TEST reads with {string} evidence")
     fun savedKotlinTestReads(case: String) {
-        val withoutOutputs = case in setOf("cold", "source-only", "main-unproven")
+        val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
+        val withoutOutputs = mainDiagnostics || case in setOf("source-only", "main-unproven")
         if (withoutOutputs) prepareSavedKotlinCycle()
         val module = if (maven) "app" else "lib"
         val namespace = if (maven) "pkg" else "fixture"
@@ -1144,11 +1146,20 @@ class KotlinDraftAssistSteps {
         Files.createDirectories(root.resolve(testPath).parent)
         val line = "fun fromTest(): String = /* 😀 */ $owner.fromJava() + Greeter.message() + fixture.testonly.TestOnly.token()"
         Files.writeString(root.resolve(testPath), "package $namespace\n$line\n")
-        val queriedPath = if (case == "isolation") {
-            "$module/src/main/kotlin/$namespace/Isolation.kt".also { source ->
-                Files.writeString(root.resolve(source), "package $namespace\nfun leak(): String = fixture.testonly.TestOnly.token()\n")
+        val mainPath = "$module/src/main/kotlin/$namespace"
+        val queriedPath = when (case) {
+            "isolation", "main-isolated-error" -> "$mainPath/Isolation.kt".also { source ->
+                Files.writeString(root.resolve(source), "package $namespace\nimport fixture.testonly.TestOnly\nfun leak(): String = TestOnly.token()\n")
             }
-        } else testPath
+            "main-cyclic-error" -> "$mainPath/Greeter.kt".also { source ->
+                val file = root.resolve(source)
+                val original = Files.readString(file)
+                val withImport = original.replace("package $namespace", "package $namespace\nimport fixture.testonly.TestOnly")
+                Files.writeString(file, withImport.replace("\"-kotlin\"", "TestOnly.token()"))
+            }
+            "main-provisional-only" -> "$mainPath/Greeter.kt"
+            else -> testPath
+        }
         before = images()
         withSavedRefactoringDaemon(repository?.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
@@ -1160,6 +1171,27 @@ class KotlinDraftAssistSteps {
                 val flags = capabilities.single { it["name"] == JsonPrimitive(method) }.getValue("features").jsonObject
                 assertEquals(JsonPrimitive(true), flags["mixedJvmTestSourceSets"])
                 assertEquals(JsonPrimitive(true), flags["mixedJvmTestSourceBootstrap"])
+            }
+            if (mainDiagnostics) {
+                if (case == "main-provisional-only") {
+                    assertEquals(JsonPrimitive("refused"), diagnostics["status"], diagnostics.toString())
+                    assertEquals(JsonPrimitive("jvm.javaCompilationFailed"), diagnostics["failure"]?.jsonObject?.get("code"))
+                    assertTrue(diagnostics.getValue("diagnostics").jsonArray.isEmpty(), diagnostics.toString())
+                } else {
+                    assertEquals(JsonPrimitive("ready"), diagnostics["status"], diagnostics.toString())
+                    assertEquals(JsonPrimitive("kotlin-errors-before-java"), diagnostics["javaEvidence"])
+                    val errors = diagnostics.getValue("diagnostics").jsonArray.map { it.jsonObject }
+                        .filter { it["severity"] == JsonPrimitive("error") }
+                    assertTrue(errors.isNotEmpty(), diagnostics.toString())
+                    assertTrue(errors.all {
+                        val message = it.getValue("message").jsonPrimitive.content.substringAfter("] ")
+                        it["file"] == JsonPrimitive(queriedPath) &&
+                            message in setOf(
+                                "Unresolved reference 'fixture'.", "Unresolved reference 'testonly'.", "Unresolved reference 'TestOnly'.",
+                            )
+                    }, diagnostics.toString())
+                }
+                return@withSavedRefactoringDaemon
             }
             if (case == "isolation") {
                 assertEquals(JsonPrimitive("ready"), diagnostics["status"], diagnostics.toString())

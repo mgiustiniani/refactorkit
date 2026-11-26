@@ -121,3 +121,18 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | Gradle multi | warm            |
       | Maven        | main-unproven   |
       | Gradle multi | main-unproven   |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-reports-persistent-errors-in-an-uncompiled-jvm-cycle
+  Scenario Outline: Saved Kotlin MAIN reports persistent errors in an uncompiled JVM cycle
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                   |
+      | Maven        | main-cyclic-error      |
+      | Gradle multi | main-cyclic-error      |
+      | Maven        | main-isolated-error    |
+      | Gradle multi | main-isolated-error    |
+      | Maven        | main-provisional-only  |
+      | Gradle multi | main-provisional-only  |

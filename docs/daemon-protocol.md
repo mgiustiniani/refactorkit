@@ -182,10 +182,12 @@ The `javaEvidence` field describes how the compiler evidence was established.
 
 - `kotlin-errors-before-java` means K2 proved a supported error in saved Kotlin
   before the Java consumer could be checked. The supported forms are named
-  initializer type mismatches and named unresolved references that remain
-  identical after K2 reads the qualified Java sources in the protected overlay.
-  There is no Java classpath hash or definition in this case. Unknown errors
-  and errors that change when Java sources are visible keep the original refusal.
+  initializer type mismatches, unresolved imports and unresolved references that
+  remain present after K2 reads the qualified Java sources in the protected overlay.
+  Provisional errors resolved by Java source visibility are omitted. At least one
+  error must persist, and every remaining error must match the first pass by code,
+  message and location. Unknown or newly introduced errors keep the original
+  refusal. This result carries diagnostics without Java binary bindings.
 
 If neither order can build an independent first stage or produce a qualified
 Kotlin error, the compiler refusal remains. A `ready`

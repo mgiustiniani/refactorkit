@@ -434,23 +434,25 @@ object MixedKotlinReadService {
         ) return null
         val errors = kotlin.diagnostics.filter { it.severity == Diagnostic.Severity.ERROR }
         if (errors.isNotEmpty()) {
-            val kotlinPaths = kotlinSnapshot.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet()
-            if (errors.any {
-                    it.location?.path !in kotlinPaths ||
-                        it.code !in setOf("KOTLIN_INITIALIZER_TYPE_MISMATCH", "KOTLIN_UNRESOLVED_REFERENCE")
-                }
-            ) return null
-            val proven = if (errors.any { it.code == "KOTLIN_UNRESOLVED_REFERENCE" }) {
+            val unresolved = setOf("KOTLIN_UNRESOLVED_REFERENCE", "KOTLIN_UNRESOLVED_IMPORT")
+            val proven = if (errors.any { it.code in unresolved }) {
                 val javaPaths = snapshot.files.filter { it.languageId == "java" }.map { it.path }
                 if (javaPaths.isEmpty() || javaPaths.size > 256) return null
                 val withJava = compiler.analyzeWithJavaSources(kotlinSnapshot, javaPaths)
                 if (cancellation.isCancellationRequested()) return cancelled()
                 if (withJava !is KotlinCompilerDiagnosticsResult.Available ||
-                    withJava.attestation.snapshotHash != kotlinSnapshot.hash || withJava.attestation.process == null ||
-                    withJava.diagnostics.filter { it.severity == Diagnostic.Severity.ERROR } != errors
+                    withJava.attestation.snapshotHash != kotlinSnapshot.hash || withJava.attestation.process == null
                 ) return null
                 withJava
             } else kotlin
+            val persistentErrors = proven.diagnostics.filter { it.severity == Diagnostic.Severity.ERROR }
+            val kotlinPaths = kotlinSnapshot.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet()
+            val supportedCodes = unresolved + "KOTLIN_INITIALIZER_TYPE_MISMATCH"
+            // Java source visibility can resolve provisional errors. Every returned error needs original evidence.
+            if (persistentErrors.isEmpty() || persistentErrors.any {
+                    it !in errors || it.location?.path !in kotlinPaths || it.code !in supportedCodes
+                }
+            ) return null
             return MixedKotlinReadResult.Available(proven, emptySet(), null, MixedKotlinJavaEvidence.KOTLIN_ERRORS_BEFORE_JAVA)
         }
         val checkedJava = java as? JavaEphemeralCompilationResult.Available ?: return null
