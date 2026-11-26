@@ -14,12 +14,13 @@ import org.refactorkit.core.Symbol
 import org.refactorkit.core.TextEdit
 import org.refactorkit.core.TextEdits
 import org.refactorkit.java.JavaBoundContext
+import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Path
 import java.security.MessageDigest
 
-enum class KotlinDraftAssistKind { COMPLETION, HOVER, SIGNATURE_HELP, ADD_MISSING_IMPORT }
+enum class KotlinDraftAssistKind { COMPLETION, HOVER, SIGNATURE_HELP, ADD_MISSING_IMPORT, DEFINITION }
 
 sealed interface KotlinDraftAssistPayload {
     data class Diagnostics(val path: Path, val items: List<Diagnostic>, val total: Int) : KotlinDraftAssistPayload
@@ -27,6 +28,7 @@ sealed interface KotlinDraftAssistPayload {
     data class Completion(val items: List<SemanticCompletionItem>) : KotlinDraftAssistPayload
     data class Hover(val range: SourceRange, val signature: String) : KotlinDraftAssistPayload
     data class SignatureHelp(val signature: SemanticSignature, val activeParameter: Int?) : KotlinDraftAssistPayload
+    data class Definition(val location: SourceLocation, val identity: JdtJavaJvmIdentity) : KotlinDraftAssistPayload
 }
 
 sealed interface KotlinDraftAssistResult {
@@ -121,7 +123,9 @@ object KotlinDraftAssist {
                 context, overlay, path, missingImportSite(line, point, text), toolchain, cancellation,
             )
         }
-        if (kind == KotlinDraftAssistKind.HOVER || kind == KotlinDraftAssistKind.SIGNATURE_HELP) {
+        if (kind == KotlinDraftAssistKind.HOVER || kind == KotlinDraftAssistKind.SIGNATURE_HELP ||
+            kind == KotlinDraftAssistKind.DEFINITION
+        ) {
             val call = if (kind == KotlinDraftAssistKind.SIGNATURE_HELP) memberCallSlot(text, line, point) else null
             return KotlinDownstreamPublicTypeRename.draftCallAssist(
                 context, overlay, kind, path, point, call, toolchain, cancellation, documentAuthorityVerified,
@@ -209,6 +213,7 @@ object KotlinDraftAssist {
         }
         val project = overlay.providerSnapshot
         val payload = when (kind) {
+            KotlinDraftAssistKind.DEFINITION -> return draftDefinitionUnavailable()
             KotlinDraftAssistKind.ADD_MISSING_IMPORT -> {
                 try {
                     missingImport(
@@ -537,6 +542,8 @@ object KotlinDraftAssist {
     }
 
     private fun compilationUnavailable() = refused("kotlin.draftCompilationUnavailable", "The draft could not be proven by K2")
+    internal fun draftDefinitionUnavailable() =
+        refused("kotlin.draftDefinitionUnavailable", "The call has no compiler-proven declaration in the direct Kotlin MAIN dependency draft")
     private fun shapeUnavailable() = refused("kotlin.draftShapeUnsupported", "The selected position has no supported Kotlin function or positional call")
     private fun cancelled() = refused("intelligence.cancelled", "Interactive semantic query was cancelled")
     private fun refused(code: String, message: String) = KotlinDraftAssistResult.Refused(code, message)

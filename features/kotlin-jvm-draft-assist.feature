@@ -202,3 +202,14 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | build        |
       | Maven        |
       | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-the-direct-main-dependency
+  Scenario Outline: Kotlin draft definition navigates to the direct MAIN dependency
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon resolves a Kotlin draft call into its direct MAIN dependency draft
+    Then the dependency draft definition preserves the saved workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

@@ -672,7 +672,8 @@ class DaemonSession(
             return mixedKotlinNavigation(p, cancellation)
         }
         if ("javaContext" in p) {
-            if (p.string("languageId") == "kotlin" && p.string("kind") in setOf("completion", "hover", "signatureHelp", "quickFix", "diagnostics") &&
+            if (p.string("languageId") == "kotlin" &&
+                p.string("kind") in setOf("completion", "hover", "signatureHelp", "quickFix", "diagnostics", "definition") &&
                 (p["sourceAuthority"] as? JsonObject)?.string("kind") == "immutable-editor-overlay"
             ) return kotlinDraftAssistQuery(p, cancellation)
             return if (p.string("languageId") == "kotlin" && p.string("kind") in setOf("definition", "references")) {
@@ -1570,6 +1571,7 @@ class DaemonSession(
             "hover" -> KotlinDraftAssistKind.HOVER
             "signatureHelp" -> KotlinDraftAssistKind.SIGNATURE_HELP
             "quickFix" -> KotlinDraftAssistKind.ADD_MISSING_IMPORT
+            "definition" -> KotlinDraftAssistKind.DEFINITION
             "diagnostics" -> null
             else -> error("Unexpected Kotlin draft query")
         }
@@ -1582,7 +1584,8 @@ class DaemonSession(
         val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
             val overlay = parseIntelligenceOverlay(params.getValue("sourceAuthority").jsonObject, context.snapshot, "kotlin")
             val quickFix = operation == KotlinDraftAssistKind.ADD_MISSING_IMPORT
-            val verifyDocument = diagnostics || quickFix || "expectedDocumentVersion" in params || "expectedDocumentSha256" in params
+            val verifyDocument = diagnostics || quickFix || operation == KotlinDraftAssistKind.DEFINITION ||
+                "expectedDocumentVersion" in params || "expectedDocumentSha256" in params
             val stale = verifyDocument && !matchesKotlinDraftDocument(params, overlay, path)
             val documents = overlay.documents.map { it.path }.toSet()
             fun analyze(snapshot: ProjectSnapshot) = MixedKotlinReadService.analyzeDraft(
@@ -1665,6 +1668,17 @@ class DaemonSession(
                     put("contents", buildJsonArray { add(buildJsonObject {
                         put("format", "plain-text"); put("value", payload.signature)
                     }) })
+                }
+                is KotlinDraftAssistPayload.Definition -> {
+                    put("definitionOrigin", "upstream-kotlin-draft")
+                    put("completeness", "semantic")
+                    put("locations", JsonArray(listOf(intelligenceLocationToJson(payload.location))))
+                    put("jvmIdentity", buildJsonObject {
+                        put("kind", payload.identity.kind.name.lowercase())
+                        put("ownerBinaryName", payload.identity.ownerBinaryName)
+                        put("memberName", payload.identity.memberName)
+                        put("descriptor", payload.identity.descriptor)
+                    })
                 }
                 is KotlinDraftAssistPayload.SignatureHelp -> {
                     put("activeSignature", 0)
@@ -5611,6 +5625,7 @@ class DaemonSession(
                     "kotlinDraftMainDependencyHover" to true,
                     "kotlinDraftMainDependencySignatureHelp" to true,
                     "kotlinDraftMainDependencyAddMissingImport" to true,
+                    "kotlinDraftMainDependencyDefinition" to true,
                     "kotlinDraftSameSourceSetOverlaySignatureHelp" to true,
                     "kotlinDraftSameSourceSetOverlayAddMissingImport" to true,
                     "kotlinTestDraftSameSourceSetOverlayAddMissingImport" to true,

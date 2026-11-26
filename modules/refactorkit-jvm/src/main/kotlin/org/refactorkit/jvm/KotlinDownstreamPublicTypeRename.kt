@@ -229,13 +229,14 @@ internal object KotlinDownstreamPublicTypeRename {
         if (!documentAuthorityVerified) return KotlinDraftAssistResult.Refused(
             "kotlin.draftAuthorityStale", "Expected Kotlin document version and digest are required",
         )
-        val unsupported = KotlinDraftAssistResult.Refused(
+        val definition = kind == KotlinDraftAssistKind.DEFINITION
+        val unsupported = if (definition) KotlinDraftAssist.draftDefinitionUnavailable() else KotlinDraftAssistResult.Refused(
             "kotlin.draftShapeUnsupported", "The position has no proven Kotlin dependency member or positional call signature",
         )
         if (kind == KotlinDraftAssistKind.SIGNATURE_HELP && slot == null) return unsupported
         val text = overlay.document(path)?.content ?: return null
         val compiler = KotlinCompilerDiagnostics(toolchain)
-        var response: KotlinDraftAssistResult = KotlinDraftAssistResult.Refused(
+        var response: KotlinDraftAssistResult = if (definition) unsupported else KotlinDraftAssistResult.Refused(
             "kotlin.draftMainDependencyUnavailable", "The Kotlin MAIN dependency or consumer draft could not be compiled with a unique classpath origin",
         )
         compiler.compileLibrary(pair.library, cancellation) { jar, classes, catalogue ->
@@ -256,11 +257,18 @@ internal object KotlinDownstreamPublicTypeRename {
                 else point >= usage.location.range.start && point < usage.location.range.end
             }.distinct().singleOrNull() ?: return@compileLibrary
             val member = draftLibraryMember(catalogue, classes, binding) ?: return@compileLibrary
-            val signature = KotlinDraftAssist.signature(pair.library, member) ?: return@compileLibrary
-            val payload = if (slot == null) KotlinDraftAssistPayload.Hover(binding.location.range, signature.label)
-            else {
-                if (slot.openSuffixRange == null && slot.argumentCount != signature.parameters.size) return@compileLibrary
-                KotlinDraftAssistPayload.SignatureHelp(signature, slot.activeParameter)
+            val payload = if (definition) {
+                if (overlay.document(member.location.path) == null) return@compileLibrary
+                KotlinDraftAssistPayload.Definition(member.location, JdtJavaJvmIdentity(
+                    JdtJavaJvmIdentityKind.CALLABLE, binding.jvmOwner, binding.callableName, binding.jvmDescriptor,
+                ))
+            } else {
+                val signature = KotlinDraftAssist.signature(pair.library, member) ?: return@compileLibrary
+                if (slot == null) KotlinDraftAssistPayload.Hover(binding.location.range, signature.label)
+                else {
+                    if (slot.openSuffixRange == null && slot.argumentCount != signature.parameters.size) return@compileLibrary
+                    KotlinDraftAssistPayload.SignatureHelp(signature, slot.activeParameter)
+                }
             }
             val evidence = verified.attestation
             response = KotlinDraftAssistResult.Ready(

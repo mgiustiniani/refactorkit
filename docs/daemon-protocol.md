@@ -627,6 +627,19 @@ the attested overlay versions and hashes. A removed or unproven type
 returns `kotlin.missingImportUnavailable`. Competing candidates return
 `kotlin.missingImportAmbiguous`.
 
+Discover `kotlinDraftMainDependencyDefinition` for `kind: "definition"`
+with the same direct MAIN dependency overlay. Send the selected consumer
+version, digest, and UTF-16 position on a Kotlin member call. The ready
+response includes `definitionOrigin: "upstream-kotlin-draft"`,
+`draftMainDependencyScope`, and one `locations` entry whose range
+selects the declaration name in the captured library buffer. Its path
+appears in `sourceAuthority.documents` with that buffer's version and
+digest. The response also returns the bound `jvmIdentity` with
+`kind: "callable"`, `ownerBinaryName`, `memberName`, and `descriptor`.
+An unresolved or unproven call returns `kotlin.draftDefinitionUnavailable`.
+A stale expected document or overlay returns `kotlin.draftAuthorityStale`.
+An unrelated overlay document returns `kotlin.draftSourceSetScopeUnavailable`.
+
 Discover `kotlinDraftSameSourceSetOverlayDocuments` together with the
 advertised completion, hover, or diagnostics capability. Send the selected
 document and the other unsaved Kotlin files in the same

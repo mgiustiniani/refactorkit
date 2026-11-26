@@ -116,6 +116,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-completion-resolves-a-receiver-from-the-direct-main-dependency or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-call-assistance-uses-the-direct-main-dependency or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-missing-import-uses-the-direct-main-dependency or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-the-direct-main-dependency or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-diagnostics-use-the-direct-main-dependency-overlay or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-draft-diagnostics-report-compiler-ranges or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-int-to-long-preserves-test-bindings or " +
@@ -4096,6 +4097,14 @@ class KotlinDraftAssistSteps {
     @Then("the dependency draft import preserves the saved workspace")
     fun verifyDownstreamKotlinDraftImport() = verifyDownstreamKotlinDraftCompletion()
 
+    @When("the daemon resolves a Kotlin draft call into its direct MAIN dependency draft")
+    fun downstreamKotlinDraftDefinition() =
+        publicJvmRename(type = true, intConstructor = true, explicitImports = true, downstream = true,
+            draftDependencyDefinition = true)
+
+    @Then("the dependency draft definition preserves the saved workspace")
+    fun verifyDownstreamKotlinDraftDefinition() = verifyDownstreamKotlinDraftCompletion()
+
     private fun publicJvmRename(
         type: Boolean,
         intConstructor: Boolean = false,
@@ -4109,6 +4118,7 @@ class KotlinDraftAssistSteps {
         draftDependencyCompletion: Boolean = false,
         draftDependencyCallAssist: Boolean = false,
         draftDependencyImport: Boolean = false,
+        draftDependencyDefinition: Boolean = false,
     ) {
         val pkg = if (maven) "pkg" else "fixture"
         val javaName = if (maven) "Runner" else "Main"
@@ -4119,7 +4129,7 @@ class KotlinDraftAssistSteps {
         val ownerRoot = if (downstream) "lib/src/main/kotlin/$pkg" else kotlinRoot
         val declaration = "$ownerRoot/" + if (type) "Models.kt" else "PublicAnswers.kt"
         if (downstream) preparePublicDownstreamModules()
-        val peer = if (draftDependencyDiagnostics) prepareDraftPeerModule() else null
+        val peer = if (draftDependencyDiagnostics || draftDependencyDefinition) prepareDraftPeerModule() else null
         val java = javaRunner.substringBeforeLast('/') + (if (explicitImports) "/consumer" else "") + "/JavaPublicCaller.java"
         val caller = kotlinRoot + (if (explicitImports) "/consumer" else "") + "/KotlinPublicCaller.kt"
         val oldName = if (type) "PublicAnswer" else "publicSeed"
@@ -4245,6 +4255,11 @@ class KotlinDraftAssistSteps {
 
             val journal = root.resolve(".refactorkit/transactions")
             val authority = start()
+            if (draftDependencyDefinition) {
+                checkCapability("intelligence.query", "kotlinDraftMainDependencyDefinition")
+                verifyDraftDependencyDefinition(::call, authority, pkg, declaration, caller, checkNotNull(peer), inputs)
+                return@use
+            }
             if (draftDependencyImport) {
                 checkCapability("intelligence.query", "kotlinDraftMainDependencyAddMissingImport")
                 verifyDraftDependencyImport(::call, authority, pkg, declaration, caller, inputs)
@@ -4456,6 +4471,83 @@ class KotlinDraftAssistSteps {
         assertTrue(partial.getValue("references").jsonArray.isEmpty())
         assertEquals(broken, Files.readString(caller))
         Files.writeString(caller, original)
+    }
+
+    private fun verifyDraftDependencyDefinition(
+        call: (String, JsonObject) -> JsonObject,
+        authority: JsonObject,
+        pkg: String,
+        library: String,
+        caller: String,
+        peer: String,
+        inputs: Map<String, String>,
+    ) {
+        val declaration = "class DraftAnswer { /* 😀 */ fun render(count: Int, text: String): String = text.repeat(count) }"
+        val libraryDraft = inputs.getValue(library) + "\n$declaration\n"
+        val moved = inputs.getValue(library) + "\n\n\n$declaration\n"
+        val expression = "val draftResult = /* 😀 */ receiver.render(1, \"x\")"
+        val appDraft = inputs.getValue(caller) + "\nval receiver = $pkg.DraftAnswer()\n$expression\n"
+        val appSha = sha(appDraft.toByteArray(Charsets.UTF_8))
+        fun request(libVersion: Int, libText: String, withPeer: Boolean = false): JsonObject =
+            JsonObject(authority + buildJsonObject {
+                put("requestId", "dependency-definition-$libVersion")
+                put("kind", "definition")
+                put("languageId", "kotlin")
+                put("path", caller)
+                put("position", position(expression.indexOf("render") + 2, appDraft.lines().indexOf(expression)))
+                put("expectedDocumentVersion", 10)
+                put("expectedDocumentSha256", appSha)
+                put("sourceAuthority", buildJsonObject {
+                    put("kind", "immutable-editor-overlay")
+                    put("documents", buildJsonArray {
+                        add(buildJsonObject { put("path", library); put("version", libVersion); put("content", libText) })
+                        add(buildJsonObject { put("path", caller); put("version", 10); put("content", appDraft) })
+                        if (withPeer) add(buildJsonObject {
+                            put("path", peer); put("version", 1); put("content", Files.readString(root.resolve(peer)))
+                        })
+                    })
+                })
+            })
+        fun attest(text: String, version: Int): JsonElement {
+            val result = call("intelligence.query", request(version, text))
+            assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+            assertEquals(JsonPrimitive("upstream-kotlin-draft"), result["definitionOrigin"])
+            val scope = result.getValue("draftMainDependencyScope").jsonObject
+            assertEquals(JsonPrimitive(if (maven) "lib" else ":lib"), scope["ownerModuleId"])
+            assertEquals(JsonPrimitive(if (maven) "app" else ":app"), scope["consumerModuleId"])
+            val target = result.getValue("locations").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive(library), target["path"])
+            val row = text.lines().indexOf(declaration)
+            val column = declaration.indexOf("render")
+            assertEquals(buildJsonObject {
+                put("start", position(column, row)); put("end", position(column + "render".length, row))
+            }, target["range"])
+            assertEquals(buildJsonObject {
+                put("kind", "callable"); put("ownerBinaryName", "$pkg.DraftAnswer"); put("memberName", "render")
+                put("descriptor", "(ILjava/lang/String;)Ljava/lang/String;")
+            }, result["jvmIdentity"])
+            val source = result.getValue("sourceAuthority").jsonObject
+            val docs = source.getValue("documents").jsonArray.map { it.jsonObject }
+                .associateBy { it.getValue("path").jsonPrimitive.content }
+            assertEquals(setOf(library, caller), docs.keys)
+            assertEquals(JsonPrimitive(10), docs.getValue(caller)["version"])
+            assertEquals(JsonPrimitive(appSha), docs.getValue(caller)["contentSha256"])
+            assertEquals(JsonPrimitive(version), docs.getValue(library)["version"])
+            assertEquals(JsonPrimitive(sha(text.toByteArray(Charsets.UTF_8))), docs.getValue(library)["contentSha256"])
+            return source.getValue("overlayHash")
+        }
+        fun refuse(args: JsonObject, code: String) {
+            val result = call("intelligence.query", args)
+            assertEquals(JsonPrimitive("refused"), result["status"], result.toString())
+            assertEquals(JsonPrimitive(code), result["error"]?.jsonObject?.get("code"), result.toString())
+            assertFalse("locations" in result)
+        }
+        val first = attest(libraryDraft, 11)
+        refuse(JsonObject(request(12, moved) + ("expectedOverlayHash" to first)), "kotlin.draftAuthorityStale")
+        assertNotEquals(first, attest(moved, 12))
+        refuse(JsonObject(request(12, moved) + ("expectedDocumentVersion" to JsonPrimitive(9))), "kotlin.draftAuthorityStale")
+        refuse(request(13, moved.replace("fun render", "fun other")), "kotlin.draftDefinitionUnavailable")
+        refuse(request(14, moved, withPeer = true), "kotlin.draftSourceSetScopeUnavailable")
     }
 
     private fun verifyDraftDependencyImport(
