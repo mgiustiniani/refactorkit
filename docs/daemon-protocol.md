@@ -649,6 +649,13 @@ and single `locations` entry, with
 `definitionOrigin: "same-source-set-kotlin-draft"` and no dependency scope.
 The returned range selects the name in the attested draft.
 
+Discover `kotlinTestDraftSameSourceSetDefinition` for the equivalent query
+in an owning Kotlin TEST source set. The result keeps the local definition
+origin and adds `sourceSetKind: "test"` and `javaEvidence` attesting either
+temporary classes compiled from MAIN sources or verified MAIN build output.
+All captured buffers must belong to the selected TEST source set. A MAIN
+or peer buffer returns `kotlin.testDraftScopeUnavailable`.
+
 Discover `kotlinDraftSameSourceSetOverlayDocuments` together with the
 advertised completion, hover, or diagnostics capability. Send the selected
 document and the other unsaved Kotlin files in the same

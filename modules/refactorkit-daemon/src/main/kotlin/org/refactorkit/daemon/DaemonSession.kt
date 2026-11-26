@@ -5627,6 +5627,7 @@ class DaemonSession(
                     "kotlinDraftMainDependencyAddMissingImport" to true,
                     "kotlinDraftMainDependencyDefinition" to true,
                     "kotlinDraftSameSourceSetDefinition" to true,
+                    "kotlinTestDraftSameSourceSetDefinition" to true,
                     "kotlinDraftSameSourceSetOverlaySignatureHelp" to true,
                     "kotlinDraftSameSourceSetOverlayAddMissingImport" to true,
                     "kotlinTestDraftSameSourceSetOverlayAddMissingImport" to true,
