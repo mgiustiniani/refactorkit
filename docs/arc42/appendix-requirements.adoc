@@ -3441,6 +3441,16 @@ The reconciled source set covers twenty-eight feature documents, 60 repository-u
 |`@partial`. Linux candidate `b5ef6506f8182a4b575379dafd4d8fa696a579f5a00fe33aaccc8c2701ae05a4` passed two Cucumber examples and four packaged Maven and Gradle runs on JDK 21, before and after compilation.
 |The eight ranges and two digests match the saved fixture. A limit of two returns only the relevant digest and keeps the attested scope. A saved error in the downstream Kotlin caller omits the downstream scope while preserving the partial response. The sources, outputs and journal state are preserved. The packaged runs compared all 226 runtime files. The IDE accepted four Maven and Gradle scenarios and 40 steps before the first build on X11 (`run-Ez7BgF`) and KWin Wayland (`run-kanJuh`) with AppImage `c9c25e43`. Each backend compared all 226 runtime files. The references panel showed partial coverage for the evaluated consumer, landed the caret on all eight ranges, preserved sources and absent build outputs, and exited cleanly.
 
+|[[kotlin-upstream-main-type-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Navigate from a saved Kotlin constructor call to the owning Kotlin class in a direct MAIN dependency.
+|IDE and daemon consumers querying a saved constructor call with evaluated Maven or Gradle authority.
+|K2 binds the consumer constructor to the temporary library image and finds the class declaration by JVM identity. The result carries a UTF-16 range and a digest. Competing origins or disagreeing visible constructor signatures produce distinct refusals.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-construction-defines-the-upstream-kotlin-type`
+|Discover `kotlinSavedUpstreamKotlinDefinition`. The response uses `definitionOrigin: "upstream-kotlin-source"` and constructor identity `<init>(I)V`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-mixed-references.feature[Saved Kotlin intelligence features]
+|`@partial`. Linux candidate `dc3e21668d038d10300e5d17348eb3e55ae104940e309e16178c0c89fd3334cf` passed eight packaged Maven and Gradle replays on JDK 21. The cold and warm reads navigate to the exact class. Both providers refuse a competing classpath JAR and a visible binary with a different constructor signature. The previous upstream Java definition passes on the same candidate.
+|The IDE accepted four Maven and Gradle scenarios and 40 steps before the first build. X11 `run-euk5tp` and KWin Wayland `run-OwsvTe` used AppImage `59bd7f90`. Both verified all 226 runtime files, the exact declaration range, digest and constructor descriptor. A draft in the target stayed intact, and navigation succeeded after restoring it. Sources and absent build outputs were preserved, and all processes exited.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.

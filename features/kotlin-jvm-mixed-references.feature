@@ -245,3 +245,14 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
       | build        |
       | Maven        |
       | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-construction-defines-the-upstream-kotlin-type
+  Scenario Outline: Saved Kotlin construction defines the upstream Kotlin type
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon requests the definition of a saved downstream Kotlin constructor call
+    Then the exact upstream Kotlin class is attested without project writes
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

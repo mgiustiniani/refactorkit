@@ -2042,11 +2042,15 @@ class KotlinDraftAssistSteps {
         }
     }
 
-    private fun prepareSavedKotlinCycle(javaBroken: Boolean = false) {
+    private fun removeFixtureOutputs() {
         Files.walk(root).use { entries ->
             entries.filter { it != root && Files.isDirectory(it) && it.fileName.toString() in setOf("target", "build") }
                 .toList()
         }.forEach { check(it.toFile().deleteRecursively()) }
+    }
+
+    private fun prepareSavedKotlinCycle(javaBroken: Boolean = false) {
+        removeFixtureOutputs()
         val bridge = root.resolve(if (maven) "app/src/main/java/pkg/Runner.java" else "lib/src/main/java/fixture/Helper.java")
         var java = Files.readString(bridge).trimEnd()
         if (!maven) {
@@ -4365,6 +4369,7 @@ class KotlinDraftAssistSteps {
     }
 
     private fun preparePublicDownstreamModules() {
+        removeFixtureOutputs()
         Files.deleteIfExists(root.resolve(path))
         if (maven) {
             val app = root.resolve("app/pom.xml")
