@@ -28,7 +28,7 @@ sealed interface MixedKotlinReadResult {
     data class Available(
         val compiler: KotlinCompilerDiagnosticsResult,
         val javaPaths: Set<Path>,
-        val javaOutputHash: String,
+        val javaOutputHash: String?,
     ) : MixedKotlinReadResult
 
     data class Refused(val code: String, val message: String) : MixedKotlinReadResult
@@ -86,11 +86,10 @@ object MixedKotlinReadService {
             file.languageId == "kotlin" && file.path.toString().endsWith(".kt") &&
                 kotlinOwner.sourceSet.sourceRoots.any(file.path::startsWith)
         }
-        if (javaSources.isEmpty() ||
-            (javaSources + kotlinSources).any { file ->
-                (javaSet.generatedSourceRoots + sourceSet.generatedSourceRoots).any(file.path::startsWith)
-            }
-        ) return unavailable("Mixed JVM reads require owned, non-generated Java and Kotlin sources")
+        val generatedRoots = javaSet.generatedSourceRoots + sourceSet.generatedSourceRoots
+        if ((javaSources + kotlinSources).any { file -> generatedRoots.any(file.path::startsWith) }) {
+            return unavailable("Bound Kotlin reads require non-generated sources")
+        }
 
         val workspace = snapshot.workspace.root
         val ownOutputs = sourceSet.outputDirectories.map { workspace.resolve(it).normalize() }.toSet()
@@ -105,13 +104,30 @@ object MixedKotlinReadService {
             buildModels = listOf(model.copy(modules = listOf(module.copy(sourceSets = listOf(compilerSet))))),
         )
         val kotlinSnapshot = KotlinJvmBuildModelIntegration.attach(scoped, toolchain)
+        val compiler = KotlinCompilerDiagnostics(toolchain)
+        if (javaSources.isEmpty()) {
+            val visibleRoots = environment.sourceRoots + kotlinEnvironment.sourceRoots
+            val visibleJava = snapshot.files.any { file ->
+                file.languageId == "java" && visibleRoots.any(file.path::startsWith)
+            }
+            val workspaceInputs = compilerSet.classpathEntries.any { workspace.resolve(it).normalize().startsWith(workspace) }
+            if (visibleJava || workspaceInputs) {
+                return unavailable("The selected source set has Java or workspace inputs without owned Java compilation evidence")
+            }
+            val result = compiler.analyze(kotlinSnapshot)
+            if (cancellation.isCancellationRequested()) return cancelled()
+            if (result.attestation.snapshotHash != kotlinSnapshot.hash) {
+                return unavailable("The Kotlin compiler returned no scope-bound evidence")
+            }
+            return MixedKotlinReadResult.Available(result, emptySet(), null)
+        }
         var result: KotlinCompilerDiagnosticsResult? = null
         var binaryCollision = false
         val java = JavaEphemeralCompiler().compile(scoped) { javaJar ->
             if (!cancellation.isCancellationRequested()) {
                 binaryCollision = hasJavaClassCollision(javaJar, compilerSet.classpathEntries, workspace)
                 if (!binaryCollision) {
-                    result = KotlinCompilerDiagnostics(toolchain).analyzeWithAdditionalClasspath(kotlinSnapshot, listOf(javaJar))
+                    result = compiler.analyzeWithAdditionalClasspath(kotlinSnapshot, listOf(javaJar))
                 }
             }
         }

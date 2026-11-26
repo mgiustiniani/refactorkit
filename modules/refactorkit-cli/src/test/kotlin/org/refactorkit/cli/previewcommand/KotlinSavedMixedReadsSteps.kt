@@ -17,6 +17,8 @@ import org.refactorkit.daemon.DaemonSession
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -27,6 +29,7 @@ class KotlinSavedMixedReadsSteps {
     private lateinit var kotlinPath: String
     private lateinit var javaPath: String
     private var maven = false
+    private var token = "fromJava"
     private lateinit var diagnostics: JsonObject
     private lateinit var definition: JsonObject
     private lateinit var contextHash: JsonPrimitive
@@ -44,9 +47,9 @@ class KotlinSavedMixedReadsSteps {
         root = Files.createDirectory(temp.resolve("project"))
         maven = layout.startsWith("Maven ")
         val folder = when (layout) {
-            "Gradle mixed module" -> "gradle-single"
+            "Gradle mixed module", "Gradle Kotlin only", "Gradle opaque Java classpath" -> "gradle-single"
             "Gradle mixed multimodule" -> "gradle-multimodule-baseline"
-            "Maven mixed reactor", "Maven saved Kotlin error" -> "maven-reactor-baseline"
+            "Maven mixed reactor", "Maven saved Kotlin error", "Maven Kotlin only reactor" -> "maven-reactor-baseline"
             else -> error("Unknown mixed JVM layout: $layout")
         }
         val input = Path.of(setting("FIXTURES")).resolve(folder).resolve("project")
@@ -70,6 +73,28 @@ class KotlinSavedMixedReadsSteps {
         if (layout == "Maven saved Kotlin error") {
             val kotlin = root.resolve(kotlinPath)
             Files.writeString(kotlin, Files.readString(kotlin) + "\nval broken: Int = \"wrong\"\n")
+        }
+        if ("Kotlin only" in layout || layout == "Gradle opaque Java classpath") {
+            Files.delete(root.resolve(javaPath))
+            val binary = if (maven) root.resolve("app/target/classes/pkg/Runner.class")
+                else root.resolve("build/classes/java/main/fixture/Main.class")
+            if (layout == "Gradle opaque Java classpath") {
+                JarOutputStream(Files.newOutputStream(root.resolve("opaque.jar"))).use { jar ->
+                    jar.putNextEntry(JarEntry("fixture/Main.class"))
+                    Files.copy(binary, jar)
+                    jar.closeEntry()
+                }
+                Files.writeString(root.resolve("build.gradle"), "\ndependencies { implementation files('opaque.jar') }\n",
+                    java.nio.file.StandardOpenOption.APPEND)
+            } else {
+                token = "localValue"
+                val kotlin = root.resolve(kotlinPath)
+                val packageLine = Files.readAllLines(kotlin).first()
+                Files.writeString(kotlin, "$packageLine\nobject Greeter {\n" +
+                    "    fun message(): String = localValue()\n" +
+                    "    private fun localValue(): String = \"java-kotlin\"\n}\n")
+            }
+            Files.delete(binary)
         }
         before = images()
     }
@@ -111,8 +136,8 @@ class KotlinSavedMixedReadsSteps {
                 put("semanticLease", kotlin.getValue("semanticLease")); put("javaContext", authority)
             }
             val lines = Files.readAllLines(root.resolve(kotlinPath))
-            val line = lines.indexOfFirst { "fromJava" in it }
-            val column = lines[line].indexOf("fromJava") + 1
+            val line = lines.indexOfFirst { token in it }
+            val column = lines[line].indexOf(token) + 1
             diagnostics = call("kotlin.diagnostics", JsonObject(common + ("requestId" to JsonPrimitive("mixed-diagnostics"))))
             definition = call("intelligence.query", JsonObject(common + buildJsonObject {
                 put("requestId", "mixed-definition"); put("kind", "definition"); put("languageId", "kotlin")
@@ -129,22 +154,41 @@ class KotlinSavedMixedReadsSteps {
             val method = methods.single { it["name"]?.jsonPrimitive?.content == name }
             assertEquals(JsonPrimitive(true), method.getValue("features").jsonObject["mixedJvmJavaContext"], name)
         }
+        if (outcome == "mixed Java authority unavailable") {
+            assertEquals("refused", diagnostics["status"]?.jsonPrimitive?.content, diagnostics.toString())
+            val code = JsonPrimitive("kotlin.mixedContextUnavailable")
+            assertEquals(code, diagnostics.getValue("failure").jsonObject["code"])
+            assertTrue(diagnostics.getValue("diagnostics").jsonArray.isEmpty())
+            assertEquals("refused", definition["status"]?.jsonPrimitive?.content, definition.toString())
+            assertEquals(code, definition.getValue("error").jsonObject["code"])
+            assertFalse("locations" in definition)
+            assertPreserved()
+            return
+        }
         assertEquals("ready", diagnostics["status"]?.jsonPrimitive?.content, diagnostics.toString())
         assertEquals(contextHash, diagnostics["contextHash"])
-        assertTrue(diagnostics["ephemeralClasspathHash"]?.jsonPrimitive?.content?.matches(Regex("[a-f0-9]{64}")) == true)
+        val kotlinOnly = outcome == "exact Kotlin method"
+        if (kotlinOnly) {
+            assertEquals(JsonPrimitive("no-java-sources"), diagnostics["javaEvidence"])
+            assertFalse("ephemeralClasspathHash" in diagnostics)
+        } else {
+            assertTrue(diagnostics["ephemeralClasspathHash"]?.jsonPrimitive?.content?.matches(Regex("[a-f0-9]{64}")) == true)
+        }
         val records = diagnostics.getValue("diagnostics").jsonArray.map { it.jsonObject }
-        if (outcome == "exact Java method") {
+        if (outcome in setOf("exact Java method", "exact Kotlin method")) {
             assertFalse(records.any { it["severity"]?.jsonPrimitive?.content == "error" }, diagnostics.toString())
             assertEquals("ready", definition["status"]?.jsonPrimitive?.content, definition.toString())
             assertEquals(contextHash, definition["contextHash"])
-            val lines = Files.readAllLines(root.resolve(javaPath))
-            val line = lines.indexOfFirst { "fromJava" in it }
-            val column = lines[line].indexOf("fromJava")
+            val target = if (kotlinOnly) kotlinPath else javaPath
+            val lines = Files.readAllLines(root.resolve(target))
+            val declaration = if (kotlinOnly) "fun $token" else token
+            val line = lines.indexOfFirst { declaration in it }
+            val column = lines[line].indexOf(token)
             val expected = buildJsonObject {
-                put("path", javaPath)
+                put("path", target)
                 put("range", buildJsonObject {
                     put("start", buildJsonObject { put("line", line); put("character", column) })
-                    put("end", buildJsonObject { put("line", line); put("character", column + "fromJava".length) })
+                    put("end", buildJsonObject { put("line", line); put("character", column + token.length) })
                 })
             }
             assertEquals(expected, definition.getValue("locations").jsonArray.single())
@@ -156,6 +200,10 @@ class KotlinSavedMixedReadsSteps {
                 it["message"]?.jsonPrimitive?.content?.contains("Unresolved reference") == false }, diagnostics.toString())
             assertTrue(records.any { it["severity"]?.jsonPrimitive?.content == "error" }, diagnostics.toString())
         }
+        assertPreserved()
+    }
+
+    private fun assertPreserved() {
         assertEquals(before, images())
         assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
     }

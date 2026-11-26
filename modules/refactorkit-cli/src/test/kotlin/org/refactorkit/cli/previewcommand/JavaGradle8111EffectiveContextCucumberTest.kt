@@ -19,6 +19,7 @@ import org.junit.platform.suite.api.Suite
     key = FILTER_TAGS_PROPERTY_NAME,
     value = "@REQ-JAVA-GRADLE-KOTLIN-OWNERSHIP-001#saved-kotlin-diagnostics-use-the-evaluated-gradle-kotlin-roots or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-jvm-reads-bind-kotlin-to-java-compiler-evidence or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#bound-kotlin-reads-select-compiler-evidence-without-java-sources or " +
         "@REQ-JAVA-KOTLIN-DEFINITION-002#saved-java-definition-follows-the-owned-kotlin-gradle-project-artifact or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-composite-resync-retains-parent-owned-artifacts-after-run or " +
         "@REQ-JAVA-GRADLE-CONTEXT-001#gradle-selected-context-retains-build-tree-project-path-across-compilation or " +

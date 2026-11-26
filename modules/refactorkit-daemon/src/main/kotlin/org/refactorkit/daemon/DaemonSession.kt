@@ -3777,7 +3777,7 @@ class DaemonSession(
         if (toolchain == null || requestedLease != kotlinSemanticLease) return kotlinDiagnosticsRefusal(
             requestId, requestedLease, current.hash, "kotlin.diagnosticsSessionStale", "Kotlin semantic lease is missing or stale",
         )
-        var mixedContextHash: String? = null
+        var mixedEvidence: Pair<String, MixedKotlinReadResult.Available>? = null
         val result = if ("javaContext" in p) {
             val path = protocolRelativePath(p.string("path") ?: missing("path"))
             val root = current.workspace.root
@@ -3789,7 +3789,7 @@ class DaemonSession(
                     is MixedKotlinReadResult.Refused ->
                         return kotlinDiagnosticsRefusal(requestId, requestedLease, current.hash, mixed.code, mixed.message)
                     is MixedKotlinReadResult.Available -> {
-                        mixedContextHash = read.context.view.contextHash
+                        mixedEvidence = read.context.view.contextHash to mixed
                         mixed.compiler
                     }
                 }
@@ -3807,10 +3807,11 @@ class DaemonSession(
             put("status", status)
             put("semanticLease", requestedLease)
             put("snapshotHash", current.hash)
-            mixedContextHash?.let { hash ->
+            mixedEvidence?.let { (hash, evidence) ->
                 put("contextHash", hash)
                 put("providerSnapshotHash", result.attestation.snapshotHash)
-                put("ephemeralClasspathHash", result.attestation.ephemeralClasspathHash)
+                put("javaEvidence", if (evidence.javaOutputHash == null) "no-java-sources" else "saved-source-classes")
+                result.attestation.ephemeralClasspathHash.takeIf(String::isNotEmpty)?.let { put("ephemeralClasspathHash", it) }
             }
             put("backend", result.attestation.backend)
             put("toolchainProjectionHash", result.attestation.toolchainProjectionHash)

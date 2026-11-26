@@ -160,12 +160,19 @@ on either request. Definition additionally uses `kind: "definition"`,
 `languageId: "kotlin"`, `sourceAuthority: {"kind":"saved-snapshot"}` and the
 zero-based UTF-16 position.
 
-This read compiles the selected main source set's Java sources in a disposable
-overlay with annotation processing disabled and passes that evidence to K2.
-The definition response joins a compiler-resolved JVM identity to one
-source declaration. Diagnostics return `contextHash`,
-`providerSnapshotHash` and `ephemeralClasspathHash`. A `ready` response can
-include compiler errors from the saved Kotlin source. The selected main
+For a qualified mixed source set, the read compiles its saved Java sources in
+a disposable overlay with annotation processing disabled and passes that
+evidence to K2. The definition response joins a compiler-resolved JVM identity
+to one source declaration. A qualified Kotlin-only source set uses K2 directly
+when it has no visible Java sources and no unqualified workspace classpath
+entries. The same request works in both cases. Unknown Java or workspace inputs
+retain the typed refusal `kotlin.mixedContextUnavailable`.
+
+Context-bound diagnostics return `contextHash` and `providerSnapshotHash`.
+The `javaEvidence` field is `saved-source-classes` for the mixed route and
+`no-java-sources` for the Kotlin-only route. `ephemeralClasspathHash` is
+present when the compiler attests the disposable Java classes. A `ready`
+response can include compiler errors from the saved Kotlin source. The selected main
 source set may belong to one module of an evaluated Gradle or Maven reactor.
 Cross-module Kotlin callers of Java, generated sources, script hosts and
 editor drafts require further qualification.
