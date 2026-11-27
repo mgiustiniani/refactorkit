@@ -1211,9 +1211,38 @@ bindings of proven homonyms. The existing private rename Apply and lease
 rebind capabilities cover the same plan. Rollback reports the clean
 diagnostics of the exact verified pre-image. TEST keeps its own
 `sourceSetKind` and `javaEvidence`. Custom accessors, delegates, callable
-references, compound updates, potential non-Kotlin consumers and ambiguous
-bindings remain outside this scope.
+references, potential non-Kotlin consumers and ambiguous bindings remain
+outside this scope.
 See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-private-top-level-property-rename).
+
+Discover `kotlinSavedPrivateTopLevelReadWritePropertyCursorRename` in MAIN
+or `kotlinSavedTestPrivateTopLevelReadWritePropertyCursorRename` in TEST
+for an ordinary private top-level `Int var` with proven read-write updates.
+The same saved cursor may select the declaration or a proven access.
+FIR must bind the same property for reading and assigning, and resolve the
+primitive Int operator for `+=`, prefix or postfix `++`, or prefix or
+postfix `--`. Each read-write access contributes one edit.
+Preview reports the positive `provenReadWriteTokenCount` alongside the
+total `provenRenameTokenCount`. Require
+`kotlinSavedPrivateTopLevelReadWritePropertyRenameVerifiedApply` or
+`kotlinSavedTestPrivateTopLevelReadWritePropertyRenameVerifiedApply` before
+applying that plan. Unproven operators, overloaded operators and
+`plusAssign` refuse. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-private-compound-property-rename).
+
+Discover `kotlinSavedPrivateMemberPropertyCursorRename` in MAIN or
+`kotlinSavedTestPrivateMemberPropertyCursorRename` in TEST for an ordinary
+`private val` or `private var` with an initializer and implicit
+accessors in the body of a top-level class. The same request targets its
+declaration, a read or a simple assignment in the saved file. The plan
+reports `propertyDeclarationKind: "member"` and omits
+`provenReadWriteTokenCount`. Require
+`kotlinSavedPrivateMemberPropertyRenameVerifiedApply` or
+`kotlinSavedTestPrivateMemberPropertyRenameVerifiedApply` for this plan.
+The gate rechecks the same owner, declaration shape and bound accesses
+after staging. Proven homonyms in other owners retain their original
+bindings. Constructor properties and compound member updates refuse.
+Lease rebind and rollback use the existing private rename path for both
+extensions. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-private-member-property-rename).
 
 `refactor.apply` accepts the `planId`, the exact preview
 `expectedSnapshotHash` and `javaContext`, plus the active Kotlin
