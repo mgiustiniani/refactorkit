@@ -49,6 +49,11 @@ enum class KotlinDraftPropertyReferenceAccess(val protocolId: String) {
     DECLARATION("declaration"),
 }
 
+data class KotlinDraftMutablePropertyReferences(
+    val declarationKind: KotlinPlainPropertyKind,
+    val accesses: Map<SourceLocation, KotlinDraftPropertyReferenceAccess>,
+)
+
 sealed interface KotlinDraftAssistPayload {
     data class Diagnostics(val path: Path, val items: List<Diagnostic>, val total: Int) : KotlinDraftAssistPayload
     data class AddMissingImport(val path: Path, val qualifiedName: String, val edit: TextEdit) : KotlinDraftAssistPayload
@@ -59,7 +64,7 @@ sealed interface KotlinDraftAssistPayload {
         val locations: List<SourceLocation>,
         val contentSha256: Map<Path, String>,
         val total: Int,
-        val mutablePropertyAccess: Map<SourceLocation, KotlinDraftPropertyReferenceAccess>? = null,
+        val mutableProperty: KotlinDraftMutablePropertyReferences? = null,
     ) : KotlinDraftAssistPayload
     data class Definition(
         val location: SourceLocation,
@@ -632,7 +637,7 @@ object KotlinDraftAssist {
             }
         }.distinctBy { it.id }.singleOrNull() ?: return null
         val declaration = compiler.declarations[target.id] ?: return null
-        val isMutableProperty = declaration.plainPropertyKind == KotlinPlainPropertyKind.MUTABLE_MEMBER
+        val mutableKind = declaration.plainPropertyKind?.takeIf { it.isMutable }
         val ids = when (target.kind) {
             Symbol.Kind.FUNCTION -> {
                 if (!declaration.isTopLevelFunction &&
@@ -641,9 +646,8 @@ object KotlinDraftAssist {
                 setOf(target.id)
             }
             Symbol.Kind.PROPERTY -> {
-                val kind = declaration.plainPropertyKind ?: return null
-                if (kind == KotlinPlainPropertyKind.MUTABLE_CONSTRUCTOR) return null
-                if (isMutableProperty && selectedUsages.any {
+                if (declaration.plainPropertyKind == null) return null
+                if (mutableKind != null && selectedUsages.any {
                     it.targetId == target.id && it.propertyAccess.toDraftAccess() == null
                 }) return null
                 if (!declaration.isTopLevelDeclaration) {
@@ -671,16 +675,19 @@ object KotlinDraftAssist {
 
         val uses = compiler.usages.filter { it.targetId in ids }
         val declarationLocation = target.location.takeIf { includeDeclaration }
-        val mutablePropertyAccess = if (isMutableProperty) buildMap<SourceLocation, KotlinDraftPropertyReferenceAccess> {
-            uses.forEach { use ->
-                use.propertyAccess.toDraftAccess()?.let { put(use.location, it) }
+        val mutableProperty = mutableKind?.let { kind ->
+            val accesses = buildMap<SourceLocation, KotlinDraftPropertyReferenceAccess> {
+                uses.forEach { use ->
+                    use.propertyAccess.toDraftAccess()?.let { put(use.location, it) }
+                }
+                declarationLocation?.let { put(it, KotlinDraftPropertyReferenceAccess.DECLARATION) }
             }
-            declarationLocation?.let { put(it, KotlinDraftPropertyReferenceAccess.DECLARATION) }
-        } else null
-        val locations = mutablePropertyAccess?.keys?.toList() ?: uses.map { it.location } + listOfNotNull(declarationLocation)
+            KotlinDraftMutablePropertyReferences(kind, accesses)
+        }
+        val locations = mutableProperty?.accesses?.keys?.toList() ?: uses.map { it.location } + listOfNotNull(declarationLocation)
         val paths = locations.mapTo(mutableSetOf(path, target.location.path)) { it.path }
         if (MixedKotlinReadService.draftScopeRefusal(snapshot, path, paths) != null) return null
-        return referencePayload(snapshot, locations, limit)?.copy(mutablePropertyAccess = mutablePropertyAccess)
+        return referencePayload(snapshot, locations, limit)?.copy(mutableProperty = mutableProperty)
     }
 
     private fun KotlinCompilerPropertyAccess?.toDraftAccess(): KotlinDraftPropertyReferenceAccess? = when (this) {
@@ -700,7 +707,7 @@ object KotlinDraftAssist {
         val propertyEvidence = compiler.declarations[property.id] ?: return null
         val parameterEvidence = compiler.declarations[parameter.id] ?: return null
         return property.takeIf {
-            propertyEvidence.plainPropertyKind == KotlinPlainPropertyKind.CONSTRUCTOR &&
+            propertyEvidence.plainPropertyKind in setOf(KotlinPlainPropertyKind.CONSTRUCTOR, KotlinPlainPropertyKind.MUTABLE_CONSTRUCTOR) &&
                 parameter.location == property.location && parameter.name == property.name &&
                 parameterEvidence.jvmName == "<init>" && parameterEvidence.jvmOwner == propertyEvidence.jvmOwner
         }

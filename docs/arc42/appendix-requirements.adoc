@@ -3793,6 +3793,28 @@ AppImage `df3521c2` passed four scenarios and 40 steps per backend on X11 (`run-
 |The tests verified five locations reduced to four after removing += from the companion, preserved two reads and the other two updates, and excluded unsupported compounds and homonyms. Source and build output bytes were preserved.
 AppImage `df3521c2` passed four scenarios and 40 steps per backend on X11 (`run-itlyV8`) and KWin Wayland (`run-p9YA1S`). All 226 files matched on each backend. Both runs exited without surviving processes.
 
+|[[kotlin-draft-mutable-constructor-property-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Go to Definition from a read or simple assignment to a Kotlin primary-constructor var in the owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable overlay and an evaluated Maven or Gradle context.
+|FIR binds both accesses to the same property identity and keeps the same-named parameter separate. The exact name range follows the effective saved or draft declaration.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-mutable-constructor-property`
+|Discover `kotlinDraftSameSourceSetMutableConstructorPropertyDefinition` or `kotlinTestDraftSameSourceSetMutableConstructorPropertyDefinition`. The result reports `propertyDeclarationKind: "constructor"` and `propertyMutability: "var"`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `1f0d89dc3eecc6692ac2ac0166f139c5c76723a96121522fc9a693ff2340bd8f` passed six Cucumber examples, six packaged Maven and Gradle replays and two property-definition regressions on JDK 21.
+|The tests verified the same identity and exact saved or draft range from both accesses, refusal after removal and for named labels or compound writes, and preservation of source and output bytes.
+AppImage `f2263fbd` passed four scenarios and 40 steps per backend on X11 (`run-ycXjO9`) and KWin Wayland (`run-vwbfnC`). All 226 runtime files matched on each backend. Both runs exited without surviving processes.
+
+|[[kotlin-draft-mutable-constructor-property-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find usages of a Kotlin primary-constructor var from its shared declaration name or a read or simple assignment in its owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable overlay and an evaluated Maven or Gradle context.
+|K2 proves the property and access kind separately from the constructor parameter. Partial results carry exact ranges and digests for effective sources, including the declaration at most once when requested.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-mutable-constructor-property`
+|Discover `kotlinDraftSameSourceSetMutableConstructorPropertyReferences` or `kotlinTestDraftSameSourceSetMutableConstructorPropertyReferences`. The result reports `constructor`, `var` and per-location access labels. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `c9b1fe4c3666b5b4b5b753833ba4b1d58064ba824d845901d819c23f41db646c` passed six Cucumber examples, six packaged Maven and Gradle replays and two navigation and reference regressions on JDK 21. All 226 runtime files matched.
+|The tests verified read/write/read reduced to read/read, property selection at the declaration and assignment target, one optional declaration, named labels and unsupported updates excluded, and source and build output bytes preserved.
+AppImage `f2263fbd` passed four scenarios and 40 steps per backend on X11 (`run-TBwM8T`) and KWin Wayland (`run-wb2hxi`). All 226 runtime files matched on each backend. Both runs exited without surviving processes.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.

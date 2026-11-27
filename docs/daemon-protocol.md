@@ -769,6 +769,18 @@ Unsupported updates, including `plusAssign` and overloaded operators,
 refuse when selected and are omitted from the partial results.
 See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-read-write-property-references).
 
+Discover `kotlinDraftSameSourceSetMutableConstructorPropertyReferences`
+in MAIN or `kotlinTestDraftSameSourceSetMutableConstructorPropertyReferences`
+in TEST for a primary-constructor `var` with implicit accessors. Select the
+shared declaration name, a qualified read or a simple assignment target.
+The result reports `propertyDeclarationKind: "constructor"` and
+`propertyMutability: "var"`. Locations carry `accessKind: "read"`,
+`"write"` or `"declaration"`. K2 binds named constructor arguments to the
+parameter identity, so they are excluded. Compound updates refuse when
+selected and are omitted from partial results. The declaration is
+included once if requested. The same overlay and per-path digests apply.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-mutable-constructor-property-references).
+
 Discover `kotlinDraftDownstreamMainTypeReferences` for a Kotlin MAIN class
 declared in the captured library buffer and used by one direct evaluated
 MAIN consumer. Include at least one Kotlin buffer from each source set.
@@ -833,6 +845,17 @@ and `propertyMutability: "var"`. The declaration range, identity, saved
 digest and overlay authority follow the existing mutable-property
 response. Simple reads and assignments retain their existing response.
 See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-read-write-property-definition).
+
+Discover `kotlinDraftSameSourceSetMutableConstructorPropertyDefinition`
+in MAIN or `kotlinTestDraftSameSourceSetMutableConstructorPropertyDefinition`
+in TEST for a qualified read or a simple assignment to a primary-constructor
+`var` with implicit accessors in a top-level class. The result reports
+`propertyDeclarationKind: "constructor"` and `propertyMutability: "var"`.
+A read and write resolve to the same JVM identity and the name range in
+the effective saved or draft source. Named argument labels, ordinary
+parameters and unsupported compound updates refuse. The existing
+source authority and TEST separation apply.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-mutable-constructor-property-definition).
 
 Discover `kotlinDraftSavedUpstreamJavaDefinition` for a Kotlin MAIN
 draft calling a public static method in its direct Java-only MAIN
