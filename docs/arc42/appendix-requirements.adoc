@@ -3611,6 +3611,18 @@ The IDE accepted four scenarios and 40 steps in AppImage `073fc625` on X11 (`run
 |link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
 |`@partial`. Linux candidate `2880b06760b124bf1cdd03d959dd11de9a7980def400c9bfee1888b09b99bfa2` passed two Cucumber examples and two packaged cold replays on Maven and Gradle with JDK 21. Both replayed the saved downstream Kotlin/Java type references on the same ZIP.
 |Both replays matched all 226 runtime files. They verified draft and saved UTF-16 locations, rejected the wrong overload and stale overlay, removed a reference when only the companion draft changed, and left inputs and build outputs untouched. Empty results, declaration inclusion and explicit truncation were verified.
+The IDE accepted four scenarios and 40 steps on X11 (`run-ZirKdN`) and KWin Wayland (`run-W2N0qY`) with AppImage `6a6735a5`. Both backends verified all 226 runtime files, the three original locations, immediate invalidation and two locations after the companion changed, unchanged saved bytes and outputs, and clean shutdown.
+
+|[[kotlin-draft-test-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find uses of a Kotlin top-level function in its owning TEST source set from an unsaved buffer.
+|IDE and daemon consumers with evaluated Maven or Gradle and an immutable editor overlay.
+|The isolated TEST compiler binds the cursor and occurrences against attested MAIN using the effective TEST classpath. Each returned draft or saved location carries its own content digest.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-use-the-owning-test-source-set`
+|Discover `kotlinTestDraftSameSourceSetReferences`. Ready reports partial coverage, `sourceSetKind: test` and the MAIN evidence. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `fa72de5cd71e858c35cbb85a2c6e38aca40231f7c44931abacb99383a9bf2337` passed four Cucumber examples and four packaged replays on JDK 21 for Maven CUSTOM test and Gradle TEST with and without prior MAIN outputs. Two MAIN draft references regressions passed on the same ZIP.
+|All 226 runtime files matched. Both build tools verified a TEST-only JAR, precise draft and saved UTF-16 ranges and digests, removal of a captured occurrence, refusal of staleness and a mixed MAIN/TEST overlay, and preservation of workspace inputs and outputs.
+The IDE accepted four scenarios and 40 steps on X11 (`run-INdGnt`) and KWin Wayland (`run-PsEZIo`) with AppImage `4810bc6c`. Both backends verified all 226 runtime files, range and digest evidence, three to two occurrences before and after the MAIN build, refusal of a MAIN buffer, preservation of build outputs and clean shutdown.
 
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
