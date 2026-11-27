@@ -174,6 +174,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-property-rename-updates-direct-downstream-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-property-navigates-the-direct-main-dependency or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-java-accessors-define-the-upstream-kotlin-property or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-member-function or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-parameters-and-local-variables or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-private-top-level-properties or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-top-level-property-with-primitive-updates or " +
@@ -3669,6 +3670,7 @@ class KotlinDraftAssistSteps {
         val companionDraft = case.startsWith("companion-test")
         val inferredOpen = case.startsWith("inferred-open-test")
         val testRename = case.startsWith("test-rename-")
+        val memberFunctionTestRename = case.startsWith("test-rename-member-function-")
         val lexicalTestRename = case.startsWith("test-rename-lexical-")
         val propertyTestRename = case.startsWith("test-rename-property-")
         val propertyCase = when {
@@ -3816,7 +3818,11 @@ class KotlinDraftAssistSteps {
             "private fun ownedSeed(): String = Greeter.message() + fixture.testonly.TestOnly.token()",
             "private object Peer { fun ownedSeed(): String = \"same-name\" }",
             "fun callTest(): String = /* 😀 */ ownedSeed() + Peer.ownedSeed()")
-        if (propertyTestRename) {
+        if (memberFunctionTestRename) {
+            writePrivateMemberFunctionFixture(root.resolve(testPath), "package $namespace",
+                "fun testScopeEvidence() = fixture.testonly.TestOnly.token()")
+            Files.writeString(root.resolve(mainCaller), "package $namespace\nclass MainMemberPeer { fun calculate(value: Int) = value }\n")
+        } else if (propertyTestRename) {
             writePrivatePropertyRenameFixture(root.resolve(testPath), "package $namespace", "fixture.testonly.TestOnly.token().length + Greeter.message().length", propertyCase)
             Files.writeString(root.resolve(mainCaller), "package $namespace\nprivate val renameSeed = 11\nfun mainDecoy() = renameSeed\n")
             Files.writeString(root.resolve(testPath).resolveSibling("SeparateTest.kt"),
@@ -4099,6 +4105,11 @@ class KotlinDraftAssistSteps {
             }
             if (testDelete) {
                 verifyKotlinTestDelete(daemon, start, authority, testPath, unused, case)
+                return@withSavedRefactoringDaemon
+            }
+            if (memberFunctionTestRename) {
+                val evidence = if (case.endsWith("-warm")) "attested-main-output" else "saved-main-source-classes"
+                verifyPrivateMemberFunctionRename(daemon, start, authority, testPath, evidence)
                 return@withSavedRefactoringDaemon
             }
             if (propertyTestRename) {
@@ -4731,6 +4742,107 @@ class KotlinDraftAssistSteps {
             }
             fun unsupportedUpdate() { compoundValue -= 1 }
         """.trimIndent() + "\n" + extra)
+    }
+
+    private fun writePrivateMemberFunctionFixture(file: Path, packageLine: String, extra: String = "") {
+        Files.writeString(file, """
+            $packageLine
+            class NumberBox {
+                private fun /* 😀 */ calculate(value: Int): Int = value + 1
+                private fun calculate(value: String): Int = value.length
+                private fun occupied(value: Int): Int = value - 1
+                private fun blocked(value: Int): Int = value * 2
+                fun blockedReference(): (Int) -> Int = this::blocked
+                fun stringReference(): (String) -> Int = this::calculate
+                fun answer(): Int = /* 😀 */ this.calculate(20) + calculate(20) + this.calculate("x") - 1
+            }
+            class PeerBox {
+                private fun calculate(value: Int): Int = value * 3
+                fun answer(): Int = this.calculate(7)
+            }
+            $extra
+        """.trimIndent() + "\n")
+        Files.writeString(file.resolveSibling("SeparateMember.kt"),
+            "$packageLine\nclass SeparateMember { private fun calculate(value: Int) = value; fun answer() = calculate(7) }\n")
+    }
+
+    private fun verifyPrivateMemberFunctionRename(
+        daemon: DaemonSession,
+        start: () -> JsonObject,
+        authority: JsonObject,
+        path: String,
+        testEvidence: String?,
+    ) {
+        fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+        val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+        val scope = if (testEvidence == null) "kotlinSavedPrivate" else "kotlinSavedTestPrivate"
+        for ((method, flag) in listOf(
+            "refactor.preview" to "${scope}MemberFunctionCursorRename",
+            "refactor.preview" to "kotlinSavedPrivateRenameLeaseRebind",
+            "refactor.apply" to "${scope}MemberFunctionRenameVerifiedApply",
+            "patch.rollback" to "kotlinSavedTestPrivateRenameRollbackDiagnostics",
+        )) {
+            val features = methods.single { it["name"] == JsonPrimitive(method) }.getValue("features").jsonObject
+            assertEquals(JsonPrimitive(true), features[flag])
+        }
+        val file = root.resolve(path)
+        val original = Files.readString(file)
+        val lines = original.lines()
+        fun preview(marker: String, token: String, replacement: String) = JsonObject(authority + buildJsonObject {
+            val row = lines.indexOfFirst { marker in it }
+            assertTrue(row >= 0)
+            put("operation", "renameSymbol")
+            put("languageId", "kotlin")
+            put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+            put("kotlinRenamePosition", buildJsonObject {
+                put("path", path); put("position", position(lines[row].indexOf(token) + 1, row))
+            })
+            put("arguments", buildJsonObject { put("newName", replacement) })
+        })
+        val declared = "calculate(value: Int): Int = value + 1"
+        val callSite = "this.calculate(20)"
+        val journal = root.resolve(".refactorkit/transactions")
+        for ((request, code) in listOf(
+            preview(declared, "calculate", "occupied") to "kotlin.renameConflict",
+            preview("private fun blocked", "blocked", "unblocked") to "kotlin.renameReferenceCompletenessUnavailable",
+            JsonObject(preview(callSite, "calculate", "renamed") + ("expectedSnapshotHash" to JsonPrimitive("0".repeat(64)))) to
+                "kotlin.renameAuthorityStale",
+        )) {
+            val failure = runCatching { call("refactor.preview", request) }.exceptionOrNull() as? JsonRpcException
+            assertEquals(JsonPrimitive(code), failure?.data?.jsonObject?.get("refusalCode"), failure.toString())
+            assertEquals(before, images())
+            assertFalse(Files.exists(journal))
+        }
+        val plan = call("refactor.preview", preview(if (maven) declared else callSite, "calculate", "renamed"))
+        assertEquals(JsonPrimitive("PREVIEW"), plan["status"])
+        assertEquals(JsonPrimitive("function"), plan["renameTargetKind"])
+        assertEquals(JsonPrimitive("member"), plan["functionDeclarationKind"])
+        assertEquals(JsonPrimitive(3), plan["provenRenameTokenCount"])
+        assertEquals(testEvidence?.let(::JsonPrimitive), plan["javaEvidence"])
+        assertEquals(if (testEvidence == null) null else JsonPrimitive("test"), plan["sourceSetKind"])
+        assertEquals(buildJsonArray { add(JsonPrimitive(path)) }, plan["affectedFiles"])
+        assertEquals(before, images())
+        assertFalse(Files.exists(journal))
+
+        assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+        val rebound = start()
+        assertNotEquals(authority["semanticLease"], rebound["semanticLease"])
+        assertEquals(authority["javaContext"], rebound["javaContext"])
+        val applied = call("refactor.apply", JsonObject(rebound + ("planId" to plan.getValue("planId"))))
+        assertEquals(JsonPrimitive("applied"), applied["status"])
+        assertEquals(buildJsonArray {}, applied["diagnostics"])
+        assertEquals(original.replace(declared, declared.replace("calculate", "renamed"))
+            .replace("this.calculate(20)", "this.renamed(20)").replace("+ calculate(20)", "+ renamed(20)"), Files.readString(file))
+        val relativeFile = root.relativize(file)
+        assertEquals(before - relativeFile, images() - relativeFile)
+
+        val transaction = applied.getValue("transactionId")
+        val persisted = Files.readString(journal.resolve(transaction.jsonPrimitive.content + ".json"))
+        assertTrue("kotlinCleanRollbackSnapshot" in persisted)
+        val undone = call("patch.rollback", buildJsonObject { put("transactionId", transaction) })
+        assertEquals(JsonPrimitive("rolledBack"), undone["status"])
+        assertEquals(buildJsonArray {}, undone["diagnostics"])
+        assertEquals(before, images())
     }
 
     private fun verifyPrivatePropertyRename(
@@ -5487,6 +5599,17 @@ class KotlinDraftAssistSteps {
                 before = images()
                 withSavedRefactoringDaemon { daemon, start ->
                     verifyPrivatePropertyRename(daemon, start, start(), root.relativize(file).joinToString("/"), testEvidence = null, form = form)
+                }
+                return
+            }
+            "private member function" -> {
+                prepareSavedKotlinCycle()
+                val file = root.resolve(path).resolveSibling("MemberFunctionRename.kt")
+                writePrivateMemberFunctionFixture(file, Files.readAllLines(root.resolve(path)).first())
+                before = images()
+                withSavedRefactoringDaemon { daemon, start ->
+                    verifyPrivateMemberFunctionRename(daemon, start, start(),
+                        root.relativize(file).joinToString("/"), testEvidence = null)
                 }
                 return
             }

@@ -293,3 +293,18 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | build        |
       | Maven        |
       | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-member-function
+  Scenario Outline: Saved Kotlin cursor renames a private member function
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When a saved Kotlin function rename is requested with "<case>"
+    Then only the compiler-closed rename can apply and roll back exactly
+
+    Examples:
+      | build        | case                                 |
+      | Maven        | private member function              |
+      | Gradle multi | private member function              |
+      | Maven        | test-rename-member-function-cold     |
+      | Gradle multi | test-rename-member-function-cold     |
+      | Maven        | test-rename-member-function-warm     |
+      | Gradle multi | test-rename-member-function-warm     |

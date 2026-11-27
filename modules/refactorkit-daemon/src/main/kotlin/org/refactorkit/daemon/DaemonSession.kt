@@ -3138,7 +3138,9 @@ class DaemonSession(
                     })
                 }
             },
-        )) + (result.privatePropertyKind?.let {
+        )) + (if (result.privateMemberFunction) mapOf(
+            "renameTargetKind" to JsonPrimitive("function"), "functionDeclarationKind" to JsonPrimitive("member"),
+        ) else emptyMap()) + (result.privatePropertyKind?.let {
             mapOf(
                 "renameTargetKind" to JsonPrimitive("property"),
                 "propertyDeclarationKind" to JsonPrimitive(when {
@@ -6005,6 +6007,8 @@ class DaemonSession(
                 KotlinSavedPrivateRename.TEST_PROPERTY_CAPABILITY to true,
                 KotlinSavedPrivateRename.READ_WRITE_PROPERTY_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_READ_WRITE_PROPERTY_CAPABILITY to true,
+                KotlinSavedPrivateRename.MEMBER_FUNCTION_CAPABILITY to true,
+                KotlinSavedPrivateRename.TEST_MEMBER_FUNCTION_CAPABILITY to true,
                 KotlinSavedPrivateRename.MEMBER_PROPERTY_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_MEMBER_PROPERTY_CAPABILITY to true,
                 KotlinSavedPrivateRename.MEMBER_READ_WRITE_PROPERTY_CAPABILITY to true,
@@ -6069,6 +6073,8 @@ class DaemonSession(
                 KotlinSavedPrivateRename.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.READ_WRITE_PROPERTY_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_READ_WRITE_PROPERTY_APPLY_CAPABILITY to true,
+                KotlinSavedPrivateRename.MEMBER_FUNCTION_APPLY_CAPABILITY to true,
+                KotlinSavedPrivateRename.TEST_MEMBER_FUNCTION_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.MEMBER_PROPERTY_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_MEMBER_PROPERTY_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.MEMBER_READ_WRITE_PROPERTY_APPLY_CAPABILITY to true,
