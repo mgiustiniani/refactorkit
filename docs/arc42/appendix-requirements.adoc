@@ -3441,7 +3441,7 @@ AppImage `bffe1e94` passed four scenarios and 40 steps per backend on X11 (`run-
 |link:../../features/kotlin-jvm-saved-private-rename.feature[Saved Kotlin rename feature]
 |`@partial`.
 |Linux runtime `14f90aab431410de8ea65c08518b2414ab330fb7a27e43ac2a042d5859f0859e` passed eight offline Maven and Gradle replays on JDK 21, in MAIN and TEST before and after a MAIN build. Each plan changed three tokens, retained the bound overload and peer, applied after lease rebind with empty diagnostics, and restored the exact source and output bytes from the attested journal. Negative controls created no journal. Post-Apply build and execution passed on a disposable copy, with `javap` confirming the renamed Int callable and the preserved String overload and peer.
-All six selected Story BDD examples passed. Packaged regressions passed for private MAIN member properties and TEST lexical rename. The IDE integration agent confirmed the packaged Rust boundary test from a Maven call site. X11 and KWin Wayland AppImage runs for R002 are blocked by the automatic-review usage limit.
+All six selected Story BDD examples passed. Packaged regressions passed for private MAIN member properties and TEST lexical rename. The IDE integration agent confirmed the packaged Rust boundary test from a Maven call site in MAIN and in TEST before and after the MAIN build. X11 and KWin Wayland AppImage runs for R002 are blocked by the automatic-review usage limit.
 
 |[[kotlin-saved-private-member-property-rename]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Rename a saved private Kotlin val or var with implicit accessors in the body of a top-level class.
@@ -3506,6 +3506,17 @@ AppImage `605ba216` passed four scenarios, 40 steps and six Apply and rollback c
 |`@partial`. Linux candidate `36f45037350a65328843e97553b5c9480751ac7219f8b604336a6bf71d710552` passed two Cucumber examples and four packaged Maven and Gradle cases on JDK 21 before and after MAIN compilation. Each case verified both property renames, offline execution with 42/42, and exact rollback. Regressions for public function and type rename passed. Java method references and opaque accessor strings refused before writes.
 |Only direct Java getter and setter calls and compiler-bound Kotlin reads or simple assignments qualify. Callback edges in the same module retain their binding. The val and var edits changed three and five tokens, and the exact Java and Kotlin homonyms stayed intact.
 AppImage `b06c8df6` passed two scenarios and 20 steps per backend on X11 (`run-jRPVPQ`) and KWin Wayland (`run-octMIn`). Both backends verified 226 runtime files and four Apply and rollback cycles. The same plans applied after lease rebind. Diagnostics were empty, and all processes exited.
+
+|[[kotlin-saved-public-jvm-member-function-rename]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Rename a public final Kotlin instance method and its direct Kotlin and Java invocations in the same evaluated MAIN module.
+|Maven or Gradle MAIN. The owner is an ordinary final top-level Kotlin class. Select the saved Kotlin declaration or an exact Kotlin call and explicitly accept unknown external consumers.
+|K2 and JDT bind by JVM owner, name and descriptor. The gate preserves overload and peer bindings before and after staging. Missing consent, collisions, callable references to the target, and unproved occurrences outside MAIN all refuse.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-member-function-rename-preserves-overloads`
+|Discover `kotlinSavedPublicJvmMemberFunctionCursorRename` and `kotlinSavedPublicJvmMemberFunctionRenameVerifiedApply`. The preview adds `functionDeclarationKind: "member"` to the existing public JVM function markers. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-saved-private-rename.feature[Saved Kotlin JVM member rename]
+|`@partial`.
+|JDK 21 compiler probe distinguished `NumberBox.calculate(I)I`, its String overload, and `PeerBox.calculate(I)I` in both languages. The Kotlin and Java callers returned 42 before and after the three edits.
+Linux runtime `d88e2af532ea1bf6241155ea857559635885abaf30dfd69e85b47890c0b58ad3` passed two selected Story BDD examples and four packaged replay cases on Maven and Gradle before and after compilation. Each verified three exact edits, lease rebind, an offline build and execution with 42/42, and byte-exact Undo with empty diagnostics. The consent, collision, Kotlin and Java callable-reference, and TEST-consumer controls created no journal. Public top-level and private TEST member rename regressions passed. The IDE confirmed the packaged Rust consent and preview test. X11 and KWin Wayland AppImage acceptance is pending due to the automatic-review usage limit.
 
 |[[kotlin-saved-downstream-public-jvm-property-rename]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Rename a saved public Kotlin Int val or var and exact accessor calls through one evaluated direct MAIN module dependency.

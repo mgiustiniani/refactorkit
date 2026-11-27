@@ -1285,6 +1285,25 @@ target accessor imports, custom accessors, and JVM name annotations
 refuse. Apply and rollback reuse the saved public JVM rename authority.
 See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-public-jvm-property-rename).
 
+Discover `kotlinSavedPublicJvmMemberFunctionCursorRename` on
+`refactor.preview` and `kotlinSavedPublicJvmMemberFunctionRenameVerifiedApply`
+on `refactor.apply` for a final public Kotlin instance method of an
+ordinary final top-level class, with saved Kotlin and Java direct callers
+in the same evaluated MAIN module. Select the declaration or a Kotlin call
+with `kotlinRenamePosition`. Set `arguments.acceptExternalConsumerRisk`
+to `true` after explicit consent. Without consent the provider returns
+`jvm.renameExternalConsumerApprovalRequired`.
+
+The preview returns `renameScope: "public-jvm"`,
+`renameTargetKind: "function"`, and `functionDeclarationKind: "member"`.
+The planner matches Kotlin and JDT calls using the same JVM owner, member
+name and descriptor. Other overloads and same-named members retain their
+bindings. A collision returns `jvm.renameConflict`. A callable reference to
+the target, an unproven occurrence outside the selected MAIN, or an incomplete
+binding proof returns `jvm.renameReferenceCompletenessUnavailable`. The
+plan supports the existing public JVM lease rebind, verified Apply and
+journal-backed Undo. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-public-jvm-member-function-rename).
+
 Discover `kotlinSavedDownstreamPublicJvmPropertyCursorRename` on
 `refactor.preview` and `kotlinSavedDownstreamPublicJvmPropertyRenameVerifiedApply`
 on `refactor.apply` for an ordinary public top-level Kotlin `Int` property
