@@ -3676,6 +3676,17 @@ AppImage `b96f8a91` passed two scenarios and 20 steps per backend on X11 (`run-q
 |`@partial`. Linux candidate `73f3db2d4a44993e49f0948253df0a436b6beaf206dc02063c0f63da763acb41` passed six Cucumber examples, six packaged Maven and Gradle replays and two draft Find Implementations regression replays on JDK 21. The direct replays verified the three directions, seven to five relations after changing the companion, empty and limited responses, and stale and out-of-scope refusal.
 |AppImage `944661c1` passed four scenarios and 40 steps per backend on X11 (`run-JMFCBy`) and KWin Wayland (`run-CkiarD`). All 226 files matched the runtime used on each backend. Both exited without surviving processes.
 
+|[[kotlin-draft-call-hierarchy]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Show incoming and outgoing calls from an unsaved Kotlin buffer in its owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle context.
+|K2 binds explicit calls to exact declarations. The daemon groups call sites by related function and attests the effective draft or saved bytes for each method and each site.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-call-hierarchy-uses-the-owning-source-set`
+|Discover `kotlinDraftSameSourceSetCallHierarchy` or `kotlinTestDraftSameSourceSetCallHierarchy`. Both directions reuse the saved call hierarchy wire with overlay authority. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `bacb2f983925bc71471f13191482d7b67d0fd92e280545a957411f7504e5de8e` passed six Cucumber examples, six packaged Maven and Gradle replays on JDK 21, and two draft Type Hierarchy regression replays.
+|The direct replays matched all 226 files and verified three callers, two callees, two sites from one companion caller reduced to one, exact UTF-16 ranges and digests, authority updates, empty and limited results, and stale and out-of-scope refusals. They preserved saved inputs and existing build outputs.
+AppImage `b17b7333` passed four scenarios and 40 steps per backend on X11 (`run-R0uhTY`) and KWin Wayland (`run-7CKffI`). All 226 files matched the runtime used on each backend. Both exited without surviving processes.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.
