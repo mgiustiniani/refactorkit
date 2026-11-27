@@ -340,6 +340,40 @@ This response always reports `completeness: "partial"` and `complete: false`.
 source sets, Java imports, unqualified usages and external consumers are
 outside this result. It supplies navigation ranges and cannot authorize rename.
 
+Saved public Kotlin/JVM property navigation across one MAIN dependency
+
+Discover `kotlinSavedUpstreamKotlinPropertyDefinition` for a saved Kotlin
+read or simple assignment from the direct MAIN consumer to an ordinary
+public top-level Kotlin `Int` property in its Kotlin-only library. Use
+`kind: "definition"`, `languageId: "kotlin"`, and saved-snapshot authority.
+The response returns `definitionOrigin: "upstream-kotlin-source"`, one
+UTF-16 declaration in `locations`, and its path-to-digest entry in
+`definitionContentSha256`. It supplies `accessKind: "read"` or `"write"`.
+The property wire uses `kotlinPropertyIdentity` with `kind: "property"`,
+`ownerBinaryName`, `propertyName`, `descriptor: "I"`, and `symbolId`.
+It also returns `propertyDeclarationKind: "top-level"` and
+`propertyMutability: "val"` or `"var"`.
+
+Discover `mixedJvmDownstreamMainPropertyReferences` for a saved
+`kind: "references"` query at the property's declaration in the library.
+The same property identity and markers accompany `references`, including
+when the result is truncated. Each location reports `accessKind: "read"`
+or `"write"`. Direct Java getter and setter invocations use the same
+classification. If `includeDeclaration` is true the declaration appears
+once with `accessKind: "declaration"`. `referenceContentSha256` covers
+exactly the returned paths. The response reports `complete: false`,
+`completeness: "partial"`, and `sameModuleKotlinTestsAnalyzed: false`.
+
+A scoped result adds the six-field `downstreamMainScope` for either query.
+The evaluated direct MAIN edge qualifies the temporary library and the
+reciprocal Java/Kotlin consumer compilation. K2 and JDT scope usages by
+exact binding. Custom accessors, alias usages and compound assignments are
+outside this cell. A visible library with changed accessor signatures
+refuses with `kotlin.upstreamKotlinDefinitionStale`. Competing classpath
+origins refuse with `kotlin.upstreamKotlinDefinitionAmbiguous`. A local
+references response with no downstream proof omits the scope and property
+markers. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-downstream-public-jvm-property-navigation).
+
 Saved Kotlin/JVM Find Implementations
 
 Discover `intelligence.query.features.kotlinSavedSnapshotImplementations`.

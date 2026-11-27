@@ -3508,6 +3508,17 @@ AppImage `b06c8df6` passed two scenarios and 20 steps per backend on X11 (`run-j
 Linux runtime `a177f428ec53d926c98b97a4b2dc8a0196506812f9bcc841ac30b135239e05c4` passed both Story BDD examples and four packaged replays on JDK 21, with Maven and Gradle before and after a MAIN build. The plans changed three tokens for the val and five for the var. Each replay preserved the reciprocal app bindings and peer homonyms, built and ran offline with `RENAME:42:42`, and restored source and output bytes. A var without a proven Kotlin write and a reference in TEST both refused without a journal. Packaged regressions passed for the same-module public property and cross-module public type.
 AppImage `6e4dec89679b21c978bd8199c0ebe803f95ee3fc87b2be4066ebac51dbd441c9` passed two scenarios, 20 steps, and four Apply and rollback cycles on each backend, X11 (`run-HG6kMy`) and KWin Wayland (`run-E4nEjG`). Both verified all 226 runtime files, blocked Undo with a dirty Java caller, and reported empty diagnostics and zero surviving processes. The same-module AppImage regression passed in `run-B5kyEJ`.
 
+|[[kotlin-saved-downstream-public-jvm-property-navigation]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Navigate saved ordinary public top-level Kotlin Int properties across one direct MAIN module dependency.
+|F12 on a Kotlin read or simple assignment in the direct app MAIN consumer. Find Usages at the lib declaration, including exact Kotlin uses and direct Java accessor invocations.
+|The evaluated Maven or Gradle edge binds the Kotlin-only library. A temporary library JAR feeds the reciprocal consumer bootstrap. K2 proves Kotlin access and JDT verifies direct getter and setter identities. Visible accessor ABI drift and competing classpath origins retain typed refusals.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-property-navigates-the-direct-main-dependency`
+|Discover `kotlinSavedUpstreamKotlinPropertyDefinition` and `mixedJvmDownstreamMainPropertyReferences`. Both ready scoped responses attest `kotlinPropertyIdentity` and the six-field `downstreamMainScope`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-saved-private-rename.feature[Saved Kotlin property navigation scenario]
+|`@partial`.
+|Linux runtime `4beed1c4c82627e960dcc7aa9f7c290097498a60d48eb0e69d522de01de5be01` passed four packaged replays on JDK 21, with Maven and Gradle before and after a MAIN build. Each replay verified exact UTF-16 ranges and saved digests, two val and four var usages, read/write classification, overload and owner exclusions, and digest projection under truncation. The stale and competing-origin controls refused in both queries on both build tools. All fixtures preserved source and output bytes and created no transaction journal.
+AppImage `0fe1a9a5cd5bf4a6fa2faa3b6b8b809e5624c77f9c425512dbe02896e1eee68d` passed two scenarios and 20 steps per backend on X11 (`run-QWN8dd`) and KWin Wayland (`run-cIOqn8`). Each run verified all 226 runtime files, six definitions and four references responses, with no project outputs or surviving processes.
+
 |[[kotlin-saved-public-jvm-type-rename]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Rename a saved top-level Kotlin class with direct Kotlin and Java construction in the owning MAIN module.
 |Daemon and IDE consumers working in the effective Maven or synchronized Gradle context.
