@@ -1266,9 +1266,24 @@ It reports `propertyDeclarationKind: "constructor"` and the nonnegative
 Require `kotlinSavedPrivateConstructorPropertyRenameVerifiedApply` or
 `kotlinSavedTestPrivateConstructorPropertyRenameVerifiedApply` before
 applying that plan. Defaulted or overloaded constructors, constructor
-callable references, compound constructor-property updates and unproven
-uses refuse. Lease rebind and rollback use the existing private rename
-path for both extensions. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-private-primary-property-rename).
+callable references and unproven uses refuse. See
+[ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-private-primary-property-rename).
+
+Discover `kotlinSavedPrivateConstructorReadWritePropertyCursorRename` in
+MAIN or `kotlinSavedTestPrivateConstructorReadWritePropertyCursorRename`
+in TEST for the same primary-constructor `Int var` with proven primitive
+read-write updates. The cursor may select a bound update or a named
+argument. The result has `propertyDeclarationKind: "constructor"`,
+`propertyMutability: "var"`, a positive `provenReadWriteTokenCount` and
+a nonnegative `provenNamedArgumentTokenCount`. The single declaration and
+each supported update still contribute one edit each.
+Require `kotlinSavedPrivateConstructorReadWritePropertyRenameVerifiedApply`
+or `kotlinSavedTestPrivateConstructorReadWritePropertyRenameVerifiedApply`
+before applying the compound plan. Under the lock, the gate rechecks the
+same names, bound call sites and labels, and access kinds. Lease rebind and
+rollback use the existing private rename authority. Unsupported operators
+or incomplete evidence refuse. See
+[ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-private-primary-read-write-rename).
 
 `refactor.apply` accepts the `planId`, the exact preview
 `expectedSnapshotHash` and `javaContext`, plus the active Kotlin
