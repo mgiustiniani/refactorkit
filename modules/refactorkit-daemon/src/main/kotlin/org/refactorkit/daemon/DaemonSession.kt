@@ -3055,6 +3055,12 @@ class DaemonSession(
             "provenRenameTokenCount" to JsonPrimitive(result.editedTokens),
         ) + (result.publicJvmTargetKind?.let {
             mapOf("renameScope" to JsonPrimitive("public-jvm"), "renameTargetKind" to JsonPrimitive(it.protocolId))
+        } ?: emptyMap()) + (result.privateTopLevelPropertyKind?.let {
+            mapOf(
+                "renameTargetKind" to JsonPrimitive("property"),
+                "propertyDeclarationKind" to JsonPrimitive("top-level"),
+                "propertyMutability" to JsonPrimitive(if (it.isMutable) "var" else "val"),
+            )
         } ?: emptyMap()) +
             (result.testJavaEvidence?.let {
                 mapOf("sourceSetKind" to JsonPrimitive("test"), "javaEvidence" to JsonPrimitive(it.protocolId))
@@ -5899,6 +5905,8 @@ class DaemonSession(
                 KotlinSavedPrivateRename.TEST_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_PARAMETER_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_LOCAL_VARIABLE_CAPABILITY to true,
+                KotlinSavedPrivateRename.PROPERTY_CAPABILITY to true,
+                KotlinSavedPrivateRename.TEST_PROPERTY_CAPABILITY to true,
                 KotlinSavedPrivateRename.PARAMETER_CAPABILITY to true,
                 KotlinSavedPrivateRename.LOCAL_VARIABLE_CAPABILITY to true,
                 KotlinSavedOrganizeImports.PREVIEW_CAPABILITY to true,

@@ -688,6 +688,8 @@
           "kotlinSavedLocalVariableCursorRename": true,
           "kotlinSavedTestParameterCursorRename": true,
           "kotlinSavedTestLocalVariableCursorRename": true,
+        "kotlinSavedPrivateTopLevelPropertyCursorRename": true,
+        "kotlinSavedTestPrivateTopLevelPropertyCursorRename": true,
           "kotlinSavedOrganizeImports": true,
           "kotlinSavedOrganizeImportsLeaseRebind": true,
           "kotlinSavedFormatDocument": true,

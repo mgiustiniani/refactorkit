@@ -159,3 +159,18 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | build        |
       | Maven        |
       | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-private-top-level-properties
+  Scenario Outline: Saved Kotlin cursor renames private top-level properties
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When a saved Kotlin function rename is requested with "<authority>"
+    Then only the compiler-closed rename can apply and roll back exactly
+
+    Examples:
+      | build        | authority                      |
+      | Maven        | private top-level property     |
+      | Gradle multi | private top-level property     |
+      | Maven        | test-rename-property-cold      |
+      | Gradle multi | test-rename-property-cold      |
+      | Maven        | test-rename-property-warm      |
+      | Gradle multi | test-rename-property-warm      |

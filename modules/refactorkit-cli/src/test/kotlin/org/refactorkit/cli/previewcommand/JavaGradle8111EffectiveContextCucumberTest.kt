@@ -171,6 +171,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-type-rename-updates-java-and-kotlin-constructors or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-function-rename-updates-java-and-kotlin-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-parameters-and-local-variables or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-private-top-level-properties or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-rename-rollback-reports-the-verified-restored-image or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#managed-kotlin-apply-reports-the-transaction-compiler-attestation or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-parameter-rename-updates-proven-named-labels or " +
@@ -3660,6 +3661,7 @@ class KotlinDraftAssistSteps {
         val inferredOpen = case.startsWith("inferred-open-test")
         val testRename = case.startsWith("test-rename-")
         val lexicalTestRename = case.startsWith("test-rename-lexical-")
+        val propertyTestRename = case.startsWith("test-rename-property-")
         val testDelete = case.startsWith("test-delete-")
         val testReorder = case.startsWith("test-reorder-")
         val testAdd = case.startsWith("test-add-")
@@ -3797,7 +3799,12 @@ class KotlinDraftAssistSteps {
             "private fun ownedSeed(): String = Greeter.message() + fixture.testonly.TestOnly.token()",
             "private object Peer { fun ownedSeed(): String = \"same-name\" }",
             "fun callTest(): String = /* 😀 */ ownedSeed() + Peer.ownedSeed()")
-        if (lexicalTestRename) {
+        if (propertyTestRename) {
+            writePrivatePropertyRenameFixture(root.resolve(testPath), "package $namespace", "fixture.testonly.TestOnly.token().length + Greeter.message().length")
+            Files.writeString(root.resolve(mainCaller), "package $namespace\nprivate val renameSeed = 11\nfun mainDecoy() = renameSeed\n")
+            Files.writeString(root.resolve(testPath).resolveSibling("SeparateTest.kt"),
+                "package $namespace\nprivate var renameCounter = 40\nfun testDecoy() = renameCounter\n")
+        } else if (lexicalTestRename) {
             Files.writeString(root.resolve(testPath), """
                 package $namespace
                 private fun ownedLexical(lexicalTestParameter: Int): Int = lexicalTestParameter + Greeter.message().length
@@ -4075,6 +4082,11 @@ class KotlinDraftAssistSteps {
             }
             if (testDelete) {
                 verifyKotlinTestDelete(daemon, start, authority, testPath, unused, case)
+                return@withSavedRefactoringDaemon
+            }
+            if (propertyTestRename) {
+                val evidence = if (case.endsWith("-warm")) "attested-main-output" else "saved-main-source-classes"
+                verifyPrivatePropertyRename(daemon, start, authority, testPath, evidence)
                 return@withSavedRefactoringDaemon
             }
             if (lexicalTestRename) {
@@ -4616,6 +4628,103 @@ class KotlinDraftAssistSteps {
         savedRefactoringRolledBack = true
         if (cold) Files.walk(root).use { paths ->
             assertFalse(paths.anyMatch { it.toString().endsWith(".class") || it.toString().endsWith(".kotlin_module") })
+        }
+    }
+
+    private fun writePrivatePropertyRenameFixture(file: Path, packageLine: String, seedValue: String) {
+        Files.writeString(file, """
+            $packageLine
+            private val /* 😀 */ renameSeed: Int = $seedValue
+            private var renameCounter: Int = 2
+            private var compoundValue: Int = 7
+            private object Decoy { val renameSeed: Int = 1; var renameCounter: Int = 2 }
+            private val occupiedName = 3
+            fun propertyResult(): Int {
+                renameCounter = renameCounter + 1
+                return /* 😀 */ renameSeed + renameCounter + Decoy.renameSeed + Decoy.renameCounter + occupiedName
+            }
+            fun unsupportedUpdate() { compoundValue += 1 }
+        """.trimIndent() + "\n")
+    }
+
+    private fun verifyPrivatePropertyRename(
+        daemon: DaemonSession,
+        start: () -> JsonObject,
+        authority: JsonObject,
+        path: String,
+        testEvidence: String?,
+    ) {
+        fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+        val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+        for ((method, flag) in listOf(
+            "refactor.preview" to (if (testEvidence == null) "kotlinSavedPrivateTopLevelPropertyCursorRename" else "kotlinSavedTestPrivateTopLevelPropertyCursorRename"),
+            "refactor.preview" to "kotlinSavedPrivateRenameLeaseRebind",
+            "refactor.apply" to (if (testEvidence == null) "kotlinSavedPrivateRenameVerifiedApply" else "kotlinSavedTestPrivateRenameVerifiedApply"),
+        )) {
+            val features = methods.single { it["name"] == JsonPrimitive(method) }.getValue("features").jsonObject
+            assertEquals(JsonPrimitive(true), features[flag])
+        }
+
+        val file = root.resolve(path)
+        val original = Files.readString(file)
+        val lines = original.lines()
+        var current = authority
+        fun preview(occurrence: String, token: String, replacement: String) = JsonObject(current + buildJsonObject {
+            val row = lines.indexOfFirst { it.trimStart().startsWith(occurrence) }
+            put("operation", "renameSymbol")
+            put("languageId", "kotlin")
+            put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+            put("kotlinRenamePosition", buildJsonObject {
+                put("path", path)
+                put("position", position(lines[row].indexOf(token) + 1, row))
+            })
+            put("arguments", buildJsonObject { put("newName", replacement) })
+        })
+        for ((request, code) in listOf(
+            preview("return", "renameSeed", "occupiedName") to "kotlin.renameConflict",
+            preview("private var compoundValue", "compoundValue", "movedCompound") to "kotlin.renameReferenceCompletenessUnavailable",
+            JsonObject(preview("return", "renameSeed", "stableValue") +
+                ("expectedSnapshotHash" to JsonPrimitive("0".repeat(64)))) to "kotlin.renameAuthorityStale",
+        )) {
+            val error = runCatching { call("refactor.preview", request) }.exceptionOrNull() as? JsonRpcException
+            assertEquals(JsonPrimitive(code), error?.data?.jsonObject?.get("refusalCode"), error.toString())
+        }
+        assertEquals(before, images())
+        assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+
+        val renamedVal = original.replace("*/ renameSeed: Int", "*/ stableValue: Int").replace("*/ renameSeed +", "*/ stableValue +")
+        val renamedVar = original.replace("private var renameCounter:", "private var runningValue:")
+            .replace("renameCounter = renameCounter +", "runningValue = runningValue +")
+            .replace("renameSeed + renameCounter +", "renameSeed + runningValue +")
+        val cases = listOf(
+            Triple(preview("return", "renameSeed", "stableValue"), "val", renamedVal),
+            Triple(preview("private var renameCounter", "renameCounter", "runningValue"), "var", renamedVar),
+        )
+        for ((request, mutability, expected) in cases) {
+            val plan = call("refactor.preview", JsonObject(request + current))
+            assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
+            assertEquals(JsonPrimitive("property"), plan["renameTargetKind"])
+            assertEquals(JsonPrimitive("top-level"), plan["propertyDeclarationKind"])
+            assertEquals(JsonPrimitive(mutability), plan["propertyMutability"])
+            assertEquals(JsonPrimitive(if (mutability == "val") 2 else 4), plan["provenRenameTokenCount"])
+            assertEquals(testEvidence?.let(::JsonPrimitive), plan["javaEvidence"])
+            assertEquals(testEvidence?.let { JsonPrimitive("test") }, plan["sourceSetKind"])
+            assertEquals(listOf(JsonPrimitive(path)), plan.getValue("affectedFiles").jsonArray.toList())
+            assertEquals(before, images())
+            assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+            val renewed = start()
+            assertEquals(current["expectedSnapshotHash"], renewed["expectedSnapshotHash"])
+            assertTrue(current["semanticLease"] != renewed["semanticLease"])
+            val applied = call("refactor.apply", JsonObject(renewed + ("planId" to plan.getValue("planId"))))
+            assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
+            assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
+            assertEquals(expected, Files.readString(file))
+            assertEquals(before - setOf(Path.of(path)), images() - setOf(Path.of(path)))
+            val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+            assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
+            assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
+            assertEquals(before, images())
+            current = start()
         }
     }
 
@@ -5187,6 +5296,16 @@ class KotlinDraftAssistSteps {
     @When("a saved Kotlin function rename is requested with {string}")
     fun renameFromSavedCursor(consumer: String) {
         when (consumer) {
+            "private top-level property" -> {
+                prepareSavedKotlinCycle()
+                val file = root.resolve(path).resolveSibling("PropertyRename.kt")
+                writePrivatePropertyRenameFixture(file, Files.readAllLines(root.resolve(path)).first(), "Greeter.message().length")
+                before = images()
+                withSavedRefactoringDaemon { daemon, start ->
+                    verifyPrivatePropertyRename(daemon, start, start(), root.relativize(file).joinToString("/"), testEvidence = null)
+                }
+                return
+            }
             "public JVM function" -> return publicJvmRename(type = false)
             "public JVM type" -> return publicJvmRename(type = true)
             "public JVM type with Int constructor" -> return publicJvmRename(type = true, intConstructor = true)
