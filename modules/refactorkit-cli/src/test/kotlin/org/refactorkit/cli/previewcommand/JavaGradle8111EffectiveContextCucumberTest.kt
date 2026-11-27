@@ -172,6 +172,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-function-rename-updates-java-and-kotlin-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-property-rename-updates-exact-jvm-accessors or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-property-rename-updates-direct-downstream-callers or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-property-navigates-the-direct-main-dependency or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-parameters-and-local-variables or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-private-top-level-properties or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-top-level-property-with-primitive-updates or " +
@@ -5906,7 +5907,101 @@ class KotlinDraftAssistSteps {
     @Then("the dependency draft definition preserves the saved workspace")
     fun verifyDownstreamKotlinDraftDefinition() = verifyDownstreamKotlinDraftCompletion()
 
-    private fun renamePublicJvmProperties(downstream: Boolean = false) {
+    @When("the daemon resolves saved Kotlin properties and their exact downstream JVM usages")
+    fun navigateDownstreamSavedKotlinProperties() = renamePublicJvmProperties(downstream = true, navigation = true)
+
+    private fun checkDownstreamPropertyNavigation(
+        authority: JsonObject,
+        pkg: String,
+        declaration: String,
+        caller: String,
+        java: String,
+        sources: Map<String, String>,
+        query: (JsonObject) -> JsonObject,
+    ) {
+        fun location(path: String, token: String, marker: String): JsonObject {
+            val lines = sources.getValue(path).lines()
+            val row = lines.indexOfFirst { token in it && marker in it }
+            assertTrue(row >= 0, "$path:$marker")
+            val column = lines[row].indexOf(token)
+            return buildJsonObject {
+                put("path", path)
+                put("range", buildJsonObject {
+                    put("start", position(column, row)); put("end", position(column + token.length, row))
+                })
+            }
+        }
+        fun classified(location: JsonObject, access: String) =
+            JsonObject(location + ("accessKind" to JsonPrimitive(access)))
+        fun request(kind: String, at: JsonObject, suffix: String, limit: Int = 20, include: Boolean = false) =
+            query(JsonObject(authority + buildJsonObject {
+                put("requestId", "$kind-$suffix"); put("kind", kind); put("languageId", "kotlin")
+                put("path", at.getValue("path")); put("position", at.getValue("range").jsonObject.getValue("start"))
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                if (kind == "references") {
+                    put("includeDeclaration", include); put("limit", limit)
+                }
+            })).also { assertEquals(JsonPrimitive("ready"), it["status"], it.toString()) }
+
+        for ((name, mutability) in listOf("publicValue" to "val", "publicCounter" to "var")) {
+            val suffix = name.replaceFirstChar(Char::uppercaseChar)
+            val declared = location(declaration, name, "$mutability $name")
+            val read = location(caller, name, "return /*")
+            val javaRead = location(java, "get$suffix", "== 42")
+            val expected = mutableSetOf(classified(read, "read"), classified(javaRead, "read"))
+            val selections = mutableListOf(read to "read")
+            if (mutability == "var") {
+                val write = location(caller, name, " = ")
+                selections += write to "write"
+                expected += classified(write, "write")
+                expected += classified(location(java, "set$suffix", "seed());"), "write")
+            }
+            val refs = request("references", declared, name)
+            assertEquals(expected, refs.getValue("references").jsonArray.toSet())
+            assertEquals(JsonPrimitive(false), refs["complete"])
+            assertEquals(JsonPrimitive(expected.size), refs["total"])
+            assertEquals(buildJsonObject {
+                for (path in listOf(caller, java)) put(path, sha(sources.getValue(path).toByteArray()))
+            }, refs["referenceContentSha256"])
+            val scope = refs.getValue("downstreamMainScope").jsonObject
+            assertEquals(setOf("buildModelProviderId", "ownerModuleId", "ownerSourceSetId",
+                "consumerModuleId", "javaSourceSetId", "kotlinSourceSetId"), scope.keys)
+            assertEquals(JsonPrimitive(if (maven) "lib" else ":lib"), scope["ownerModuleId"])
+            assertEquals(JsonPrimitive(if (maven) "app" else ":app"), scope["consumerModuleId"])
+            val identity = refs.getValue("kotlinPropertyIdentity").jsonObject
+            assertEquals(JsonPrimitive("property"), identity["kind"])
+            assertEquals(JsonPrimitive("$pkg.PublicPropertiesKt"), identity["ownerBinaryName"])
+            assertEquals(JsonPrimitive(name), identity["propertyName"])
+            assertEquals(JsonPrimitive("I"), identity["descriptor"])
+            assertTrue(identity.getValue("symbolId").jsonPrimitive.content.isNotBlank())
+            assertEquals(JsonPrimitive("top-level"), refs["propertyDeclarationKind"])
+            assertEquals(JsonPrimitive(mutability), refs["propertyMutability"])
+            for ((selection, access) in selections) {
+                val result = request("definition", selection, "$name-$access")
+                assertEquals(JsonPrimitive("upstream-kotlin-source"), result["definitionOrigin"])
+                assertEquals(JsonPrimitive(access), result["accessKind"])
+                assertFalse("jvmIdentity" in result)
+                assertEquals(scope, result["downstreamMainScope"])
+                assertEquals(identity, result["kotlinPropertyIdentity"])
+                assertEquals(JsonPrimitive("top-level"), result["propertyDeclarationKind"])
+                assertEquals(JsonPrimitive(mutability), result["propertyMutability"])
+                assertEquals(buildJsonArray { add(declared) }, result["locations"])
+                assertEquals(buildJsonObject { put(declaration, sha(sources.getValue(declaration).toByteArray())) },
+                    result["definitionContentSha256"])
+            }
+            val limited = request("references", declared, "$name-limit", 1, include = true)
+            assertEquals(JsonPrimitive(expected.size + 1), limited["total"])
+            assertEquals(JsonPrimitive(true), limited["truncated"])
+            assertEquals(identity, limited["kotlinPropertyIdentity"])
+            assertEquals(scope, limited["downstreamMainScope"])
+            val item = limited.getValue("references").jsonArray.single().jsonObject
+            val returnedPath = item.getValue("path").jsonPrimitive.content
+            assertEquals(buildJsonObject { put(returnedPath, sha(sources.getValue(returnedPath).toByteArray())) },
+                limited["referenceContentSha256"])
+        }
+    }
+
+    private fun renamePublicJvmProperties(downstream: Boolean = false, navigation: Boolean = false) {
         if (downstream) preparePublicDownstreamModules()
         val pkg = if (maven) "pkg" else "fixture"
         val javaName = if (maven) "Runner" else "Main"
@@ -5973,6 +6068,15 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+            if (navigation) {
+                val features = methods.single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
+                assertEquals(JsonPrimitive(true), features["kotlinSavedUpstreamKotlinPropertyDefinition"])
+                assertEquals(JsonPrimitive(true), features["mixedJvmDownstreamMainPropertyReferences"])
+                checkDownstreamPropertyNavigation(start(), pkg, declaration, caller, java, originals) {
+                    call("intelligence.query", it)
+                }
+                return@withSavedRefactoringDaemon
+            }
             val feature = if (downstream) "kotlinSavedDownstreamPublicJvmProperty" else "kotlinSavedPublicJvmProperty"
             for ((method, flag) in listOf(
                 "refactor.preview" to "${feature}CursorRename",

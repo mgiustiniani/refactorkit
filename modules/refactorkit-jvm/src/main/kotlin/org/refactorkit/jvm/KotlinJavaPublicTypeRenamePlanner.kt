@@ -370,13 +370,14 @@ class KotlinJavaPublicTypeRenamePlanner(
         return propertyBindings(snapshot, declarationPath, owner, name, kind, accessors, closedNames, evidence.kotlin, evidence.java)
     }
 
-    internal fun propertyBindings(
-        snapshot: ProjectSnapshot, declarationPath: Path, owner: String, name: String,
-        kind: KotlinPlainPropertyKind, accessors: List<JdtJavaJvmIdentity>, closedNames: Set<String>,
-        library: KotlinCompilerDiagnosticsResult.Available, java: JdtJavaSemanticAnalysisResult,
-        consumer: KotlinCompilerDiagnosticsResult.Available? = null,
-    ): SavedPropertyBindings? {
-        if (java.warnings.isNotEmpty()) return null
+    internal fun propertyDeclaration(
+        snapshot: ProjectSnapshot,
+        library: KotlinCompilerDiagnosticsResult.Available,
+        declarationPath: Path,
+        owner: String,
+        name: String,
+        kind: KotlinPlainPropertyKind,
+    ): Symbol? {
         val symbols = library.symbols?.symbols ?: return null
         val target = symbols.singleOrNull {
             val declaration = library.declarations[it.id]
@@ -391,6 +392,18 @@ class KotlinJavaPublicTypeRenamePlanner(
         if (!(if (kind.isMutable) plainPublicVarHeader else plainPublicValHeader).matches(header) ||
             fileAnnotation.containsMatchIn(source)
         ) return null
+        return target
+    }
+
+    internal fun propertyBindings(
+        snapshot: ProjectSnapshot, declarationPath: Path, owner: String, name: String,
+        kind: KotlinPlainPropertyKind, accessors: List<JdtJavaJvmIdentity>, closedNames: Set<String>,
+        library: KotlinCompilerDiagnosticsResult.Available, java: JdtJavaSemanticAnalysisResult,
+        consumer: KotlinCompilerDiagnosticsResult.Available? = null,
+    ): SavedPropertyBindings? {
+        if (java.warnings.isNotEmpty()) return null
+        val symbols = library.symbols?.symbols ?: return null
+        val target = propertyDeclaration(snapshot, library, declarationPath, owner, name, kind) ?: return null
         val callableReferences = (library.callableReferences ?: return null) +
             (if (consumer == null) emptyList() else consumer.callableReferences ?: return null)
         val kotlinUsages = library.usages + consumer?.usages.orEmpty()

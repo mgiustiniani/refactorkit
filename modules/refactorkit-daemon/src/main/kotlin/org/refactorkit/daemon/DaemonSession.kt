@@ -84,6 +84,8 @@ import org.refactorkit.core.TransactionLog
 import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JavaBoundReadResult
 import org.refactorkit.jvm.KotlinUpstreamDefinition
+import org.refactorkit.jvm.KotlinUpstreamDefinitionOrigin
+import org.refactorkit.jvm.KotlinSavedUpstreamProperty
 import org.refactorkit.jvm.MixedKotlinReadResult
 import org.refactorkit.jvm.MixedKotlinReadService
 import org.refactorkit.jvm.KotlinSavedTestSource
@@ -1867,6 +1869,8 @@ class DaemonSession(
         val upstreamProof = evidence.upstreamDefinition
         if (upstreamProof is KotlinUpstreamDefinition.Refused) return refuse(upstreamProof.code, upstreamProof.message)
         val upstream = upstreamProof as? KotlinUpstreamDefinition.Available
+        val upstreamProperty = upstreamProof as? KotlinUpstreamDefinition.Property
+        usages?.refusal?.let { return refuse(it.code, it.message) }
         val projectedLocalDefinition = (upstreamProof as? KotlinUpstreamDefinition.Local)?.location
         val compiler = when (val result = evidence.compiler) {
             is KotlinCompilerDiagnosticsResult.Available -> result
@@ -1910,10 +1914,11 @@ class DaemonSession(
             return if (testScope) refuse("kotlin.testReferencesUnqualified", "No compiler-proven function can be selected in the owned Kotlin TEST sources")
             else refuse("kotlin.mixedReferencesUnqualified", "No unique compiler-proven saved Kotlin declaration exists at this position")
         }
-        val target = usages?.declaration ?: upstream?.location ?: projectedLocalDefinition
+        val target = usages?.declaration ?: upstream?.location ?: upstreamProperty?.declaration?.location
+            ?: projectedLocalDefinition
             ?: MixedKotlinReadService.definition(bound.context, cursor, evidence, compiler)
             ?: return refuse("kotlin.mixedDefinitionUnqualified", "No unique compiler-proven saved declaration exists at this Kotlin position")
-        val definitionDigest = if (upstream != null || testScope) {
+        val definitionDigest = if (upstream != null || upstreamProperty != null || testScope) {
             index.sources.singleOrNull { it.path.normalize() == target.path.normalize() }
                 ?.contentSha256 ?: return refuse(
                 if (testScope) "kotlin.testReadScopeUnavailable" else "kotlin.upstreamDefinitionUnavailable",
@@ -1945,6 +1950,11 @@ class DaemonSession(
             put("contextHash", bound.context.view.contextHash); put("contextSchemaVersion", bound.context.contextSchemaVersion)
             put("platformIdentities", JsonArray(bound.context.view.sdk.map { JsonPrimitive(it.identitySha256) }))
             put("providerSnapshotHash", compiler.attestation.snapshotHash)
+            (upstreamProperty?.declaration ?: usages?.property)?.let { property ->
+                put("kotlinPropertyIdentity", savedUpstreamPropertyIdentity(property))
+                put("propertyDeclarationKind", "top-level")
+                put("propertyMutability", if (property.isMutable) "var" else "val")
+            }
             if (usages == null) {
                 put("locations", buildJsonArray { add(intelligenceLocationToJson(target)) })
                 if (testScope) {
@@ -1954,6 +1964,11 @@ class DaemonSession(
                 if (definitionDigest != null) put("definitionContentSha256", buildJsonObject {
                     put(ProtocolPath.serialize(target.path), definitionDigest)
                 })
+                upstreamProperty?.let {
+                    put("definitionOrigin", KotlinUpstreamDefinitionOrigin.KOTLIN_SOURCE.protocolId)
+                    put("downstreamMainScope", kotlinMainDependencyScopeToJson(it.declaration.scope))
+                    put("accessKind", it.access.protocolId)
+                }
                 if (upstream != null) {
                     put("definitionOrigin", upstream.origin.protocolId)
                     put("jvmIdentity", buildJsonObject {
@@ -1972,7 +1987,17 @@ class DaemonSession(
                     put("javaEvidence", evidence.javaEvidence.protocolId)
                 } else put("sameModuleKotlinTestsAnalyzed", requireNotNull(usages).sameModuleKotlinTestsAnalyzed)
                 usages.downstreamMainScope?.let { put("downstreamMainScope", kotlinMainDependencyScopeToJson(it)) }
-                put("references", buildJsonArray { returnedReferences.forEach { add(intelligenceLocationToJson(it)) } })
+                put("references", buildJsonArray {
+                    returnedReferences.forEach { location ->
+                        val serialized = intelligenceLocationToJson(location)
+                        if (usages.property == null) add(serialized)
+                        else {
+                            val access = if (location == target) "declaration"
+                                else usages.propertyAccesses.getValue(location).protocolId
+                            add(JsonObject(serialized + ("accessKind" to JsonPrimitive(access))))
+                        }
+                    }
+                })
                 put("referenceContentSha256", requireNotNull(referenceHashes))
             }
             put("sourceAuthority", buildJsonObject {
@@ -1981,6 +2006,14 @@ class DaemonSession(
             })
             put("cache", buildJsonObject { put("entries", 1); put("hits", 0); put("misses", 1) })
         }
+    }
+
+    private fun savedUpstreamPropertyIdentity(property: KotlinSavedUpstreamProperty): JsonObject = buildJsonObject {
+        put("kind", "property")
+        put("ownerBinaryName", property.ownerBinaryName)
+        put("propertyName", property.propertyName)
+        put("descriptor", "I")
+        put("symbolId", property.symbolId)
     }
 
     private fun kotlinMainDependencyScopeToJson(scope: KotlinDownstreamMainReferenceScope): JsonObject = buildJsonObject {
@@ -5725,9 +5758,11 @@ class DaemonSession(
                     "kotlinSavedUpstreamJavaDefinition" to true,
                     "kotlinSavedUpstreamKotlinDefinition" to true,
                     "kotlinSavedUpstreamKotlinTypeDefinition" to true,
+                    "kotlinSavedUpstreamKotlinPropertyDefinition" to true,
                     "mixedJvmReferences" to true,
                     "mixedJvmReferenceContentHashes" to true,
                     "mixedJvmDownstreamMainTypeReferences" to true,
+                    "mixedJvmDownstreamMainPropertyReferences" to true,
                     "mixedJvmMainToTestReferences" to true,
                     "mixedJvmTestSourceReferences" to true,
                     "kotlinImmutableEditorOverlayCompletion" to true,

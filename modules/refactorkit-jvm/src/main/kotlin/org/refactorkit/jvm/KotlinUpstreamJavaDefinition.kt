@@ -20,12 +20,29 @@ enum class KotlinUpstreamDefinitionOrigin(val protocolId: String) {
     KOTLIN_SOURCE("upstream-kotlin-source"),
 }
 
+enum class KotlinSavedPropertyAccess(val protocolId: String) {
+    READ("read"), WRITE("write"),
+}
+
+data class KotlinSavedUpstreamProperty(
+    val ownerBinaryName: String,
+    val propertyName: String,
+    val symbolId: String,
+    val isMutable: Boolean,
+    val location: SourceLocation,
+    val scope: KotlinDownstreamMainReferenceScope,
+)
+
 sealed interface KotlinUpstreamDefinition {
     data class Available(
         val location: SourceLocation,
         val identity: JdtJavaJvmIdentity,
         val origin: KotlinUpstreamDefinitionOrigin = KotlinUpstreamDefinitionOrigin.JAVA_SOURCE,
         val mainDependencyScope: KotlinDownstreamMainReferenceScope? = null,
+    ) : KotlinUpstreamDefinition
+    data class Property(
+        val declaration: KotlinSavedUpstreamProperty,
+        val access: KotlinSavedPropertyAccess,
     ) : KotlinUpstreamDefinition
     data class Local(val location: SourceLocation) : KotlinUpstreamDefinition
     data class Refused(val code: String, val message: String) : KotlinUpstreamDefinition

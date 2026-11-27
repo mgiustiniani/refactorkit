@@ -271,3 +271,14 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | build        |
       | Maven        |
       | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-property-navigates-the-direct-main-dependency
+  Scenario Outline: Saved Kotlin public property navigates the direct MAIN dependency
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon resolves saved Kotlin properties and their exact downstream JVM usages
+    Then the dependency draft definition preserves the saved workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

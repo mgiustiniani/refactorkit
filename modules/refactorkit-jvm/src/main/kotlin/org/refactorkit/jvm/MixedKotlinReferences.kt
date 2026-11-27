@@ -40,6 +40,9 @@ data class MixedKotlinReferenceResult(
     val uses: List<SourceLocation>,
     val sameModuleKotlinTestsAnalyzed: Boolean,
     val downstreamMainScope: KotlinDownstreamMainReferenceScope? = null,
+    val property: KotlinSavedUpstreamProperty? = null,
+    val propertyAccesses: Map<SourceLocation, KotlinSavedPropertyAccess> = emptyMap(),
+    val refusal: KotlinUpstreamDefinition.Refused? = null,
 )
 
 /** Reuse only compiler-resolved locations and require binary origin before adding a Java consumer. */
@@ -84,6 +87,20 @@ object MixedKotlinReferences {
         if (evidence.testMainClasses != null) {
             if (target.kind != Symbol.Kind.FUNCTION) return null
             return MixedKotlinReferenceResult(target.location, kotlinUses.distinct(), sameModuleKotlinTestsAnalyzed = false)
+        }
+        if (target.kind == Symbol.Kind.PROPERTY && contains(target.location)) {
+            when (val property = KotlinDownstreamPublicTypeRename.propertyNavigation(
+                context, cursor, false, toolchain, cancellation,
+            )) {
+                is KotlinDownstreamPublicTypeRename.PropertyNavigation.Ready -> return MixedKotlinReferenceResult(
+                    property.property.location, property.uses.keys.toList(), false, property.property.scope,
+                    property.property, property.uses,
+                )
+                is KotlinDownstreamPublicTypeRename.PropertyNavigation.Refused -> return MixedKotlinReferenceResult(
+                    target.location, emptyList(), false, refusal = property.failure,
+                )
+                null -> Unit
+            }
         }
         val javaUses = javaConsumers(context, target, compiler, evidence.kotlinBinaries, cancellation)
         val tests = testConsumers(target, compiler, evidence.testReferenceEvidence)
