@@ -3750,6 +3750,26 @@ AppImage `9d8de853` passed four scenarios and 40 steps per backend on X11 (`run-
 |The tests verified three reads reduced to two, one optional declaration, exclusion of named argument labels and homonyms, refusal from a label cursor or stale or foreign overlay, and preservation of source and output bytes.
 AppImage `60b0bc76` passed four scenarios and 40 steps per backend on X11 (`run-z2lpzl`) and KWin Wayland (`run-xQxz8a`). All 226 runtime files matched on each backend, and both exited without surviving processes.
 
+|[[kotlin-draft-mutable-property-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Go to Definition from a qualified read or simple assignment to a Kotlin class-body var in the owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable overlay and an evaluated Maven or Gradle context.
+|K2 binds the read and assignment to the same property. The FIR lvalue and PSI operator distinguish a simple write from unsupported compound assignments and increments. Both supported accesses open the effective declaration name.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-mutable-property`
+|Discover `kotlinDraftSameSourceSetMutablePropertyDefinition` or `kotlinTestDraftSameSourceSetMutablePropertyDefinition`. The result reports `propertyDeclarationKind: "member"` and `propertyMutability: "var"`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `15d0012e16d5af8ef6686877d2e3e6f71f9b64a6c0f0007a269b4ea08158e58e` passed six Cucumber examples, six packaged Maven and Gradle replays and two constructor property regressions on JDK 21.
+|AppImage `eef8185b` passed four scenarios and 40 steps per backend on X11 (`run-t5l8be`) and KWin Wayland (`run-Zmo597`). All 226 runtime files matched on each backend. The tests verified the same identity and exact range from both accesses, refusal after removing the selected property, unchanged saved sources and outputs, and no surviving processes.
+
+|[[kotlin-draft-mutable-property-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find usages of a qualified Kotlin class-body var from its declaration, a qualified read or the left side of a simple assignment in the owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable overlay and an evaluated Maven or Gradle context.
+|K2 identifies the property and proves the access kind at each location. The daemon returns exact ranges and digests for supported reads and writes, with partial coverage and optional declaration.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-mutable-property`
+|Discover `kotlinDraftSameSourceSetMutablePropertyReferences` or `kotlinTestDraftSameSourceSetMutablePropertyReferences`. See link:../daemon-protocol.md[the daemon protocol] for access labels and authority.
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `a1284a2448eb08befad3c48b7c05e35d7835c7f682dd2ec2fa9e6b506149bcfe` passed six Cucumber examples, six packaged Maven and Gradle replays and three regression replays on JDK 21. All 226 runtime files matched.
+|The tests verified read/write/read reduced to read/read, exact declaration inclusion, exclusion of homonyms and compound writes, refusal from a compound cursor or stale or foreign overlay, and unchanged source and output bytes.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.

@@ -1678,7 +1678,16 @@ class DaemonSession(
                     if (assist.testJavaEvidence == null) put("sourceSetKind", "main")
                     put("total", payload.total); put("returned", payload.locations.size)
                     put("truncated", payload.locations.size < payload.total)
-                    put("references", JsonArray(payload.locations.map(::intelligenceLocationToJson)))
+                    val access = payload.mutablePropertyAccess
+                    if (access != null) {
+                        put("propertyDeclarationKind", "member")
+                        put("propertyMutability", "var")
+                    }
+                    put("references", JsonArray(payload.locations.map { location ->
+                        val encoded = intelligenceLocationToJson(location)
+                        if (access == null) encoded
+                        else JsonObject(encoded + ("accessKind" to JsonPrimitive(access.getValue(location).name.lowercase())))
+                    }))
                     put("referenceContentSha256", buildJsonObject {
                         payload.contentSha256.forEach { (path, hash) -> put(ProtocolPath.serialize(path), hash) }
                     })
@@ -2408,7 +2417,7 @@ class DaemonSession(
         })
     }
 
-    private fun intelligenceLocationToJson(location: SourceLocation): JsonElement = buildJsonObject {
+    private fun intelligenceLocationToJson(location: SourceLocation): JsonObject = buildJsonObject {
         put("path", ProtocolPath.serialize(location.path))
         put("range", buildJsonObject {
             put("start", buildJsonObject {
@@ -5702,9 +5711,11 @@ class DaemonSession(
                     "kotlinTestDraftSameSourceSetTypeReferences" to true,
                     "kotlinDraftSameSourceSetPropertyReferences" to true,
                     "kotlinDraftSameSourceSetMemberPropertyReferences" to true,
+                    "kotlinDraftSameSourceSetMutablePropertyReferences" to true,
                     "kotlinDraftSameSourceSetConstructorPropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetPropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetMemberPropertyReferences" to true,
+                    "kotlinTestDraftSameSourceSetMutablePropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetConstructorPropertyReferences" to true,
                     "kotlinDraftDownstreamMainTypeReferences" to true,
                     "kotlinTestDraftSameSourceSetDefinition" to true,

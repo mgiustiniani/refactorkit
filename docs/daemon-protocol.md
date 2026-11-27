@@ -749,6 +749,17 @@ The same partial coverage, overlay authority and digests apply.
 `includeDeclaration` includes the shared declaration range once.
 See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-constructor-property-references).
 
+Discover `kotlinDraftSameSourceSetMutablePropertyReferences` in MAIN or
+`kotlinTestDraftSameSourceSetMutablePropertyReferences` in TEST for a
+qualified class-body `var`. Select the declaration, a qualified read or
+the left-hand side of a simple assignment. The response includes
+`propertyDeclarationKind: "member"` and `propertyMutability: "var"`.
+Each returned location adds an `accessKind` of `read`, `write` or
+`declaration`. The declaration is included once if requested. Compound
+assignments, increments and decrements are omitted from the partial
+result and refuse when selected. The same overlay and per-path digest
+rules apply. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-mutable-property-references).
+
 Discover `kotlinDraftDownstreamMainTypeReferences` for a Kotlin MAIN class
 declared in the captured library buffer and used by one direct evaluated
 MAIN consumer. Include at least one Kotlin buffer from each source set.
@@ -794,6 +805,17 @@ descriptor, source digest and overlay authority follow the other property
 results. The qualified shape has the standard accessor and excludes
 ordinary parameters, `var`, overrides, annotated properties and varargs.
 See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-constructor-property-definition).
+
+Discover `kotlinDraftSameSourceSetMutablePropertyDefinition` in MAIN or
+`kotlinTestDraftSameSourceSetMutablePropertyDefinition` in TEST for a
+qualified read or simple assignment to a class-body `var` in the owning
+source set. The result adds `propertyMutability: "var"` alongside
+`propertyDeclarationKind: "member"`. The JVM identity, effective name
+range and saved or draft authority follow the other property definition
+results. This scope requires an initializer and implicit getter and
+setter. Compound assignments, increments, decrements, delegation,
+overrides and custom accessors are outside the qualified scope.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-mutable-property-definition).
 
 Discover `kotlinDraftSavedUpstreamJavaDefinition` for a Kotlin MAIN
 draft calling a public static method in its direct Java-only MAIN
