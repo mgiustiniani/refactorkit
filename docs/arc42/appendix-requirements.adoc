@@ -3790,6 +3790,7 @@ AppImage `eef8185b` passed four scenarios and 40 steps per backend on X11 (`run-
 |link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
 |`@partial`. Linux candidate `63caeec99985c30e27221b28485a17c6b3a8c6031021abac34ef8c8ca883c196` passed six Cucumber examples, six packaged Maven and Gradle replays and two property navigation and reference regressions on JDK 21. All 226 files matched.
 |The tests verified five locations reduced to four after removing += from the companion, preserved two reads and the other two updates, and excluded unsupported compounds and homonyms. Source and build output bytes were preserved.
+AppImage `df3521c2` passed four scenarios and 40 steps per backend on X11 (`run-itlyV8`) and KWin Wayland (`run-p9YA1S`). All 226 files matched on each backend. Both runs exited without surviving processes.
 
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
