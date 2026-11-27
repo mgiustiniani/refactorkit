@@ -672,6 +672,14 @@ and `javaEvidence` as `saved-main-source-classes` before a build or
 the isolated TEST compile classpath. Overlaying a MAIN file or a different
 module refuses, and only locations in the selected TEST source set are returned.
 
+Discover `kotlinDraftSameSourceSetMemberReferences` in MAIN or
+`kotlinTestDraftSameSourceSetMemberReferences` in TEST for methods declared
+in an ordinary top-level Kotlin class in the owning source set. Point to the
+method name in its declaration or at a compiler-resolved call. The response
+uses the same wire fields and partial coverage as the top-level function
+route. K2 selects a single overload and only returns occurrences bound
+to that declaration, including when a companion draft removes a call.
+
 Discover `kotlinDraftSavedUpstreamJavaDefinition` for a Kotlin MAIN
 draft calling a public static method in its direct Java-only MAIN
 dependency. The response uses `upstream-java-saved` and returns one

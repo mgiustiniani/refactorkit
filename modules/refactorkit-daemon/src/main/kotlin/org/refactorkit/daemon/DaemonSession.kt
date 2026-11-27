@@ -5654,6 +5654,8 @@ class DaemonSession(
                     "kotlinDraftSameSourceSetDefinition" to true,
                     "kotlinDraftSameSourceSetReferences" to true,
                     "kotlinTestDraftSameSourceSetReferences" to true,
+                    "kotlinDraftSameSourceSetMemberReferences" to true,
+                    "kotlinTestDraftSameSourceSetMemberReferences" to true,
                     "kotlinTestDraftSameSourceSetDefinition" to true,
                     "kotlinDraftSameSourceSetSavedDefinition" to true,
                     "kotlinTestDraftSameSourceSetSavedDefinition" to true,

@@ -356,3 +356,18 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-draft-references-cold |
       | Maven        | test-draft-references-warm |
       | Gradle multi | test-draft-references-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-member-overloads
+  Scenario Outline: Kotlin draft references bind member overloads
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                              |
+      | Maven        | main-draft-member-references       |
+      | Gradle multi | main-draft-member-references       |
+      | Maven        | test-draft-references-member-cold  |
+      | Gradle multi | test-draft-references-member-cold  |
+      | Maven        | test-draft-references-member-warm  |
+      | Gradle multi | test-draft-references-member-warm  |

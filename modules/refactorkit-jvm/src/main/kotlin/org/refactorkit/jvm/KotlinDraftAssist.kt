@@ -592,7 +592,11 @@ object KotlinDraftAssist {
         val target = compiler.symbols?.symbols?.singleOrNull {
             it.id in selectedIds || contains(it.location, path, point)
         } ?: return null
-        if (target.kind != Symbol.Kind.FUNCTION || compiler.declarations[target.id]?.isTopLevelFunction != true) return null
+        if (target.kind != Symbol.Kind.FUNCTION) return null
+        val declaration = compiler.declarations[target.id] ?: return null
+        if (!declaration.isTopLevelFunction &&
+            (!declaration.jvmDescriptor.startsWith("(") || !isOwnedClassMethod(compiler, target))
+        ) return null
 
         val uses = compiler.usages.asSequence().filter { it.targetId == target.id }.map { it.location }.toList()
         val paths = uses.mapTo(mutableSetOf(path, target.location.path)) { it.path }
@@ -642,14 +646,9 @@ object KotlinDraftAssist {
             }
             Symbol.Kind.FUNCTION -> {
                 if (declaration.jvmName.isBlank() || !declaration.jvmDescriptor.startsWith("(")) return null
-                if (!declaration.isTopLevelFunction) {
-                    val type = localClassOwner(compiler, target.location.path, owner) ?: return null
-                    val ownerRange = compiler.declarations[type.id]?.declarationRange ?: return null
-                    if (declaration.isCompanion || declaration.hasExtensionReceiver || declaration.jvmName != target.name ||
-                        target.location.range.start < ownerRange.start || target.location.range.end > ownerRange.end ||
-                        !draftCallAt(overlay, usage.location, receiverRequired = true)
-                    ) return null
-                }
+                if (!declaration.isTopLevelFunction &&
+                    (!isOwnedClassMethod(compiler, target) || !draftCallAt(overlay, usage.location, receiverRequired = true))
+                ) return null
                 target.location to JdtJavaJvmIdentity(
                     JdtJavaJvmIdentityKind.CALLABLE, owner, declaration.jvmName, declaration.jvmDescriptor,
                 )
@@ -736,6 +735,14 @@ object KotlinDraftAssist {
         return constructor.takeIf { targets.size == 2 && type in targets }
     }
 
+    private fun isOwnedClassMethod(compiler: KotlinCompilerDiagnosticsResult.Available, target: Symbol): Boolean {
+        val declaration = compiler.declarations[target.id] ?: return false
+        if (declaration.isCompanion || declaration.hasExtensionReceiver || declaration.jvmName != target.name) return false
+        val owner = localClassOwner(compiler, target.location.path, declaration.jvmOwner) ?: return false
+        val ownerRange = compiler.declarations[owner.id]?.declarationRange ?: return false
+        return target.location.range.start >= ownerRange.start && target.location.range.end <= ownerRange.end
+    }
+
     private fun localClassOwner(compiler: KotlinCompilerDiagnosticsResult.Available, path: Path, owner: String): Symbol? =
         compiler.symbols?.symbols.orEmpty().singleOrNull {
             val evidence = compiler.declarations[it.id]
@@ -784,7 +791,7 @@ object KotlinDraftAssist {
     internal fun draftDefinitionUnavailable() =
         refused("kotlin.draftDefinitionUnavailable", "The call has no compiler-proven declaration in the qualified Kotlin source set")
     private fun draftReferencesUnavailable() =
-        refused("kotlin.draftReferencesUnavailable", "The position does not select a compiler-proven top-level function in the owning Kotlin source set")
+        refused("kotlin.draftReferencesUnavailable", "The position does not select a compiler-proven top-level function or class method in the owning Kotlin source set")
     private fun shapeUnavailable() = refused("kotlin.draftShapeUnsupported", "The selected position has no supported Kotlin function or positional call")
     private fun cancelled() = refused("intelligence.cancelled", "Interactive semantic query was cancelled")
     private fun refused(code: String, message: String) = KotlinDraftAssistResult.Refused(code, message)
