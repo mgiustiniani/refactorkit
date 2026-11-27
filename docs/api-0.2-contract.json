@@ -681,6 +681,7 @@
         "writesWorkspace": false,
         "features": {
           "kotlinSavedPublicJvmTypeCursorRename": true,
+          "kotlinSavedPublicJvmPropertyCursorRename": true,
           "kotlinSavedPublicJvmFunctionCursorRename": true,
           "kotlinSavedPrivateCursorRename": true,
           "kotlinSavedPrivateRenameLeaseRebind": true,
@@ -3156,6 +3157,7 @@
         "writesWorkspace": true,
         "features": {
           "kotlinSavedPublicJvmTypeRenameVerifiedApply": true,
+          "kotlinSavedPublicJvmPropertyRenameVerifiedApply": true,
           "kotlinSavedPublicJvmFunctionRenameVerifiedApply": true,
           "kotlinSavedPrivateRenameVerifiedApply": true,
           "kotlinSavedPrivateTopLevelReadWritePropertyRenameVerifiedApply": true,

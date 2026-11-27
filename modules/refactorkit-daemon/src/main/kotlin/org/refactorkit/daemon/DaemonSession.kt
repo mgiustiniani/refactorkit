@@ -3055,7 +3055,19 @@ class DaemonSession(
             "provenRenameTokenCount" to JsonPrimitive(result.editedTokens),
         ) + (result.publicJvmTargetKind?.let {
             mapOf("renameScope" to JsonPrimitive("public-jvm"), "renameTargetKind" to JsonPrimitive(it.protocolId))
-        } ?: emptyMap()) + (result.privatePropertyKind?.let {
+        } ?: emptyMap()) + (if (result.jvmAccessorBindings.isEmpty()) emptyMap() else mapOf(
+            "jvmAccessorBindings" to buildJsonArray {
+                result.jvmAccessorBindings.forEach { binding ->
+                    add(buildJsonObject {
+                        put("role", binding.role.protocolId)
+                        put("ownerBinaryName", binding.ownerBinaryName)
+                        put("memberName", binding.memberName)
+                        put("descriptor", binding.role.descriptor)
+                        put("newMemberName", binding.newMemberName)
+                    })
+                }
+            },
+        )) + (result.privatePropertyKind?.let {
             mapOf(
                 "renameTargetKind" to JsonPrimitive("property"),
                 "propertyDeclarationKind" to JsonPrimitive(when {
@@ -5908,6 +5920,7 @@ class DaemonSession(
             DaemonMethodCapability("typescript.refactorings", "additive-api-0.2", true, false),
             DaemonMethodCapability("refactor.preview", "beta-contract", true, false, mapOf(
                 KotlinSavedPrivateRename.PUBLIC_JVM_TYPE_CAPABILITY to true,
+                KotlinSavedPrivateRename.PUBLIC_JVM_PROPERTY_CAPABILITY to true,
                 KotlinSavedPrivateRename.PUBLIC_JVM_CAPABILITY to true,
                 KotlinSavedPrivateRename.CAPABILITY to true, KotlinSavedPrivateRename.REBIND_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_CAPABILITY to true,
@@ -5974,6 +5987,7 @@ class DaemonSession(
             DaemonMethodCapability("refactor.editor.transactions","experimental",true,false,mapOf("durableDiscovery" to true)),
             DaemonMethodCapability("refactor.apply", "beta-contract", true, true, mapOf(
                 KotlinSavedPrivateRename.PUBLIC_JVM_TYPE_APPLY_CAPABILITY to true,
+                KotlinSavedPrivateRename.PUBLIC_JVM_PROPERTY_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.PUBLIC_JVM_APPLY_CAPABILITY to true,
                 "kotlinSavedPrivateRenameVerifiedApply" to true,
                 KotlinSavedPrivateRename.TEST_APPLY_CAPABILITY to true,

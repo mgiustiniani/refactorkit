@@ -249,3 +249,14 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | Gradle multi | test-rename-property-constructor-rmw-cold   |
       | Maven        | test-rename-property-constructor-rmw-warm   |
       | Gradle multi | test-rename-property-constructor-rmw-warm   |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-property-rename-updates-exact-jvm-accessors
+  Scenario Outline: Saved Kotlin public property rename updates exact JVM accessors
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When a saved Kotlin function rename is requested with "public JVM property"
+    Then only the compiler-closed rename can apply and roll back exactly
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |

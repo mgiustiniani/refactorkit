@@ -13,6 +13,7 @@ import org.refactorkit.core.RiskLevel
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourceSetKind
 import org.refactorkit.core.Symbol
+import org.refactorkit.core.WorkspaceEdit
 import org.refactorkit.core.WorkspaceEditIdentity
 import org.refactorkit.core.WorkspaceEditSimulator
 import org.refactorkit.core.owningBuildSourceRoots
@@ -21,9 +22,25 @@ import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.kotlin.KotlinCompilerDeclarationEvidence
 import org.refactorkit.kotlin.KotlinJvmBuildModelProjector
+import org.refactorkit.kotlin.KotlinPlainPropertyKind
 import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Path
 import java.security.MessageDigest
+
+enum class KotlinPublicJvmAccessorRole(val protocolId: String, val prefix: String, val descriptor: String) {
+    GETTER("getter", "get", "()I"), SETTER("setter", "set", "(I)V"),
+}
+
+data class KotlinPublicJvmAccessorBinding(
+    val role: KotlinPublicJvmAccessorRole,
+    val ownerBinaryName: String,
+    val memberName: String,
+    val newMemberName: String,
+) {
+    fun identity(staged: Boolean) = JdtJavaJvmIdentity(
+        JdtJavaJvmIdentityKind.CALLABLE, ownerBinaryName, if (staged) newMemberName else memberName, role.descriptor,
+    )
+}
 
 internal object KotlinSavedPublicJvmRename {
     private const val GATE = "kotlin-saved-public-jvm-rename-v1"
@@ -46,6 +63,9 @@ internal object KotlinSavedPublicJvmRename {
                 !declaration.isSuspendFunction && !declaration.hasJvmNameEffect && declaration.jvmName == target.name &&
                 declaration.jvmDescriptor.startsWith("(")
             ) KotlinSavedPublicJvmTargetKind.FUNCTION else return incomplete()
+            Symbol.Kind.PROPERTY -> if (declaration.plainPropertyKind?.isTopLevel == true &&
+                declaration.jvmDescriptor == "I" && declaration.jvmName == target.name
+            ) KotlinSavedPublicJvmTargetKind.PROPERTY else return incomplete()
             else -> return incomplete()
         }
         if (!acceptedRisk) return KotlinSavedPrivateRenameResult.Refused(
@@ -57,10 +77,15 @@ internal object KotlinSavedPublicJvmRename {
         )
         val saved = context.snapshot
         val path = target.location.path
+        if (targetKind == KotlinSavedPublicJvmTargetKind.PROPERTY) {
+            val kind = declaration.plainPropertyKind ?: return incomplete()
+            return previewProperty(context, target, declaration.jvmOwner, kind, newName, toolchain, cancellation)
+        }
         val identity = when (targetKind) {
             KotlinSavedPublicJvmTargetKind.TYPE -> typeIdentity(declaration.jvmOwner)
             KotlinSavedPublicJvmTargetKind.FUNCTION ->
                 JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, declaration.jvmOwner, target.name, declaration.jvmDescriptor)
+            KotlinSavedPublicJvmTargetKind.PROPERTY -> error("Property rename uses accessor bindings")
         }
         if (targetKind == KotlinSavedPublicJvmTargetKind.TYPE && hasWildcardImports(saved, identity.ownerBinaryName)) {
             return KotlinSavedPrivateRenameResult.Refused(
@@ -86,9 +111,81 @@ internal object KotlinSavedPublicJvmRename {
             KotlinSavedPublicJvmTargetKind.TYPE ->
                 typeIdentity(identity.ownerBinaryName.substringBeforeLast('.', "").let { if (it.isEmpty()) newName else "$it.$newName" })
             KotlinSavedPublicJvmTargetKind.FUNCTION -> identity.copy(memberName = newName)
+            KotlinSavedPublicJvmTargetKind.PROPERTY -> error("Property rename uses accessor bindings")
         }
         val expected = before.relocate(saved, staged, target.name, newName)
         if (prove(staged, renamedIdentity, cancellation) != expected) return incomplete()
+        val prepared = PreparedRename(targetKind, staged, edit, before.locations.size, identity.toString())
+        return verifiedPlan(context, target, newName, prepared, toolchain, cancellation) { snapshot ->
+            when (snapshot.hash) {
+                saved.hash -> prove(snapshot, identity, SemanticCancellationToken.NONE) == before
+                staged.hash -> prove(snapshot, renamedIdentity, SemanticCancellationToken.NONE) == expected
+                else -> false
+            }
+        }
+    }
+
+    private val ordinaryPropertyName = Regex("[a-z][A-Za-z0-9]*")
+    private val specialPropertyName = Regex("is[A-Z].*")
+
+    private fun previewProperty(
+        context: JavaBoundContext, target: Symbol, owner: String, kind: KotlinPlainPropertyKind,
+        newName: String, toolchain: KotlinSemanticToolchain, cancellation: SemanticCancellationToken,
+    ): KotlinSavedPrivateRenameResult {
+        if (listOf(target.name, newName).any { !ordinaryPropertyName.matches(it) || specialPropertyName.matches(it) }) return incomplete()
+        val roles = if (kind.isMutable) KotlinPublicJvmAccessorRole.entries else listOf(KotlinPublicJvmAccessorRole.GETTER)
+        val accessors = roles.map { role ->
+            KotlinPublicJvmAccessorBinding(
+                role, owner, role.prefix + target.name.replaceFirstChar(Char::uppercaseChar),
+                role.prefix + newName.replaceFirstChar(Char::uppercaseChar),
+            )
+        }
+        val names = setOf(target.name, newName) + accessors.flatMap { listOf(it.memberName, it.newMemberName) }
+        fun prove(snapshot: ProjectSnapshot, staged: Boolean, token: SemanticCancellationToken):
+            KotlinJavaPublicTypeRenamePlanner.SavedPropertyBindings? {
+            val scoped = scopedMain(snapshot, target.location.path) ?: return null
+            val name = if (staged) newName else target.name
+            return KotlinSavedJvmCompiler.evaluate(context, scoped, target.location.path, toolchain, token) { adapter ->
+                KotlinJavaPublicTypeRenamePlanner(adapter).savedPropertyBindings(
+                    snapshot, scoped, target.location.path, owner, name, kind, accessors.map { it.identity(staged) }, names,
+                )
+            }.value
+        }
+        val saved = context.snapshot
+        val before = prove(saved, false, cancellation)?.takeIf { it.declaration == target.location } ?: return incomplete()
+        val replacements = before.replacements(newName, accessors)
+        val edit = before.edit(replacements)
+        val staged = WorkspaceEditSimulator.apply(saved, edit)
+        val expected = before.relocate(saved, staged, replacements)
+        if (prove(staged, true, cancellation) != expected) return incomplete()
+        val prepared = PreparedRename(KotlinSavedPublicJvmTargetKind.PROPERTY, staged, edit, replacements.size,
+            accessors.toString(), kind, accessors)
+        return verifiedPlan(context, target, newName, prepared, toolchain, cancellation) { snapshot ->
+            when (snapshot.hash) {
+                saved.hash -> prove(snapshot, false, SemanticCancellationToken.NONE) == before
+                staged.hash -> prove(snapshot, true, SemanticCancellationToken.NONE) == expected
+                else -> false
+            }
+        }
+    }
+
+    private data class PreparedRename(
+        val targetKind: KotlinSavedPublicJvmTargetKind,
+        val staged: ProjectSnapshot,
+        val edit: WorkspaceEdit,
+        val tokenCount: Int,
+        val evidenceKey: String,
+        val propertyKind: KotlinPlainPropertyKind? = null,
+        val accessors: List<KotlinPublicJvmAccessorBinding> = emptyList(),
+    )
+
+    private fun verifiedPlan(
+        context: JavaBoundContext, target: Symbol, newName: String, prepared: PreparedRename,
+        toolchain: KotlinSemanticToolchain, cancellation: SemanticCancellationToken,
+        recheck: (ProjectSnapshot) -> Boolean,
+    ): KotlinSavedPrivateRenameResult {
+        val saved = context.snapshot
+        val edit = prepared.edit
         if (cancellation.isCancellationRequested()) return KotlinSavedPrivateRenameResult.Refused(
             "intelligence.cancelled", "Saved Kotlin rename was cancelled",
         )
@@ -96,7 +193,7 @@ internal object KotlinSavedPublicJvmRename {
 
         val editHash = WorkspaceEditIdentity.sha256(edit)
         val evidenceHash = MessageDigest.getInstance("SHA-256").digest(
-            listOf(context.view.contextHash, saved.hash, staged.hash, identity.toString(), editHash,
+            listOf(context.view.contextHash, saved.hash, prepared.staged.hash, prepared.evidenceKey, editHash,
                 toolchain.provenance.projectionHash).joinToString("\u0000").toByteArray(Charsets.UTF_8),
         ).joinToString("") { "%02x".format(it) }
         val lease = OperationAuthorityLease(
@@ -110,23 +207,20 @@ internal object KotlinSavedPublicJvmRename {
         )
         val gate = DiagnosticsGate.authoritative(GATE, AuthoritativeDiagnosticsProvider { snapshot ->
             context.authority.requireCurrent()
-            val proven = when (snapshot.hash) {
-                saved.hash -> prove(snapshot, identity, SemanticCancellationToken.NONE) == before
-                staged.hash -> prove(snapshot, renamedIdentity, SemanticCancellationToken.NONE) == expected
-                else -> false
-            }
-            check(proven) { "kotlin.renameEvidenceChanged: Kotlin and Java JVM bindings no longer match the preview" }
+            check(recheck(snapshot)) { "kotlin.renameEvidenceChanged: Kotlin and Java JVM bindings no longer match the preview" }
             context.authority.requireCurrent()
             AuthoritativeDiagnosticsEvaluation(snapshot, emptyList())
         })
         return KotlinSavedPrivateRenameResult.Ready(PatchPlan(
             operation = OPERATION, status = PatchStatus.PREVIEW, snapshotHash = saved.hash, confidence = 1.0,
             requiresUserApproval = true,
-            summary = "Rename public Kotlin JVM ${targetKind.protocolId} '${target.name}' to '$newName' across ${before.locations.size} proven tokens.",
+            summary = "Rename public Kotlin JVM ${prepared.targetKind.protocolId} '${target.name}' to '$newName' across ${prepared.tokenCount} proven tokens.",
             affectedFiles = edit.affectedFiles(), workspaceEdit = edit,
             warnings = listOf("Public JVM API rename: unknown external consumers were explicitly accepted for this preview."),
             riskLevel = RiskLevel.HIGH, evidence = RefactoringEvidence.NATIVE_AST, authorityLease = lease,
-        ), gate, before.locations.size, null, publicJvmTargetKind = targetKind)
+        ), gate, prepared.tokenCount, null, publicJvmTargetKind = prepared.targetKind,
+            privatePropertyKind = prepared.propertyKind, jvmAccessorBindings = prepared.accessors,
+        )
     }
 
     private fun scopedMain(snapshot: ProjectSnapshot, path: Path): ProjectSnapshot? {

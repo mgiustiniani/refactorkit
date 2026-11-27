@@ -24,9 +24,11 @@ import org.refactorkit.java.JdtJavaSemanticAnalysisResult
 import org.refactorkit.java.JdtJavaSemanticAnalyzer
 import org.refactorkit.kotlin.KotlinCompilerDeclarationEvidence
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
+import org.refactorkit.kotlin.KotlinCompilerPropertyAccess
 import org.refactorkit.kotlin.KotlinCompilerSymbolsResult
 import org.refactorkit.kotlin.KotlinDeclarationVisibility
 import org.refactorkit.kotlin.KotlinLanguageAdapter
+import org.refactorkit.kotlin.KotlinPlainPropertyKind
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.jar.JarFile
@@ -220,19 +222,7 @@ class KotlinJavaPublicTypeRenamePlanner(
         scoped: ProjectSnapshot,
         identity: JdtJavaJvmIdentity,
     ): SavedBindings? {
-        val facade = identity.ownerBinaryName.replace('.', '/') + ".class"
-        if (hasCompetingClass(scoped, identity.ownerBinaryName)) return null
-        var freshFacade = false
-        val evidence = analyzeMixed(scoped) { consume ->
-            kotlin.compilerDiagnosticsWithOutput(scoped) { output ->
-                freshFacade = Files.isRegularFile(output.resolve(facade))
-                if (freshFacade) consume(output)
-            }
-        } as? MixedEvidence.Available ?: return null
-        if (!freshFacade || evidence.kotlin.attestation.process == null ||
-            evidence.kotlin.diagnostics.any { it.severity == Diagnostic.Severity.ERROR } ||
-            evidence.java.warnings.isNotEmpty()
-        ) return null
+        val evidence = freshMixed(scoped, identity.ownerBinaryName) ?: return null
 
         val type = identity.kind == JdtJavaJvmIdentityKind.TYPE
         val name = if (type) identity.ownerBinaryName.substringAfterLast('.') else identity.memberName
@@ -322,6 +312,148 @@ class KotlinJavaPublicTypeRenamePlanner(
                 selectedText(sources[it.path] ?: return null, it) != name
             }) return null
         return bindings
+    }
+
+    internal data class SavedPropertyBindings(
+        val declaration: SourceLocation,
+        val kotlinAccesses: Map<SourceLocation, KotlinCompilerPropertyAccess>,
+        val javaAccesses: Map<SourceLocation, KotlinPublicJvmAccessorRole>,
+        val kotlinHomonyms: Map<SourceLocation, SymbolId>,
+        val javaHomonyms: Map<SourceLocation, JdtJavaJvmIdentity>,
+    ) {
+        fun replacements(newName: String, accessors: List<KotlinPublicJvmAccessorBinding>): Map<SourceLocation, String> {
+            val byRole = accessors.associateBy { it.role }
+            return (kotlinAccesses.keys + declaration).associateWith { newName } +
+                javaAccesses.mapValues { (_, role) -> byRole.getValue(role).newMemberName }
+        }
+
+        fun edit(replacements: Map<SourceLocation, String>): WorkspaceEdit = WorkspaceEdit(
+            replacements.entries.groupBy { it.key.path }.toSortedMap(compareBy { it.toString() }).map { (path, edits) ->
+                FileEdit.Modify(path, edits.sortedBy { it.key.range.start }.map { (location, replacement) ->
+                    TextEdit(location.range, replacement)
+                })
+            },
+        )
+
+        fun relocate(
+            before: ProjectSnapshot, after: ProjectSnapshot, replacements: Map<SourceLocation, String>,
+        ): SavedPropertyBindings {
+            val old = before.files.associate { it.path to it.content }
+            val updated = after.files.associate { it.path to it.content }
+            val edits = replacements.entries.groupBy { it.key.path }
+            fun move(location: SourceLocation): SourceLocation {
+                val source = old.getValue(location.path)
+                val offset = TextEdits.offsetOf(source, location.range.start)
+                val originalLength = TextEdits.offsetOf(source, location.range.end) - offset
+                val shift = edits[location.path].orEmpty().filter { it.key.range.start < location.range.start }
+                    .sumOf { (range, text) ->
+                        text.length - (TextEdits.offsetOf(source, range.range.end) - TextEdits.offsetOf(source, range.range.start))
+                    }
+                return SourceLocation(location.path, TextEdits.rangeForOffset(updated.getValue(location.path),
+                    offset + shift, replacements[location]?.length ?: originalLength))
+            }
+            return copy(
+                declaration = move(declaration),
+                kotlinAccesses = kotlinAccesses.mapKeys { move(it.key) },
+                javaAccesses = javaAccesses.mapKeys { move(it.key) },
+                kotlinHomonyms = kotlinHomonyms.mapKeys { move(it.key) },
+                javaHomonyms = javaHomonyms.mapKeys { move(it.key) },
+            )
+        }
+    }
+
+    internal fun savedPropertyBindings(
+        snapshot: ProjectSnapshot, scoped: ProjectSnapshot, declarationPath: Path, owner: String, name: String,
+        kind: KotlinPlainPropertyKind, accessors: List<JdtJavaJvmIdentity>, closedNames: Set<String>,
+    ): SavedPropertyBindings? {
+        val evidence = freshMixed(scoped, owner) ?: return null
+        val symbols = evidence.kotlin.symbols?.symbols ?: return null
+        val target = symbols.singleOrNull {
+            val declaration = evidence.kotlin.declarations[it.id]
+            it.kind == Symbol.Kind.PROPERTY && it.location.path == declarationPath && it.name == name &&
+                declaration?.jvmOwner == owner && declaration.jvmName == name && declaration.jvmDescriptor == "I" &&
+                declaration.visibility == KotlinDeclarationVisibility.PUBLIC && declaration.plainPropertyKind == kind
+        } ?: return null
+        val declarationEvidence = evidence.kotlin.declarations.getValue(target.id)
+        val source = scoped.files.singleOrNull { it.path == declarationPath }?.content ?: return null
+        val headerStart = declarationEvidence.declarationRange?.start ?: return null
+        val header = source.substring(TextEdits.offsetOf(source, headerStart), TextEdits.offsetOf(source, target.location.range.start))
+        if (!(if (kind.isMutable) plainPublicVarHeader else plainPublicValHeader).matches(header) ||
+            fileAnnotation.containsMatchIn(source)
+        ) return null
+        val callableReferences = evidence.kotlin.callableReferences ?: return null
+        val kotlinUses = evidence.kotlin.usages.groupBy { it.location }
+        val kotlinNames = (symbols.map { it.location to it.id } + evidence.kotlin.usages.map { it.location to it.targetId })
+            .groupBy({ it.first }, { it.second })
+        val javaBindings = evidence.java.bindingUses
+        val javaNames = (javaBindings.filter { !it.recovered }.mapNotNull { use ->
+            use.jvmIdentity?.let { SourceLocation(use.path, use.sourceRange) to it }
+        } + evidence.java.symbols.filter { !it.recovered }.mapNotNull { symbol ->
+            symbol.jvmIdentity?.let { SourceLocation(symbol.path, symbol.sourceRange) to it }
+        }).groupBy({ it.first }, { it.second })
+        val javaCalls = evidence.java.invocations.filter { !it.methodBindingRecovered }
+            .groupBy { SourceLocation(it.path, it.nameRange) }
+        val accessorUses = javaBindings.filter { !it.recovered && !it.isImport && it.isKotlinBinaryOwner && it.jvmIdentity in accessors }
+            .map { SourceLocation(it.path, it.sourceRange) to it.jvmIdentity }.toSet()
+        val accesses = mutableMapOf<SourceLocation, KotlinCompilerPropertyAccess>()
+        val javaAccesses = mutableMapOf<SourceLocation, KotlinPublicJvmAccessorRole>()
+        val kotlinHomonyms = mutableMapOf<SourceLocation, SymbolId>()
+        val javaHomonyms = mutableMapOf<SourceLocation, JdtJavaJvmIdentity>()
+        for (tracked in snapshot.trackedFiles) {
+            for (token in closedNames.flatMap { identifierOccurrences(tracked, it) }) {
+                when (tracked.languageId) {
+                    "kotlin" -> {
+                        val binding = kotlinNames[token]?.distinct()?.singleOrNull() ?: return null
+                        if (binding != target.id) {
+                            kotlinHomonyms[token] = binding
+                        } else if (token != target.location) {
+                            if (callableReferences.any { it.targetId == target.id || it.location == token }) return null
+                            val use = kotlinUses[token]?.singleOrNull { it.targetId == target.id } ?: return null
+                            val access = if (kind.isMutable) use.propertyAccess else KotlinCompilerPropertyAccess.READ
+                            if (access != KotlinCompilerPropertyAccess.READ && access != KotlinCompilerPropertyAccess.WRITE) return null
+                            accesses[token] = access
+                        }
+                    }
+                    "java" -> {
+                        val binding = javaNames[token]?.distinct()?.singleOrNull() ?: return null
+                        if (binding !in accessors) {
+                            javaHomonyms[token] = binding
+                        } else {
+                            if ((token to binding) !in accessorUses ||
+                                javaCalls[token]?.singleOrNull()?.methodJvmIdentity != binding
+                            ) return null
+                            javaAccesses[token] = KotlinPublicJvmAccessorRole.entries.single { it.descriptor == binding.descriptor }
+                        }
+                    }
+                    else -> return null
+                }
+            }
+        }
+        val expectedRoles = accessors.map { accessor ->
+            KotlinPublicJvmAccessorRole.entries.single { it.descriptor == accessor.descriptor }
+        }.toSet()
+        if (accesses.isEmpty() || javaAccesses.values.toSet() != expectedRoles ||
+            callableReferences.any { it.targetId == target.id }
+        ) return null
+        return SavedPropertyBindings(target.location, accesses, javaAccesses, kotlinHomonyms, javaHomonyms)
+    }
+
+    private fun freshMixed(scoped: ProjectSnapshot, owner: String): MixedEvidence.Available? {
+        val facade = owner.replace('.', '/') + ".class"
+        if (hasCompetingClass(scoped, owner)) return null
+        var freshFacade = false
+        val evidence = analyzeMixed(scoped) { consume ->
+            kotlin.compilerDiagnosticsWithOutput(scoped) { output ->
+                freshFacade = Files.isRegularFile(output.resolve(facade))
+                if (freshFacade) consume(output)
+            }
+        } as? MixedEvidence.Available ?: return null
+        if (!freshFacade || evidence.kotlin.attestation.process == null ||
+            evidence.kotlin.diagnostics.any { it.severity == Diagnostic.Severity.ERROR } ||
+            evidence.java.warnings.isNotEmpty()
+        ) return null
+
+        return evidence
     }
 
     private data class ImportAlias(val name: String, val declaration: SourceLocation)
@@ -459,6 +591,8 @@ class KotlinJavaPublicTypeRenamePlanner(
             })
 
         private val plainPublicHeader = Regex("""(?:public\s+)?fun\s+""")
+        private val plainPublicValHeader = Regex("""(?:public\s+)?val\s+""")
+        private val plainPublicVarHeader = Regex("""(?:public\s+)?var\s+""")
         private val plainClassHeader = Regex("""(?:public\s+)?class\s+""")
         private val fileAnnotation = Regex("""@\s*file\s*:""")
         private val noArgumentCall = Regex("""\s*\(\s*\)""")

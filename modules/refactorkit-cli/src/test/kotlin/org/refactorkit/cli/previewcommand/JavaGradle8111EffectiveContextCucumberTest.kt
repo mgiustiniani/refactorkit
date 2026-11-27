@@ -170,6 +170,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-type-rename-preserves-int-constructor-bindings or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-type-rename-updates-java-and-kotlin-constructors or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-function-rename-updates-java-and-kotlin-callers or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-property-rename-updates-exact-jvm-accessors or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-parameters-and-local-variables or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-private-top-level-properties or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-top-level-property-with-primitive-updates or " +
@@ -5486,6 +5487,7 @@ class KotlinDraftAssistSteps {
                 }
                 return
             }
+            "public JVM property" -> return renamePublicJvmProperties()
             "public JVM function" -> return publicJvmRename(type = false)
             "public JVM type" -> return publicJvmRename(type = true)
             "public JVM type with Int constructor" -> return publicJvmRename(type = true, intConstructor = true)
@@ -5901,6 +5903,142 @@ class KotlinDraftAssistSteps {
 
     @Then("the dependency draft definition preserves the saved workspace")
     fun verifyDownstreamKotlinDraftDefinition() = verifyDownstreamKotlinDraftCompletion()
+
+    private fun renamePublicJvmProperties() {
+        val pkg = if (maven) "pkg" else "fixture"
+        val javaName = if (maven) "Runner" else "Main"
+        val module = if (maven) "app/" else ""
+        val kotlinRoot = "${module}src/main/kotlin/$pkg"
+        val javaRoot = "${module}src/main/java/$pkg"
+        val declaration = "$kotlinRoot/PublicProperties.kt"
+        val caller = "$kotlinRoot/PropertyCaller.kt"
+        val java = "$javaRoot/$javaName.java"
+        val originals = mapOf(
+            path to "package $pkg\n",
+            declaration to """
+                package $pkg
+                val publicValue: Int = 42
+                var publicCounter: Int = 21
+                fun getPublicValue(text: String): Int = text.length
+                fun getPublicCounter(text: String): Int = text.length
+                fun setPublicCounter(text: String) { require(text.isNotEmpty()) }
+            """.trimIndent() + "\n",
+            caller to """
+                package $pkg
+                fun fromKotlin(): Int {
+                    publicCounter = $javaName.seed()
+                    return /* 😀 */ publicValue + publicCounter - KotlinPeer.answer() - 24
+                }
+            """.trimIndent() + "\n",
+            "$kotlinRoot/KotlinPeer.kt" to """
+                package $pkg
+                object KotlinPeer {
+                    val publicValue = 8
+                    var publicCounter = 10
+                    fun answer() = publicValue + publicCounter
+                }
+            """.trimIndent() + "\n",
+            java to """
+                package $pkg;
+                public final class $javaName {
+                    public static int seed() { return 42; }
+                    public static int fromJava() {
+                        /* 😀 */ PublicPropertiesKt.setPublicCounter(seed());
+                        PublicPropertiesKt.setPublicCounter("peer");
+                        Peer.setPublicCounter(10);
+                        if (Peer.getPublicValue() + Peer.getPublicCounter() != 18) return 0;
+                        if (PublicPropertiesKt.getPublicValue("x") + PublicPropertiesKt.getPublicCounter("xy") != 3) return 0;
+                        return PublicPropertiesKt.getPublicCounter() == 42 ? PublicPropertiesKt.getPublicValue() : 0;
+                    }
+                }
+            """.trimIndent() + "\n",
+            "$javaRoot/Peer.java" to """
+                package $pkg;
+                final class Peer {
+                    static int getPublicValue() { return 8; }
+                    static int getPublicCounter() { return 10; }
+                    static void setPublicCounter(int value) { if (value != 10) throw new AssertionError(); }
+                }
+            """.trimIndent() + "\n",
+        )
+        originals.forEach { (file, contents) -> Files.writeString(root.resolve(file), contents) }
+        before = images()
+        withSavedRefactoringDaemon { daemon, start ->
+            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+            val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+            for ((method, flag) in listOf(
+                "refactor.preview" to "kotlinSavedPublicJvmPropertyCursorRename",
+                "refactor.apply" to "kotlinSavedPublicJvmPropertyRenameVerifiedApply",
+            )) {
+                val advertised = methods.single { it["name"] == JsonPrimitive(method) }.getValue("features").jsonObject
+                assertEquals(JsonPrimitive(true), advertised[flag])
+            }
+            var authority = start()
+            for ((mutability, original, renamed) in listOf(
+                Triple("val", "publicValue", "renamedValue"),
+                Triple("var", "publicCounter", "renamedCounter"),
+            )) {
+                val selection = if (maven) declaration else caller
+                val lines = originals.getValue(selection).lines()
+                val row = lines.indexOfFirst { original in it && (maven || "return /*" in it) }
+                fun preview(accepted: Boolean) = JsonObject(authority + buildJsonObject {
+                    put("operation", "renameSymbol")
+                    put("languageId", "kotlin")
+                    put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                    put("kotlinRenamePosition", buildJsonObject {
+                        put("path", selection); put("position", position(lines[row].indexOf(original) + 1, row))
+                    })
+                    put("arguments", buildJsonObject {
+                        put("newName", renamed)
+                        if (accepted) put("acceptExternalConsumerRisk", true)
+                    })
+                })
+                val denied = runCatching { call("refactor.preview", preview(false)) }.exceptionOrNull() as? JsonRpcException
+                assertEquals(JsonPrimitive("jvm.renameExternalConsumerApprovalRequired"), denied?.data?.jsonObject?.get("refusalCode"))
+                assertEquals(before, images())
+                val plan = call("refactor.preview", preview(true))
+                assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
+                assertEquals(JsonPrimitive("public-jvm"), plan["renameScope"])
+                assertEquals(JsonPrimitive("property"), plan["renameTargetKind"])
+                assertEquals(JsonPrimitive("top-level"), plan["propertyDeclarationKind"])
+                assertEquals(JsonPrimitive(mutability), plan["propertyMutability"])
+                assertEquals(JsonPrimitive(if (mutability == "val") 3 else 5), plan["provenRenameTokenCount"])
+                val oldSuffix = original.replaceFirstChar(Char::uppercaseChar)
+                val newSuffix = renamed.replaceFirstChar(Char::uppercaseChar)
+                fun accessor(role: String, prefix: String, descriptor: String) = buildJsonObject {
+                    put("role", role); put("ownerBinaryName", "$pkg.PublicPropertiesKt")
+                    put("memberName", "$prefix$oldSuffix"); put("newMemberName", "$prefix$newSuffix")
+                    put("descriptor", descriptor)
+                }
+                assertEquals(buildJsonArray {
+                    add(accessor("getter", "get", "()I"))
+                    if (mutability == "var") add(accessor("setter", "set", "(I)V"))
+                }, plan["jvmAccessorBindings"])
+                assertEquals(setOf(declaration, caller, java), plan.getValue("affectedFiles").jsonArray.map { it.jsonPrimitive.content }.toSet())
+                assertEquals(before, images())
+                assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+                val renewed = start()
+                assertEquals(authority["expectedSnapshotHash"], renewed["expectedSnapshotHash"])
+                assertNotEquals(authority["semanticLease"], renewed["semanticLease"])
+                val applied = call("refactor.apply", JsonObject(renewed + ("planId" to plan.getValue("planId"))))
+                assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
+                assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty())
+                val expectedJava = originals.getValue(java).replace("PublicPropertiesKt.get$oldSuffix()", "PublicPropertiesKt.get$newSuffix()")
+                    .replace("PublicPropertiesKt.set$oldSuffix(seed())", "PublicPropertiesKt.set$newSuffix(seed())")
+                val expected = originals + mapOf(
+                    declaration to originals.getValue(declaration).replace("$mutability $original:", "$mutability $renamed:"),
+                    caller to originals.getValue(caller).replace(original, renamed),
+                    java to expectedJava,
+                )
+                for ((file, contents) in expected) assertEquals(contents, Files.readString(root.resolve(file)), file)
+                val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
+                assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
+                assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
+                assertEquals(before, images())
+                authority = start()
+            }
+        }
+    }
 
     private fun publicJvmRename(
         type: Boolean,

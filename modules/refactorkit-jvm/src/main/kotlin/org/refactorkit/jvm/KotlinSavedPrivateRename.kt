@@ -32,7 +32,7 @@ import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Path
 import java.security.MessageDigest
 
-enum class KotlinSavedPublicJvmTargetKind(val protocolId: String) { FUNCTION("function"), TYPE("type") }
+enum class KotlinSavedPublicJvmTargetKind(val protocolId: String) { FUNCTION("function"), TYPE("type"), PROPERTY("property") }
 
 sealed interface KotlinSavedPrivateRenameResult {
     data class Ready(
@@ -44,12 +44,15 @@ sealed interface KotlinSavedPrivateRenameResult {
         val privatePropertyKind: KotlinPlainPropertyKind? = null,
         val provenReadWriteTokenCount: Int = 0,
         val provenNamedArgumentTokenCount: Int? = null,
+        val jvmAccessorBindings: List<KotlinPublicJvmAccessorBinding> = emptyList(),
     ) : KotlinSavedPrivateRenameResult
     data class Refused(val code: String, val message: String) : KotlinSavedPrivateRenameResult
 }
 
 /** Snapshot-bound managed rename of file-private Kotlin declarations and their lexical bindings. */
 object KotlinSavedPrivateRename {
+    const val PUBLIC_JVM_PROPERTY_CAPABILITY = "kotlinSavedPublicJvmPropertyCursorRename"
+    const val PUBLIC_JVM_PROPERTY_APPLY_CAPABILITY = "kotlinSavedPublicJvmPropertyRenameVerifiedApply"
     const val PUBLIC_JVM_TYPE_CAPABILITY = "kotlinSavedPublicJvmTypeCursorRename"
     const val PUBLIC_JVM_TYPE_APPLY_CAPABILITY = "kotlinSavedPublicJvmTypeRenameVerifiedApply"
     const val PUBLIC_JVM_CAPABILITY = "kotlinSavedPublicJvmFunctionCursorRename"
@@ -138,6 +141,7 @@ object KotlinSavedPrivateRename {
         val publicJvmTarget = when (selection.kind) {
             Symbol.Kind.CLASS -> evidence.isTopLevelDeclaration
             Symbol.Kind.FUNCTION -> evidence.isTopLevelFunction
+            Symbol.Kind.PROPERTY -> evidence.isTopLevelDeclaration
             else -> false
         }
         if (testScope == null && publicJvmTarget && evidence.visibility == KotlinDeclarationVisibility.PUBLIC) {
