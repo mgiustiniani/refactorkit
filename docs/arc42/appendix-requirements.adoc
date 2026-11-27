@@ -3537,6 +3537,17 @@ The IDE accepted four scenarios and 40 steps in AppImage `a5774c24` on X11 (`run
 |The replay compared the saved digest with the exact file bytes, then moved the declaration two lines in its overlay and verified that the draft supplies the location. It refused a renamed target, stale document or overlay authority, and a changed saved snapshot. It also verified TEST scope isolation, preserved project files and outputs, and compared all 226 runtime files.
 The IDE accepted eight scenarios and 80 steps in AppImage `97670bfb` on X11 (`run-dMKpfl`) and KWin Wayland (`run-i3yTWD`). It verified saved-to-draft authority precedence, removed-target refusal, and all 226 runtime files per backend. The app-to-library draft regression passed on the same ZIP on X11 (`run-Nd2ULO`).
 
+|[[kotlin-same-source-set-member-draft-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Navigate from an explicit Kotlin draft receiver call to its bound class method in the same MAIN or owning TEST source set.
+|IDE and daemon consumers with immutable overlays and an evaluated Maven or Gradle context.
+|K2 proves the selected overload and its JVM identity. The destination range and authority come from the saved snapshot or captured buffer that contains that declaration.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-the-selected-class-method-overload`
+|Discover `kotlinDraftSameSourceSetMemberDefinition` for MAIN or `kotlinTestDraftSameSourceSetMemberDefinition` for TEST. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `041f788ed7a56221169041f9abfcebb9aa02375bbcf6a692376a3dff1bae4352` passed six Cucumber examples and six packaged Maven and Gradle replays on JDK 21 for MAIN before the first build and TEST with temporary or attested MAIN outputs. The same-source-set top-level definition regression passed for MAIN and TEST on both providers.
+|The replays distinguished the `Int` and `String` overloads, tracked the moved `Int` declaration in the draft, and preserved navigation to `String` after removing `Int`. They verified the saved digest, draft authority and UTF-16 ranges, and refused a missing overload, a callable reference, stale overlay and a MAIN document in a TEST overlay. All 226 runtime files were compared. Saved inputs and build outputs were preserved.
+The IDE accepted eight scenarios and 80 steps with AppImage `97670bfb` on X11 (`run-FXFSe5`) and KWin Wayland (`run-fGrFCf`). Both backends verified all 226 files and clean shutdown. The same-runtime top-level regression passed on X11 (`run-AzVeu6`).
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.
