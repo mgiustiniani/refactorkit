@@ -188,7 +188,7 @@ final class KotlinCompilerSymbolExtractor {
                 type instanceof KtClass && ((KtClass) type).hasModifier(KtTokens.DATA_KEYWORD),
                 type.hasModifier(KtTokens.SEALED_KEYWORD),
                 type instanceof KtClass && ((KtClass) type).hasModifier(KtTokens.VALUE_KEYWORD),
-                false, false, false, false
+                false, false, false, PlainValKind.NONE
             ));
             if (type instanceof KtClass) {
                 KtClass klass = (KtClass) type;
@@ -200,7 +200,7 @@ final class KotlinCompilerSymbolExtractor {
                         );
                     }
                     collectConstructorProperties(
-                        primary, source, outputDirectory, identity, identities, fields, result
+                        primary, klass, source, outputDirectory, identity, identities, fields, result
                     );
                 }
             }
@@ -258,7 +258,7 @@ final class KotlinCompilerSymbolExtractor {
             body == null ? -1 : body.getTextRange().getStartOffset(),
             body == null ? -1 : body.getTextRange().getEndOffset(), simpleIntegerExpressionBody,
             function.getReceiverTypeReference() != null, function.hasModifier(KtTokens.SUSPEND_KEYWORD),
-            false, false, false, false, !jvmName.equals(name), signature.hasExternalHierarchyBoundary(), false
+            false, false, false, false, !jvmName.equals(name), signature.hasExternalHierarchyBoundary(), PlainValKind.NONE
         ));
         List<KtTypeParameter> typeParameters = function.getTypeParameters();
         for (int index = 0; index < typeParameters.size(); index++) {
@@ -354,6 +354,7 @@ final class KotlinCompilerSymbolExtractor {
 
     private static void collectConstructorProperties(
         KtPrimaryConstructor constructor,
+        KtClass klass,
         Path source,
         Path outputDirectory,
         String owner,
@@ -366,6 +367,8 @@ final class KotlinCompilerSymbolExtractor {
             ownerFields = readFields(outputDirectory, owner);
             fields.put(owner, ownerFields);
         }
+        boolean supportedOwner = isTopLevelDeclaration(klass) && "CLASS".equals(kind(klass)) &&
+            !klass.hasModifier(KtTokens.VALUE_KEYWORD);
         for (KtParameter parameter : constructor.getValueParameters()) {
             if (!parameter.hasValOrVar()) continue;
             String name = parameter.getName();
@@ -384,9 +387,15 @@ final class KotlinCompilerSymbolExtractor {
             String identity = owner + "#property:" + name + ":" + descriptor;
             if (!identities.add(identity)) throw new SymbolExtractionException("kotlin.symbolIdentityCollision");
             if (result.size() >= MAX_SYMBOLS) throw new SymbolExtractionException("kotlin.symbolLimitExceeded");
+            PlainValKind plainValKind = supportedOwner && !parameter.isMutable() && !parameter.isVarArg() &&
+                !parameter.hasModifier(KtTokens.OVERRIDE_KEYWORD) && parameter.getAnnotationEntries().isEmpty()
+                ? PlainValKind.CONSTRUCTOR : PlainValKind.NONE;
             result.add(new ExtractedSymbol(
                 identity, name, "PROPERTY", source.toString(), owner, name, descriptor, identifier.getText(),
-                visibility(parameter), identifier.getTextRange().getStartOffset(), identifier.getTextRange().getEndOffset()
+                visibility(parameter), identifier.getTextRange().getStartOffset(), identifier.getTextRange().getEndOffset(),
+                false, false, false, false, "", false, false, 0,
+                identifier.getTextRange().getStartOffset(), identifier.getTextRange().getEndOffset(), -1, -1, false,
+                false, false, false, false, false, false, false, false, plainValKind
             ));
         }
     }
@@ -449,19 +458,21 @@ final class KotlinCompilerSymbolExtractor {
             property.getTextRange().getStartOffset(), property.getTextRange().getEndOffset(), -1, -1, false,
             property.getReceiverTypeReference() != null, false, false, false, false,
             property.hasDelegate(), false, false,
-            hasPlainValOwner(property) && !property.isVar() && property.hasInitializer() &&
-                property.getGetter() == null && property.getSetter() == null &&
-                property.getReceiverTypeReference() == null && !property.hasModifier(KtTokens.CONST_KEYWORD) &&
-                property.getAnnotationEntries().isEmpty()
+            plainValKind(property)
         ));
     }
 
-    private static boolean hasPlainValOwner(KtProperty property) {
-        if (isTopLevelDeclaration(property)) return true;
-        if (!(property.getParent() instanceof KtClassBody)) return false;
+    private static PlainValKind plainValKind(KtProperty property) {
+        if (property.isVar() || !property.hasInitializer() || property.getGetter() != null ||
+            property.getSetter() != null || property.getReceiverTypeReference() != null ||
+            property.hasModifier(KtTokens.CONST_KEYWORD) || !property.getAnnotationEntries().isEmpty()) {
+            return PlainValKind.NONE;
+        }
+        if (isTopLevelDeclaration(property)) return PlainValKind.TOP_LEVEL;
+        if (!(property.getParent() instanceof KtClassBody)) return PlainValKind.NONE;
         org.jetbrains.kotlin.com.intellij.psi.PsiElement owner = property.getParent().getParent();
         return owner instanceof KtClass && isTopLevelDeclaration((KtClass) owner) &&
-            !property.hasModifier(KtTokens.OVERRIDE_KEYWORD);
+            !property.hasModifier(KtTokens.OVERRIDE_KEYWORD) ? PlainValKind.MEMBER : PlainValKind.NONE;
     }
 
     private static List<JvmField> readFields(Path outputDirectory, String owner) {
@@ -594,6 +605,8 @@ final class KotlinCompilerSymbolExtractor {
         return "CLASS";
     }
 
+    enum PlainValKind { NONE, TOP_LEVEL, MEMBER, CONSTRUCTOR }
+
     static final class ExtractedSymbol {
         private final String identity;
         private final String name;
@@ -627,7 +640,7 @@ final class KotlinCompilerSymbolExtractor {
         private final boolean delegatedProperty;
         private final boolean jvmNameEffect;
         private final boolean externalHierarchyBoundary;
-        private final boolean plainVal;
+        private final PlainValKind plainValKind;
 
         ExtractedSymbol(
             String identity,
@@ -731,7 +744,7 @@ final class KotlinCompilerSymbolExtractor {
                 containsCallableReference, overrideFamilyId, hierarchyMember, topLevelDeclaration,
                 sourceTopLevelDeclarationCount, declarationStartOffset, declarationEndOffset,
                 bodyStartOffset, bodyEndOffset, simpleIntegerExpressionBody,
-                false, false, false, false, false, false, false, false, false
+                false, false, false, false, false, false, false, false, PlainValKind.NONE
             );
         }
 
@@ -768,7 +781,7 @@ final class KotlinCompilerSymbolExtractor {
             boolean delegatedProperty,
             boolean jvmNameEffect,
             boolean externalHierarchyBoundary,
-            boolean plainVal
+            PlainValKind plainValKind
         ) {
             this.identity = identity;
             this.name = name;
@@ -802,7 +815,7 @@ final class KotlinCompilerSymbolExtractor {
             this.delegatedProperty = delegatedProperty;
             this.jvmNameEffect = jvmNameEffect;
             this.externalHierarchyBoundary = externalHierarchyBoundary;
-            this.plainVal = plainVal;
+            this.plainValKind = plainValKind;
         }
 
         String identity() { return identity; }
@@ -837,7 +850,7 @@ final class KotlinCompilerSymbolExtractor {
         boolean isDelegatedProperty() { return delegatedProperty; }
         boolean hasJvmNameEffect() { return jvmNameEffect; }
         boolean hasExternalHierarchyBoundary() { return externalHierarchyBoundary; }
-        boolean isPlainVal() { return plainVal; }
+        PlainValKind plainValKind() { return plainValKind; }
     }
 
     private static final class JvmField {

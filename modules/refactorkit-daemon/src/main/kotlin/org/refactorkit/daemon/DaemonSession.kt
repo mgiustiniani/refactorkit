@@ -127,6 +127,7 @@ import org.refactorkit.java.JavaJdtHoverProjection
 import org.refactorkit.java.JavaJdtReferencesProjection
 import org.refactorkit.java.JdtJavaAnalysisCache
 import org.refactorkit.kotlin.KotlinAdapterRegistration
+import org.refactorkit.kotlin.KotlinPlainValKind
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinCompilerSymbolsResult
@@ -1700,7 +1701,11 @@ class DaemonSession(
                         })
                     }
                     payload.propertyIdentity?.let { property ->
-                        if (property.isMember) put("propertyDeclarationKind", "member")
+                        when (property.declarationKind) {
+                            KotlinPlainValKind.TOP_LEVEL -> Unit
+                            KotlinPlainValKind.MEMBER -> put("propertyDeclarationKind", "member")
+                            KotlinPlainValKind.CONSTRUCTOR -> put("propertyDeclarationKind", "constructor")
+                        }
                         put("kotlinPropertyIdentity", buildJsonObject {
                             put("kind", "property")
                             put("ownerBinaryName", property.ownerBinaryName)
@@ -5705,8 +5710,10 @@ class DaemonSession(
                     "kotlinTestDraftSameSourceSetTypeDefinition" to true,
                     "kotlinDraftSameSourceSetPropertyDefinition" to true,
                     "kotlinDraftSameSourceSetMemberPropertyDefinition" to true,
+                    "kotlinDraftSameSourceSetConstructorPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetMemberPropertyDefinition" to true,
+                    "kotlinTestDraftSameSourceSetConstructorPropertyDefinition" to true,
                     "kotlinDraftLocalJavaDefinition" to true,
                     "kotlinTestDraftMainJavaDefinition" to true,
                     "kotlinDraftSameSourceSetOverlaySignatureHelp" to true,

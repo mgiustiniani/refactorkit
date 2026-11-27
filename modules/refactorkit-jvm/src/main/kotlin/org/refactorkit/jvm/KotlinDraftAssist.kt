@@ -17,6 +17,7 @@ import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
+import org.refactorkit.kotlin.KotlinPlainValKind
 import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -37,7 +38,7 @@ data class KotlinDraftPropertyIdentity(
     val propertyName: String,
     val descriptor: String,
     val symbolId: String,
-    val isMember: Boolean,
+    val declarationKind: KotlinPlainValKind,
 )
 
 sealed interface KotlinDraftAssistPayload {
@@ -628,7 +629,8 @@ object KotlinDraftAssist {
                 setOf(target.id)
             }
             Symbol.Kind.PROPERTY -> {
-                if (!declaration.isPlainVal) return null
+                val kind = declaration.plainValKind ?: return null
+                if (kind == KotlinPlainValKind.CONSTRUCTOR) return null
                 if (!declaration.isTopLevelDeclaration) {
                     if (!isOwnedClassMember(compiler, target)) return null
                     if (!contains(target.location, path, point) &&
@@ -716,7 +718,7 @@ object KotlinDraftAssist {
                 )
             }
             Symbol.Kind.PROPERTY -> {
-                if (!declaration.isPlainVal) return null
+                if (declaration.plainValKind == null) return null
                 if (!declaration.isTopLevelDeclaration &&
                     (!isOwnedClassMember(compiler, target) || !draftPropertyReceiverAt(overlay, usage.location))
                 ) return null
@@ -734,7 +736,7 @@ object KotlinDraftAssist {
         val origin = if (savedDigest == null) KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_DRAFT
             else KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_SAVED
         val property = if (identity == null) KotlinDraftPropertyIdentity(
-            owner, target.name, declaration.jvmDescriptor, target.id.value, isMember = !declaration.isTopLevelDeclaration,
+            owner, target.name, declaration.jvmDescriptor, target.id.value, requireNotNull(declaration.plainValKind),
         ) else null
         return KotlinDraftAssistPayload.Definition(location, identity, savedDigest, origin, property)
     }

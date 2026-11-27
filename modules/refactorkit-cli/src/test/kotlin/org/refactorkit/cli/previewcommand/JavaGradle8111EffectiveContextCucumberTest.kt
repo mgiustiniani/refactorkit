@@ -129,6 +129,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-call-hierarchy-uses-the-owning-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-top-level-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-member-property or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-constructor-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-top-level-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-member-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-main-source-set or " +
@@ -1603,6 +1604,7 @@ class KotlinDraftAssistSteps {
         when (mode) {
             "main" -> exerciseMainDraftDefinition(DraftDefinitionCase.PROPERTY)
             "member-main" -> exerciseMainDraftDefinition(DraftDefinitionCase.MEMBER_PROPERTY)
+            "constructor-main" -> exerciseMainDraftDefinition(DraftDefinitionCase.CONSTRUCTOR_PROPERTY)
             else -> savedKotlinTestReads(mode)
         }
     }
@@ -1733,7 +1735,7 @@ class KotlinDraftAssistSteps {
         return path
     }
 
-    private enum class DraftDefinitionCase { DRAFT, SAVED, MEMBER, TYPE, PROPERTY, MEMBER_PROPERTY }
+    private enum class DraftDefinitionCase { DRAFT, SAVED, MEMBER, TYPE, PROPERTY, MEMBER_PROPERTY, CONSTRUCTOR_PROPERTY }
 
     private fun exerciseMainDraftDefinition(definitionCase: DraftDefinitionCase = DraftDefinitionCase.DRAFT) {
         prepareSavedKotlinCycle()
@@ -1761,6 +1763,16 @@ class KotlinDraftAssistSteps {
             DraftDefinitionCase.MEMBER -> Files.writeString(file, memberDefinitionSource(packageLine, extra))
             DraftDefinitionCase.TYPE -> Files.writeString(file,
                 "$packageLine\n/* 😀 */ class LocalAnswer(val value: Int) { fun result(): String = value.toString()$extra }\n")
+            DraftDefinitionCase.CONSTRUCTOR_PROPERTY -> Files.writeString(file, """
+                $packageLine
+                class LocalAnswer(
+                    val /* 😀 */ savedOnlyValue: Int,
+                )
+                class OtherAnswer(val savedOnlyValue: Int)
+                class ValueOnly(savedOnlyValue: Int) { val copy = savedOnlyValue }
+                val savedOnlyValue: Int = 9
+                fun dependencyProof(): String = "seed"$extra
+            """.trimIndent() + "\n")
             DraftDefinitionCase.MEMBER_PROPERTY -> Files.writeString(file, """
                 $packageLine
                 class LocalAnswer {
@@ -1809,10 +1821,16 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive(true), features[typeCapability])
         }
         val memberProperty = definitionCase == DraftDefinitionCase.MEMBER_PROPERTY
-        val propertyDefinition = definitionCase == DraftDefinitionCase.PROPERTY || memberProperty
+        val constructorProperty = definitionCase == DraftDefinitionCase.CONSTRUCTOR_PROPERTY
+        val classProperty = memberProperty || constructorProperty
+        val propertyDefinition = definitionCase == DraftDefinitionCase.PROPERTY || classProperty
         if (propertyDefinition) {
             val prefix = if (expectedJavaEvidence == null) "kotlinDraft" else "kotlinTestDraft"
-            val feature = if (memberProperty) "SameSourceSetMemberPropertyDefinition" else "SameSourceSetPropertyDefinition"
+            val feature = when (definitionCase) {
+                DraftDefinitionCase.CONSTRUCTOR_PROPERTY -> "SameSourceSetConstructorPropertyDefinition"
+                DraftDefinitionCase.MEMBER_PROPERTY -> "SameSourceSetMemberPropertyDefinition"
+                else -> "SameSourceSetPropertyDefinition"
+            }
             assertEquals(JsonPrimitive(true), features[prefix + feature])
         }
         fun document(file: String, version: Int, text: String) = buildJsonObject {
@@ -1856,7 +1874,12 @@ class KotlinDraftAssistSteps {
                     put("descriptor", descriptor); put("symbolId", "kotlin-jvm-property-v1:${sha(material.toByteArray(Charsets.UTF_8))}")
                 }, response["kotlinPropertyIdentity"])
                 assertFalse("jvmIdentity" in response)
-                assertEquals(if (memberProperty) JsonPrimitive("member") else null, response["propertyDeclarationKind"])
+                val declarationKind = when (definitionCase) {
+                    DraftDefinitionCase.CONSTRUCTOR_PROPERTY -> JsonPrimitive("constructor")
+                    DraftDefinitionCase.MEMBER_PROPERTY -> JsonPrimitive("member")
+                    else -> null
+                }
+                assertEquals(declarationKind, response["propertyDeclarationKind"])
             } else {
                 assertEquals(buildJsonObject {
                     put("kind", identityKind); put("ownerBinaryName", "$pkg.$owner"); put("memberName", memberName)
@@ -1899,12 +1922,20 @@ class KotlinDraftAssistSteps {
             val name = "savedOnlyValue"
             val saved = Files.readString(declarations)
             val header = "val /* 😀 */ $name"
-            val receiver = if (memberProperty) "LocalAnswer()." else ""
-            val otherReads = if (memberProperty) "val unrelated = OtherAnswer().$name + $name\n" else ""
+            val receiver = when (definitionCase) {
+                DraftDefinitionCase.CONSTRUCTOR_PROPERTY -> "LocalAnswer(7)."
+                DraftDefinitionCase.MEMBER_PROPERTY -> "LocalAnswer()."
+                else -> ""
+            }
+            val otherReads = when (definitionCase) {
+                DraftDefinitionCase.CONSTRUCTOR_PROPERTY -> "val unrelated = OtherAnswer(8).$name + $name + ValueOnly(10).copy\n"
+                DraftDefinitionCase.MEMBER_PROPERTY -> "val unrelated = OtherAnswer().$name + $name\n"
+                else -> ""
+            }
             val use = document(usePath, 10,
                 "$packageLine\nval draftUse = /* 😀 */ $receiver$name + 2\n$otherReads")
             fun verify(args: JsonObject, target: JsonObject, onDisk: Boolean = false) =
-                ready(args, target, name, if (memberProperty) "LocalAnswer" else "DraftDeclarationKt", "I", savedTarget = onDisk,
+                ready(args, target, name, if (classProperty) "LocalAnswer" else "DraftDeclarationKt", "I", savedTarget = onDisk,
                     declarationMarker = "$name:", identityKind = "property")
             val first = verify(request(name, use), document(declarationPath, 0, saved), onDisk = true)
             val shifted = document(declarationPath, 20, saved.replace(header, "\n\n$header"))
@@ -1915,8 +1946,13 @@ class KotlinDraftAssistSteps {
             refuse(request(name, use, removed), "kotlin.draftDefinitionUnavailable")
             val mutable = document(declarationPath, 22, saved.replace(header, "var $name"))
             refuse(request(name, use, mutable), "kotlin.draftDefinitionUnavailable")
-            val custom = document(declarationPath, 23, saved.replace("$header: Int = 7", "$header: Int = 7\n    get() = field + 1"))
-            refuse(request(name, use, custom), "kotlin.draftDefinitionUnavailable")
+            if (constructorProperty) {
+                val parameter = document(usePath, 11, "$packageLine\nval draftUse = ValueOnly($name = 7).copy\n")
+                refuse(request(name, parameter), "kotlin.draftDefinitionUnavailable")
+            } else {
+                val custom = document(declarationPath, 23, saved.replace("$header: Int = 7", "$header: Int = 7\n    get() = field + 1"))
+                refuse(request(name, use, custom), "kotlin.draftDefinitionUnavailable")
+            }
             outsideSourceSet?.let { file ->
                 val foreign = document(root.relativize(file).joinToString("/"), 1, Files.readString(file))
                 refuse(request(name, use, foreign), "kotlin.testDraftScopeUnavailable")
@@ -3426,6 +3462,7 @@ class KotlinDraftAssistSteps {
             case.startsWith("test-draft-saved-definition-") -> DraftDefinitionCase.SAVED
             case.startsWith("test-draft-member-definition-") -> DraftDefinitionCase.MEMBER
             case.startsWith("test-draft-type-definition-") -> DraftDefinitionCase.TYPE
+            case.startsWith("test-draft-constructor-property-definition-") -> DraftDefinitionCase.CONSTRUCTOR_PROPERTY
             case.startsWith("test-draft-member-property-definition-") -> DraftDefinitionCase.MEMBER_PROPERTY
             case.startsWith("test-draft-property-definition-") -> DraftDefinitionCase.PROPERTY
             case.startsWith("test-draft-definition-") -> DraftDefinitionCase.DRAFT
