@@ -784,7 +784,10 @@ final class KotlinCompilerUsageExtractor {
                         getterName,
                         propertyGetterDescriptor(property.getFir()),
                         identities,
-                        usages
+                        usages,
+                        usagePsi instanceof KtSimpleNameExpression
+                            ? mutablePropertyAccess((KtSimpleNameExpression) usagePsi, assignmentTarget)
+                            : PropertyAccess.UNSUPPORTED
                     );
                 }
             }
@@ -1309,6 +1312,18 @@ final class KotlinCompilerUsageExtractor {
         Set<String> identities,
         List<ExtractedUsage> usages
     ) {
+        addExternalCallableUsage(identifier, jvmOwner, callableName, jvmDescriptor, identities, usages, PropertyAccess.NONE);
+    }
+
+    private static void addExternalCallableUsage(
+        PsiElement identifier,
+        String jvmOwner,
+        String callableName,
+        String jvmDescriptor,
+        Set<String> identities,
+        List<ExtractedUsage> usages,
+        PropertyAccess propertyAccess
+    ) {
         if (!(identifier.getContainingFile() instanceof KtFile)) throw failure("kotlin.usageLocationUnavailable");
         Path path = canonicalPath((KtFile) identifier.getContainingFile());
         int start = identifier.getTextRange().getStartOffset();
@@ -1317,7 +1332,7 @@ final class KotlinCompilerUsageExtractor {
         String identity = path + "\u0000" + start + "\u0000" + end + "\u0000" + targetIdentity;
         if (!identities.add(identity)) return;
         if (usages.size() >= MAX_USAGES) throw failure("kotlin.usageLimitExceeded");
-        usages.add(new ExtractedUsage(path.toString(), targetIdentity, identifier.getText(), start, end));
+        usages.add(new ExtractedUsage(path.toString(), targetIdentity, identifier.getText(), start, end, propertyAccess));
     }
 
     /** Proves a direct static Java field by joining its FIR owner/name to a unique class image. */

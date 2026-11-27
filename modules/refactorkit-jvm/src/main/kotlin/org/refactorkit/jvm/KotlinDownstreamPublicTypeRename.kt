@@ -8,6 +8,7 @@ import org.refactorkit.core.DependencyScope
 import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.ImmutableEditorOverlay
 import org.refactorkit.core.ProjectSnapshot
+import org.refactorkit.core.Module
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SemanticCompletionItem
 import org.refactorkit.core.SourceLocation
@@ -28,6 +29,8 @@ import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinCompilerExternalCallableUsage
 import org.refactorkit.kotlin.KotlinDeclarationVisibility
+import org.refactorkit.kotlin.KotlinLanguageAdapter
+import org.refactorkit.kotlin.KotlinPlainPropertyKind
 import org.refactorkit.kotlin.KotlinJvmBuildModelProjector
 import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Files
@@ -81,6 +84,62 @@ internal object KotlinDownstreamPublicTypeRename {
             ),
             pair.scope,
         )
+    }
+
+    data class PropertyEvidence(
+        val bindings: KotlinJavaPublicTypeRenamePlanner.SavedPropertyBindings,
+        val scope: KotlinDownstreamMainReferenceScope,
+    )
+
+    fun proveProperty(
+        context: JavaBoundContext, snapshot: ProjectSnapshot, declarationPath: Path,
+        owner: String, name: String, kind: KotlinPlainPropertyKind, accessors: List<JdtJavaJvmIdentity>,
+        closedNames: Set<String>, toolchain: KotlinSemanticToolchain, cancellation: SemanticCancellationToken,
+    ): PropertyEvidence? {
+        val pair = scopedPair(context, snapshot, declarationPath, fromConsumer = false) ?: return null
+        if (pair.application.files.none { it.languageId == "java" } || pair.competingClass(owner)) return null
+        val compiler = KotlinCompilerDiagnostics(toolchain)
+        val facade = owner.replace('.', '/') + ".class"
+        var bindings: KotlinJavaPublicTypeRenamePlanner.SavedPropertyBindings? = null
+        val library = compiler.compileLibrary(pair.library, cancellation) { jar, classes, catalogue ->
+            if (owner !in classes || classes.any(pair::competingClass)) return@compileLibrary
+            val app = pair.application
+            val javaModule = app.buildModels.single { it.providerId == pair.scope.buildModelProviderId }.modules.single()
+            val javaSet = javaModule.sourceSets.single { it.id == pair.scope.javaSourceSetId }
+            val javaFiles = app.files.filter { it.languageId == "java" }
+            if (javaFiles.size !in 1..256) return@compileLibrary
+            val javaInputs = app.copy(files = javaFiles, modules = listOf(Module(
+                javaModule.id, app.workspace.root.resolve(javaModule.root), javaSet.sourceRoots,
+                javaSet.classpathEntries + listOf(jar) + listOfNotNull(compiler.semanticStandardLibrary()),
+                languageSettings = mapOf("java.sourceLevel" to (
+                    environment(context, pair.scope.buildModelProviderId, javaModule, javaSet)?.sourceLevel
+                        ?: return@compileLibrary
+                ).toString()),
+            )))
+            val appCompiler = compiler.withEphemeralClasspath(listOf(jar))
+            val bootstrap = KotlinSavedJvmCompiler.bootstrapJava(appCompiler, app, javaInputs,
+                canCompile = { !cancellation.isCancellationRequested() }) { javaJar ->
+                if (MixedKotlinReadService.hasJavaClassCollision(
+                        javaJar, javaInputs.modules.single().classpathEntries, app.workspace.root,
+                    )
+                ) return@bootstrapJava
+                var java: JdtJavaSemanticAnalysisResult? = null
+                val kotlin = appCompiler.analyzeWithAdditionalClasspathAndCompiledOutput(app, listOf(javaJar)) { output ->
+                    if (!cancellation.isCancellationRequested() && !Files.exists(output.resolve(facade))) {
+                        java = JdtJavaSemanticAnalyzer().analyze(app, cancellation, listOf(jar, output))
+                    }
+                }.clean() ?: return@bootstrapJava
+                val javaEvidence = java ?: return@bootstrapJava
+                bindings = KotlinJavaPublicTypeRenamePlanner(KotlinLanguageAdapter(appCompiler)).propertyBindings(
+                    snapshot, declarationPath, owner, name, kind, accessors, closedNames, catalogue, javaEvidence, kotlin,
+                )
+            }
+            if (bootstrap.java !is JavaEphemeralCompilationResult.Available || cancellation.isCancellationRequested()) {
+                bindings = null
+            }
+        } ?: return null
+        if (library.symbols == null) return null
+        return bindings?.let { PropertyEvidence(it, pair.scope) }
     }
 
     fun definition(

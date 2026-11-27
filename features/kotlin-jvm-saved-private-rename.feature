@@ -260,3 +260,14 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | build  |
       | Maven  |
       | Gradle |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-property-rename-updates-direct-downstream-callers
+  Scenario Outline: Saved Kotlin public property rename updates direct downstream callers
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When a saved Kotlin function rename is requested with "public JVM property with downstream callers"
+    Then only the compiler-closed rename can apply and roll back exactly
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

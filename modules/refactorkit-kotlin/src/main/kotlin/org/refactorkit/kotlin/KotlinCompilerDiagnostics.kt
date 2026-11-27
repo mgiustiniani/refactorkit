@@ -76,6 +76,7 @@ data class KotlinCompilerExternalCallableUsage(
     val callableName: String,
     val location: SourceLocation,
     val jvmDescriptor: String = "",
+    val propertyAccess: KotlinCompilerPropertyAccess? = null,
 )
 
 data class KotlinCompilerExternalFieldUsage(
@@ -1033,9 +1034,6 @@ class KotlinCompilerDiagnostics private constructor(
                 else KotlinCompilerPropertyAccess.entries.singleOrNull { it.name == encodedAccess }
                     ?: throw SymbolPayloadException("kotlin.compilerPropertyAccessInvalid")
             }
-            if (propertyAccess != null && (callableReference || targetId == null || "#property:" !in targetIdentity)) {
-                throw SymbolPayloadException("kotlin.compilerPropertyAccessInvalid")
-            }
             val externalTypeIdentity = targetIdentity.removePrefix(EXTERNAL_JVM_TYPE_PREFIX).takeIf {
                 targetId == null && targetIdentity.startsWith(EXTERNAL_JVM_TYPE_PREFIX) &&
                     it.length in 1..MAX_SYMBOL_IDENTITY_CHARS && SYMBOL_IDENTITY.matches(it)
@@ -1053,6 +1051,10 @@ class KotlinCompilerDiagnostics private constructor(
                         JVM_METHOD_DESCRIPTOR.matches(descriptor)
                 }
             }
+            if (propertyAccess != null && (callableReference ||
+                    (targetId == null && externalCallableIdentity == null) ||
+                    (targetId != null && "#property:" !in targetIdentity))
+            ) throw SymbolPayloadException("kotlin.compilerPropertyAccessInvalid")
             val externalFieldIdentity = targetIdentity.removePrefix(EXTERNAL_JVM_FIELD_PREFIX).takeIf {
                 execution.captureExternalJavaFields && targetId == null && targetIdentity.startsWith(EXTERNAL_JVM_FIELD_PREFIX)
             }?.let { identity ->
@@ -1161,6 +1163,7 @@ class KotlinCompilerDiagnostics private constructor(
                     externalCallableIdentity.second,
                     location,
                     externalCallableIdentity.third,
+                    propertyAccess,
                 )
             }
         }

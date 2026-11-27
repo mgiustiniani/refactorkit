@@ -367,31 +367,48 @@ class KotlinJavaPublicTypeRenamePlanner(
         kind: KotlinPlainPropertyKind, accessors: List<JdtJavaJvmIdentity>, closedNames: Set<String>,
     ): SavedPropertyBindings? {
         val evidence = freshMixed(scoped, owner) ?: return null
-        val symbols = evidence.kotlin.symbols?.symbols ?: return null
+        return propertyBindings(snapshot, declarationPath, owner, name, kind, accessors, closedNames, evidence.kotlin, evidence.java)
+    }
+
+    internal fun propertyBindings(
+        snapshot: ProjectSnapshot, declarationPath: Path, owner: String, name: String,
+        kind: KotlinPlainPropertyKind, accessors: List<JdtJavaJvmIdentity>, closedNames: Set<String>,
+        library: KotlinCompilerDiagnosticsResult.Available, java: JdtJavaSemanticAnalysisResult,
+        consumer: KotlinCompilerDiagnosticsResult.Available? = null,
+    ): SavedPropertyBindings? {
+        if (java.warnings.isNotEmpty()) return null
+        val symbols = library.symbols?.symbols ?: return null
         val target = symbols.singleOrNull {
-            val declaration = evidence.kotlin.declarations[it.id]
+            val declaration = library.declarations[it.id]
             it.kind == Symbol.Kind.PROPERTY && it.location.path == declarationPath && it.name == name &&
                 declaration?.jvmOwner == owner && declaration.jvmName == name && declaration.jvmDescriptor == "I" &&
                 declaration.visibility == KotlinDeclarationVisibility.PUBLIC && declaration.plainPropertyKind == kind
         } ?: return null
-        val declarationEvidence = evidence.kotlin.declarations.getValue(target.id)
-        val source = scoped.files.singleOrNull { it.path == declarationPath }?.content ?: return null
+        val declarationEvidence = library.declarations.getValue(target.id)
+        val source = snapshot.files.singleOrNull { it.path == declarationPath }?.content ?: return null
         val headerStart = declarationEvidence.declarationRange?.start ?: return null
         val header = source.substring(TextEdits.offsetOf(source, headerStart), TextEdits.offsetOf(source, target.location.range.start))
         if (!(if (kind.isMutable) plainPublicVarHeader else plainPublicValHeader).matches(header) ||
             fileAnnotation.containsMatchIn(source)
         ) return null
-        val callableReferences = evidence.kotlin.callableReferences ?: return null
-        val kotlinUses = evidence.kotlin.usages.groupBy { it.location }
-        val kotlinNames = (symbols.map { it.location to it.id } + evidence.kotlin.usages.map { it.location to it.targetId })
-            .groupBy({ it.first }, { it.second })
-        val javaBindings = evidence.java.bindingUses
+        val callableReferences = (library.callableReferences ?: return null) +
+            (if (consumer == null) emptyList() else consumer.callableReferences ?: return null)
+        val kotlinUsages = library.usages + consumer?.usages.orEmpty()
+        val kotlinUses = kotlinUsages.groupBy { it.location }
+        val kotlinNames = ((symbols + consumer?.symbols?.symbols.orEmpty()).map { it.location to it.id } +
+            kotlinUsages.map { it.location to it.targetId }).groupBy({ it.first }, { it.second })
+        val getter = accessors.singleOrNull { it.descriptor == KotlinPublicJvmAccessorRole.GETTER.descriptor } ?: return null
+        val externalProperty = consumer?.externalCallableUsages.orEmpty().filter { usage ->
+            usage.propertyAccess != null && usage.jvmOwner == getter.ownerBinaryName &&
+                usage.callableName == getter.memberName && usage.jvmDescriptor == getter.descriptor
+        }.groupBy { it.location }
+        val javaBindings = java.bindingUses
         val javaNames = (javaBindings.filter { !it.recovered }.mapNotNull { use ->
             use.jvmIdentity?.let { SourceLocation(use.path, use.sourceRange) to it }
-        } + evidence.java.symbols.filter { !it.recovered }.mapNotNull { symbol ->
+        } + java.symbols.filter { !it.recovered }.mapNotNull { symbol ->
             symbol.jvmIdentity?.let { SourceLocation(symbol.path, symbol.sourceRange) to it }
         }).groupBy({ it.first }, { it.second })
-        val javaCalls = evidence.java.invocations.filter { !it.methodBindingRecovered }
+        val javaCalls = java.invocations.filter { !it.methodBindingRecovered }
             .groupBy { SourceLocation(it.path, it.nameRange) }
         val accessorUses = javaBindings.filter { !it.recovered && !it.isImport && it.isKotlinBinaryOwner && it.jvmIdentity in accessors }
             .map { SourceLocation(it.path, it.sourceRange) to it.jvmIdentity }.toSet()
@@ -403,6 +420,16 @@ class KotlinJavaPublicTypeRenamePlanner(
             for (token in closedNames.flatMap { identifierOccurrences(tracked, it) }) {
                 when (tracked.languageId) {
                     "kotlin" -> {
+                        val external = externalProperty[token]
+                        if (external != null) {
+                            if (token in kotlinNames || selectedText(tracked.content, token) != name ||
+                                callableReferences.any { it.location == token }
+                            ) return null
+                            val access = external.singleOrNull()?.propertyAccess ?: return null
+                            if (access != KotlinCompilerPropertyAccess.READ && (access != KotlinCompilerPropertyAccess.WRITE || !kind.isMutable)) return null
+                            accesses[token] = access
+                            continue
+                        }
                         val binding = kotlinNames[token]?.distinct()?.singleOrNull() ?: return null
                         if (binding != target.id) {
                             kotlinHomonyms[token] = binding
@@ -435,6 +462,14 @@ class KotlinJavaPublicTypeRenamePlanner(
         if (accesses.isEmpty() || javaAccesses.values.toSet() != expectedRoles ||
             callableReferences.any { it.targetId == target.id }
         ) return null
+        if (consumer != null) {
+            val expectedAccesses = if (kind.isMutable) {
+                setOf(KotlinCompilerPropertyAccess.READ, KotlinCompilerPropertyAccess.WRITE)
+            } else setOf(KotlinCompilerPropertyAccess.READ)
+            if (externalProperty.keys.mapNotNull(accesses::get).toSet() != expectedAccesses ||
+                externalProperty.keys.any { it !in accesses }
+            ) return null
+        }
         return SavedPropertyBindings(target.location, accesses, javaAccesses, kotlinHomonyms, javaHomonyms)
     }
 

@@ -141,25 +141,32 @@ internal object KotlinSavedPublicJvmRename {
             )
         }
         val names = setOf(target.name, newName) + accessors.flatMap { listOf(it.memberName, it.newMemberName) }
-        fun prove(snapshot: ProjectSnapshot, staged: Boolean, token: SemanticCancellationToken):
-            KotlinJavaPublicTypeRenamePlanner.SavedPropertyBindings? {
-            val scoped = scopedMain(snapshot, target.location.path) ?: return null
+        fun prove(snapshot: ProjectSnapshot, staged: Boolean, token: SemanticCancellationToken): PropertyImage? {
+            val path = target.location.path
             val name = if (staged) newName else target.name
-            return KotlinSavedJvmCompiler.evaluate(context, scoped, target.location.path, toolchain, token) { adapter ->
+            val identities = accessors.map { it.identity(staged) }
+            val scoped = scopedMain(snapshot, path)
+            if (scoped == null) {
+                val downstream = KotlinDownstreamPublicTypeRename.proveProperty(
+                    context, snapshot, path, owner, name, kind, identities, names, toolchain, token,
+                ) ?: return null
+                return PropertyImage(downstream.bindings, downstream.scope)
+            }
+            return KotlinSavedJvmCompiler.evaluate(context, scoped, path, toolchain, token) { adapter ->
                 KotlinJavaPublicTypeRenamePlanner(adapter).savedPropertyBindings(
-                    snapshot, scoped, target.location.path, owner, name, kind, accessors.map { it.identity(staged) }, names,
+                    snapshot, scoped, path, owner, name, kind, identities, names,
                 )
-            }.value
+            }.value?.let { PropertyImage(it, null) }
         }
         val saved = context.snapshot
-        val before = prove(saved, false, cancellation)?.takeIf { it.declaration == target.location } ?: return incomplete()
-        val replacements = before.replacements(newName, accessors)
-        val edit = before.edit(replacements)
+        val before = prove(saved, false, cancellation)?.takeIf { it.bindings.declaration == target.location } ?: return incomplete()
+        val replacements = before.bindings.replacements(newName, accessors)
+        val edit = before.bindings.edit(replacements)
         val staged = WorkspaceEditSimulator.apply(saved, edit)
-        val expected = before.relocate(saved, staged, replacements)
+        val expected = before.copy(bindings = before.bindings.relocate(saved, staged, replacements))
         if (prove(staged, true, cancellation) != expected) return incomplete()
         val prepared = PreparedRename(KotlinSavedPublicJvmTargetKind.PROPERTY, staged, edit, replacements.size,
-            accessors.toString(), kind, accessors)
+            accessors.toString(), kind, accessors, before.scope)
         return verifiedPlan(context, target, newName, prepared, toolchain, cancellation) { snapshot ->
             when (snapshot.hash) {
                 saved.hash -> prove(snapshot, false, SemanticCancellationToken.NONE) == before
@@ -169,6 +176,11 @@ internal object KotlinSavedPublicJvmRename {
         }
     }
 
+    private data class PropertyImage(
+        val bindings: KotlinJavaPublicTypeRenamePlanner.SavedPropertyBindings,
+        val scope: KotlinDownstreamMainReferenceScope?,
+    )
+
     private data class PreparedRename(
         val targetKind: KotlinSavedPublicJvmTargetKind,
         val staged: ProjectSnapshot,
@@ -177,6 +189,7 @@ internal object KotlinSavedPublicJvmRename {
         val evidenceKey: String,
         val propertyKind: KotlinPlainPropertyKind? = null,
         val accessors: List<KotlinPublicJvmAccessorBinding> = emptyList(),
+        val downstreamScope: KotlinDownstreamMainReferenceScope? = null,
     )
 
     private fun verifiedPlan(
@@ -203,7 +216,16 @@ internal object KotlinSavedPublicJvmRename {
                 "javaContextHash" to context.view.contextHash,
                 "javaContextSchemaVersion" to context.contextSchemaVersion,
                 KotlinSavedPrivateRename.TOOLCHAIN_ATTRIBUTE to toolchain.provenance.projectionHash,
-            ) + KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved),
+            ) + KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved) + prepared.downstreamScope?.let {
+                mapOf(
+                    "kotlinDownstreamMainScope.buildModelProviderId" to it.buildModelProviderId,
+                    "kotlinDownstreamMainScope.ownerModuleId" to it.ownerModuleId,
+                    "kotlinDownstreamMainScope.ownerSourceSetId" to it.ownerSourceSetId,
+                    "kotlinDownstreamMainScope.consumerModuleId" to it.consumerModuleId,
+                    "kotlinDownstreamMainScope.javaSourceSetId" to it.javaSourceSetId,
+                    "kotlinDownstreamMainScope.kotlinSourceSetId" to it.kotlinSourceSetId,
+                )
+            }.orEmpty(),
         )
         val gate = DiagnosticsGate.authoritative(GATE, AuthoritativeDiagnosticsProvider { snapshot ->
             context.authority.requireCurrent()

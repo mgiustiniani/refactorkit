@@ -171,6 +171,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-type-rename-updates-java-and-kotlin-constructors or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-jvm-function-rename-updates-java-and-kotlin-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-property-rename-updates-exact-jvm-accessors or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-property-rename-updates-direct-downstream-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-parameters-and-local-variables or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-private-top-level-properties or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-top-level-property-with-primitive-updates or " +
@@ -5488,6 +5489,7 @@ class KotlinDraftAssistSteps {
                 return
             }
             "public JVM property" -> return renamePublicJvmProperties()
+            "public JVM property with downstream callers" -> return renamePublicJvmProperties(downstream = true)
             "public JVM function" -> return publicJvmRename(type = false)
             "public JVM type" -> return publicJvmRename(type = true)
             "public JVM type with Int constructor" -> return publicJvmRename(type = true, intConstructor = true)
@@ -5904,13 +5906,14 @@ class KotlinDraftAssistSteps {
     @Then("the dependency draft definition preserves the saved workspace")
     fun verifyDownstreamKotlinDraftDefinition() = verifyDownstreamKotlinDraftCompletion()
 
-    private fun renamePublicJvmProperties() {
+    private fun renamePublicJvmProperties(downstream: Boolean = false) {
+        if (downstream) preparePublicDownstreamModules()
         val pkg = if (maven) "pkg" else "fixture"
         val javaName = if (maven) "Runner" else "Main"
-        val module = if (maven) "app/" else ""
+        val module = if (maven || downstream) "app/" else ""
         val kotlinRoot = "${module}src/main/kotlin/$pkg"
         val javaRoot = "${module}src/main/java/$pkg"
-        val declaration = "$kotlinRoot/PublicProperties.kt"
+        val declaration = if (downstream) "lib/src/main/kotlin/$pkg/PublicProperties.kt" else "$kotlinRoot/PublicProperties.kt"
         val caller = "$kotlinRoot/PropertyCaller.kt"
         val java = "$javaRoot/$javaName.java"
         val originals = mapOf(
@@ -5961,14 +5964,19 @@ class KotlinDraftAssistSteps {
                 }
             """.trimIndent() + "\n",
         )
-        originals.forEach { (file, contents) -> Files.writeString(root.resolve(file), contents) }
+        originals.forEach { (file, contents) ->
+            val location = root.resolve(file)
+            Files.createDirectories(location.parent)
+            Files.writeString(location, contents)
+        }
         before = images()
         withSavedRefactoringDaemon { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+            val feature = if (downstream) "kotlinSavedDownstreamPublicJvmProperty" else "kotlinSavedPublicJvmProperty"
             for ((method, flag) in listOf(
-                "refactor.preview" to "kotlinSavedPublicJvmPropertyCursorRename",
-                "refactor.apply" to "kotlinSavedPublicJvmPropertyRenameVerifiedApply",
+                "refactor.preview" to "${feature}CursorRename",
+                "refactor.apply" to "${feature}RenameVerifiedApply",
             )) {
                 val advertised = methods.single { it["name"] == JsonPrimitive(method) }.getValue("features").jsonObject
                 assertEquals(JsonPrimitive(true), advertised[flag])
@@ -5978,9 +5986,9 @@ class KotlinDraftAssistSteps {
                 Triple("val", "publicValue", "renamedValue"),
                 Triple("var", "publicCounter", "renamedCounter"),
             )) {
-                val selection = if (maven) declaration else caller
+                val selection = if (maven || downstream) declaration else caller
                 val lines = originals.getValue(selection).lines()
-                val row = lines.indexOfFirst { original in it && (maven || "return /*" in it) }
+                val row = lines.indexOfFirst { original in it && (selection == declaration || "return /*" in it) }
                 fun preview(accepted: Boolean) = JsonObject(authority + buildJsonObject {
                     put("operation", "renameSymbol")
                     put("languageId", "kotlin")
@@ -6001,6 +6009,17 @@ class KotlinDraftAssistSteps {
                 assertEquals(JsonPrimitive("public-jvm"), plan["renameScope"])
                 assertEquals(JsonPrimitive("property"), plan["renameTargetKind"])
                 assertEquals(JsonPrimitive("top-level"), plan["propertyDeclarationKind"])
+                if (downstream) {
+                    val scope = plan.getValue("downstreamMainScope").jsonObject
+                    assertEquals(setOf(
+                        "buildModelProviderId", "ownerModuleId", "ownerSourceSetId", "consumerModuleId",
+                        "javaSourceSetId", "kotlinSourceSetId",
+                    ), scope.keys)
+                    assertEquals(JsonPrimitive(if (maven) "lib" else ":lib"), scope["ownerModuleId"])
+                    assertEquals(JsonPrimitive(if (maven) "app" else ":app"), scope["consumerModuleId"])
+                    assertEquals(JsonPrimitive(if (maven) "maven-effective-v1" else "gradle-effective-v1"), scope["buildModelProviderId"])
+                    assertTrue(scope.values.all { it.jsonPrimitive.content.isNotBlank() })
+                } else assertFalse("downstreamMainScope" in plan)
                 assertEquals(JsonPrimitive(mutability), plan["propertyMutability"])
                 assertEquals(JsonPrimitive(if (mutability == "val") 3 else 5), plan["provenRenameTokenCount"])
                 val oldSuffix = original.replaceFirstChar(Char::uppercaseChar)

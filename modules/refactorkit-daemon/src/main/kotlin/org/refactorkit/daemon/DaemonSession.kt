@@ -3049,11 +3049,17 @@ class DaemonSession(
             result.plan, languageId = "kotlin", semanticLease = lease, indexGeneration = generation,
             diagnosticsGate = result.diagnosticsGate,
         ))
+        val downstreamScope = result.plan.authorityLease?.attributes.orEmpty()
+            .filterKeys { it.startsWith("kotlinDownstreamMainScope.") }
         return JsonObject(planToJson(result.plan, providerName = "refactorkit-kotlin") + mapOf(
             "managedWriteAuthority" to JsonPrimitive("managed-stable"),
             "contextHash" to JsonPrimitive(bound.context.view.contextHash),
             "provenRenameTokenCount" to JsonPrimitive(result.editedTokens),
-        ) + (result.publicJvmTargetKind?.let {
+        ) + (if (downstreamScope.isEmpty()) emptyMap() else mapOf(
+            "downstreamMainScope" to buildJsonObject {
+                downstreamScope.forEach { (key, value) -> put(key.substringAfter('.'), value) }
+            },
+        )) + (result.publicJvmTargetKind?.let {
             mapOf("renameScope" to JsonPrimitive("public-jvm"), "renameTargetKind" to JsonPrimitive(it.protocolId))
         } ?: emptyMap()) + (if (result.jvmAccessorBindings.isEmpty()) emptyMap() else mapOf(
             "jvmAccessorBindings" to buildJsonArray {
@@ -5921,6 +5927,7 @@ class DaemonSession(
             DaemonMethodCapability("refactor.preview", "beta-contract", true, false, mapOf(
                 KotlinSavedPrivateRename.PUBLIC_JVM_TYPE_CAPABILITY to true,
                 KotlinSavedPrivateRename.PUBLIC_JVM_PROPERTY_CAPABILITY to true,
+                "kotlinSavedDownstreamPublicJvmPropertyCursorRename" to true,
                 KotlinSavedPrivateRename.PUBLIC_JVM_CAPABILITY to true,
                 KotlinSavedPrivateRename.CAPABILITY to true, KotlinSavedPrivateRename.REBIND_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_CAPABILITY to true,
@@ -5988,6 +5995,7 @@ class DaemonSession(
             DaemonMethodCapability("refactor.apply", "beta-contract", true, true, mapOf(
                 KotlinSavedPrivateRename.PUBLIC_JVM_TYPE_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.PUBLIC_JVM_PROPERTY_APPLY_CAPABILITY to true,
+                "kotlinSavedDownstreamPublicJvmPropertyRenameVerifiedApply" to true,
                 KotlinSavedPrivateRename.PUBLIC_JVM_APPLY_CAPABILITY to true,
                 "kotlinSavedPrivateRenameVerifiedApply" to true,
                 KotlinSavedPrivateRename.TEST_APPLY_CAPABILITY to true,
