@@ -3592,6 +3592,16 @@ The IDE accepted four scenarios and 40 steps with AppImage `b9170f5a` on X11 (`r
 |The replay verified the saved-to-draft transition, return to saved authority, exact UTF-16 positions and digests, rejection after target removal, and scope isolation for an unrelated module. Saved navigation refused output with a different descriptor while the captured library draft remained navigable. All 226 runtime files were verified and saved files and outputs were preserved.
 The IDE accepted four scenarios and 40 steps in AppImage `073fc625` on X11 (`run-8fOldw`) and KWin Wayland (`run-yyEN6R`). Both backends verified all 226 runtime files, navigation to the saved and moved declarations, refusal after removal, return to the saved target, and clean shutdown.
 
+|[[kotlin-draft-saved-upstream-java-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Navigate from a Kotlin MAIN draft to a saved public static method in a direct Java-only MAIN dependency.
+|IDE and daemon consumers with an evaluated Maven or Gradle context and an immutable Kotlin overlay.
+|K2 resolves the invocation against the upstream Java image. JDT verifies its exact declaration and the provider refuses competing origins or stale visible signatures.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-binds-a-saved-upstream-java-method`
+|Discover `kotlinDraftSavedUpstreamJavaDefinition`. Ready reports `upstream-java-saved`, the evaluated dependency scope, one UTF-16 location and its saved digest, and the callable JVM identity. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `d3ecaaafce927f29c572891c654e729fca96bb95bcf60765dfd1e183ce1a942f` passed six Cucumber examples and eight packaged Maven and Gradle replays on JDK 21. The direct replays compared all 226 runtime files, verified Int/String overloads with and without prior outputs, refused stale or ambiguous binaries and invalid overlay authority, and preserved sources and outputs.
+|The IDE accepted four scenarios and 40 steps on X11 (`run-aOC3g1`) and KWin Wayland (`run-z6CdRW`) in AppImage `e7ff8f0e`. Both backends matched the 226 runtime files, verified the UTF-16 location and digest, preserved a dirty Java buffer without sending the query, and reopened the same method after restoring the buffer.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.
