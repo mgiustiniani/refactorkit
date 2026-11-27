@@ -682,6 +682,15 @@ descriptor. A construction uses `kind: "callable"`, `memberName: "<init>"`,
 and the constructor descriptor. The saved or captured origin and authority
 use the same contract as other definitions in that source set.
 
+Discover `kotlinDraftLocalJavaDefinition` to navigate from an explicit
+Kotlin MAIN draft call to a saved public static Java method in the same
+module. K2 binds the call against classes compiled from the saved Java
+sources. A single JDT declaration must prove the same JVM callable and
+its modifiers. The result has origin `local-java-saved`, one location,
+the callable identity and `definitionContentSha256` keyed by the Java
+path. The existing overlay attests the Kotlin buffers. The editor
+verifies the saved Java digest and declines navigation to a dirty Java buffer.
+
 Discover `kotlinDraftSameSourceSetOverlayDocuments` together with the
 advertised completion, hover, or diagnostics capability. Send the selected
 document and the other unsaved Kotlin files in the same

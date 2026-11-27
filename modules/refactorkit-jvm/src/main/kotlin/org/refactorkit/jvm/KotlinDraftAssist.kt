@@ -23,6 +23,13 @@ import java.security.MessageDigest
 
 enum class KotlinDraftAssistKind { COMPLETION, HOVER, SIGNATURE_HELP, ADD_MISSING_IMPORT, DEFINITION }
 
+enum class KotlinDraftDefinitionOrigin(val protocolId: String) {
+    LOCAL_KOTLIN_DRAFT("same-source-set-kotlin-draft"),
+    LOCAL_KOTLIN_SAVED("same-source-set-kotlin-saved"),
+    UPSTREAM_KOTLIN_DRAFT("upstream-kotlin-draft"),
+    LOCAL_JAVA_SAVED("local-java-saved"),
+}
+
 sealed interface KotlinDraftAssistPayload {
     data class Diagnostics(val path: Path, val items: List<Diagnostic>, val total: Int) : KotlinDraftAssistPayload
     data class AddMissingImport(val path: Path, val qualifiedName: String, val edit: TextEdit) : KotlinDraftAssistPayload
@@ -33,6 +40,7 @@ sealed interface KotlinDraftAssistPayload {
         val location: SourceLocation,
         val identity: JdtJavaJvmIdentity,
         val savedContentSha256: String? = null,
+        val origin: KotlinDraftDefinitionOrigin = KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_DRAFT,
     ) : KotlinDraftAssistPayload
 }
 
@@ -188,7 +196,7 @@ object KotlinDraftAssist {
         limit: Int,
         contextHash: String,
         cancellation: SemanticCancellationToken,
-        quickFixContext: JavaBoundContext? = null,
+        boundContext: JavaBoundContext,
         analyze: (ProjectSnapshot) -> MixedKotlinReadResult,
     ): KotlinDraftAssistResult {
         val document = overlay.document(path) ?: return refused("kotlin.draftDocumentMissing", "The selected Kotlin buffer is required")
@@ -204,9 +212,7 @@ object KotlinDraftAssist {
         if (cancellation.isCancellationRequested()) return cancelled()
         val proofs = mutableListOf<String>()
         var testJavaEvidence: MixedKotlinJavaEvidence? = null
-        fun compile(snapshot: ProjectSnapshot): KotlinCompilerDiagnosticsResult.Available? {
-            if (cancellation.isCancellationRequested()) return null
-            val mixed = analyze(snapshot) as? MixedKotlinReadResult.Available ?: return null
+        fun provenCompiler(mixed: MixedKotlinReadResult.Available): KotlinCompilerDiagnosticsResult.Available? {
             val result = mixed.compiler as? KotlinCompilerDiagnosticsResult.Available ?: return null
             if (result.symbolFailure != null || result.diagnostics.any { it.severity == Diagnostic.Severity.ERROR } ||
                 result.attestation.process == null
@@ -216,20 +222,29 @@ object KotlinDraftAssist {
                 result.attestation.buildProjectionHash, result.attestation.ephemeralClasspathHash).joinToString("\u0000")
             return result
         }
+        fun compile(snapshot: ProjectSnapshot): KotlinCompilerDiagnosticsResult.Available? {
+            if (cancellation.isCancellationRequested()) return null
+            val mixed = analyze(snapshot) as? MixedKotlinReadResult.Available ?: return null
+            return provenCompiler(mixed)
+        }
         val project = overlay.providerSnapshot
         val payload = when (kind) {
             KotlinDraftAssistKind.DEFINITION -> {
-                val compiler = compile(project)
+                val mixed = analyze(project) as? MixedKotlinReadResult.Available
+                    ?: return if (cancellation.isCancellationRequested()) cancelled() else draftDefinitionUnavailable()
+                val compiler = provenCompiler(mixed)
                     ?: return if (cancellation.isCancellationRequested()) cancelled() else draftDefinitionUnavailable()
                 if (MixedKotlinReadService.isOwnedTestSource(project, path) && testJavaEvidence == null) {
                     return draftDefinitionUnavailable()
                 }
-                localDefinition(overlay, path, point, compiler) ?: return draftDefinitionUnavailable()
+                localDefinition(overlay, path, point, compiler)
+                    ?: localJavaDefinition(boundContext, overlay, path, point, mixed, compiler)
+                    ?: return draftDefinitionUnavailable()
             }
             KotlinDraftAssistKind.ADD_MISSING_IMPORT -> {
                 try {
                     missingImport(
-                        overlay, path, point, line, text, requireNotNull(quickFixContext), cancellation, analyze, ::compile,
+                        overlay, path, point, line, text, boundContext, cancellation, analyze, ::compile,
                     )
                         ?: return if (cancellation.isCancellationRequested()) cancelled()
                         else refused("kotlin.missingImportUnavailable", "A single compiler-proven import cannot be proposed for this draft")
@@ -590,7 +605,32 @@ object KotlinDraftAssist {
             val source = snapshot.files.singleOrNull { it.path == targetPath && it.languageId == "kotlin" } ?: return null
             hash(listOf(source.content))
         } else null
-        return KotlinDraftAssistPayload.Definition(location, identity, savedDigest)
+        val origin = if (savedDigest == null) KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_DRAFT
+            else KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_SAVED
+        return KotlinDraftAssistPayload.Definition(location, identity, savedDigest, origin)
+    }
+
+    private fun localJavaDefinition(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        path: Path,
+        point: SourcePosition,
+        mixed: MixedKotlinReadResult.Available,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+    ): KotlinDraftAssistPayload.Definition? {
+        if (MixedKotlinReadService.isOwnedTestSource(overlay.providerSnapshot, path) ||
+            compiler.usages.any { contains(it.location, path, point) }
+        ) return null
+        val usage = compiler.externalCallableUsages.filter { contains(it.location, path, point) }.distinct().singleOrNull()
+            ?: return null
+        if (!usage.jvmDescriptor.startsWith("(") || usage.callableName == "<init>" ||
+            !draftCallAt(overlay, usage.location, receiverRequired = true)
+        ) return null
+        val identity = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, usage.jvmOwner, usage.callableName, usage.jvmDescriptor)
+        val target = MixedKotlinReadService.localDraftJavaStaticMethod(context, mixed, identity) ?: return null
+        val source = context.snapshot.files.singleOrNull { it.path == target.path && it.languageId == "java" } ?: return null
+        return KotlinDraftAssistPayload.Definition(target, identity, hash(listOf(source.content)),
+            KotlinDraftDefinitionOrigin.LOCAL_JAVA_SAVED)
     }
 
     private fun selectLocalDefinitionTarget(

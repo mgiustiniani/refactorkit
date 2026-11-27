@@ -1602,7 +1602,7 @@ class DaemonSession(
                 else -> {
                     fun query(analyzer: (ProjectSnapshot) -> MixedKotlinReadResult) = KotlinDraftAssist.query(
                         overlay, operation, path, checkNotNull(point), limit, context.view.contextHash, cancellation,
-                        quickFixContext = context.takeIf { quickFix }, analyze = analyzer,
+                        boundContext = context, analyze = analyzer,
                     )
                     KotlinDraftAssist.mainDependencyAssist(context, overlay, operation, path, checkNotNull(point), limit,
                         toolchain, cancellation, documentAuthorityVerified = verifyDocument)
@@ -1670,11 +1670,7 @@ class DaemonSession(
                     }) })
                 }
                 is KotlinDraftAssistPayload.Definition -> {
-                    put("definitionOrigin", when {
-                        payload.savedContentSha256 != null -> "same-source-set-kotlin-saved"
-                        assist.mainDependencyScope != null -> "upstream-kotlin-draft"
-                        else -> "same-source-set-kotlin-draft"
-                    })
+                    put("definitionOrigin", payload.origin.protocolId)
                     put("completeness", "semantic")
                     put("locations", JsonArray(listOf(intelligenceLocationToJson(payload.location))))
                     payload.savedContentSha256?.let { digest ->
@@ -5643,6 +5639,7 @@ class DaemonSession(
                     "kotlinTestDraftSameSourceSetMemberDefinition" to true,
                     "kotlinDraftSameSourceSetTypeDefinition" to true,
                     "kotlinTestDraftSameSourceSetTypeDefinition" to true,
+                    "kotlinDraftLocalJavaDefinition" to true,
                     "kotlinDraftSameSourceSetOverlaySignatureHelp" to true,
                     "kotlinDraftSameSourceSetOverlayAddMissingImport" to true,
                     "kotlinTestDraftSameSourceSetOverlayAddMissingImport" to true,

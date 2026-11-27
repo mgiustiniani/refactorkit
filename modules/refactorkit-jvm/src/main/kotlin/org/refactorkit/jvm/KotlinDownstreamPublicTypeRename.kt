@@ -261,7 +261,7 @@ internal object KotlinDownstreamPublicTypeRename {
                 if (overlay.document(member.location.path) == null) return@compileLibrary
                 KotlinDraftAssistPayload.Definition(member.location, JdtJavaJvmIdentity(
                     JdtJavaJvmIdentityKind.CALLABLE, binding.jvmOwner, binding.callableName, binding.jvmDescriptor,
-                ))
+                ), origin = KotlinDraftDefinitionOrigin.UPSTREAM_KOTLIN_DRAFT)
             } else {
                 val signature = KotlinDraftAssist.signature(pair.library, member) ?: return@compileLibrary
                 if (slot == null) KotlinDraftAssistPayload.Hover(binding.location.range, signature.label)

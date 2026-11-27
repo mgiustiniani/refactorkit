@@ -16,12 +16,14 @@ import org.refactorkit.java.JavaEffectiveProjectContextProvider
 import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.java.JdtJavaSemanticEvidence
+import org.refactorkit.java.JdtJavaSemanticSymbolKind
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinCompilerSavedNavigation
 import org.refactorkit.kotlin.KotlinJvmBuildModelIntegration
 import org.refactorkit.kotlin.KotlinJvmBuildModelProjector
 import org.refactorkit.kotlin.KotlinSemanticToolchain
+import java.lang.reflect.Modifier
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -633,6 +635,26 @@ object MixedKotlinReadService {
         evidence: MixedKotlinReadResult.Available,
         compiler: KotlinCompilerDiagnosticsResult.Available,
     ): SourceLocation? = definition(context, cursor, evidence.javaPaths, compiler, evidence.testMainClasses)
+
+    internal fun localDraftJavaStaticMethod(
+        context: JavaBoundContext,
+        evidence: MixedKotlinReadResult.Available,
+        identity: JdtJavaJvmIdentity,
+    ): SourceLocation? {
+        if (evidence.javaEvidence != MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES || evidence.javaOutputHash == null) return null
+        val analysis = context.view.analysis?.analysis ?: return null
+        val declaration = analysis.symbols.singleOrNull {
+            it.path in evidence.javaPaths && it.kind == JdtJavaSemanticSymbolKind.METHOD &&
+                !it.recovered && it.evidence == JdtJavaSemanticEvidence.JDT_BINDING && it.jvmIdentity == identity
+        } ?: return null
+        val key = declaration.bindingKey ?: return null
+        val method = analysis.methods.singleOrNull {
+            it.path == declaration.path && it.bindingKey == key &&
+                !it.constructor && it.evidence == JdtJavaSemanticEvidence.JDT_BINDING
+        } ?: return null
+        if (!Modifier.isPublic(method.modifiers) || !Modifier.isStatic(method.modifiers)) return null
+        return SourceLocation(declaration.path, declaration.sourceRange)
+    }
 
     internal fun definition(
         context: JavaBoundContext,

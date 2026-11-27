@@ -282,3 +282,14 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-draft-type-definition-cold   |
       | Maven        | test-draft-type-definition-warm   |
       | Gradle multi | test-draft-type-definition-warm   |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-binds-a-saved-java-static-method
+  Scenario Outline: Kotlin draft definition binds a saved Java static method
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon resolves a Java declaration from a Kotlin MAIN draft
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

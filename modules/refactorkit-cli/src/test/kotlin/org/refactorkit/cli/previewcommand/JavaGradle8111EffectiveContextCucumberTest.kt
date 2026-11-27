@@ -122,6 +122,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-a-saved-source-in-the-owning-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-the-selected-class-method-overload or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-distinguishes-class-and-primary-constructor or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-binds-a-saved-java-static-method or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-diagnostics-use-the-direct-main-dependency-overlay or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-draft-diagnostics-report-compiler-ranges or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-int-to-long-preserves-test-bindings or " +
@@ -1000,6 +1001,95 @@ class KotlinDraftAssistSteps {
     @When("the daemon resolves Kotlin draft types and constructors with {string} evidence")
     fun typeDraftDefinition(mode: String) {
         if (mode == "main") exerciseMainDraftDefinition(DraftDefinitionCase.TYPE) else savedKotlinTestReads(mode)
+    }
+
+    @When("the daemon resolves a Java declaration from a Kotlin MAIN draft")
+    fun localJavaDraftDefinition() {
+        prepareSavedKotlinCycle()
+        val pkg = if (maven) "pkg" else "fixture"
+        val owner = if (maven) "Runner" else "Helper"
+        val javaPath = "${if (maven) "app" else "lib"}/src/main/java/$pkg/$owner.java"
+        val javaFile = root.resolve(javaPath)
+        val original = Files.readString(javaFile).trimEnd().dropLast(1)
+        val publicMethod = if (maven) original.replace("    static String fromJava()", "    public static String fromJava()") else original
+        val java = publicMethod + """
+
+            public static String fromJava(int value) { return Integer.toString(value); }
+            static String packageOnly() { return "package"; }
+            public String instanceOnly() { return "instance"; }
+        }
+        """.trimIndent().let { "\n$it\n" }
+        Files.writeString(javaFile, java)
+        val kotlinFile = root.resolve(path).resolveSibling("DraftUse.kt")
+        Files.writeString(kotlinFile, "package $pkg\nval savedUse = \"disk\"\n")
+        val kotlinPath = root.relativize(kotlinFile).joinToString("/")
+        before = images()
+        withSavedRefactoringDaemon { daemon, start ->
+            val authority = start()
+            fun call(method: String, args: JsonObject = buildJsonObject {}) = daemon.dispatch(method, args).jsonObject
+            val features = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+                .single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
+            assertEquals(JsonPrimitive(true), features["kotlinDraftLocalJavaDefinition"])
+            fun request(expression: String, name: String, version: Int, dirtyJava: Boolean = false): JsonObject {
+                val line = "val draftUse = /* 😀 */ $expression"
+                val draft = "package $pkg\n$line\n"
+                return JsonObject(authority + buildJsonObject {
+                    put("requestId", "draft-local-java-$version")
+                    put("kind", "definition"); put("languageId", "kotlin"); put("path", kotlinPath)
+                    put("position", position(line.indexOf(name) + 2, 1))
+                    put("expectedDocumentVersion", version)
+                    put("expectedDocumentSha256", sha(draft.toByteArray(Charsets.UTF_8)))
+                    put("sourceAuthority", buildJsonObject {
+                        put("kind", "immutable-editor-overlay")
+                        put("documents", buildJsonArray {
+                            add(buildJsonObject { put("path", kotlinPath); put("version", version); put("content", draft) })
+                            if (dirtyJava) add(buildJsonObject {
+                                put("path", javaPath); put("version", 1); put("content", "// dirty\n$java")
+                            })
+                        })
+                    })
+                })
+            }
+            fun ready(args: JsonObject, marker: String, descriptor: String) {
+                val response = call("intelligence.query", args)
+                assertEquals(JsonPrimitive("ready"), response["status"], response.toString())
+                assertEquals(JsonPrimitive("local-java-saved"), response["definitionOrigin"])
+                assertFalse("draftMainDependencyScope" in response)
+                assertEquals(buildJsonObject {
+                    put("kind", "callable"); put("ownerBinaryName", "$pkg.$owner"); put("memberName", "fromJava")
+                    put("descriptor", descriptor)
+                }, response["jvmIdentity"])
+                assertEquals(buildJsonObject { put(javaPath, sha(java.toByteArray(Charsets.UTF_8))) },
+                    response["definitionContentSha256"])
+                val location = response.getValue("locations").jsonArray.single().jsonObject
+                assertEquals(JsonPrimitive(javaPath), location["path"])
+                val lines = java.lines()
+                val row = lines.indexOfFirst { marker in it }
+                val column = lines[row].indexOf("fromJava")
+                assertEquals(buildJsonObject {
+                    put("start", position(column, row)); put("end", position(column + "fromJava".length, row))
+                }, location["range"])
+                val document = response.getValue("sourceAuthority").jsonObject.getValue("documents").jsonArray.single().jsonObject
+                assertEquals(JsonPrimitive(kotlinPath), document["path"])
+                assertEquals(args["expectedDocumentVersion"], document["version"])
+                assertEquals(args["expectedDocumentSha256"], document["contentSha256"])
+            }
+            val initial = request("$owner.fromJava()", "fromJava", 10)
+            ready(initial, "String fromJava()", "()Ljava/lang/String;")
+            ready(request("$owner.fromJava(7)", "fromJava", 11), "String fromJava(int value)", "(I)Ljava/lang/String;")
+            for ((expression, name) in listOf("$owner.packageOnly()" to "packageOnly",
+                "$owner().instanceOnly()" to "instanceOnly", "$owner.fromJava(true)" to "fromJava")
+            ) {
+                val refusal = call("intelligence.query", request(expression, name, 12))
+                assertEquals(JsonPrimitive("refused"), refusal["status"], refusal.toString())
+                assertEquals(JsonPrimitive("kotlin.draftDefinitionUnavailable"), refusal["error"]?.jsonObject?.get("code"))
+                assertFalse("locations" in refusal)
+            }
+            val dirty = request("$owner.fromJava()", "fromJava", 10, dirtyJava = true)
+            val rejected = runCatching { call("intelligence.query", dirty) }.exceptionOrNull() as? JsonRpcException
+            assertEquals(JsonRpcErrorCodes.INVALID_PARAMS, rejected?.code)
+            ready(initial, "String fromJava()", "()Ljava/lang/String;")
+        }
     }
 
     private enum class DraftDefinitionCase { DRAFT, SAVED, MEMBER, TYPE }
