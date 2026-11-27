@@ -665,6 +665,13 @@ buffer versions and digests before using the ranges. The coverage is
 partial and limited to the owning Kotlin MAIN source set. An unproven
 target or scope refuses without reference data.
 
+Discover `kotlinTestDraftSameSourceSetReferences` for the equivalent read in
+the owning Kotlin TEST source set. The response reports `sourceSetKind: "test"`
+and `javaEvidence` as `saved-main-source-classes` before a build or
+`attested-main-output` when current MAIN output is present. The analyzer uses
+the isolated TEST compile classpath. Overlaying a MAIN file or a different
+module refuses, and only locations in the selected TEST source set are returned.
+
 Discover `kotlinDraftSavedUpstreamJavaDefinition` for a Kotlin MAIN
 draft calling a public static method in its direct Java-only MAIN
 dependency. The response uses `upstream-java-saved` and returns one

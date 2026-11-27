@@ -1678,7 +1678,8 @@ class DaemonSession(
                     }) })
                 }
                 is KotlinDraftAssistPayload.References -> {
-                    put("completeness", "partial"); put("complete", false); put("sourceSetKind", "main")
+                    put("completeness", "partial"); put("complete", false)
+                    if (assist.testJavaEvidence == null) put("sourceSetKind", "main")
                     put("total", payload.total); put("returned", payload.locations.size)
                     put("truncated", payload.locations.size < payload.total)
                     put("references", JsonArray(payload.locations.map(::intelligenceLocationToJson)))
@@ -5652,6 +5653,7 @@ class DaemonSession(
                     "kotlinDraftSavedUpstreamJavaDefinition" to true,
                     "kotlinDraftSameSourceSetDefinition" to true,
                     "kotlinDraftSameSourceSetReferences" to true,
+                    "kotlinTestDraftSameSourceSetReferences" to true,
                     "kotlinTestDraftSameSourceSetDefinition" to true,
                     "kotlinDraftSameSourceSetSavedDefinition" to true,
                     "kotlinTestDraftSameSourceSetSavedDefinition" to true,

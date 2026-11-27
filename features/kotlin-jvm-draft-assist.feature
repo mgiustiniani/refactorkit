@@ -343,3 +343,16 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | build        |
       | Maven        |
       | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-use-the-owning-test-source-set
+  Scenario Outline: Kotlin draft references use the owning TEST source set
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                       |
+      | Maven        | test-draft-references-cold |
+      | Gradle multi | test-draft-references-cold |
+      | Maven        | test-draft-references-warm |
+      | Gradle multi | test-draft-references-warm |

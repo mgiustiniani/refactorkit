@@ -239,9 +239,11 @@ object KotlinDraftAssist {
         val project = overlay.providerSnapshot
         val payload = when (kind) {
             KotlinDraftAssistKind.REFERENCES -> {
-                if (MixedKotlinReadService.isOwnedTestSource(project, path)) return draftReferencesUnavailable()
                 val compiler = compile(project)
                     ?: return if (cancellation.isCancellationRequested()) cancelled() else compilationUnavailable()
+                if (MixedKotlinReadService.isOwnedTestSource(project, path) && testJavaEvidence == null) {
+                    return draftReferencesUnavailable()
+                }
                 sameSourceSetReferences(project, path, point, compiler, includeDeclaration, limit)
                     ?: return draftReferencesUnavailable()
             }
@@ -782,7 +784,7 @@ object KotlinDraftAssist {
     internal fun draftDefinitionUnavailable() =
         refused("kotlin.draftDefinitionUnavailable", "The call has no compiler-proven declaration in the qualified Kotlin source set")
     private fun draftReferencesUnavailable() =
-        refused("kotlin.draftReferencesUnavailable", "The position does not select a compiler-proven function in Kotlin MAIN")
+        refused("kotlin.draftReferencesUnavailable", "The position does not select a compiler-proven top-level function in the owning Kotlin source set")
     private fun shapeUnavailable() = refused("kotlin.draftShapeUnsupported", "The selected position has no supported Kotlin function or positional call")
     private fun cancelled() = refused("intelligence.cancelled", "Interactive semantic query was cancelled")
     private fun refused(code: String, message: String) = KotlinDraftAssistResult.Refused(code, message)

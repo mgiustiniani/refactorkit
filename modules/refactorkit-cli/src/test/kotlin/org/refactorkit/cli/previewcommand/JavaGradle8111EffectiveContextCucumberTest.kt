@@ -120,6 +120,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-the-saved-main-dependency or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-binds-a-saved-upstream-java-method or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-use-the-effective-main-source-set or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-use-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-main-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-a-saved-source-in-the-owning-source-set or " +
@@ -993,9 +994,21 @@ class KotlinDraftAssistSteps {
     fun mainDraftReferences() {
         prepareSavedKotlinCycle()
         val source = root.resolve(path)
+        val verify = prepareDraftReferences(source, "value")
+        before = images()
+        withSavedRefactoringDaemon { daemon, start -> verify(daemon, start()) }
+        assertTrue(images().keys.none { it.toString().endsWith(".class") })
+    }
+
+    private fun prepareDraftReferences(
+        source: Path,
+        body: String,
+        testEvidence: String? = null,
+        outsideScope: Path? = null,
+    ): (DaemonSession, JsonObject) -> Unit {
         val pkg = Files.readAllLines(source).first()
         val name = "overlayOffer"
-        val declaration = "fun $name(value: Int): Int = value"
+        val declaration = "fun $name(value: Int): Int = $body"
         val overload = "fun $name(value: String): String = value"
         val active = source.resolveSibling("ReferenceActive.kt")
         val peer = source.resolveSibling("ReferencePeer.kt")
@@ -1019,12 +1032,11 @@ class KotlinDraftAssistSteps {
             put("path", relative(file))
             put("range", buildJsonObject { put("start", position(start, line)); put("end", position(start + name.length, line)) })
         }
-        before = images()
-        withSavedRefactoringDaemon { daemon, start ->
-            val authority = start()
+        return { daemon, authority ->
             val features = daemon.dispatch("server.capabilities", buildJsonObject {}).jsonObject.getValue("methods")
                 .jsonArray.map { it.jsonObject }.single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
-            assertEquals(JsonPrimitive(true), features["kotlinDraftSameSourceSetReferences"])
+            val feature = if (testEvidence == null) "kotlinDraftSameSourceSetReferences" else "kotlinTestDraftSameSourceSetReferences"
+            assertEquals(JsonPrimitive(true), features[feature])
             fun request(
                 content: String, version: Int, declarationCursor: Boolean = false, includeDeclaration: Boolean = false, limit: Int = 20,
             ) = JsonObject(authority + buildJsonObject {
@@ -1043,7 +1055,8 @@ class KotlinDraftAssistSteps {
             fun verify(request: JsonObject, locations: List<JsonObject>, digests: Map<Path, String>, total: Int): JsonObject {
                 val result = daemon.dispatch("intelligence.query", request).jsonObject
                 assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
-                assertEquals(JsonPrimitive("main"), result["sourceSetKind"])
+                assertEquals(JsonPrimitive(if (testEvidence == null) "main" else "test"), result["sourceSetKind"])
+                assertEquals(testEvidence?.let(::JsonPrimitive), result["javaEvidence"])
                 assertEquals(JsonPrimitive("partial"), result["completeness"])
                 assertEquals(JsonPrimitive(false), result["complete"])
                 assertEquals(JsonPrimitive(total), result["total"])
@@ -1079,8 +1092,18 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive("refused"), stale["status"])
             assertEquals(JsonPrimitive("kotlin.draftAuthorityStale"), stale.getValue("error").jsonObject["code"])
             assertFalse("references" in stale)
+            if (outsideScope != null) {
+                val captured = first.getValue("sourceAuthority").jsonObject
+                val outside = buildJsonObject {
+                    put("path", relative(outsideScope)); put("version", 3); put("content", Files.readString(outsideScope))
+                }
+                val mixed = JsonObject(captured + ("documents" to JsonArray(captured.getValue("documents").jsonArray + outside)))
+                val denied = daemon.dispatch("intelligence.query", JsonObject(first + ("sourceAuthority" to mixed))).jsonObject
+                assertEquals(JsonPrimitive("refused"), denied["status"], denied.toString())
+                assertEquals(JsonPrimitive("kotlin.testDraftScopeUnavailable"), denied.getValue("error").jsonObject["code"])
+                assertFalse("references" in denied)
+            }
         }
-        assertTrue(images().keys.none { it.toString().endsWith(".class") })
     }
 
     @When("the daemon resolves a Kotlin draft call in the same MAIN source set")
@@ -2848,6 +2871,7 @@ class KotlinDraftAssistSteps {
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
         val testReferences = case.startsWith("test-references-")
         val ownedReferences = case.startsWith("test-owned-references-")
+        val testDraftReferences = case.startsWith("test-draft-references-")
         val testEditor = case.startsWith("editor-test-")
         val testDraftMainJavaDefinition = case.startsWith("test-draft-main-java-definition-")
         val draftDefinition = when {
@@ -2880,7 +2904,7 @@ class KotlinDraftAssistSteps {
         val hiddenJdkImport = case == "test-import-jdk-hidden"
         val exportedJdkImport = case == "test-import-jdk-exported"
         val withoutOutputs = mainDiagnostics || multiDraft || companionDraft && !case.endsWith("-warm") ||
-            (draftDefinition != null || testDraftMainJavaDefinition) && case.endsWith("-cold") ||
+            (draftDefinition != null || testDraftMainJavaDefinition || testDraftReferences) && case.endsWith("-cold") ||
             inferredOpen || case in setOf("source-only", "main-unproven", "test-references-cold",
             "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
             "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused", "test-diagnostics")
@@ -3143,6 +3167,11 @@ class KotlinDraftAssistSteps {
                     " + fixture.testonly.TestOnly.token() + $owner.fromJava()")
             }
         } else null
+        val verifyDraftReferences = if (testDraftReferences) prepareDraftReferences(
+            root.resolve(testPath), "value + fixture.testonly.TestOnly.token().length + $owner.fromJava().length",
+            testEvidence = if (withoutOutputs) "saved-main-source-classes" else "attested-main-output",
+            outsideScope = root.resolve("$mainPath/Greeter.kt"),
+        ) else null
         val queriedPath = when (case) {
             "isolation", "main-isolated-error" -> "$mainPath/Isolation.kt".also { source ->
                 Files.writeString(root.resolve(source), "package $namespace\nimport fixture.testonly.TestOnly\nfun leak(): String = TestOnly.token()\n")
@@ -3160,6 +3189,11 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon(repository?.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
+            if (verifyDraftReferences != null) {
+                verifyDraftReferences(daemon, authority)
+                if (withoutOutputs) assertTrue(images().keys.none { it.toString().endsWith(".class") })
+                return@withSavedRefactoringDaemon
+            }
             if (mainJavaDefinitionPath != null) {
                 verifyLocalJavaDraftDefinition(daemon, authority, testPath, mainJavaDefinitionPath, namespace, "DraftJavaBridge",
                     expectedTestEvidence = if (withoutOutputs) "saved-main-source-classes" else "attested-main-output")

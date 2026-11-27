@@ -438,6 +438,7 @@
           "kotlinDraftSavedUpstreamJavaDefinition": true,
           "kotlinDraftSameSourceSetDefinition": true,
           "kotlinDraftSameSourceSetReferences": true,
+          "kotlinTestDraftSameSourceSetReferences": true,
           "kotlinTestDraftSameSourceSetDefinition": true,
           "kotlinDraftSameSourceSetSavedDefinition": true,
           "kotlinTestDraftSameSourceSetSavedDefinition": true,
