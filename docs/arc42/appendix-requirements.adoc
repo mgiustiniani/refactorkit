@@ -3558,6 +3558,7 @@ The IDE accepted eight scenarios and 80 steps with AppImage `97670bfb` on X11 (`
 |`@partial`. Linux candidate `e362958b786ba28e35a889f8c9b60ca8f5d310bac4daed0c0e2e338e21363871` passed six Cucumber examples and six packaged Maven and Gradle replays on JDK 21, including MAIN before its first build and TEST with temporary or attested MAIN output. Function and method definition regressions passed on the same archive.
 |The replay verified the shared UTF-16 class range and distinct JVM identities for a type reference and `<init>(I)V`. It tracked the class as it moved in its draft, refused the old call after changing the parameter to `String`, and verified the new constructor descriptor and the unaffected type reference. Stale authority, removed targets, and a MAIN overlay document in TEST were refused. All 226 runtime files were compared and the project and outputs were preserved.
 The IDE accepted eight scenarios and 80 steps with AppImage `f024dd46` on X11 (`run-1r6btm`) and KWin Wayland (`run-9jrCo5`). It covered both build tools, MAIN and TEST before and after the MAIN build, the shared class range and distinct identities, and refusal after a class rename. Both backends verified all 226 runtime files.
+The constructor signature change also passed eight scenarios and 80 steps with AppImage `058a0db4` on X11 (`run-VmDYoa`) and KWin Wayland (`run-pHevhC`). After the old construction was refused, the updated call returned `<init>(Ljava/lang/String;)V` at the same attested class range.
 
 |[[kotlin-draft-local-java-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Navigate from a Kotlin MAIN draft to a saved public static Java method in the same module.
@@ -3568,6 +3569,17 @@ The IDE accepted eight scenarios and 80 steps with AppImage `f024dd46` on X11 (`
 |link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
 |`@partial`. Linux candidate `aa12235673321ee69feeee1eb385d07d767191c6006a891ff462ff273c1ca3b2` passed two Cucumber examples and four packaged Maven and Gradle replays on JDK 21. It proved two overloads and refused competing bytecode, an incompatible argument, non-public or instance methods, a Java overlay and stale authority. The Kotlin type and direct-dependency regressions passed.
 |The IDE accepted four scenarios and 40 steps on X11 (`run-YX43bR`) and KWin Wayland (`run-MtiPhr`) in AppImage `058a0db4`. It preserved the dirty Java buffer and sent no RPC for that attempt. After restoring it the same digest and range were valid. Both backends verified 226 runtime files.
+
+|[[kotlin-test-draft-main-java-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Navigate from an owning Kotlin TEST draft to a public static Java MAIN declaration in the same module.
+|IDE and daemon consumers with an immutable Kotlin TEST overlay and an evaluated Maven or Gradle context.
+|K2 resolves the call on the TEST classpath with a proven MAIN class image. The owner must be in that image and JDT must resolve the same callable and modifiers in the saved Java MAIN source.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-draft-definition-binds-a-saved-main-java-static-method`
+|Discover `kotlinTestDraftMainJavaDefinition`. The result carries `local-java-saved`, one location with a saved digest, the callable identity, and TEST `javaEvidence`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `16c6023885d6a94da8a53a8608184c4f03eaf05db3c575b4785ff9ddf2e9ac82` passed four Cucumber examples and six packaged Maven and Gradle replays on JDK 21. The two cold cases attested `saved-main-source-classes` and the warm cases attested `attested-main-output`. Kotlin MAIN-to-Java regression passed on the same archive.
+|The replays verified overloads, precise UTF-16 ranges and digests, TEST dependency isolation, and rejection of mixed overlays and stale evidence. In the ABI counterexample, K2 still read the old `String` return type from the built MAIN classes and the definition refused after JDT read the new `long` return type in the source. All 226 files were compared and saved inputs and outputs were preserved.
+The IDE accepted four scenarios and 40 steps with AppImage `b9170f5a` on X11 (`run-1QKSsb`) and KWin Wayland (`run-YUhqbB`). Both backends verified all 226 files, cold and warm MAIN evidence, TEST classpath isolation, preservation of the dirty Java buffer without an RPC, and the same location and digest after restoring it. The MAIN regression passed on the same ZIP on X11 (`run-vSG1QG`).
 
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
