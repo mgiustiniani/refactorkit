@@ -5640,6 +5640,7 @@ class DaemonSession(
                     "kotlinDraftSameSourceSetTypeDefinition" to true,
                     "kotlinTestDraftSameSourceSetTypeDefinition" to true,
                     "kotlinDraftLocalJavaDefinition" to true,
+                    "kotlinTestDraftMainJavaDefinition" to true,
                     "kotlinDraftSameSourceSetOverlaySignatureHelp" to true,
                     "kotlinDraftSameSourceSetOverlayAddMissingImport" to true,
                     "kotlinTestDraftSameSourceSetOverlayAddMissingImport" to true,

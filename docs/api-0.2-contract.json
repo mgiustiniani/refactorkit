@@ -443,6 +443,7 @@
           "kotlinDraftSameSourceSetTypeDefinition": true,
           "kotlinTestDraftSameSourceSetTypeDefinition": true,
           "kotlinDraftLocalJavaDefinition": true,
+          "kotlinTestDraftMainJavaDefinition": true,
           "kotlinImmutableEditorOverlaySignatureHelp": true,
           "kotlinDraftOpenCallSignatureHelp": true,
           "kotlinDraftReceiverCompletion": true,

@@ -641,7 +641,13 @@ object MixedKotlinReadService {
         evidence: MixedKotlinReadResult.Available,
         identity: JdtJavaJvmIdentity,
     ): SourceLocation? {
-        if (evidence.javaEvidence != MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES || evidence.javaOutputHash == null) return null
+        val mainClasses = evidence.testMainClasses
+        if (mainClasses == null) {
+            if (evidence.javaEvidence != MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES || evidence.javaOutputHash == null) return null
+        } else if (identity.ownerBinaryName !in mainClasses || evidence.javaEvidence !in setOf(
+                MixedKotlinJavaEvidence.SAVED_MAIN_SOURCE_CLASSES, MixedKotlinJavaEvidence.ATTESTED_MAIN_OUTPUT,
+            )
+        ) return null
         val analysis = context.view.analysis?.analysis ?: return null
         val declaration = analysis.symbols.singleOrNull {
             it.path in evidence.javaPaths && it.kind == JdtJavaSemanticSymbolKind.METHOD &&

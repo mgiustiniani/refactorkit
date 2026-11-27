@@ -618,9 +618,7 @@ object KotlinDraftAssist {
         mixed: MixedKotlinReadResult.Available,
         compiler: KotlinCompilerDiagnosticsResult.Available,
     ): KotlinDraftAssistPayload.Definition? {
-        if (MixedKotlinReadService.isOwnedTestSource(overlay.providerSnapshot, path) ||
-            compiler.usages.any { contains(it.location, path, point) }
-        ) return null
+        if (compiler.usages.any { contains(it.location, path, point) }) return null
         val usage = compiler.externalCallableUsages.filter { contains(it.location, path, point) }.distinct().singleOrNull()
             ?: return null
         if (!usage.jvmDescriptor.startsWith("(") || usage.callableName == "<init>" ||

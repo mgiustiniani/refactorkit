@@ -691,6 +691,12 @@ the callable identity and `definitionContentSha256` keyed by the Java
 path. The existing overlay attests the Kotlin buffers. The editor
 verifies the saved Java digest and declines navigation to a dirty Java buffer.
 
+Discover `kotlinTestDraftMainJavaDefinition` for the same call from an
+owning Kotlin TEST buffer to saved Java MAIN in the same module. K2 uses
+the isolated TEST classpath and the attested MAIN image. The result keeps
+the `local-java-saved` origin and adds `sourceSetKind: "test"` and
+`javaEvidence` for temporary or already-built MAIN classes.
+
 Discover `kotlinDraftSameSourceSetOverlayDocuments` together with the
 advertised completion, hover, or diagnostics capability. Send the selected
 document and the other unsaved Kotlin files in the same
