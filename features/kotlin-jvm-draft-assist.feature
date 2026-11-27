@@ -237,3 +237,18 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-draft-definition-cold |
       | Maven        | test-draft-definition-warm |
       | Gradle multi | test-draft-definition-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-a-saved-source-in-the-owning-source-set
+  Scenario Outline: Kotlin draft definition navigates to a saved source in the owning source set
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon validates Kotlin draft definitions against saved files with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                             |
+      | Maven        | main                             |
+      | Gradle multi | main                             |
+      | Maven        | test-draft-saved-definition-cold |
+      | Gradle multi | test-draft-saved-definition-cold |
+      | Maven        | test-draft-saved-definition-warm |
+      | Gradle multi | test-draft-saved-definition-warm |

@@ -119,6 +119,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-the-direct-main-dependency or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-main-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-owning-test-source-set or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-a-saved-source-in-the-owning-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-diagnostics-use-the-direct-main-dependency-overlay or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-draft-diagnostics-report-compiler-ranges or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-int-to-long-preserves-test-bindings or " +
@@ -982,13 +983,22 @@ class KotlinDraftAssistSteps {
     }
 
     @When("the daemon resolves a Kotlin draft call in the same MAIN source set")
-    fun mainDraftDefinition() {
+    fun mainDraftDefinition() = exerciseMainDraftDefinition()
+
+    @When("the daemon validates Kotlin draft definitions against saved files with {string} evidence")
+    fun draftDefinitionAgainstSaved(mode: String) {
+        if (mode == "main") exerciseMainDraftDefinition(checkSaved = true) else savedKotlinTestReads(mode)
+    }
+
+    private fun exerciseMainDraftDefinition(checkSaved: Boolean = false) {
         prepareSavedKotlinCycle()
         val source = root.resolve(path)
         val packageLine = Files.readAllLines(source).first()
         val files = prepareDraftDocuments(source.parent, source.parent, packageLine)
         before = images()
-        withSavedRefactoringDaemon { daemon, start -> verifySameSourceSetDraftDefinition(files, packageLine, daemon, start()) }
+        withSavedRefactoringDaemon { daemon, start ->
+            verifySameSourceSetDraftDefinition(files, packageLine, daemon, start(), checkSaved = checkSaved)
+        }
     }
 
     private fun verifySameSourceSetDraftDefinition(
@@ -996,6 +1006,7 @@ class KotlinDraftAssistSteps {
         expectedJavaEvidence: String? = null,
         declarationBody: String = "text",
         outsideSourceSet: Path? = null,
+        checkSaved: Boolean = false,
     ) {
         val (declarations, uses) = files
         val declarationPath = root.relativize(declarations).joinToString("/")
@@ -1007,6 +1018,11 @@ class KotlinDraftAssistSteps {
         val capabilityName = if (expectedJavaEvidence == null) "kotlinDraftSameSourceSetDefinition"
             else "kotlinTestDraftSameSourceSetDefinition"
         assertEquals(JsonPrimitive(true), features[capabilityName])
+        if (checkSaved) {
+            val savedCapability = if (expectedJavaEvidence == null) "kotlinDraftSameSourceSetSavedDefinition"
+                else "kotlinTestDraftSameSourceSetSavedDefinition"
+            assertEquals(JsonPrimitive(true), features[savedCapability])
+        }
         fun document(file: String, version: Int, text: String) = buildJsonObject {
             put("path", file); put("version", version); put("content", text)
         }
@@ -1026,20 +1042,30 @@ class KotlinDraftAssistSteps {
                 })
             })
         }
-        fun ready(args: JsonObject, target: JsonObject, name: String, owner: String): JsonElement {
+        fun ready(
+            args: JsonObject, target: JsonObject, name: String, owner: String,
+            descriptor: String = "(Ljava/lang/String;)Ljava/lang/String;",
+            savedTarget: Boolean = false,
+        ): JsonElement {
             val response = call("intelligence.query", args)
             assertEquals(JsonPrimitive("ready"), response["status"], response.toString())
-            assertEquals(JsonPrimitive("same-source-set-kotlin-draft"), response["definitionOrigin"])
+            assertEquals(JsonPrimitive(if (savedTarget) "same-source-set-kotlin-saved" else "same-source-set-kotlin-draft"),
+                response["definitionOrigin"])
             assertFalse("draftMainDependencyScope" in response)
             assertEquals(expectedJavaEvidence?.let { JsonPrimitive("test") }, response["sourceSetKind"])
             assertEquals(expectedJavaEvidence?.let(::JsonPrimitive), response["javaEvidence"])
             assertEquals(buildJsonObject {
                 put("kind", "callable"); put("ownerBinaryName", "$pkg.$owner"); put("memberName", name)
-                put("descriptor", "(Ljava/lang/String;)Ljava/lang/String;")
+                put("descriptor", descriptor)
             }, response["jvmIdentity"])
             val location = response.getValue("locations").jsonArray.single().jsonObject
             assertEquals(target["path"], location["path"])
-            val lines = target.getValue("content").jsonPrimitive.content.lines()
+            val targetText = target.getValue("content").jsonPrimitive.content
+            val lines = targetText.lines()
+            val savedDigests = if (savedTarget) buildJsonObject {
+                put(target.getValue("path").jsonPrimitive.content, sha(targetText.toByteArray(Charsets.UTF_8)))
+            } else null
+            assertEquals(savedDigests, response["definitionContentSha256"])
             val row = lines.indexOfFirst { "fun $name(" in it }
             val column = lines[row].indexOf(name)
             assertEquals(buildJsonObject {
@@ -1079,9 +1105,19 @@ class KotlinDraftAssistSteps {
         assertNotEquals(first, ready(changed, moved, peer, "DraftDeclarationKt"))
         refuse(request(peer, selected, document(declarationPath, 22, "$packageLine\n${declaration("other")}\n")),
             "kotlin.draftDefinitionUnavailable")
-        val savedCall = "savedOnlyOffer"
-        val uncaptured = document(usePath, 12, "$packageLine\nval draftUse = $savedCall(1)\n")
-        refuse(request(savedCall, uncaptured), "kotlin.draftDefinitionUnavailable")
+        if (checkSaved) {
+            val name = "savedOnlyOffer"
+            val saved = Files.readString(declarations)
+            val uncaptured = document(usePath, 12, "$packageLine\nval draftUse = /* 😀 */ $name(1)\n")
+            val savedHash = ready(request(name, uncaptured), document(declarationPath, 0, saved), name,
+                "DraftDeclarationKt", "(I)I", savedTarget = true)
+            val shifted = document(declarationPath, 23, saved.replace("fun $name", "\n\n/* 😀 */ fun $name"))
+            val captured = request(name, uncaptured, shifted)
+            refuse(JsonObject(captured + ("expectedOverlayHash" to savedHash)), "kotlin.draftAuthorityStale")
+            assertNotEquals(savedHash, ready(captured, shifted, name, "DraftDeclarationKt", "(I)I"))
+            val removed = document(declarationPath, 24, saved.replace("fun $name", "fun other"))
+            refuse(request(name, uncaptured, removed), "kotlin.draftDefinitionUnavailable")
+        }
         outsideSourceSet?.let { file ->
             val foreign = document(root.relativize(file).joinToString("/"), 1, Files.readString(file))
             refuse(request(local, single, foreign), "kotlin.testDraftScopeUnavailable")
@@ -2464,7 +2500,8 @@ class KotlinDraftAssistSteps {
         val testReferences = case.startsWith("test-references-")
         val ownedReferences = case.startsWith("test-owned-references-")
         val testEditor = case.startsWith("editor-test-")
-        val testDraftDefinition = case.startsWith("test-draft-definition-")
+        val testDraftSavedDefinition = case.startsWith("test-draft-saved-definition-")
+        val testDraftDefinition = testDraftSavedDefinition || case.startsWith("test-draft-definition-")
         val testDraftDiagnostics = case == "test-diagnostics"
         val multiDraft = case.startsWith("multi-")
         val companionDraft = case.startsWith("companion-test")
@@ -2766,7 +2803,8 @@ class KotlinDraftAssistSteps {
                 verifySameSourceSetDraftDefinition(definitionFiles, "package $namespace", daemon, authority,
                     expectedJavaEvidence = if (withoutOutputs) "saved-main-source-classes" else "attested-main-output",
                     declarationBody = "text + fixture.testonly.TestOnly.token() + $owner.fromJava()",
-                    outsideSourceSet = root.resolve("$mainPath/Greeter.kt"))
+                    outsideSourceSet = root.resolve("$mainPath/Greeter.kt"),
+                    checkSaved = testDraftSavedDefinition)
                 return@withSavedRefactoringDaemon
             }
             if (companionFiles != null) {

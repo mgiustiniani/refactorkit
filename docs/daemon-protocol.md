@@ -656,6 +656,16 @@ temporary classes compiled from MAIN sources or verified MAIN build output.
 All captured buffers must belong to the selected TEST source set. A MAIN
 or peer buffer returns `kotlin.testDraftScopeUnavailable`.
 
+Discover `kotlinDraftSameSourceSetSavedDefinition` in MAIN or
+`kotlinTestDraftSameSourceSetSavedDefinition` in TEST to navigate from a
+draft call to a saved top-level Kotlin function in the same source set.
+When the destination is absent from the overlay, the result uses
+`definitionOrigin: "same-source-set-kotlin-saved"` and gives its saved
+UTF-8 content digest in `definitionContentSha256`, keyed by the location's
+path. If the destination is captured in the overlay, the current draft
+supplies the declaration and range under the draft origin. A captured
+edit that removes the binding returns `kotlin.draftDefinitionUnavailable`.
+
 Discover `kotlinDraftSameSourceSetOverlayDocuments` together with the
 advertised completion, hover, or diagnostics capability. Send the selected
 document and the other unsaved Kotlin files in the same

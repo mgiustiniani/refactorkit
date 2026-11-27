@@ -1670,9 +1670,18 @@ class DaemonSession(
                     }) })
                 }
                 is KotlinDraftAssistPayload.Definition -> {
-                    put("definitionOrigin", if (assist.mainDependencyScope != null) "upstream-kotlin-draft" else "same-source-set-kotlin-draft")
+                    put("definitionOrigin", when {
+                        payload.savedContentSha256 != null -> "same-source-set-kotlin-saved"
+                        assist.mainDependencyScope != null -> "upstream-kotlin-draft"
+                        else -> "same-source-set-kotlin-draft"
+                    })
                     put("completeness", "semantic")
                     put("locations", JsonArray(listOf(intelligenceLocationToJson(payload.location))))
+                    payload.savedContentSha256?.let { digest ->
+                        put("definitionContentSha256", buildJsonObject {
+                            put(ProtocolPath.serialize(payload.location.path), digest)
+                        })
+                    }
                     put("jvmIdentity", buildJsonObject {
                         put("kind", payload.identity.kind.name.lowercase())
                         put("ownerBinaryName", payload.identity.ownerBinaryName)
@@ -5628,6 +5637,8 @@ class DaemonSession(
                     "kotlinDraftMainDependencyDefinition" to true,
                     "kotlinDraftSameSourceSetDefinition" to true,
                     "kotlinTestDraftSameSourceSetDefinition" to true,
+                    "kotlinDraftSameSourceSetSavedDefinition" to true,
+                    "kotlinTestDraftSameSourceSetSavedDefinition" to true,
                     "kotlinDraftSameSourceSetOverlaySignatureHelp" to true,
                     "kotlinDraftSameSourceSetOverlayAddMissingImport" to true,
                     "kotlinTestDraftSameSourceSetOverlayAddMissingImport" to true,

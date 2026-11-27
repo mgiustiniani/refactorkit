@@ -29,7 +29,11 @@ sealed interface KotlinDraftAssistPayload {
     data class Completion(val items: List<SemanticCompletionItem>) : KotlinDraftAssistPayload
     data class Hover(val range: SourceRange, val signature: String) : KotlinDraftAssistPayload
     data class SignatureHelp(val signature: SemanticSignature, val activeParameter: Int?) : KotlinDraftAssistPayload
-    data class Definition(val location: SourceLocation, val identity: JdtJavaJvmIdentity) : KotlinDraftAssistPayload
+    data class Definition(
+        val location: SourceLocation,
+        val identity: JdtJavaJvmIdentity,
+        val savedContentSha256: String? = null,
+    ) : KotlinDraftAssistPayload
 }
 
 sealed interface KotlinDraftAssistResult {
@@ -543,13 +547,20 @@ object KotlinDraftAssist {
         val target = compiler.symbols?.symbols.orEmpty().singleOrNull {
             it.id == usage.targetId && it.kind == Symbol.Kind.FUNCTION
         } ?: return null
-        if (overlay.document(target.location.path) == null) return null
         val declaration = compiler.declarations[target.id]?.takeIf {
             it.isTopLevelFunction && it.jvmOwner.isNotBlank() && it.jvmName.isNotBlank() && it.jvmDescriptor.startsWith("(")
         } ?: return null
-        return KotlinDraftAssistPayload.Definition(target.location, JdtJavaJvmIdentity(
+        val targetPath = target.location.path
+        val savedDigest = if (overlay.document(targetPath) == null) {
+            val snapshot = overlay.providerSnapshot
+            if (MixedKotlinReadService.draftScopeRefusal(snapshot, path, setOf(path, targetPath)) != null) return null
+            val source = snapshot.files.singleOrNull { it.path == targetPath && it.languageId == "kotlin" } ?: return null
+            hash(listOf(source.content))
+        } else null
+        val identity = JdtJavaJvmIdentity(
             JdtJavaJvmIdentityKind.CALLABLE, declaration.jvmOwner, declaration.jvmName, declaration.jvmDescriptor,
-        ))
+        )
+        return KotlinDraftAssistPayload.Definition(target.location, identity, savedDigest)
     }
 
     internal fun signature(snapshot: ProjectSnapshot, symbol: Symbol): SemanticSignature? {
@@ -571,7 +582,7 @@ object KotlinDraftAssist {
 
     private fun compilationUnavailable() = refused("kotlin.draftCompilationUnavailable", "The draft could not be proven by K2")
     internal fun draftDefinitionUnavailable() =
-        refused("kotlin.draftDefinitionUnavailable", "The call has no compiler-proven declaration in a captured Kotlin buffer")
+        refused("kotlin.draftDefinitionUnavailable", "The call has no compiler-proven declaration in the qualified Kotlin source set")
     private fun shapeUnavailable() = refused("kotlin.draftShapeUnsupported", "The selected position has no supported Kotlin function or positional call")
     private fun cancelled() = refused("intelligence.cancelled", "Interactive semantic query was cancelled")
     private fun refused(code: String, message: String) = KotlinDraftAssistResult.Refused(code, message)
