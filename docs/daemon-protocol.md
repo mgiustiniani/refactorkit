@@ -1199,6 +1199,28 @@ function body. K2 binds the declaration and its exact Kotlin reads and
 writes. Named arguments, properties, destructuring and JVM signatures
 are outside the local-variable row.
 
+Discover `kotlinSavedPublicJvmPropertyCursorRename` on `refactor.preview`
+and `kotlinSavedPublicJvmPropertyRenameVerifiedApply` on `refactor.apply`.
+The initial public property cell covers ordinary top-level Kotlin
+`val` and `var` of type `Int` with an initializer and implicit accessors.
+The evaluated MAIN module contains both the Kotlin references and the
+direct Java accessor calls. Select a saved Kotlin declaration or bound
+read or simple assignment. Send `arguments.acceptExternalConsumerRisk: true`
+for each public JVM rename.
+The preview reports `renameScope: "public-jvm"`,
+`renameTargetKind: "property"`, `propertyDeclarationKind: "top-level"`
+and `propertyMutability`. Each entry in `jvmAccessorBindings` has
+`role`, `ownerBinaryName`, `memberName`, `descriptor` and
+`newMemberName`. A `val` has a getter with descriptor `()I`. A `var`
+has a getter and a setter with descriptor `(I)V`. The role and descriptor
+stay fixed across the rename, and the names are the original and staged
+accessors in the same facade class.
+The proof retains unrelated owner and overload bindings across both
+source languages. Ambiguous names, opaque consumers, method references,
+target accessor imports, custom accessors, and JVM name annotations
+refuse. Apply and rollback reuse the saved public JVM rename authority.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-public-jvm-property-rename).
+
 Discover `kotlinSavedPrivateTopLevelPropertyCursorRename` for MAIN and
 `kotlinSavedTestPrivateTopLevelPropertyCursorRename` for the owning TEST
 source set. The same saved `renameSymbol` request accepts the declaration
