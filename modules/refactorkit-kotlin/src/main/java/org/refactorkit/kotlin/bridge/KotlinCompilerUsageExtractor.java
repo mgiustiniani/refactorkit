@@ -860,9 +860,12 @@ final class KotlinCompilerUsageExtractor {
             return;
         }
         PropertyAccess access = PropertyAccess.NONE;
-        if (target.plainPropertyKind() == KotlinCompilerSymbolExtractor.PlainPropertyKind.MUTABLE_MEMBER) {
+        KotlinCompilerSymbolExtractor.PlainPropertyKind propertyKind = target.plainPropertyKind();
+        if (propertyKind == KotlinCompilerSymbolExtractor.PlainPropertyKind.MUTABLE_MEMBER ||
+            propertyKind == KotlinCompilerSymbolExtractor.PlainPropertyKind.MUTABLE_CONSTRUCTOR) {
             Set<FirPropertySymbol> proven = readWriteProperties.get(usagePsi);
-            access = "I".equals(target.descriptor()) && proven != null && proven.size() == 1 &&
+            access = propertyKind == KotlinCompilerSymbolExtractor.PlainPropertyKind.MUTABLE_MEMBER &&
+                "I".equals(target.descriptor()) && proven != null && proven.size() == 1 &&
                 proven.contains(reference.getResolvedSymbol()) ? PropertyAccess.READ_WRITE :
                 mutablePropertyAccess((KtSimpleNameExpression) usagePsi, assignmentTarget);
         }

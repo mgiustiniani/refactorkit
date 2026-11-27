@@ -130,6 +130,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-top-level-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-member-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-mutable-property or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-mutable-constructor-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-read-write-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-constructor-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-top-level-property or " +
@@ -1671,6 +1672,7 @@ class KotlinDraftAssistSteps {
             "main" -> exerciseMainDraftDefinition(DraftDefinitionCase.PROPERTY)
             "member-main" -> exerciseMainDraftDefinition(DraftDefinitionCase.MEMBER_PROPERTY)
             "mutable-main" -> exerciseMainDraftDefinition(DraftDefinitionCase.MUTABLE_PROPERTY)
+            "mutable-constructor-main" -> exerciseMainDraftDefinition(DraftDefinitionCase.MUTABLE_CONSTRUCTOR_PROPERTY)
             "read-write-main" -> exerciseMainDraftDefinition(DraftDefinitionCase.READ_WRITE_PROPERTY)
             "constructor-main" -> exerciseMainDraftDefinition(DraftDefinitionCase.CONSTRUCTOR_PROPERTY)
             else -> savedKotlinTestReads(mode)
@@ -1803,7 +1805,7 @@ class KotlinDraftAssistSteps {
         return path
     }
 
-    private enum class DraftDefinitionCase { DRAFT, SAVED, MEMBER, TYPE, PROPERTY, MEMBER_PROPERTY, CONSTRUCTOR_PROPERTY, MUTABLE_PROPERTY, READ_WRITE_PROPERTY }
+    private enum class DraftDefinitionCase { DRAFT, SAVED, MEMBER, TYPE, PROPERTY, MEMBER_PROPERTY, CONSTRUCTOR_PROPERTY, MUTABLE_PROPERTY, READ_WRITE_PROPERTY, MUTABLE_CONSTRUCTOR_PROPERTY }
 
     private fun exerciseMainDraftDefinition(definitionCase: DraftDefinitionCase = DraftDefinitionCase.DRAFT) {
         prepareSavedKotlinCycle()
@@ -1831,10 +1833,10 @@ class KotlinDraftAssistSteps {
             DraftDefinitionCase.MEMBER -> Files.writeString(file, memberDefinitionSource(packageLine, extra))
             DraftDefinitionCase.TYPE -> Files.writeString(file,
                 "$packageLine\n/* 😀 */ class LocalAnswer(val value: Int) { fun result(): String = value.toString()$extra }\n")
-            DraftDefinitionCase.CONSTRUCTOR_PROPERTY -> Files.writeString(file, """
+            DraftDefinitionCase.CONSTRUCTOR_PROPERTY, DraftDefinitionCase.MUTABLE_CONSTRUCTOR_PROPERTY -> Files.writeString(file, """
                 $packageLine
                 class LocalAnswer(
-                    val /* 😀 */ savedOnlyValue: Int,
+                    ${if (definitionCase == DraftDefinitionCase.CONSTRUCTOR_PROPERTY) "val" else "var"} /* 😀 */ savedOnlyValue: Int,
                 )
                 class OtherAnswer(val savedOnlyValue: Int)
                 class ValueOnly(savedOnlyValue: Int) { val copy = savedOnlyValue }
@@ -1894,15 +1896,17 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive(true), features[typeCapability])
         }
         val memberProperty = definitionCase == DraftDefinitionCase.MEMBER_PROPERTY
-        val constructorProperty = definitionCase == DraftDefinitionCase.CONSTRUCTOR_PROPERTY
+        val mutableConstructorProperty = definitionCase == DraftDefinitionCase.MUTABLE_CONSTRUCTOR_PROPERTY
+        val constructorProperty = definitionCase == DraftDefinitionCase.CONSTRUCTOR_PROPERTY || mutableConstructorProperty
         val readWriteProperty = definitionCase == DraftDefinitionCase.READ_WRITE_PROPERTY
-        val mutableProperty = definitionCase == DraftDefinitionCase.MUTABLE_PROPERTY || readWriteProperty
+        val mutableProperty = definitionCase == DraftDefinitionCase.MUTABLE_PROPERTY || readWriteProperty || mutableConstructorProperty
         val classProperty = memberProperty || constructorProperty || mutableProperty
         val propertyDefinition = definitionCase == DraftDefinitionCase.PROPERTY || classProperty
         if (propertyDefinition) {
             val prefix = if (expectedJavaEvidence == null) "kotlinDraft" else "kotlinTestDraft"
             val feature = when (definitionCase) {
                 DraftDefinitionCase.CONSTRUCTOR_PROPERTY -> "SameSourceSetConstructorPropertyDefinition"
+                DraftDefinitionCase.MUTABLE_CONSTRUCTOR_PROPERTY -> "SameSourceSetMutableConstructorPropertyDefinition"
                 DraftDefinitionCase.MEMBER_PROPERTY -> "SameSourceSetMemberPropertyDefinition"
                 DraftDefinitionCase.MUTABLE_PROPERTY -> "SameSourceSetMutablePropertyDefinition"
                 DraftDefinitionCase.READ_WRITE_PROPERTY -> "SameSourceSetReadWritePropertyDefinition"
@@ -1953,7 +1957,7 @@ class KotlinDraftAssistSteps {
                 }, response["kotlinPropertyIdentity"])
                 assertFalse("jvmIdentity" in response)
                 val declarationKind = when (definitionCase) {
-                    DraftDefinitionCase.CONSTRUCTOR_PROPERTY -> JsonPrimitive("constructor")
+                    DraftDefinitionCase.CONSTRUCTOR_PROPERTY, DraftDefinitionCase.MUTABLE_CONSTRUCTOR_PROPERTY -> JsonPrimitive("constructor")
                     DraftDefinitionCase.MEMBER_PROPERTY, DraftDefinitionCase.MUTABLE_PROPERTY,
                     DraftDefinitionCase.READ_WRITE_PROPERTY -> JsonPrimitive("member")
                     else -> null
@@ -2004,13 +2008,13 @@ class KotlinDraftAssistSteps {
             val saved = Files.readString(declarations)
             val header = "${if (mutableProperty) "var" else "val"} /* 😀 */ $name"
             val receiver = when (definitionCase) {
-                DraftDefinitionCase.CONSTRUCTOR_PROPERTY -> "LocalAnswer(7)."
+                DraftDefinitionCase.CONSTRUCTOR_PROPERTY, DraftDefinitionCase.MUTABLE_CONSTRUCTOR_PROPERTY -> "LocalAnswer(7)."
                 DraftDefinitionCase.MEMBER_PROPERTY, DraftDefinitionCase.MUTABLE_PROPERTY,
                 DraftDefinitionCase.READ_WRITE_PROPERTY -> "LocalAnswer()."
                 else -> ""
             }
             val otherReads = when (definitionCase) {
-                DraftDefinitionCase.CONSTRUCTOR_PROPERTY -> "val unrelated = OtherAnswer(8).$name + $name + ValueOnly(10).copy\n"
+                DraftDefinitionCase.CONSTRUCTOR_PROPERTY, DraftDefinitionCase.MUTABLE_CONSTRUCTOR_PROPERTY -> "val unrelated = OtherAnswer(8).$name + $name + ValueOnly(10).copy\n"
                 DraftDefinitionCase.MEMBER_PROPERTY, DraftDefinitionCase.MUTABLE_PROPERTY,
                 DraftDefinitionCase.READ_WRITE_PROPERTY -> "val unrelated = OtherAnswer().$name + $name\n"
                 else -> ""
@@ -2041,12 +2045,14 @@ class KotlinDraftAssistSteps {
                 val write = document(usePath, 11, "$packageLine\nval draftUse = run { /* 😀 */ ${receiver}$name = 9 }\n")
                 verify(request(name, write), document(declarationPath, 0, saved), onDisk = true)
                 verify(request(name, write, shifted), shifted)
-                val compound = document(usePath, 12, "$packageLine\nval draftUse = run { ${receiver}$name -= 1 }\n")
+                if (mutableConstructorProperty) refuse(request(name, write, removed), "kotlin.draftDefinitionUnavailable")
+                val operator = if (mutableConstructorProperty) "+=" else "-="
+                val compound = document(usePath, 12, "$packageLine\nval draftUse = run { ${receiver}$name $operator 1 }\n")
                 refuse(request(name, compound), "kotlin.draftDefinitionUnavailable")
             } else {
                 val mutable = document(declarationPath, 22, saved.replace(header, "var $name"))
                 val mutableRequest = request(name, use, mutable)
-                if (memberProperty) {
+                if (memberProperty || constructorProperty) {
                     val result = call("intelligence.query", mutableRequest)
                     assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
                     assertEquals(JsonPrimitive("var"), result["propertyMutability"])
@@ -2055,6 +2061,10 @@ class KotlinDraftAssistSteps {
             if (constructorProperty) {
                 val parameter = document(usePath, 11, "$packageLine\nval draftUse = ValueOnly($name = 7).copy\n")
                 refuse(request(name, parameter), "kotlin.draftDefinitionUnavailable")
+                if (mutableConstructorProperty) {
+                    val namedArgument = document(usePath, 13, "$packageLine\nval draftUse = LocalAnswer($name = 7)\n")
+                    refuse(request(name, namedArgument), "kotlin.draftDefinitionUnavailable")
+                }
             } else {
                 val custom = document(declarationPath, 23, saved.replace("$header: Int = 7", "$header: Int = 7\n    get() = field + 1"))
                 refuse(request(name, use, custom), "kotlin.draftDefinitionUnavailable")
@@ -3570,6 +3580,7 @@ class KotlinDraftAssistSteps {
             case.startsWith("test-draft-type-definition-") -> DraftDefinitionCase.TYPE
             case.startsWith("test-draft-constructor-property-definition-") -> DraftDefinitionCase.CONSTRUCTOR_PROPERTY
             case.startsWith("test-draft-read-write-property-definition-") -> DraftDefinitionCase.READ_WRITE_PROPERTY
+            case.startsWith("test-draft-mutable-constructor-property-definition-") -> DraftDefinitionCase.MUTABLE_CONSTRUCTOR_PROPERTY
             case.startsWith("test-draft-mutable-property-definition-") -> DraftDefinitionCase.MUTABLE_PROPERTY
             case.startsWith("test-draft-member-property-definition-") -> DraftDefinitionCase.MEMBER_PROPERTY
             case.startsWith("test-draft-property-definition-") -> DraftDefinitionCase.PROPERTY

@@ -387,9 +387,10 @@ final class KotlinCompilerSymbolExtractor {
             String identity = owner + "#property:" + name + ":" + descriptor;
             if (!identities.add(identity)) throw new SymbolExtractionException("kotlin.symbolIdentityCollision");
             if (result.size() >= MAX_SYMBOLS) throw new SymbolExtractionException("kotlin.symbolLimitExceeded");
-            PlainPropertyKind plainPropertyKind = supportedOwner && !parameter.isMutable() && !parameter.isVarArg() &&
+            PlainPropertyKind plainPropertyKind = supportedOwner && !parameter.isVarArg() &&
                 !parameter.hasModifier(KtTokens.OVERRIDE_KEYWORD) && parameter.getAnnotationEntries().isEmpty()
-                ? PlainPropertyKind.CONSTRUCTOR : PlainPropertyKind.NONE;
+                ? (parameter.isMutable() ? PlainPropertyKind.MUTABLE_CONSTRUCTOR : PlainPropertyKind.CONSTRUCTOR)
+                : PlainPropertyKind.NONE;
             result.add(new ExtractedSymbol(
                 identity, name, "PROPERTY", source.toString(), owner, name, descriptor, identifier.getText(),
                 visibility(parameter), identifier.getTextRange().getStartOffset(), identifier.getTextRange().getEndOffset(),
@@ -606,7 +607,7 @@ final class KotlinCompilerSymbolExtractor {
         return "CLASS";
     }
 
-    enum PlainPropertyKind { NONE, TOP_LEVEL, MEMBER, CONSTRUCTOR, MUTABLE_MEMBER }
+    enum PlainPropertyKind { NONE, TOP_LEVEL, MEMBER, CONSTRUCTOR, MUTABLE_MEMBER, MUTABLE_CONSTRUCTOR }
 
     static final class ExtractedSymbol {
         private final String identity;

@@ -641,7 +641,8 @@ object KotlinDraftAssist {
                 setOf(target.id)
             }
             Symbol.Kind.PROPERTY -> {
-                if (declaration.plainPropertyKind == null) return null
+                val kind = declaration.plainPropertyKind ?: return null
+                if (kind == KotlinPlainPropertyKind.MUTABLE_CONSTRUCTOR) return null
                 if (isMutableProperty && selectedUsages.any {
                     it.targetId == target.id && it.propertyAccess.toDraftAccess() == null
                 }) return null
@@ -764,7 +765,7 @@ object KotlinDraftAssist {
             }
             Symbol.Kind.PROPERTY -> {
                 val kind = declaration.plainPropertyKind ?: return null
-                if (kind == KotlinPlainPropertyKind.MUTABLE_MEMBER &&
+                if (kind.isMutable &&
                     (usage.propertyAccess == null || usage.propertyAccess == KotlinCompilerPropertyAccess.UNSUPPORTED)
                 ) return null
                 if (!declaration.isTopLevelDeclaration &&

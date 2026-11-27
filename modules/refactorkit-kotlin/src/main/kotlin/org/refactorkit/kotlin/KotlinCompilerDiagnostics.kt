@@ -87,7 +87,13 @@ data class KotlinCompilerExternalFieldUsage(
 
 enum class KotlinDeclarationVisibility { PUBLIC, INTERNAL, PROTECTED, PRIVATE }
 
-enum class KotlinPlainPropertyKind { TOP_LEVEL, MEMBER, CONSTRUCTOR, MUTABLE_MEMBER }
+enum class KotlinPlainPropertyKind(val isMutable: Boolean = false) {
+    TOP_LEVEL,
+    MEMBER,
+    CONSTRUCTOR,
+    MUTABLE_MEMBER(isMutable = true),
+    MUTABLE_CONSTRUCTOR(isMutable = true),
+}
 
 data class KotlinCompilerDeclarationEvidence(
     val id: SymbolId,

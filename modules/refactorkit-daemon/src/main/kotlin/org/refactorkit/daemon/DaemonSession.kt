@@ -1714,6 +1714,10 @@ class DaemonSession(
                             KotlinPlainPropertyKind.TOP_LEVEL -> Unit
                             KotlinPlainPropertyKind.MEMBER -> put("propertyDeclarationKind", "member")
                             KotlinPlainPropertyKind.CONSTRUCTOR -> put("propertyDeclarationKind", "constructor")
+                            KotlinPlainPropertyKind.MUTABLE_CONSTRUCTOR -> {
+                                put("propertyDeclarationKind", "constructor")
+                                put("propertyMutability", "var")
+                            }
                             KotlinPlainPropertyKind.MUTABLE_MEMBER -> {
                                 put("propertyDeclarationKind", "member")
                                 put("propertyMutability", "var")
@@ -5733,11 +5737,13 @@ class DaemonSession(
                     "kotlinDraftSameSourceSetMutablePropertyDefinition" to true,
                     "kotlinDraftSameSourceSetReadWritePropertyDefinition" to true,
                     "kotlinDraftSameSourceSetConstructorPropertyDefinition" to true,
+                    "kotlinDraftSameSourceSetMutableConstructorPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetMemberPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetMutablePropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetReadWritePropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetConstructorPropertyDefinition" to true,
+                    "kotlinTestDraftSameSourceSetMutableConstructorPropertyDefinition" to true,
                     "kotlinDraftLocalJavaDefinition" to true,
                     "kotlinTestDraftMainJavaDefinition" to true,
                     "kotlinDraftSameSourceSetOverlaySignatureHelp" to true,
