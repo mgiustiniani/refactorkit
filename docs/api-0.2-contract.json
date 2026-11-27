@@ -446,6 +446,8 @@
           "kotlinDraftDownstreamMainTypeReferences": true,
           "kotlinDraftSameSourceSetImplementations": true,
           "kotlinTestDraftSameSourceSetImplementations": true,
+          "kotlinDraftSameSourceSetTypeHierarchy": true,
+          "kotlinTestDraftSameSourceSetTypeHierarchy": true,
           "kotlinTestDraftSameSourceSetDefinition": true,
           "kotlinDraftSameSourceSetSavedDefinition": true,
           "kotlinTestDraftSameSourceSetSavedDefinition": true,

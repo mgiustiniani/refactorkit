@@ -430,6 +430,15 @@ An isolated type can return `ready`, `scopeComplete: true` and `items: []`.
 Missing evidence returns `refused` with a typed code such as
 `kotlin.typeHierarchyUnavailable`. Unsupported selections return
 `kotlin.typeHierarchyTargetUnsupported`. Refusals carry no `items`.
+Discover `kotlinDraftSameSourceSetTypeHierarchy` in MAIN and
+`kotlinTestDraftSameSourceSetTypeHierarchy` in TEST for the same hierarchy
+over an `immutable-editor-overlay`. Supply the selected buffer's expected
+version and SHA-256. The response retains the saved provider, scope,
+direction and `root`/`items` fields, with each symbol hash computed from
+the effective draft or saved bytes. Captured buffers must share the owning
+source set. Overlay authority attests all buffer versions and digests, and
+a stale or out-of-scope overlay refuses without hierarchy items.
+
 The [navigation feature](../features/kotlin-jvm-mixed-references.feature)
 owns executable coverage under `REQ-KOTLIN-CAPABILITY-BOUNDARY-001`.
 The [ARC42 crosscutting view](arc42/08-crosscutting-concepts.adoc) describes

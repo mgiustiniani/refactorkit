@@ -125,6 +125,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-type-and-its-constructions or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-follow-the-direct-main-consumer or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-implementations-use-the-owning-source-set or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-type-hierarchy-uses-the-owning-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-main-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-a-saved-source-in-the-owning-source-set or " +
@@ -1235,7 +1236,12 @@ class KotlinDraftAssistSteps {
     }
 
     @When("the daemon finds Kotlin draft implementations with {string} evidence")
-    fun draftImplementations(mode: String) {
+    fun draftImplementations(mode: String) = draftStructuralNavigation(mode, hierarchy = false)
+
+    @When("the daemon finds Kotlin draft type hierarchies with {string} evidence")
+    fun draftTypeHierarchy(mode: String) = draftStructuralNavigation(mode, hierarchy = true)
+
+    private fun draftStructuralNavigation(mode: String, hierarchy: Boolean) {
         if (mode != "main") {
             savedKotlinTestReads(mode)
             return
@@ -1245,33 +1251,40 @@ class KotlinDraftAssistSteps {
         val outside = root.resolve(root.relativize(source).toString().replace("/src/main/", "/src/test/"))
         Files.createDirectories(outside.parent)
         Files.writeString(outside, "package outside\nclass Outside\n")
-        val verify = prepareDraftImplementations(source, outside)
+        val verify = prepareDraftStructuralNavigation(source, outside, hierarchy = hierarchy)
         before = images()
         withSavedRefactoringDaemon { daemon, start -> verify(daemon, start()) }
         assertTrue(images().keys.none { it.toString().endsWith(".class") })
     }
 
-    private fun prepareDraftImplementations(
+    private fun prepareDraftStructuralNavigation(
         source: Path,
         outside: Path,
         testEvidence: String? = null,
         testProbe: String = "",
+        hierarchy: Boolean = false,
     ): (DaemonSession, JsonObject) -> Unit {
         val pkg = Files.readAllLines(source).first()
         val active = source.resolveSibling("ImplementationActive.kt")
         val peer = source.resolveSibling("ImplementationPeer.kt")
         val saved = source.resolveSibling("ImplementationSaved.kt")
         val rootName = "DraftContract"
-        val rootLine = "/* 😀 */ interface $rootName"
+        val bareRoot = "/* 😀 */ interface $rootName"
+        val rootLine = bareRoot + if (hierarchy) " : ActiveParent, PeerParent, SavedParent" else ""
         val otherLine = "interface EmptyContract"
-        val base = "$pkg\n$rootLine\n$otherLine\n"
+        val base = "$pkg\n$bareRoot\n$otherLine\n"
+        val activeParent = "/* 😀 */ interface ActiveParent"
+        val peerParent = "/* 😀 */ interface PeerParent : PeerAncestor"
+        val peerAncestor = "interface PeerAncestor"
+        val savedParent = "/* 😀 */ interface SavedParent"
         val activeLine = "/* 😀 */ class ActiveImpl : $rootName"
         val peerLine = "/* 😀 */ class PeerImpl : $rootName"
         val savedLine = "/* 😀 */ class SavedImpl : $rootName"
-        val draft = "$base$activeLine\n$testProbe"
-        val peerDraft = "$pkg\n\n$peerLine\nclass Other : EmptyContract\n"
-        val peerChanged = peerDraft.replace(peerLine, "class PeerImpl")
-        val savedContent = "$pkg\n$savedLine\n"
+        val draft = "$pkg\n$rootLine\n$otherLine\n$activeLine\n" + (if (hierarchy) "$activeParent\n" else "") + testProbe
+        val peerDraft = "$pkg\n\n$peerLine\nclass Other : EmptyContract\n" +
+            if (hierarchy) "$peerParent\n$peerAncestor\n" else ""
+        val peerChanged = peerDraft.replace(peerLine, "class PeerImpl").replace("PeerParent : PeerAncestor", "PeerParent")
+        val savedContent = "$pkg\n$savedLine\n" + if (hierarchy) "$savedParent\n" else ""
         Files.writeString(active, base)
         Files.writeString(peer, "$pkg\nclass OldPeerImpl : $rootName\n")
         Files.writeString(saved, savedContent)
@@ -1289,12 +1302,15 @@ class KotlinDraftAssistSteps {
         return { daemon, authority ->
             val caps = daemon.dispatch("server.capabilities", buildJsonObject {}).jsonObject.getValue("methods").jsonArray
                 .map { it.jsonObject }.single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
-            val capability = if (testEvidence == null) "kotlinDraftSameSourceSetImplementations" else "kotlinTestDraftSameSourceSetImplementations"
-            assertEquals(JsonPrimitive(true), caps[capability])
+            val prefix = if (testEvidence == null) "kotlinDraft" else "kotlinTestDraft"
+            val feature = prefix + "SameSourceSet" + if (hierarchy) "TypeHierarchy" else "Implementations"
+            assertEquals(JsonPrimitive(true), caps[feature])
             fun request(companion: String, version: Int, row: Int = 1, column: Int = rootLine.indexOf(rootName),
-                        limit: Int = 10, extra: Boolean = false) =
+                        limit: Int = 10, extra: Boolean = false, direction: String? = null) =
                 JsonObject(authority + buildJsonObject {
-                    put("kind", "implementations"); put("requestId", "draft-implementations-$version"); put("languageId", "kotlin")
+                    put("kind", if (hierarchy) "typeHierarchy" else "implementations")
+                    put("requestId", "draft-navigation-$version"); put("languageId", "kotlin")
+                    direction?.let { put("direction", it) }
                     put("path", relative(active)); put("position", position(column, row)); put("limit", limit)
                     put("expectedDocumentVersion", 10); put("expectedDocumentSha256", digest(draft))
                     put("sourceAuthority", buildJsonObject {
@@ -1312,9 +1328,12 @@ class KotlinDraftAssistSteps {
             fun verified(query: JsonObject, expected: Int, returned: Int, companion: String, version: Int): JsonObject {
                 val response = call(query)
                 assertEquals(JsonPrimitive("ready"), response["status"], response.toString())
-                assertEquals(JsonPrimitive("kotlin-k2-fir-direct-implementations-v1"), response["providerId"])
-                assertEquals(JsonPrimitive("kotlin-source-set-direct-implementations"), response["scope"])
-                assertEquals(JsonPrimitive("type"), response["targetKind"])
+                assertEquals(JsonPrimitive(if (hierarchy) "kotlin-k2-fir-type-hierarchy-v1" else "kotlin-k2-fir-direct-implementations-v1"),
+                    response["providerId"])
+                assertEquals(JsonPrimitive(if (hierarchy) "kotlin-source-set-type-hierarchy" else "kotlin-source-set-direct-implementations"),
+                    response["scope"])
+                if (hierarchy) assertEquals(query["direction"] ?: JsonPrimitive("both"), response["direction"])
+                else assertEquals(JsonPrimitive("type"), response["targetKind"])
                 assertEquals(JsonPrimitive(false), response["complete"])
                 assertEquals(JsonPrimitive("partial"), response["completeness"])
                 assertEquals(JsonPrimitive(expected == returned), response["scopeComplete"])
@@ -1332,18 +1351,35 @@ class KotlinDraftAssistSteps {
                 assertEquals(JsonPrimitive(digest(companion)), docs.getValue(relative(peer))["contentSha256"])
                 return response
             }
-            val first = verified(request(peerDraft, 20), 3, 3, peerDraft, 20)
+            val initialCount = if (hierarchy) 7 else 3
+            val updatedCount = if (hierarchy) 5 else 2
+            val first = verified(request(peerDraft, 20), initialCount, initialCount, peerDraft, 20)
             val items = first.getValue("items").jsonArray.map { it.jsonObject }
-            assertTrue(items.all { it["relation"] == JsonPrimitive("concreteType") })
+            val childRelation = if (hierarchy) "subtype" else "concreteType"
+            assertTrue(items.take(3).all { it["relation"] == JsonPrimitive(childRelation) })
             verifySymbol(items[0].getValue("symbol").jsonObject, active, 3, activeLine, "ActiveImpl", draft)
             verifySymbol(items[1].getValue("symbol").jsonObject, peer, 2, peerLine, "PeerImpl", peerDraft)
             verifySymbol(items[2].getValue("symbol").jsonObject, saved, 1, savedLine, "SavedImpl", savedContent)
+            if (hierarchy) {
+                assertTrue(items.drop(3).all { it["relation"] == JsonPrimitive("supertype") })
+                verifySymbol(items[3].getValue("symbol").jsonObject, active, 4, activeParent, "ActiveParent", draft)
+                verifySymbol(items[4].getValue("symbol").jsonObject, peer, 4, peerParent, "PeerParent", peerDraft)
+                verifySymbol(items[5].getValue("symbol").jsonObject, peer, 5, peerAncestor, "PeerAncestor", peerDraft)
+                verifySymbol(items[6].getValue("symbol").jsonObject, saved, 2, savedParent, "SavedParent", savedContent)
+            }
+            fun names(result: JsonObject) = result.getValue("items").jsonArray.map {
+                it.jsonObject.getValue("symbol").jsonObject.getValue("name").jsonPrimitive.content
+            }
             val next = request(peerChanged, 21, row = 3, column = activeLine.indexOf(rootName))
-            val updated = verified(next, 2, 2, peerChanged, 21)
-            assertEquals(listOf("ActiveImpl", "SavedImpl").map(::JsonPrimitive), updated.getValue("items").jsonArray.map {
-                it.jsonObject.getValue("symbol").jsonObject["name"]
-            })
-            verified(request(peerChanged, 21, limit = 1), 2, 1, peerChanged, 21)
+            val updated = verified(next, updatedCount, updatedCount, peerChanged, 21)
+            val children = listOf("ActiveImpl", "SavedImpl")
+            val parents = if (hierarchy) listOf("ActiveParent", "PeerParent", "SavedParent") else emptyList()
+            assertEquals(children + parents, names(updated))
+            if (hierarchy) {
+                assertEquals(parents, names(verified(request(peerChanged, 21, direction = "supertypes"), 3, 3, peerChanged, 21)))
+                assertEquals(children, names(verified(request(peerChanged, 21, direction = "subtypes"), 2, 2, peerChanged, 21)))
+            }
+            verified(request(peerChanged, 21, limit = 1), updatedCount, 1, peerChanged, 21)
             val oldHash = first.getValue("sourceAuthority").jsonObject.getValue("overlayHash")
             assertNotEquals(oldHash, updated.getValue("sourceAuthority").jsonObject["overlayHash"])
             fun refuse(query: JsonObject, code: String) {
@@ -3129,7 +3165,8 @@ class KotlinDraftAssistSteps {
         val ownedReferences = case.startsWith("test-owned-references-")
         val testDraftReferences = case.startsWith("test-draft-references-")
         val testDraftTypeReferences = case.startsWith("test-draft-type-references-")
-        val testDraftImplementations = case.startsWith("test-draft-implementations-")
+        val testDraftHierarchy = case.startsWith("test-draft-type-hierarchy-")
+        val testDraftStructure = testDraftHierarchy || case.startsWith("test-draft-implementations-")
         val testEditor = case.startsWith("editor-test-")
         val testDraftMainJavaDefinition = case.startsWith("test-draft-main-java-definition-")
         val draftDefinition = when {
@@ -3162,7 +3199,7 @@ class KotlinDraftAssistSteps {
         val hiddenJdkImport = case == "test-import-jdk-hidden"
         val exportedJdkImport = case == "test-import-jdk-exported"
         val withoutOutputs = mainDiagnostics || multiDraft || companionDraft && !case.endsWith("-warm") ||
-            (draftDefinition != null || testDraftMainJavaDefinition || testDraftReferences || testDraftTypeReferences || testDraftImplementations) && case.endsWith("-cold") ||
+            (draftDefinition != null || testDraftMainJavaDefinition || testDraftReferences || testDraftTypeReferences || testDraftStructure) && case.endsWith("-cold") ||
             inferredOpen || case in setOf("source-only", "main-unproven", "test-references-cold",
             "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
             "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused", "test-diagnostics")
@@ -3436,9 +3473,10 @@ class KotlinDraftAssistSteps {
             testEvidence = if (withoutOutputs) "saved-main-source-classes" else "attested-main-output",
             testProbe = "val testProof = fixture.testonly.TestOnly.token() + $owner.fromJava()\n",
         ) else null
-        val verifyDraftImplementations = if (testDraftImplementations) prepareDraftImplementations(
+        val verifyDraftStructure = if (testDraftStructure) prepareDraftStructuralNavigation(
             root.resolve(testPath), outside = root.resolve("$mainPath/Greeter.kt"),
             testEvidence = if (withoutOutputs) "saved-main-source-classes" else "attested-main-output",
+            hierarchy = testDraftHierarchy,
             testProbe = "val testProof = fixture.testonly.TestOnly.token() + $owner.fromJava()\n",
         ) else null
         val queriedPath = when (case) {
@@ -3458,8 +3496,8 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon(repository?.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
-            if (verifyDraftImplementations != null) {
-                verifyDraftImplementations(daemon, authority)
+            if (verifyDraftStructure != null) {
+                verifyDraftStructure(daemon, authority)
                 if (withoutOutputs) assertTrue(images().keys.none { it.toString().endsWith(".class") })
                 return@withSavedRefactoringDaemon
             }

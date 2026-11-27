@@ -412,3 +412,18 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-draft-implementations-cold |
       | Maven        | test-draft-implementations-warm |
       | Gradle multi | test-draft-implementations-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-type-hierarchy-uses-the-owning-source-set
+  Scenario Outline: Kotlin draft type hierarchy uses the owning source set
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon finds Kotlin draft type hierarchies with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                           |
+      | Maven        | main                           |
+      | Gradle multi | main                           |
+      | Maven        | test-draft-type-hierarchy-cold |
+      | Gradle multi | test-draft-type-hierarchy-cold |
+      | Maven        | test-draft-type-hierarchy-warm |
+      | Gradle multi | test-draft-type-hierarchy-warm |

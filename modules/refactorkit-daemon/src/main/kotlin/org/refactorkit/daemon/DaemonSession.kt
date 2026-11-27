@@ -1731,7 +1731,7 @@ class DaemonSession(
         val requestId = params.string("requestId") ?: missing("requestId")
         val kind = params.string("kind") ?: missing("kind")
         val references = kind == "references"
-        val draftImplementations = kind == "implementations" &&
+        val draftNavigation = kind in setOf("implementations", "typeHierarchy") &&
             (params["sourceAuthority"] as? JsonObject)?.string("kind") == "immutable-editor-overlay"
         val navigationQuery = MixedKotlinNavigationQuery.entries.singleOrNull { it.wire == kind }
         val direction = when (navigationQuery) {
@@ -1785,7 +1785,7 @@ class DaemonSession(
         if (toolchain == null || lease != kotlinSemanticLease) {
             return refuse("intelligence.semanticLeaseStale", "Kotlin semantic lease is missing or stale")
         }
-        if (!draftImplementations && params["sourceAuthority"] != buildJsonObject { put("kind", "saved-snapshot") }) {
+        if (!draftNavigation && params["sourceAuthority"] != buildJsonObject { put("kind", "saved-snapshot") }) {
             return refuse("intelligence.${kind}SavedSnapshotRequired", "Mixed Kotlin navigation requires saved-snapshot source authority")
         }
         val path = protocolRelativePath(params.string("path") ?: missing("path"))
@@ -1798,9 +1798,9 @@ class DaemonSession(
             "$kind position must be non-negative")
         val point = SourcePosition(line, character)
         val cursor = SourceLocation(path, SourceRange(point, point))
-        val expectedOverlayHash = if (draftImplementations) expectedKotlinOverlayHash(params) else null
+        val expectedOverlayHash = if (draftNavigation) expectedKotlinOverlayHash(params) else null
         val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
-            val overlay = if (draftImplementations)
+            val overlay = if (draftNavigation)
                 parseIntelligenceOverlay(params.getValue("sourceAuthority").jsonObject, context.snapshot, "kotlin")
             else null
             val evidence = when {
@@ -5726,6 +5726,8 @@ class DaemonSession(
                     "kotlinSavedSnapshotImplementations" to true,
                     "kotlinDraftSameSourceSetImplementations" to true,
                     "kotlinTestDraftSameSourceSetImplementations" to true,
+                    "kotlinDraftSameSourceSetTypeHierarchy" to true,
+                    "kotlinTestDraftSameSourceSetTypeHierarchy" to true,
                     "javaImmutableEditorOverlayImplementations" to true,
                     "snapshotKeyedJdtCache" to true,
                     "referencesAtPosition" to true,
