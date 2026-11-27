@@ -755,10 +755,19 @@ qualified class-body `var`. Select the declaration, a qualified read or
 the left-hand side of a simple assignment. The response includes
 `propertyDeclarationKind: "member"` and `propertyMutability: "var"`.
 Each returned location adds an `accessKind` of `read`, `write` or
-`declaration`. The declaration is included once if requested. Compound
-assignments, increments and decrements are omitted from the partial
-result and refuse when selected. The same overlay and per-path digest
-rules apply. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-mutable-property-references).
+`declaration`. The declaration is included once if requested. The same
+overlay and per-path digest rules apply. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-mutable-property-references).
+
+Discover `kotlinDraftSameSourceSetReadWritePropertyReferences` in MAIN or
+`kotlinTestDraftSameSourceSetReadWritePropertyReferences` in TEST to include
+qualified `+=` and prefix or postfix `++` and `--` on the same class-body
+`Int` property. Select the property name in an update, a simple access
+or its declaration. Each proven update adds one location with
+`accessKind: "read-write"`. K2 must identify the same property as the
+assignment target and bind the operator to the standard `Int` method.
+Unsupported updates, including `plusAssign` and overloaded operators,
+refuse when selected and are omitted from the partial results.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-read-write-property-references).
 
 Discover `kotlinDraftDownstreamMainTypeReferences` for a Kotlin MAIN class
 declared in the captured library buffer and used by one direct evaluated
@@ -813,9 +822,17 @@ source set. The result adds `propertyMutability: "var"` alongside
 `propertyDeclarationKind: "member"`. The JVM identity, effective name
 range and saved or draft authority follow the other property definition
 results. This scope requires an initializer and implicit getter and
-setter. Compound assignments, increments, decrements, delegation,
-overrides and custom accessors are outside the qualified scope.
-See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-mutable-property-definition).
+setter. Delegation, overrides and custom accessors are outside the
+qualified scope. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-mutable-property-definition).
+
+Discover `kotlinDraftSameSourceSetReadWritePropertyDefinition` in MAIN or
+`kotlinTestDraftSameSourceSetReadWritePropertyDefinition` in TEST for the
+same proven `Int` updates. The definition result adds
+`accessKind: "read-write"` alongside `propertyDeclarationKind: "member"`
+and `propertyMutability: "var"`. The declaration range, identity, saved
+digest and overlay authority follow the existing mutable-property
+response. Simple reads and assignments retain their existing response.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-read-write-property-definition).
 
 Discover `kotlinDraftSavedUpstreamJavaDefinition` for a Kotlin MAIN
 draft calling a public static method in its direct Java-only MAIN

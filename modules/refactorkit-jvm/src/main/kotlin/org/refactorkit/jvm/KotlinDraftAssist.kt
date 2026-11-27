@@ -42,7 +42,12 @@ data class KotlinDraftPropertyIdentity(
     val declarationKind: KotlinPlainPropertyKind,
 )
 
-enum class KotlinDraftPropertyReferenceAccess { READ, WRITE, DECLARATION }
+enum class KotlinDraftPropertyReferenceAccess(val protocolId: String) {
+    READ("read"),
+    WRITE("write"),
+    READ_WRITE("read-write"),
+    DECLARATION("declaration"),
+}
 
 sealed interface KotlinDraftAssistPayload {
     data class Diagnostics(val path: Path, val items: List<Diagnostic>, val total: Int) : KotlinDraftAssistPayload
@@ -680,7 +685,8 @@ object KotlinDraftAssist {
     private fun KotlinCompilerPropertyAccess?.toDraftAccess(): KotlinDraftPropertyReferenceAccess? = when (this) {
         KotlinCompilerPropertyAccess.READ -> KotlinDraftPropertyReferenceAccess.READ
         KotlinCompilerPropertyAccess.WRITE -> KotlinDraftPropertyReferenceAccess.WRITE
-        KotlinCompilerPropertyAccess.READ_WRITE, KotlinCompilerPropertyAccess.UNSUPPORTED, null -> null
+        KotlinCompilerPropertyAccess.READ_WRITE -> KotlinDraftPropertyReferenceAccess.READ_WRITE
+        KotlinCompilerPropertyAccess.UNSUPPORTED, null -> null
     }
 
     private fun constructorPropertyDeclaration(

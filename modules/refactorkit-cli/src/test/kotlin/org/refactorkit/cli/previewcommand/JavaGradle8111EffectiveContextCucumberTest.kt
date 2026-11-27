@@ -135,6 +135,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-top-level-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-member-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-mutable-property or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-read-write-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-constructor-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-main-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-owning-test-source-set or " +
@@ -1014,6 +1015,7 @@ class KotlinDraftAssistSteps {
             "main" -> verifyMainDraftReferences(DraftReferenceTarget.PROPERTY)
             "member-main" -> verifyMainDraftReferences(DraftReferenceTarget.MEMBER_PROPERTY)
             "mutable-main" -> verifyMainDraftReferences(DraftReferenceTarget.MUTABLE_PROPERTY)
+            "read-write-main" -> verifyMainDraftReferences(DraftReferenceTarget.READ_WRITE_PROPERTY)
             "constructor-main" -> verifyMainDraftReferences(DraftReferenceTarget.CONSTRUCTOR_PROPERTY)
             else -> savedKotlinTestReads(mode)
         }
@@ -1025,6 +1027,7 @@ class KotlinDraftAssistSteps {
         PROPERTY("Property"),
         MEMBER_PROPERTY("MemberProperty"),
         MUTABLE_PROPERTY("MutableProperty"),
+        READ_WRITE_PROPERTY("ReadWriteProperty"),
         CONSTRUCTOR_PROPERTY("ConstructorProperty"),
     }
 
@@ -1047,7 +1050,8 @@ class KotlinDraftAssistSteps {
     ): (DaemonSession, JsonObject) -> Unit {
         val member = target == DraftReferenceTarget.MEMBER
         val constructorProperty = target == DraftReferenceTarget.CONSTRUCTOR_PROPERTY
-        val mutableProperty = target == DraftReferenceTarget.MUTABLE_PROPERTY
+        val readWriteProperty = target == DraftReferenceTarget.READ_WRITE_PROPERTY
+        val mutableProperty = target == DraftReferenceTarget.MUTABLE_PROPERTY || readWriteProperty
         val classProperty = target == DraftReferenceTarget.MEMBER_PROPERTY || constructorProperty || mutableProperty
         val property = target == DraftReferenceTarget.PROPERTY || classProperty
         val pkg = Files.readAllLines(source).first()
@@ -1064,7 +1068,7 @@ class KotlinDraftAssistSteps {
             DraftReferenceTarget.MEMBER -> "class $owner { fun $name(value: Int): Int = $body"
             DraftReferenceTarget.PROPERTY -> "val /* 😀 */ $name: Int = 7"
             DraftReferenceTarget.MEMBER_PROPERTY -> "class $owner { val /* 😀 */ $name: Int = 7 }"
-            DraftReferenceTarget.MUTABLE_PROPERTY -> "class $owner { var /* 😀 */ $name: Int = 7 }"
+            DraftReferenceTarget.MUTABLE_PROPERTY, DraftReferenceTarget.READ_WRITE_PROPERTY -> "class $owner { var /* 😀 */ $name: Int = 7 }"
             DraftReferenceTarget.CONSTRUCTOR_PROPERTY -> "class $owner(val /* 😀 */ $name: Int)"
         }
         val overload = if (property) "class Shadow { val $name = 99 }" else "fun $name(value: String): String = value"
@@ -1082,16 +1086,24 @@ class KotlinDraftAssistSteps {
         val activeCall = "val activeCaller = /* 😀 */ ${access(1)}"
         val unrelated = when (target) {
             DraftReferenceTarget.MEMBER_PROPERTY, DraftReferenceTarget.CONSTRUCTOR_PROPERTY,
-            DraftReferenceTarget.MUTABLE_PROPERTY -> "Shadow().$name + $name"
+            DraftReferenceTarget.MUTABLE_PROPERTY, DraftReferenceTarget.READ_WRITE_PROPERTY -> "Shadow().$name + $name"
             DraftReferenceTarget.PROPERTY -> "Shadow().$name"
             else -> "$callee(\"string\")"
         }
         val topLevelHomonym = if (classProperty) "val $name = 17\n" else ""
         val namedConstructor = if (constructorProperty) "val namedConstructor = $owner($name = 10)\n" else ""
-        val compound = if (mutableProperty) "fun unsupported(target: $owner) { target.$name += 1; target.$name++ }\n" else ""
-        val activeDraft = "$activeSaved$activeCall\n${topLevelHomonym}val unrelated = $unrelated\n$namedConstructor$compound$testProbe"
-        val peerCall = if (mutableProperty) "fun change(target: $owner) { /* 😀 */ target.$name = 9 }"
-            else "val draftPeer = /* 😀 */ ${access(2)}"
+        val compound = if (mutableProperty) "fun unsupported(target: $owner) { target.$name -= 1 }\n" else ""
+        val updates = if (readWriteProperty) listOf(
+            "fun increment(target: $owner) { /* 😀 */ ++target.$name }",
+            "fun decrement(target: $owner) { target.$name-- }",
+        ) else emptyList()
+        val updateLines = updates.joinToString("") { "$it\n" }
+        val activeDraft = "$activeSaved$activeCall\n${topLevelHomonym}val unrelated = $unrelated\n$namedConstructor$updateLines$compound$testProbe"
+        val peerCall = when {
+            readWriteProperty -> "fun change(target: $owner) { /* 😀 */ target.$name += 2 }"
+            mutableProperty -> "fun change(target: $owner) { /* 😀 */ target.$name = 9 }"
+            else -> "val draftPeer = /* 😀 */ ${access(2)}"
+        }
         val peerOther = "val draftOther = /* 😀 */ $callee(\"other\")"
         val retainedOverload = if (member) "$peerOther\n" else ""
         val peerDraft = "$pkg\n\n$peerCall\n$retainedOverload"
@@ -1155,10 +1167,14 @@ class KotlinDraftAssistSteps {
             val activeLocation = location(active, activeRow, activeCall)
             val savedLocation = location(saved, 1, savedCall)
             val first = request(peerDraft, 17, declarationCursor = member || property)
-            val peerLocation = location(peer, 2, peerCall, "write")
-            val expectedBeforeRemoval = listOf(activeLocation, peerLocation, savedLocation)
+            val peerLocation = location(peer, 2, peerCall, if (readWriteProperty) "read-write" else "write")
+            val activeLocations = listOf(activeLocation) + updates.map { line ->
+                location(active, activeDraft.lines().indexOf(line), line, "read-write")
+            }
+            val expectedBeforeRemoval = activeLocations + listOf(peerLocation, savedLocation)
+            val expectedAfterRemoval = activeLocations + savedLocation
             val capturedContents = mapOf(active to activeDraft, peer to peerDraft, saved to savedContent)
-            val beforeRemoval = verify(first, expectedBeforeRemoval, capturedContents, 3)
+            val beforeRemoval = verify(first, expectedBeforeRemoval, capturedContents, expectedBeforeRemoval.size)
             if (mutableProperty) {
                 val fromWrite = JsonObject(first + buildJsonObject {
                     put("path", relative(peer))
@@ -1166,10 +1182,10 @@ class KotlinDraftAssistSteps {
                     put("expectedDocumentVersion", 17)
                     put("expectedDocumentSha256", digest(peerDraft))
                 })
-                verify(fromWrite, expectedBeforeRemoval, capturedContents, 3)
+                verify(fromWrite, expectedBeforeRemoval, capturedContents, expectedBeforeRemoval.size)
             }
-            val afterRemoval = verify(request(peerRemoved, 18), listOf(activeLocation, savedLocation),
-                mapOf(active to activeDraft, saved to savedContent), 2)
+            val afterRemoval = verify(request(peerRemoved, 18), expectedAfterRemoval,
+                mapOf(active to activeDraft, saved to savedContent), expectedAfterRemoval.size)
             assertNotEquals(beforeRemoval["overlayHash"], afterRemoval["overlayHash"])
             if (member) {
                 val stringQuery = JsonObject(request(peerRemoved, 18) + ("position" to position(overload.indexOf(name), 2)))
@@ -1177,11 +1193,11 @@ class KotlinDraftAssistSteps {
                     location(peer, 2, peerOther)), mapOf(active to activeDraft, peer to peerRemoved), 2)
             }
             verify(request(peerRemoved, 18, declarationCursor = true, includeDeclaration = true, limit = 1),
-                listOf(location(active, 1, declaration, "declaration")), mapOf(active to activeDraft), 3)
+                listOf(location(active, 1, declaration, "declaration")), mapOf(active to activeDraft), expectedAfterRemoval.size + 1)
             if (property) {
                 verify(request(peerRemoved, 18, includeDeclaration = true),
-                    listOf(location(active, 1, declaration, "declaration"), activeLocation, savedLocation),
-                    mapOf(active to activeDraft, saved to savedContent), 3)
+                    listOf(location(active, 1, declaration, "declaration")) + expectedAfterRemoval,
+                    mapOf(active to activeDraft, saved to savedContent), expectedAfterRemoval.size + 1)
             }
             if (constructorProperty) {
                 val row = activeDraft.lineSequence().indexOfFirst { it.startsWith("val namedConstructor") }
@@ -3848,6 +3864,7 @@ class KotlinDraftAssistSteps {
         } else null
         val testDraftPropertyReferences = when {
             case.startsWith("test-draft-references-constructor-property-") -> DraftReferenceTarget.CONSTRUCTOR_PROPERTY
+            case.startsWith("test-draft-references-read-write-property-") -> DraftReferenceTarget.READ_WRITE_PROPERTY
             case.startsWith("test-draft-references-mutable-property-") -> DraftReferenceTarget.MUTABLE_PROPERTY
             case.startsWith("test-draft-references-member-property-") -> DraftReferenceTarget.MEMBER_PROPERTY
             case.startsWith("test-draft-references-property-") -> DraftReferenceTarget.PROPERTY

@@ -3771,6 +3771,26 @@ AppImage `60b0bc76` passed four scenarios and 40 steps per backend on X11 (`run-
 |The tests verified read/write/read reduced to read/read, exact declaration inclusion, exclusion of homonyms and compound writes, refusal from a compound cursor or stale or foreign overlay, and unchanged source and output bytes.
 AppImage `eef8185b` passed four scenarios and 40 steps per backend on X11 (`run-x3pj64`) and KWin Wayland (`run-nWA1e7`). The 226 runtime files matched on each backend. Both runs ended without surviving processes.
 
+|[[kotlin-draft-read-write-property-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Go to Definition from a compound update to a class-body Kotlin Int var in the owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle context.
+|FIR proves the assignment target and the standard Int operator. The exact declaration opens from += or either form of ++ and --. Overloaded operators and plusAssign refuse.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-read-write-property`
+|Discover `kotlinDraftSameSourceSetReadWritePropertyDefinition` or `kotlinTestDraftSameSourceSetReadWritePropertyDefinition`. The result adds `accessKind: "read-write"` to the mutable-property response. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `a246e97c580d06e3262d713606633b7e4b9ae77e9567bcb37cb11a3bf9347bae` passed six Cucumber examples, six packaged Maven and Gradle replays and a simple-access regression on JDK 21.
+|The tests verified the same property identity and exact draft and saved ranges, refusal after removal or for an unsupported operator, and unchanged source and output bytes.
+
+|[[kotlin-draft-read-write-property-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find usages of a qualified Kotlin class-body Int var from its declaration, a read, a write or a proven compound update within its owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle context.
+|The daemon uses the same K2 proof and emits one read-write location for each supported update. Exact ranges and digests describe effective sources, with partial coverage.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-read-write-property`
+|Discover `kotlinDraftSameSourceSetReadWritePropertyReferences` or `kotlinTestDraftSameSourceSetReadWritePropertyReferences`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `63caeec99985c30e27221b28485a17c6b3a8c6031021abac34ef8c8ca883c196` passed six Cucumber examples, six packaged Maven and Gradle replays and two property navigation and reference regressions on JDK 21. All 226 files matched.
+|The tests verified five locations reduced to four after removing += from the companion, preserved two reads and the other two updates, and excluded unsupported compounds and homonyms. Source and build output bytes were preserved.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.

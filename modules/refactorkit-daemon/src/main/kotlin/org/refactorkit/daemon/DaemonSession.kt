@@ -1686,7 +1686,7 @@ class DaemonSession(
                     put("references", JsonArray(payload.locations.map { location ->
                         val encoded = intelligenceLocationToJson(location)
                         if (access == null) encoded
-                        else JsonObject(encoded + ("accessKind" to JsonPrimitive(access.getValue(location).name.lowercase())))
+                        else JsonObject(encoded + ("accessKind" to JsonPrimitive(access.getValue(location).protocolId)))
                     }))
                     put("referenceContentSha256", buildJsonObject {
                         payload.contentSha256.forEach { (path, hash) -> put(ProtocolPath.serialize(path), hash) }
@@ -5713,10 +5713,12 @@ class DaemonSession(
                     "kotlinDraftSameSourceSetPropertyReferences" to true,
                     "kotlinDraftSameSourceSetMemberPropertyReferences" to true,
                     "kotlinDraftSameSourceSetMutablePropertyReferences" to true,
+                    "kotlinDraftSameSourceSetReadWritePropertyReferences" to true,
                     "kotlinDraftSameSourceSetConstructorPropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetPropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetMemberPropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetMutablePropertyReferences" to true,
+                    "kotlinTestDraftSameSourceSetReadWritePropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetConstructorPropertyReferences" to true,
                     "kotlinDraftDownstreamMainTypeReferences" to true,
                     "kotlinTestDraftSameSourceSetDefinition" to true,
