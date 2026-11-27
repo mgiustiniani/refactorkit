@@ -21,7 +21,7 @@ import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Path
 import java.security.MessageDigest
 
-enum class KotlinDraftAssistKind { COMPLETION, HOVER, SIGNATURE_HELP, ADD_MISSING_IMPORT, DEFINITION }
+enum class KotlinDraftAssistKind { COMPLETION, HOVER, SIGNATURE_HELP, ADD_MISSING_IMPORT, DEFINITION, REFERENCES }
 
 enum class KotlinDraftDefinitionOrigin(val protocolId: String) {
     LOCAL_KOTLIN_DRAFT("same-source-set-kotlin-draft"),
@@ -38,6 +38,11 @@ sealed interface KotlinDraftAssistPayload {
     data class Completion(val items: List<SemanticCompletionItem>) : KotlinDraftAssistPayload
     data class Hover(val range: SourceRange, val signature: String) : KotlinDraftAssistPayload
     data class SignatureHelp(val signature: SemanticSignature, val activeParameter: Int?) : KotlinDraftAssistPayload
+    data class References(
+        val locations: List<SourceLocation>,
+        val contentSha256: Map<Path, String>,
+        val total: Int,
+    ) : KotlinDraftAssistPayload
     data class Definition(
         val location: SourceLocation,
         val identity: JdtJavaJvmIdentity,
@@ -201,6 +206,7 @@ object KotlinDraftAssist {
         boundContext: JavaBoundContext,
         toolchain: KotlinSemanticToolchain,
         analyze: (ProjectSnapshot) -> MixedKotlinReadResult,
+        includeDeclaration: Boolean = true,
     ): KotlinDraftAssistResult {
         val document = overlay.document(path) ?: return refused("kotlin.draftDocumentMissing", "The selected Kotlin buffer is required")
         scopeRefusal(overlay, path)?.let { return it }
@@ -232,6 +238,13 @@ object KotlinDraftAssist {
         }
         val project = overlay.providerSnapshot
         val payload = when (kind) {
+            KotlinDraftAssistKind.REFERENCES -> {
+                if (MixedKotlinReadService.isOwnedTestSource(project, path)) return draftReferencesUnavailable()
+                val compiler = compile(project)
+                    ?: return if (cancellation.isCancellationRequested()) cancelled() else compilationUnavailable()
+                sameSourceSetReferences(project, path, point, compiler, includeDeclaration, limit)
+                    ?: return draftReferencesUnavailable()
+            }
             KotlinDraftAssistKind.DEFINITION -> {
                 val mixed = analyze(project) as? MixedKotlinReadResult.Available
                 val compiler = mixed?.let(::provenCompiler)
@@ -564,6 +577,36 @@ object KotlinDraftAssist {
         return result.symbols?.symbols?.singleOrNull { it.id == target && it.kind == Symbol.Kind.FUNCTION }
     }
 
+    private fun sameSourceSetReferences(
+        snapshot: ProjectSnapshot,
+        path: Path,
+        point: SourcePosition,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        includeDeclaration: Boolean,
+        limit: Int,
+    ): KotlinDraftAssistPayload.References? {
+        val selectedIds = compiler.usages.asSequence()
+            .filter { contains(it.location, path, point) }.map { it.targetId }.toSet()
+        val target = compiler.symbols?.symbols?.singleOrNull {
+            it.id in selectedIds || contains(it.location, path, point)
+        } ?: return null
+        if (target.kind != Symbol.Kind.FUNCTION || compiler.declarations[target.id]?.isTopLevelFunction != true) return null
+
+        val uses = compiler.usages.asSequence().filter { it.targetId == target.id }.map { it.location }.toList()
+        val paths = uses.mapTo(mutableSetOf(path, target.location.path)) { it.path }
+        if (MixedKotlinReadService.draftScopeRefusal(snapshot, path, paths) != null) return null
+        val all = (uses + listOfNotNull(target.location.takeIf { includeDeclaration })).distinct().sortedWith(
+            compareBy({ it.path.toString() }, { it.range.start }, { it.range.end }),
+        )
+        val returned = all.take(limit)
+        val sources = snapshot.files.associateBy { it.path }
+        val hashes = returned.map { it.path }.distinct().associateWith { locationPath ->
+            val source = sources[locationPath]?.takeIf { it.languageId == "kotlin" } ?: return null
+            hash(listOf(source.content))
+        }
+        return KotlinDraftAssistPayload.References(returned, hashes, all.size)
+    }
+
     private fun localDefinition(
         overlay: ImmutableEditorOverlay,
         path: Path,
@@ -738,6 +781,8 @@ object KotlinDraftAssist {
     private fun compilationUnavailable() = refused("kotlin.draftCompilationUnavailable", "The draft could not be proven by K2")
     internal fun draftDefinitionUnavailable() =
         refused("kotlin.draftDefinitionUnavailable", "The call has no compiler-proven declaration in the qualified Kotlin source set")
+    private fun draftReferencesUnavailable() =
+        refused("kotlin.draftReferencesUnavailable", "The position does not select a compiler-proven function in Kotlin MAIN")
     private fun shapeUnavailable() = refused("kotlin.draftShapeUnsupported", "The selected position has no supported Kotlin function or positional call")
     private fun cancelled() = refused("intelligence.cancelled", "Interactive semantic query was cancelled")
     private fun refused(code: String, message: String) = KotlinDraftAssistResult.Refused(code, message)

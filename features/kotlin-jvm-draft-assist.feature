@@ -332,3 +332,14 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | draft-stale     |
       | Maven        | draft-ambiguous |
       | Gradle multi | draft-ambiguous |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-use-the-effective-main-source-set
+  Scenario Outline: Kotlin draft references use the effective MAIN source set
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon finds Kotlin MAIN references across draft and saved files
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

@@ -673,7 +673,7 @@ class DaemonSession(
         }
         if ("javaContext" in p) {
             if (p.string("languageId") == "kotlin" &&
-                p.string("kind") in setOf("completion", "hover", "signatureHelp", "quickFix", "diagnostics", "definition") &&
+                p.string("kind") in setOf("completion", "hover", "signatureHelp", "quickFix", "diagnostics", "definition", "references") &&
                 (p["sourceAuthority"] as? JsonObject)?.string("kind") == "immutable-editor-overlay"
             ) return kotlinDraftAssistQuery(p, cancellation)
             return if (p.string("languageId") == "kotlin" && p.string("kind") in setOf("definition", "references")) {
@@ -1572,9 +1572,16 @@ class DaemonSession(
             "signatureHelp" -> KotlinDraftAssistKind.SIGNATURE_HELP
             "quickFix" -> KotlinDraftAssistKind.ADD_MISSING_IMPORT
             "definition" -> KotlinDraftAssistKind.DEFINITION
+            "references" -> KotlinDraftAssistKind.REFERENCES
             "diagnostics" -> null
             else -> error("Unexpected Kotlin draft query")
         }
+        val includeDeclaration = if (operation == KotlinDraftAssistKind.REFERENCES) {
+            params.string("includeDeclaration")?.toBooleanStrictOrNull()
+                ?: if ("includeDeclaration" in params) throw JsonRpcException(
+                    JsonRpcErrorCodes.INVALID_PARAMS, "includeDeclaration must be boolean",
+                ) else true
+        } else false
         val expectedOverlayHash = if ("expectedOverlayHash" in params) {
             (params["expectedOverlayHash"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
                 ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: throw JsonRpcException(
@@ -1585,6 +1592,7 @@ class DaemonSession(
             val overlay = parseIntelligenceOverlay(params.getValue("sourceAuthority").jsonObject, context.snapshot, "kotlin")
             val quickFix = operation == KotlinDraftAssistKind.ADD_MISSING_IMPORT
             val verifyDocument = diagnostics || quickFix || operation == KotlinDraftAssistKind.DEFINITION ||
+                operation == KotlinDraftAssistKind.REFERENCES ||
                 "expectedDocumentVersion" in params || "expectedDocumentSha256" in params
             val stale = verifyDocument && !matchesKotlinDraftDocument(params, overlay, path)
             val documents = overlay.documents.map { it.path }.toSet()
@@ -1602,7 +1610,7 @@ class DaemonSession(
                 else -> {
                     fun query(analyzer: (ProjectSnapshot) -> MixedKotlinReadResult) = KotlinDraftAssist.query(
                         overlay, operation, path, checkNotNull(point), limit, context.view.contextHash, cancellation,
-                        boundContext = context, toolchain = toolchain, analyze = analyzer,
+                        boundContext = context, toolchain = toolchain, analyze = analyzer, includeDeclaration = includeDeclaration,
                     )
                     KotlinDraftAssist.mainDependencyAssist(context, overlay, operation, path, checkNotNull(point), limit,
                         toolchain, cancellation, documentAuthorityVerified = verifyDocument)
@@ -1668,6 +1676,15 @@ class DaemonSession(
                     put("contents", buildJsonArray { add(buildJsonObject {
                         put("format", "plain-text"); put("value", payload.signature)
                     }) })
+                }
+                is KotlinDraftAssistPayload.References -> {
+                    put("completeness", "partial"); put("complete", false); put("sourceSetKind", "main")
+                    put("total", payload.total); put("returned", payload.locations.size)
+                    put("truncated", payload.locations.size < payload.total)
+                    put("references", JsonArray(payload.locations.map(::intelligenceLocationToJson)))
+                    put("referenceContentSha256", buildJsonObject {
+                        payload.contentSha256.forEach { (path, hash) -> put(ProtocolPath.serialize(path), hash) }
+                    })
                 }
                 is KotlinDraftAssistPayload.Definition -> {
                     put("definitionOrigin", payload.origin.protocolId)
@@ -5634,6 +5651,7 @@ class DaemonSession(
                     "kotlinDraftSavedUpstreamKotlinDefinition" to true,
                     "kotlinDraftSavedUpstreamJavaDefinition" to true,
                     "kotlinDraftSameSourceSetDefinition" to true,
+                    "kotlinDraftSameSourceSetReferences" to true,
                     "kotlinTestDraftSameSourceSetDefinition" to true,
                     "kotlinDraftSameSourceSetSavedDefinition" to true,
                     "kotlinTestDraftSameSourceSetSavedDefinition" to true,

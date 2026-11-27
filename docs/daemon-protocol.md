@@ -651,6 +651,20 @@ When the library buffer is captured, its declaration and range take
 precedence under `upstream-kotlin-draft`. A captured edit that removes
 the target refuses navigation.
 
+Discover `kotlinDraftSameSourceSetReferences` for Find Usages on a top-level
+Kotlin function or a compiler-resolved use in the owning MAIN source set.
+Send `kind: "references"` with the same immutable editor authority, a UTF-16
+cursor and the expected selected-document version and digest. Set
+`includeDeclaration: false` to return uses only. The default includes the
+declaration. `limit` bounds the sorted UTF-16 `references` array, with
+`total`, `returned` and `truncated` as for saved references.
+`referenceContentSha256` maps each returned path to the digest of its
+effective draft or saved content. A captured buffer replaces its saved
+copy, including when the buffer removes a call. Check all the attested
+buffer versions and digests before using the ranges. The coverage is
+partial and limited to the owning Kotlin MAIN source set. An unproven
+target or scope refuses without reference data.
+
 Discover `kotlinDraftSavedUpstreamJavaDefinition` for a Kotlin MAIN
 draft calling a public static method in its direct Java-only MAIN
 dependency. The response uses `upstream-java-saved` and returns one
