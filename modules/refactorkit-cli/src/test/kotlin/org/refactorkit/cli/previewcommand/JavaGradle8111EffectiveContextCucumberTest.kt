@@ -173,6 +173,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-property-rename-updates-exact-jvm-accessors or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-property-rename-updates-direct-downstream-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-property-navigates-the-direct-main-dependency or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-java-accessors-define-the-upstream-kotlin-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-parameters-and-local-variables or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-private-top-level-properties or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-top-level-property-with-primitive-updates or " +
@@ -5910,6 +5911,80 @@ class KotlinDraftAssistSteps {
     @When("the daemon resolves saved Kotlin properties and their exact downstream JVM usages")
     fun navigateDownstreamSavedKotlinProperties() = renamePublicJvmProperties(downstream = true, navigation = true)
 
+    @When("the daemon resolves saved Java accessors to their upstream Kotlin property")
+    fun defineUpstreamKotlinPropertyFromJava() = renamePublicJvmProperties(downstream = true, javaNavigation = true)
+
+    private fun checkJavaUpstreamPropertyDefinition(
+        authority: JsonObject,
+        pkg: String,
+        declaration: String,
+        java: String,
+        sources: Map<String, String>,
+        call: (String, JsonObject) -> JsonObject,
+    ) {
+        val compiler = Files.readString(Path.of(setting("COMPILER"))).let { Json.parseToJsonElement(it).jsonObject }
+        fun request(accessor: String, marker: String): JsonObject {
+            val lines = sources.getValue(java).lines()
+            val row = lines.indexOfFirst { accessor in it && marker in it }
+            assertTrue(row >= 0, "$accessor:$marker")
+            val column = lines[row].indexOf(accessor)
+            val generation = call("index.status", buildJsonObject {}).getValue("generation")
+            return call("intelligence.query", JsonObject(authority - "semanticLease" + buildJsonObject {
+                put("requestId", "$accessor:$marker"); put("kind", "definition"); put("languageId", "java")
+                put("expectedIndexGeneration", generation); put("path", java); put("position", position(column, row))
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                put("kotlinDefinitionToolchain", compiler)
+            }))
+        }
+        val identities = mutableMapOf<String, JsonObject>()
+        for ((accessor, property, access) in listOf(
+            Triple("getPublicValue", "publicValue", "read"),
+            Triple("getPublicCounter", "publicCounter", "read"),
+            Triple("setPublicCounter", "publicCounter", "write"),
+        )) {
+            val result = request(accessor, if (access == "write") "seed());" else "== 42")
+            assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+            assertEquals(JsonPrimitive("upstream-kotlin-source"), result["definitionOrigin"])
+            assertEquals(JsonPrimitive("top-level"), result["propertyDeclarationKind"])
+            assertEquals(JsonPrimitive(if (property == "publicCounter") "var" else "val"), result["propertyMutability"])
+            assertEquals(JsonPrimitive(access), result["accessKind"])
+            assertFalse("jvmIdentity" in result)
+            assertEquals(JsonPrimitive("java-jdt-bindings-v1"), result["providerId"])
+            assertTrue(result.getValue("provenanceHash").jsonPrimitive.content.matches(Regex("[0-9a-f]{64}")))
+            val identity = result.getValue("kotlinPropertyIdentity").jsonObject
+            assertEquals(JsonPrimitive("property"), identity["kind"])
+            assertEquals(JsonPrimitive("$pkg.PublicPropertiesKt"), identity["ownerBinaryName"])
+            assertEquals(JsonPrimitive(property), identity["propertyName"])
+            assertEquals(JsonPrimitive("I"), identity["descriptor"])
+            assertTrue(identity.getValue("symbolId").jsonPrimitive.content.isNotBlank())
+            identities.put(property, identity)?.let { assertEquals(it, identity) }
+            val scope = result.getValue("downstreamMainScope").jsonObject
+            assertEquals(JsonPrimitive(if (maven) "lib" else ":lib"), scope["ownerModuleId"])
+            assertEquals(JsonPrimitive(if (maven) "app" else ":app"), scope["consumerModuleId"])
+            val text = sources.getValue(declaration)
+            val lines = text.lines()
+            val row = lines.indexOfFirst { "$property:" in it }
+            val column = lines[row].indexOf(property)
+            assertEquals(buildJsonArray {
+                add(buildJsonObject {
+                    put("path", declaration)
+                    put("range", buildJsonObject {
+                        put("start", position(column, row)); put("end", position(column + property.length, row))
+                    })
+                })
+            }, result["locations"])
+            assertEquals(buildJsonObject { put(declaration, sha(text.toByteArray())) }, result["definitionContentSha256"])
+        }
+        val peer = request("setPublicCounter", "Peer.setPublicCounter(10)")
+        assertEquals(JsonPrimitive("ready"), peer["status"], peer.toString())
+        assertTrue(peer.getValue("locations").jsonArray.single().jsonObject.getValue("path").jsonPrimitive.content.endsWith("/Peer.java"))
+        val overload = request("setPublicCounter", "setPublicCounter(\"peer\")")
+        for (result in listOf(peer, overload)) {
+            assertFalse("kotlinPropertyIdentity" in result)
+            assertFalse("downstreamMainScope" in result)
+        }
+    }
+
     private fun checkDownstreamPropertyNavigation(
         authority: JsonObject,
         pkg: String,
@@ -6001,7 +6076,11 @@ class KotlinDraftAssistSteps {
         }
     }
 
-    private fun renamePublicJvmProperties(downstream: Boolean = false, navigation: Boolean = false) {
+    private fun renamePublicJvmProperties(
+        downstream: Boolean = false,
+        navigation: Boolean = false,
+        javaNavigation: Boolean = false,
+    ) {
         if (downstream) preparePublicDownstreamModules()
         val pkg = if (maven) "pkg" else "fixture"
         val javaName = if (maven) "Runner" else "Main"
@@ -6068,6 +6147,12 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+            if (javaNavigation) {
+                val features = methods.single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
+                assertEquals(JsonPrimitive(true), features["javaSavedUpstreamKotlinPropertyDefinition"])
+                checkJavaUpstreamPropertyDefinition(start(), pkg, declaration, java, originals, ::call)
+                return@withSavedRefactoringDaemon
+            }
             if (navigation) {
                 val features = methods.single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
                 assertEquals(JsonPrimitive(true), features["kotlinSavedUpstreamKotlinPropertyDefinition"])

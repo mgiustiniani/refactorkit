@@ -86,6 +86,8 @@ import org.refactorkit.java.JavaBoundReadResult
 import org.refactorkit.jvm.KotlinUpstreamDefinition
 import org.refactorkit.jvm.KotlinUpstreamDefinitionOrigin
 import org.refactorkit.jvm.KotlinSavedUpstreamProperty
+import org.refactorkit.jvm.KotlinSavedJavaPropertyDefinition
+import org.refactorkit.jvm.KotlinSavedJavaPropertyDefinitionService
 import org.refactorkit.jvm.MixedKotlinReadResult
 import org.refactorkit.jvm.MixedKotlinReadService
 import org.refactorkit.jvm.KotlinSavedTestSource
@@ -1133,10 +1135,12 @@ class DaemonSession(
             }
             val result = intelligenceQuery(JsonObject(params - "javaContext" - "kotlinDefinitionToolchain"),
                 cancellation, context.snapshot, context.adapter).jsonObject
-            if (kind == "definition" && "kotlinDefinitionToolchain" in params &&
-                (result["error"] as? JsonObject)?.string("code") == "java.definitionKotlinSourceUnqualified"
-            ) javaKotlinDefinition(params, context, requestId, index, cancellation)
-            else result
+            val unresolvedKotlin = (result["error"] as? JsonObject)?.string("code") == "java.definitionKotlinSourceUnqualified"
+            val emptyDefinition = result.string("status") == "ready" && (result["locations"] as? JsonArray)?.isEmpty() == true
+            if (kind == "definition" && "kotlinDefinitionToolchain" in params && (unresolvedKotlin || emptyDefinition)) {
+                javaKotlinDefinition(params, context, requestId, index, cancellation, allowLegacyGradle = unresolvedKotlin)
+                    ?: result
+            } else result
         }
         return when (result) {
             is org.refactorkit.java.JavaBoundReadResult.Refused -> intelligenceRefusal(requestId, kind,
@@ -1157,7 +1161,8 @@ class DaemonSession(
         requestId: String,
         index: WorkspaceIndex,
         cancellation: SemanticCancellationToken,
-    ): JsonObject {
+        allowLegacyGradle: Boolean,
+    ): JsonObject? {
         val key = "kotlinDefinitionToolchain"
         val configuration = params[key] as? JsonObject
             ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "$key must be an object")
@@ -1184,6 +1189,33 @@ class DaemonSession(
         val point = SourcePosition(requireNotNull(position.string("line")).toInt(),
             requireNotNull(position.string("character")).toInt())
         val cursor = SourceLocation(path, SourceRange(point, point))
+        when (val property = KotlinSavedJavaPropertyDefinitionService.resolve(context, cursor, request, cancellation)) {
+            is KotlinSavedJavaPropertyDefinition.Ready -> {
+                val declaration = property.declaration
+                val destination = index.sources.singleOrNull { it.path.normalize() == declaration.location.path.normalize() }
+                    ?: return intelligenceRefusal(requestId, "definition", index, "java.definitionKotlinPropertyUnqualified",
+                        "The Kotlin property declaration is absent from the attested saved index").jsonObject
+                val definition = javaDefinitionResponse(requestId, index, path,
+                    JavaJdtDefinitionProjection.Available(declaration.location, emptyList(), property.provenanceHash),
+                    context.adapter).jsonObject
+                return buildJsonObject {
+                    definition.forEach { (key, value) -> put(key, value) }
+                    put("definitionOrigin", KotlinUpstreamDefinitionOrigin.KOTLIN_SOURCE.protocolId)
+                    put("definitionContentSha256", buildJsonObject {
+                        put(ProtocolPath.serialize(destination.path), destination.contentSha256)
+                    })
+                    put("downstreamMainScope", kotlinMainDependencyScopeToJson(declaration.scope))
+                    put("kotlinPropertyIdentity", savedUpstreamPropertyIdentity(declaration))
+                    put("propertyDeclarationKind", "top-level")
+                    put("propertyMutability", if (declaration.isMutable) "var" else "val")
+                    put("accessKind", property.access.protocolId)
+                }
+            }
+            is KotlinSavedJavaPropertyDefinition.Refused -> return intelligenceRefusal(requestId, "definition", index,
+                property.code, property.message).jsonObject
+            null -> Unit
+        }
+        if (!allowLegacyGradle) return null
         return when (val resolved = org.refactorkit.jvm.GradleKotlinDefinitionService.resolve(context, cursor, request, cancellation)) {
             is org.refactorkit.jvm.GradleKotlinDefinition.Available -> javaDefinitionResponse(requestId, index, path,
                 JavaJdtDefinitionProjection.Available(resolved.location, emptyList(), resolved.provenanceHash), context.adapter)
@@ -5755,6 +5787,7 @@ class DaemonSession(
                     "definitionAtPosition" to true,
                     "javaSavedSnapshotDefinition" to true,
                     "kotlinDefinitionToolchain" to true,
+                    "javaSavedUpstreamKotlinPropertyDefinition" to true,
                     "kotlinSavedUpstreamJavaDefinition" to true,
                     "kotlinSavedUpstreamKotlinDefinition" to true,
                     "kotlinSavedUpstreamKotlinTypeDefinition" to true,

@@ -154,11 +154,15 @@ internal object KotlinDownstreamPublicTypeRename {
         return bootstrap.java is JavaEphemeralCompilationResult.Available && !cancellation.isCancellationRequested()
     }
 
+    enum class PropertySelection { DECLARATION, KOTLIN_ACCESS, JAVA_ACCESS }
+
     internal sealed interface PropertyNavigation {
         data class Ready(
             val property: KotlinSavedUpstreamProperty,
             val uses: Map<SourceLocation, KotlinSavedPropertyAccess>,
             val compiler: KotlinCompilerDiagnosticsResult.Available,
+            val ownerCompilerSnapshotHash: String,
+            val javaSnapshotHash: String,
         ) : PropertyNavigation
         data class Refused(val failure: KotlinUpstreamDefinition.Refused) : PropertyNavigation
     }
@@ -166,13 +170,14 @@ internal object KotlinDownstreamPublicTypeRename {
     fun propertyNavigation(
         context: JavaBoundContext,
         cursor: SourceLocation,
-        fromConsumer: Boolean,
+        selection: PropertySelection,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
+        snapshot: ProjectSnapshot = context.snapshot,
     ): PropertyNavigation? {
-        val snapshot = context.snapshot
-        val pair = scopedPair(context, snapshot, cursor.path, fromConsumer, allowUnrelatedModules = true)
-            ?: return null
+        val fromConsumer = selection != PropertySelection.DECLARATION
+        val pair = scopedPair(context, snapshot, cursor.path, fromConsumer, allowUnrelatedModules = true,
+            javaCaller = selection == PropertySelection.JAVA_ACCESS) ?: return null
         val compiler = KotlinCompilerDiagnostics(toolchain)
         val planner = KotlinJavaPublicTypeRenamePlanner(KotlinLanguageAdapter(compiler))
         var result: PropertyNavigation? = null
@@ -196,10 +201,16 @@ internal object KotlinDownstreamPublicTypeRename {
             val compiled = compilePropertyConsumer(context, pair, compiler, jar, owners, cancellation) { kotlin, java ->
                 if (java.warnings.isNotEmpty()) return@compilePropertyConsumer
                 val selected = targets.singleOrNull { (property, accessors) ->
-                    !fromConsumer || kotlin.externalCallableUsages.any {
-                        cursor.selects(it.location) && it.propertyAccess != null &&
-                            it.bindsProperty(accessors.getValue(KotlinSavedPropertyAccess.READ)) &&
-                            selectsPropertyName(snapshot, it.location, property.propertyName)
+                    when (selection) {
+                        PropertySelection.DECLARATION -> true
+                        PropertySelection.KOTLIN_ACCESS -> kotlin.externalCallableUsages.any {
+                            cursor.selects(it.location) && it.propertyAccess != null &&
+                                it.bindsProperty(accessors.getValue(KotlinSavedPropertyAccess.READ)) &&
+                                selectsPropertyName(snapshot, it.location, property.propertyName)
+                        }
+                        PropertySelection.JAVA_ACCESS -> javaAccessorLocations(java, accessors).any {
+                            cursor.selects(it.first)
+                        }
                     }
                 } ?: return@compilePropertyConsumer
                 val (property, accessors) = selected
@@ -215,7 +226,8 @@ internal object KotlinDownstreamPublicTypeRename {
                 }
                 val uses = propertyLocations(snapshot, property, accessors, library, kotlin, java)
                 if (fromConsumer && uses.keys.none { cursor.selects(it) }) return@compilePropertyConsumer
-                result = PropertyNavigation.Ready(property, uses, if (fromConsumer) kotlin else library)
+                result = PropertyNavigation.Ready(property, uses, if (fromConsumer) kotlin else library,
+                    library.attestation.snapshotHash, java.snapshotHash)
             }
             if (!compiled) result = null
         }
@@ -256,13 +268,6 @@ internal object KotlinDownstreamPublicTypeRename {
         val kotlinAccesses = library.usages.filter { it.targetId.value == property.symbolId }
             .map { it.location to (it.propertyAccess ?: KotlinCompilerPropertyAccess.READ.takeUnless { property.isMutable }) } +
             kotlin.externalCallableUsages.filter { it.bindsProperty(getter) }.map { it.location to it.propertyAccess }
-        val javaCalls = java.invocations.filter { !it.methodBindingRecovered }
-            .groupBy { SourceLocation(it.path, it.nameRange) }
-        val javaAccesses = java.bindingUses.filter { !it.recovered && !it.isImport && it.isKotlinBinaryOwner }.mapNotNull { use ->
-            val access = accessors.entries.singleOrNull { it.value == use.jvmIdentity }?.key ?: return@mapNotNull null
-            val location = SourceLocation(use.path, use.sourceRange)
-            location.takeIf { javaCalls[it]?.singleOrNull()?.methodJvmIdentity == use.jvmIdentity }?.let { it to access }
-        }
         val simpleKotlin = kotlinAccesses.mapNotNull { (location, access) ->
             if (!selectsPropertyName(snapshot, location, property.propertyName)) return@mapNotNull null
             when (access) {
@@ -271,8 +276,21 @@ internal object KotlinDownstreamPublicTypeRename {
                 else -> null
             }
         }
-        return (simpleKotlin + javaAccesses).groupBy({ it.first }, { it.second })
+        return (simpleKotlin + javaAccessorLocations(java, accessors)).groupBy({ it.first }, { it.second })
             .mapNotNull { (location, accesses) -> accesses.distinct().singleOrNull()?.let { location to it } }.toMap()
+    }
+
+    private fun javaAccessorLocations(
+        java: JdtJavaSemanticAnalysisResult,
+        accessors: Map<KotlinSavedPropertyAccess, JdtJavaJvmIdentity>,
+    ): List<Pair<SourceLocation, KotlinSavedPropertyAccess>> {
+        val javaCalls = java.invocations.filter { !it.methodBindingRecovered }
+            .groupBy { SourceLocation(it.path, it.nameRange) }
+        return java.bindingUses.filter { !it.recovered && !it.isImport && it.isKotlinBinaryOwner }.mapNotNull { use ->
+            val access = accessors.entries.singleOrNull { it.value == use.jvmIdentity }?.key ?: return@mapNotNull null
+            val location = SourceLocation(use.path, use.sourceRange)
+            location.takeIf { javaCalls[it]?.singleOrNull()?.methodJvmIdentity == use.jvmIdentity }?.let { it to access }
+        }
     }
 
     fun definition(
@@ -281,7 +299,7 @@ internal object KotlinDownstreamPublicTypeRename {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
     ): MixedKotlinReadResult? {
-        when (val property = propertyNavigation(context, cursor, true, toolchain, cancellation)) {
+        when (val property = propertyNavigation(context, cursor, PropertySelection.KOTLIN_ACCESS, toolchain, cancellation)) {
             is PropertyNavigation.Refused -> return MixedKotlinReadResult.Refused(property.failure.code, property.failure.message)
             is PropertyNavigation.Ready -> {
                 val access = property.uses.entries.singleOrNull { cursor.selects(it.key) }?.value ?: return null
@@ -782,21 +800,31 @@ internal object KotlinDownstreamPublicTypeRename {
         path: Path,
         fromConsumer: Boolean,
         allowUnrelatedModules: Boolean = false,
+        javaCaller: Boolean = false,
     ): ScopedPair? {
         val kotlinModel = snapshot.buildModels.singleOrNull {
             it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && it.status == BuildModelStatus.AVAILABLE
         } ?: return null
         val ownership = snapshot.owningBuildSourceRoots(path).singleOrNull {
-            it.providerId == kotlinModel.providerId && !it.generated
+            !it.generated && if (javaCaller) {
+                it.providerId in setOf("maven-effective-v1", "gradle-effective-v1") && it.sourceSet.kind == SourceSetKind.MAIN
+            } else it.providerId == kotlinModel.providerId
         } ?: return null
-        val provider = ownership.module.attributes["baseModelProvider"] ?: return null
+        val provider = if (javaCaller) ownership.providerId
+            else ownership.module.attributes["baseModelProvider"] ?: return null
         val model = snapshot.buildModels.singleOrNull {
             it.providerId == provider && it.status == BuildModelStatus.AVAILABLE &&
                 it.providerId in setOf("maven-effective-v1", "gradle-effective-v1")
         } ?: return null
-        val selected = mainScope(model, ownership.module, ownership.sourceSet) ?: return null
+        val projectedOwner = if (javaCaller) kotlinModel.modules.singleOrNull {
+            it.attributes["baseModelProvider"] == provider && it.attributes["baseModuleId"] == ownership.module.id
+        } ?: return null else ownership.module
+        val selected = if (javaCaller) projectedOwner.sourceSets.mapNotNull { mainScope(model, projectedOwner, it) }
+            .singleOrNull { it.java.id == ownership.sourceSet.id }
+        else mainScope(model, projectedOwner, ownership.sourceSet)
+        if (selected == null) return null
         val peer = kotlinModel.modules.filter {
-            it != ownership.module && it.attributes["baseModelProvider"] == provider
+            it != projectedOwner && it.attributes["baseModelProvider"] == provider
         }.flatMap { projected ->
             projected.sourceSets.mapNotNull { mainScope(model, projected, it) }
         }.singleOrNull {
@@ -822,7 +850,8 @@ internal object KotlinDownstreamPublicTypeRename {
         val librarySnapshot = project(context, snapshot, model, kotlinModel, library, emptySet()) ?: return null
         val appSnapshot = project(context, snapshot, model, kotlinModel, application, libraryOutputs) ?: return null
         if (librarySnapshot.files.any { it.languageId == "java" } ||
-            appSnapshot.files.none { it.languageId == "kotlin" }
+            appSnapshot.files.none { it.languageId == "kotlin" } ||
+            javaCaller && appSnapshot.files.none { it.path == path && it.languageId == "java" }
         ) return null
         val visibleOutputs = (appJava.compileClasspath + appKotlin.compileClasspath)
             .filter { it.moduleId == library.module.id && it.dependencyScope in compileScopes }

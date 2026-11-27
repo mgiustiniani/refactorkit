@@ -90,7 +90,7 @@ object MixedKotlinReferences {
         }
         if (target.kind == Symbol.Kind.PROPERTY && contains(target.location)) {
             when (val property = KotlinDownstreamPublicTypeRename.propertyNavigation(
-                context, cursor, false, toolchain, cancellation,
+                context, cursor, KotlinDownstreamPublicTypeRename.PropertySelection.DECLARATION, toolchain, cancellation,
             )) {
                 is KotlinDownstreamPublicTypeRename.PropertyNavigation.Ready -> return MixedKotlinReferenceResult(
                     property.property.location, property.uses.keys.toList(), false, property.property.scope,

@@ -282,3 +282,14 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | build        |
       | Maven        |
       | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-java-accessors-define-the-upstream-kotlin-property
+  Scenario Outline: Saved Java accessors define the upstream Kotlin property
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon resolves saved Java accessors to their upstream Kotlin property
+    Then the dependency draft definition preserves the saved workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |
