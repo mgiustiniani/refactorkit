@@ -3526,6 +3526,17 @@ The IDE accepted four scenarios and 40 steps before the first build on X11 (`run
 |Both providers verified one-buffer and two-buffer targets, UTF-16 offsets, a TEST-only dependency, a Java MAIN call, and shifted declaration ranges. They refused the removed or uncaptured target, stale authority, and an overlay containing a MAIN document. All 226 runtime files were verified and the replays preserved the saved project and outputs.
 The IDE accepted four scenarios and 40 steps in AppImage `a5774c24` on X11 (`run-aP5UBC`) and KWin Wayland (`run-eQXuVz`). It verified Maven and Gradle before and after the MAIN build, all 226 runtime files per backend, exact ranges and authority, the scope and removed-target refusals, and clean shutdown. The MAIN regression passed on the same AppImage and runtime on X11 (`run-ooiuFa`).
 
+|[[kotlin-same-source-set-saved-draft-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Navigate from a Kotlin draft call to a saved top-level function in the same MAIN or owning TEST source set.
+|IDE and daemon consumers with immutable overlays and an evaluated Maven or Gradle context.
+|K2 binds the call to the declaration in the effective overlay. A saved destination carries the content digest from the bound snapshot. Capturing the destination switches the response to draft authority and its current range.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-a-saved-source-in-the-owning-source-set`
+|Discover `kotlinDraftSameSourceSetSavedDefinition` for MAIN or `kotlinTestDraftSameSourceSetSavedDefinition` for TEST. A saved result has origin `same-source-set-kotlin-saved`, one location, JVM callable identity and a one-entry `definitionContentSha256` map. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `c4aa0de2e3b04f1627e7b1800dc02b7871e33896e0c5b25ba8b5b7a0fc6444e2` passed six Cucumber examples and six packaged Maven and Gradle replays on JDK 21. The matrix covers MAIN before its first build and TEST with source-built or attested MAIN outputs. The local and direct-dependency draft definitions passed their regression checks.
+|The replay compared the saved digest with the exact file bytes, then moved the declaration two lines in its overlay and verified that the draft supplies the location. It refused a renamed target, stale document or overlay authority, and a changed saved snapshot. It also verified TEST scope isolation, preserved project files and outputs, and compared all 226 runtime files.
+The IDE accepted eight scenarios and 80 steps in AppImage `97670bfb` on X11 (`run-dMKpfl`) and KWin Wayland (`run-i3yTWD`). It verified saved-to-draft authority precedence, removed-target refusal, and all 226 runtime files per backend. The app-to-library draft regression passed on the same ZIP on X11 (`run-Nd2ULO`).
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.
