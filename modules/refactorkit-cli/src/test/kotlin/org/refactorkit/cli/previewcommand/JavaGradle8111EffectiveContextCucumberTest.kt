@@ -4834,7 +4834,7 @@ class KotlinDraftAssistSteps {
         assertEquals(original.replace(declared, declared.replace("calculate", "renamed"))
             .replace("this.calculate(20)", "this.renamed(20)").replace("+ calculate(20)", "+ renamed(20)"), Files.readString(file))
         val relativeFile = root.relativize(file)
-        assertEquals(before - relativeFile, images() - relativeFile)
+        assertEquals(before.filterKeys { it != relativeFile }, images().filterKeys { it != relativeFile })
 
         val transaction = applied.getValue("transactionId")
         val persisted = Files.readString(journal.resolve(transaction.jsonPrimitive.content + ".json"))
