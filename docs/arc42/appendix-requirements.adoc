@@ -3581,6 +3581,17 @@ The constructor signature change also passed eight scenarios and 80 steps with A
 |The replays verified overloads, precise UTF-16 ranges and digests, TEST dependency isolation, and rejection of mixed overlays and stale evidence. In the ABI counterexample, K2 still read the old `String` return type from the built MAIN classes and the definition refused after JDT read the new `long` return type in the source. All 226 files were compared and saved inputs and outputs were preserved.
 The IDE accepted four scenarios and 40 steps with AppImage `b9170f5a` on X11 (`run-1QKSsb`) and KWin Wayland (`run-YUhqbB`). Both backends verified all 226 files, cold and warm MAIN evidence, TEST classpath isolation, preservation of the dirty Java buffer without an RPC, and the same location and digest after restoring it. The MAIN regression passed on the same ZIP on X11 (`run-vSG1QG`).
 
+|[[kotlin-draft-saved-upstream-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Navigate from a Kotlin MAIN draft to a saved public top-level function in its direct Kotlin MAIN dependency.
+|IDE and daemon consumers with an evaluated Maven or Gradle context and an immutable consumer overlay.
+|K2 verifies the callable against the qualified library image. A visible saved output must agree with the callable signatures. Capturing the library destination makes its draft authoritative for the declaration and range.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-the-saved-main-dependency`
+|Discover `kotlinDraftSavedUpstreamKotlinDefinition`. A saved result has `upstream-kotlin-saved`, `draftMainDependencyScope`, one location with a saved digest, and a JVM callable identity. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `b9d986545bffab47d3a83c5adf58bd85e78d49e55b503ba42769374aad1fd4e6` passed two Cucumber examples and six packaged Maven and Gradle replays on JDK 21 with absent, current, and stale build outputs. The upstream draft-member regressions passed on both build tools.
+|The replay verified the saved-to-draft transition, return to saved authority, exact UTF-16 positions and digests, rejection after target removal, and scope isolation for an unrelated module. Saved navigation refused output with a different descriptor while the captured library draft remained navigable. All 226 runtime files were verified and saved files and outputs were preserved.
+The IDE accepted four scenarios and 40 steps in AppImage `073fc625` on X11 (`run-8fOldw`) and KWin Wayland (`run-yyEN6R`). Both backends verified all 226 runtime files, navigation to the saved and moved declarations, refusal after removal, return to the saved target, and clean shutdown.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.
