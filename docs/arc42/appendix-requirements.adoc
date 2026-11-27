@@ -3645,6 +3645,17 @@ The IDE accepted four scenarios and 40 steps on X11 (`run-INdGnt`) and KWin Wayl
 |All 226 runtime files matched. The direct replays confirmed eight exact references across draft and saved sources, exclusion of a same-named class in another package, updated results and exact overlay attestations, and preserved inputs and outputs after refusing a stale overlay.
 AppImage `4810bc6c` passed four scenarios and 40 steps per backend on X11 (`run-V3ZHoE`) and KWin Wayland (`run-32wHOj`). The IDE verified all 226 runtime files, exact import, type and construction ranges, removal of one draft occurrence, exclusion of the same-named class and refusal of a mixed-scope overlay.
 
+|[[kotlin-draft-downstream-type-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find Kotlin class usages from its MAIN library draft across the library and one direct MAIN consumer.
+|Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle context.
+|K2 compiles the Kotlin-only MAIN library to a disposable image and binds the consumer's saved and draft sources against it. The request captures Kotlin documents from both source sets. Each result carries the digest of the effective source.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-follow-the-direct-main-consumer`
+|Discover `kotlinDraftDownstreamMainTypeReferences`. Ready reports partial coverage and `draftMainDependencyScope` for the evaluated owner and consumer. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `9f5d041556701ebb14c5f13229346d35d614076d324d7a3f26781db23fd8ade2` passed two Cucumber examples and four packaged Maven and Gradle replays on JDK 21, with and without prior output. Four regression replays passed for Kotlin upstream draft definition and local type references. Two further replays confirmed refusal when the consumer draft failed to compile.
+|All 226 runtime files matched. The replays verified three to two locations after editing the consumer draft, exact UTF-16 ranges and content digests, optional declaration inclusion, refusal of stale and peer overlays, and preservation of sources and outputs. The Cucumber check also refused a TEST document.
+AppImage `b96f8a91` passed two scenarios and 20 steps per backend on X11 (`run-q2pTCw`) and KWin Wayland (`run-GOQdUn`). Both backends matched all 226 runtime files, attested the direct lib-to-app scope, verified the three-to-two update and refusal followed by recovery after adding a TEST buffer, and preserved saved inputs without creating build output.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.
