@@ -3548,6 +3548,16 @@ The IDE accepted eight scenarios and 80 steps in AppImage `97670bfb` on X11 (`ru
 |The replays distinguished the `Int` and `String` overloads, tracked the moved `Int` declaration in the draft, and preserved navigation to `String` after removing `Int`. They verified the saved digest, draft authority and UTF-16 ranges, and refused a missing overload, a callable reference, stale overlay and a MAIN document in a TEST overlay. All 226 runtime files were compared. Saved inputs and build outputs were preserved.
 The IDE accepted eight scenarios and 80 steps with AppImage `97670bfb` on X11 (`run-FXFSe5`) and KWin Wayland (`run-fGrFCf`). Both backends verified all 226 files and clean shutdown. The same-runtime top-level regression passed on X11 (`run-AzVeu6`).
 
+|[[kotlin-same-source-set-type-draft-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Navigate from a Kotlin draft type reference or primary constructor call to a top-level class in the same MAIN or owning TEST source set.
+|IDE and daemon consumers with immutable overlays and an evaluated Maven or Gradle context.
+|The compiler proves the class or constructor binding. Both forms select the class name. The type and constructor carry distinct JVM identities, and the result attests the saved or captured declaration supplying the range.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-distinguishes-class-and-primary-constructor`
+|Discover `kotlinDraftSameSourceSetTypeDefinition` for MAIN and `kotlinTestDraftSameSourceSetTypeDefinition` for TEST. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `e362958b786ba28e35a889f8c9b60ca8f5d310bac4daed0c0e2e338e21363871` passed six Cucumber examples and six packaged Maven and Gradle replays on JDK 21, including MAIN before its first build and TEST with temporary or attested MAIN output. Function and method definition regressions passed on the same archive.
+|The replay verified the shared UTF-16 class range and distinct JVM identities for a type reference and `<init>(I)V`. It tracked the class as it moved in its draft, refused the old call after changing the parameter to `String`, and verified the new constructor descriptor and the unaffected type reference. Stale authority, removed targets, and a MAIN overlay document in TEST were refused. All 226 runtime files were compared and the project and outputs were preserved.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.
