@@ -3769,6 +3769,7 @@ AppImage `60b0bc76` passed four scenarios and 40 steps per backend on X11 (`run-
 |link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
 |`@partial`. Linux candidate `a1284a2448eb08befad3c48b7c05e35d7835c7f682dd2ec2fa9e6b506149bcfe` passed six Cucumber examples, six packaged Maven and Gradle replays and three regression replays on JDK 21. All 226 runtime files matched.
 |The tests verified read/write/read reduced to read/read, exact declaration inclusion, exclusion of homonyms and compound writes, refusal from a compound cursor or stale or foreign overlay, and unchanged source and output bytes.
+AppImage `eef8185b` passed four scenarios and 40 steps per backend on X11 (`run-x3pj64`) and KWin Wayland (`run-nWA1e7`). The 226 runtime files matched on each backend. Both runs ended without surviving processes.
 
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
