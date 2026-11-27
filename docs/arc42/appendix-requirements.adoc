@@ -3666,6 +3666,16 @@ AppImage `b96f8a91` passed two scenarios and 20 steps per backend on X11 (`run-q
 |`@partial`. Linux candidate `fcfdc130b55a0fce40b97d9f20fa8c292564aa623a65e5dbd9ad8f61c5f149f5` passed six Cucumber examples and six packaged Maven and Gradle replays on JDK 21. MAIN was tested before build and TEST with and without existing MAIN outputs. Both saved structural navigation regression replays passed.
 |AppImage `49ec44d2` passed four scenarios and 40 steps per backend on X11 (`run-XerV3g`) and KWin Wayland (`run-TvhzDj`). Both matched 226 runtime files, verified exact interface and implementation evidence, reduced the results from three to two after a companion edit, excluded an indirect implementer, and preserved saved inputs and outputs.
 
+|[[kotlin-draft-type-hierarchy]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Show the supertypes and subtypes of a named Kotlin type from a draft in its owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle context.
+|K2 resolves direct relations and traverses the attested hierarchy in the requested direction. A changed buffer replaces its saved authority. Each symbol carries the exact range and hash of its effective source.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-type-hierarchy-uses-the-owning-source-set`
+|Discover `kotlinDraftSameSourceSetTypeHierarchy` or `kotlinTestDraftSameSourceSetTypeHierarchy`. The saved type hierarchy wire is reused with overlay authority. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `73f3db2d4a44993e49f0948253df0a436b6beaf206dc02063c0f63da763acb41` passed six Cucumber examples, six packaged Maven and Gradle replays and two draft Find Implementations regression replays on JDK 21. The direct replays verified the three directions, seven to five relations after changing the companion, empty and limited responses, and stale and out-of-scope refusal.
+|AppImage `944661c1` passed four scenarios and 40 steps per backend on X11 (`run-JMFCBy`) and KWin Wayland (`run-CkiarD`). All 226 files matched the runtime used on each backend. Both exited without surviving processes.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.
