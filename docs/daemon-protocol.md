@@ -791,6 +791,23 @@ remain excluded. Unsupported compounds, including `plusAssign` and
 overloaded operators, refuse when selected and are omitted from partial
 results. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-read-write-constructor-property-references).
 
+Discover `kotlinDraftSameSourceSetMutableTopLevelPropertyReferences` in MAIN
+or `kotlinTestDraftSameSourceSetMutableTopLevelPropertyReferences` in TEST
+for a top-level `var` with an initializer and implicit accessors.
+Select its declaration, a bound read or a simple assignment target.
+The response returns `propertyDeclarationKind: "top-level"` and
+`propertyMutability: "var"`. References carry `accessKind: "read"` or
+`"write"`, with `"declaration"` included once if requested.
+Discover `kotlinDraftSameSourceSetReadWriteTopLevelPropertyReferences`
+or `kotlinTestDraftSameSourceSetReadWriteTopLevelPropertyReferences` for
+the same property when FIR proves an `Int` update through `+=`, prefix
+or postfix `++`, or prefix or postfix `--`. Each supported update
+contributes a single `"read-write"` location. Results remain partial
+and use the effective overlay and per-path digests. Class members with
+the same name are distinguished by their compiler identity. An unsupported
+compound is omitted from the results and refuses when selected.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-mutable-top-level-property-references).
+
 Discover `kotlinDraftDownstreamMainTypeReferences` for a Kotlin MAIN class
 declared in the captured library buffer and used by one direct evaluated
 MAIN consumer. Include at least one Kotlin buffer from each source set.
@@ -875,6 +892,24 @@ The result adds `accessKind: "read-write"` alongside
 The property identity, name range and saved or draft authority follow
 the mutable-constructor response. Simple accesses retain their existing
 response. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-read-write-constructor-property-definition).
+
+Discover `kotlinDraftSameSourceSetMutableTopLevelPropertyDefinition`
+in MAIN or `kotlinTestDraftSameSourceSetMutableTopLevelPropertyDefinition`
+in TEST for a read or simple assignment of a top-level `var` with an
+initializer and implicit accessors. The response adds
+`propertyDeclarationKind: "top-level"` and `propertyMutability: "var"`
+and reports the property name range from the effective saved or draft
+declaration. `kotlinPropertyIdentity` identifies the file facade, property
+name and JVM type descriptor. Existing top-level `val` responses keep
+their wire format.
+Discover `kotlinDraftSameSourceSetReadWriteTopLevelPropertyDefinition`
+or `kotlinTestDraftSameSourceSetReadWriteTopLevelPropertyDefinition` for
+the same proven `Int` updates described for references. The response adds
+`accessKind: "read-write"` only for such an update.
+Delegation, custom accessors, `plusAssign` and overloaded operators
+are outside this coverage. The existing overlay, saved digest and TEST
+authority apply.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-mutable-top-level-property-definition).
 
 Discover `kotlinDraftSavedUpstreamJavaDefinition` for a Kotlin MAIN
 draft calling a public static method in its direct Java-only MAIN

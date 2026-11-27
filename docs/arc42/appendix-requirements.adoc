@@ -3837,6 +3837,29 @@ AppImage `ea72c248` passed four scenarios and 40 steps per backend on X11 (`run-
 |The tests verified five locations reduced to four after removing +=, preserved simple reads and the other updates, included the declaration once when requested, and excluded named labels, unsupported compounds and homonyms. Source and output bytes were preserved.
 AppImage `ea72c248` passed four scenarios and 40 steps per backend on X11 (`run-vohbYt`) and KWin Wayland (`run-ogTSKL`). All 226 files matched on each backend, with no surviving processes.
 
+
+|[[kotlin-draft-mutable-top-level-property-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Go to Definition from a read, simple assignment or supported compound update of a Kotlin top-level var in the owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable overlay and an evaluated Maven or Gradle context.
+|The binding identifies the file facade, property name and JVM descriptor. A mutable top-level property needs an initializer and implicit accessors. FIR proves the assignment and the standard Int operator for `+=` or prefix and postfix `++` and `--`.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-mutable-top-level-property`
+|Discover `kotlinDraftSameSourceSetMutableTopLevelPropertyDefinition` or `kotlinTestDraftSameSourceSetMutableTopLevelPropertyDefinition` for simple accesses. The corresponding `ReadWriteTopLevelPropertyDefinition` features cover proven Int updates. The result reports `propertyDeclarationKind: "top-level"` and `propertyMutability: "var"`, with `accessKind: "read-write"` for an update. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `677b9660c0349c33196e8333786df86c5230f5ac3d151bafc3f2ed22c2423933` passed six Cucumber examples, six packaged Maven and Gradle replays and a top-level val definition regression on JDK 21.
+|The effective saved or draft declaration supplies the exact UTF-16 name range. Removal, custom accessors, delegation, plusAssign and user-defined operators fall outside the qualified definition scope.
+AppImage `a017d39c` passed four scenarios and 40 steps per backend for simple reads and assignments on X11 (`run-BpbKEB`) and KWin Wayland (`run-qZeTuc`) and the same matrix for compound updates (`run-eRXtTw`, `run-nCdnCd`). All 226 files matched each run, with no surviving processes.
+
+|[[kotlin-draft-mutable-top-level-property-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find usages of a top-level Kotlin var from the declaration or a bound access in the owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable overlay and an evaluated Maven or Gradle context.
+|Compiler evidence ties each read, write or proven read-write update to the property. Partial results include one location per access, exact range and per-path digest. The declaration appears once if requested.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-mutable-top-level-property`
+|Discover `kotlinDraftSameSourceSetMutableTopLevelPropertyReferences` or `kotlinTestDraftSameSourceSetMutableTopLevelPropertyReferences`. The corresponding `ReadWriteTopLevelPropertyReferences` features cover proven Int updates. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. The same Linux candidate passed six Cucumber examples, six packaged Maven and Gradle replays and a constructor-property compound references regression on JDK 21.
+|Partial results exclude unrelated same-named class properties and unsupported compound operators. The overlay and existing TEST scope isolate the result from out-of-scope sources.
+Removing the companion-buffer `+=` reduced six results to five while retaining simple reads and writes and the other compound updates. AppImage `a017d39c` passed four scenarios and 40 steps per backend on X11 (`run-DTUxs2`) and KWin Wayland (`run-mYCfDr`). All 226 files matched each run, with no surviving processes.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.
