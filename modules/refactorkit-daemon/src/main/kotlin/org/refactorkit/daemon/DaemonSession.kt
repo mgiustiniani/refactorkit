@@ -3058,12 +3058,18 @@ class DaemonSession(
         } ?: emptyMap()) + (result.privatePropertyKind?.let {
             mapOf(
                 "renameTargetKind" to JsonPrimitive("property"),
-                "propertyDeclarationKind" to JsonPrimitive(if (it.isTopLevel) "top-level" else "member"),
+                "propertyDeclarationKind" to JsonPrimitive(when {
+                    result.provenNamedArgumentTokenCount != null -> "constructor"
+                    it.isTopLevel -> "top-level"
+                    else -> "member"
+                }),
                 "propertyMutability" to JsonPrimitive(if (it.isMutable) "var" else "val"),
             )
         } ?: emptyMap()) + (if (result.provenReadWriteTokenCount > 0) {
             mapOf("provenReadWriteTokenCount" to JsonPrimitive(result.provenReadWriteTokenCount))
-        } else emptyMap()) +
+        } else emptyMap()) + (result.provenNamedArgumentTokenCount?.let {
+            mapOf("provenNamedArgumentTokenCount" to JsonPrimitive(it))
+        } ?: emptyMap()) +
             (result.testJavaEvidence?.let {
                 mapOf("sourceSetKind" to JsonPrimitive("test"), "javaEvidence" to JsonPrimitive(it.protocolId))
             } ?: emptyMap()))
@@ -5913,6 +5919,10 @@ class DaemonSession(
                 KotlinSavedPrivateRename.TEST_READ_WRITE_PROPERTY_CAPABILITY to true,
                 KotlinSavedPrivateRename.MEMBER_PROPERTY_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_MEMBER_PROPERTY_CAPABILITY to true,
+                KotlinSavedPrivateRename.MEMBER_READ_WRITE_PROPERTY_CAPABILITY to true,
+                KotlinSavedPrivateRename.TEST_MEMBER_READ_WRITE_PROPERTY_CAPABILITY to true,
+                KotlinSavedPrivateRename.CONSTRUCTOR_PROPERTY_CAPABILITY to true,
+                KotlinSavedPrivateRename.TEST_CONSTRUCTOR_PROPERTY_CAPABILITY to true,
                 KotlinSavedPrivateRename.PARAMETER_CAPABILITY to true,
                 KotlinSavedPrivateRename.LOCAL_VARIABLE_CAPABILITY to true,
                 KotlinSavedOrganizeImports.PREVIEW_CAPABILITY to true,
@@ -5969,6 +5979,10 @@ class DaemonSession(
                 KotlinSavedPrivateRename.TEST_READ_WRITE_PROPERTY_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.MEMBER_PROPERTY_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_MEMBER_PROPERTY_APPLY_CAPABILITY to true,
+                KotlinSavedPrivateRename.MEMBER_READ_WRITE_PROPERTY_APPLY_CAPABILITY to true,
+                KotlinSavedPrivateRename.TEST_MEMBER_READ_WRITE_PROPERTY_APPLY_CAPABILITY to true,
+                KotlinSavedPrivateRename.CONSTRUCTOR_PROPERTY_APPLY_CAPABILITY to true,
+                KotlinSavedPrivateRename.TEST_CONSTRUCTOR_PROPERTY_APPLY_CAPABILITY to true,
                 KotlinSavedOrganizeImports.APPLY_CAPABILITY to true,
                 KotlinSavedOrganizeImports.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedFormatDocument.APPLY_CAPABILITY to true,

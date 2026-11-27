@@ -174,6 +174,8 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-private-top-level-properties or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-top-level-property-with-primitive-updates or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-private-member-properties or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-member-property-with-primitive-updates or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-private-primary-constructor-properties or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-rename-rollback-reports-the-verified-restored-image or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#managed-kotlin-apply-reports-the-transaction-compiler-attestation or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-parameter-rename-updates-proven-named-labels or " +
@@ -3666,7 +3668,9 @@ class KotlinDraftAssistSteps {
         val propertyTestRename = case.startsWith("test-rename-property-")
         val propertyCase = when {
             case.startsWith("test-rename-property-compound-") -> PropertyRenameForm.TOP_LEVEL_COMPOUND
+            case.startsWith("test-rename-property-member-compound-") -> PropertyRenameForm.MEMBER_COMPOUND
             case.startsWith("test-rename-property-member-") -> PropertyRenameForm.MEMBER
+            case.startsWith("test-rename-property-constructor-") -> PropertyRenameForm.CONSTRUCTOR
             else -> PropertyRenameForm.TOP_LEVEL
         }
         val testDelete = case.startsWith("test-delete-")
@@ -4638,13 +4642,20 @@ class KotlinDraftAssistSteps {
         }
     }
 
-    private enum class PropertyRenameForm(val capabilitySubject: String) {
-        TOP_LEVEL("TopLevelProperty"),
-        TOP_LEVEL_COMPOUND("TopLevelReadWriteProperty"),
-        MEMBER("MemberProperty"),
+    private enum class PropertyRenameForm(val capabilitySubject: String, val declarationKind: String) {
+        TOP_LEVEL("TopLevelProperty", "top-level"),
+        TOP_LEVEL_COMPOUND("TopLevelReadWriteProperty", "top-level"),
+        MEMBER("MemberProperty", "member"),
+        MEMBER_COMPOUND("MemberReadWriteProperty", "member"),
+        CONSTRUCTOR("ConstructorProperty", "constructor"),
     }
 
     private fun writePrivatePropertyRenameFixture(file: Path, packageLine: String, seedValue: String, form: PropertyRenameForm) {
+        val memberUpdates = if (form == PropertyRenameForm.MEMBER_COMPOUND) """
+                        this.heldCounter += 2
+                        /* 😀 */ ++this.heldCounter
+                        this.heldCounter--
+        """.trimEnd() else ""
         val extra = when (form) {
             PropertyRenameForm.TOP_LEVEL -> ""
             PropertyRenameForm.TOP_LEVEL_COMPOUND -> """
@@ -4658,21 +4669,37 @@ class KotlinDraftAssistSteps {
                     return ownedCounter + OtherOwner.ownedCounter
                 }
             """.trimIndent() + "\n"
-            PropertyRenameForm.MEMBER -> """
+            PropertyRenameForm.MEMBER, PropertyRenameForm.MEMBER_COMPOUND -> """
                 private val heldValue: Int = 90
                 private var heldCounter: Int = 91
                 class Counter {
                     private val heldValue: Int = 10
                     private var heldCounter: Int = 20
                     private var unsupportedMember: Int = 1
-                    fun result(): Int {
+                    fun result(): Int {$memberUpdates
                         /* 😀 */ this.heldCounter = this.heldCounter + 1
                         return /* 😀 */ this.heldValue + this.heldCounter
                     }
-                    fun compound() { this.unsupportedMember += 1 }
+                    fun compound() { this.unsupportedMember -= 1 }
                 }
                 class OtherCounter { val heldValue: Int = 80; var heldCounter: Int = 81 }
                 fun unrenamed(): Int = heldValue + heldCounter + OtherCounter().heldValue + OtherCounter().heldCounter
+            """.trimIndent() + "\n"
+            PropertyRenameForm.CONSTRUCTOR -> """
+                private class FixedCounter(private val ownedValue: Int) {
+                    fun value(): Int = this.ownedValue
+                }
+                private class StoredCounter(private var ownedCounter: Int) {
+                    fun value(): Int = this.ownedCounter
+                    fun advance() { this.ownedCounter = this.ownedCounter + 1 }
+                }
+                private class OtherCounter(ownedCounter: Int) { val value = ownedCounter }
+                private class UnqualifiedCounter(private var unsupportedPrimary: Int) {
+                    fun advance() { this.unsupportedPrimary += 1 }
+                }
+                fun fixed() = /* 😀 */ FixedCounter(ownedValue = 7).value() + FixedCounter(8).value()
+                fun stored() = /* 😀 */ StoredCounter(ownedCounter = 7).value() + StoredCounter(8).value()
+                fun other() = OtherCounter(ownedCounter = 9).value
             """.trimIndent() + "\n"
         }
         Files.writeString(file, """
@@ -4729,12 +4756,17 @@ class KotlinDraftAssistSteps {
             })
             put("arguments", buildJsonObject { put("newName", replacement) })
         })
-        for ((request, code) in listOf(
+        val refusalCases = mutableListOf(
             preview("return", "renameSeed", "occupiedName") to "kotlin.renameConflict",
             preview("private var compoundValue", "compoundValue", "movedCompound") to "kotlin.renameReferenceCompletenessUnavailable",
             JsonObject(preview("return", "renameSeed", "stableValue") +
                 ("expectedSnapshotHash" to JsonPrimitive("0".repeat(64)))) to "kotlin.renameAuthorityStale",
-        )) {
+        )
+        if (form == PropertyRenameForm.CONSTRUCTOR) {
+            refusalCases += preview("private class UnqualifiedCounter", "unsupportedPrimary", "movedPrimary") to
+                "kotlin.renameReferenceCompletenessUnavailable"
+        }
+        for ((request, code) in refusalCases) {
             val error = runCatching { call("refactor.preview", request) }.exceptionOrNull() as? JsonRpcException
             assertEquals(JsonPrimitive(code), error?.data?.jsonObject?.get("refusalCode"), error.toString())
         }
@@ -4776,16 +4808,53 @@ class KotlinDraftAssistSteps {
                         .replace("this.heldCounter", "this.runningValue"),
                 ),
             )
+            PropertyRenameForm.MEMBER_COMPOUND -> listOf(
+                Triple(
+                    preview(if (maven) "private var heldCounter: Int = 20" else "/* 😀 */ ++this.heldCounter", "heldCounter", "runningValue"),
+                    "var",
+                    original.replace("private var heldCounter: Int = 20", "private var runningValue: Int = 20")
+                        .replace("this.heldCounter", "this.runningValue"),
+                ),
+            )
+            PropertyRenameForm.CONSTRUCTOR -> {
+                val fixed = when {
+                    !maven -> "fun fixed()"
+                    testEvidence == "attested-main-output" -> "fun value(): Int = this.ownedValue"
+                    else -> "private class FixedCounter"
+                }
+                val stored = when {
+                    !maven -> "fun stored()"
+                    testEvidence == "attested-main-output" -> "fun value(): Int = this.ownedCounter"
+                    else -> "private class StoredCounter"
+                }
+                listOf(
+                    Triple(
+                        preview(fixed, "ownedValue", "stableValue"), "val",
+                        original.replace("private val ownedValue:", "private val stableValue:")
+                            .replace("this.ownedValue", "this.stableValue")
+                            .replace("FixedCounter(ownedValue =", "FixedCounter(stableValue ="),
+                    ),
+                    Triple(
+                        preview(stored, "ownedCounter", "runningValue"), "var",
+                        original.replace("private var ownedCounter:", "private var runningValue:")
+                            .replace("this.ownedCounter", "this.runningValue")
+                            .replace("StoredCounter(ownedCounter =", "StoredCounter(runningValue ="),
+                    ),
+                )
+            }
         }
         for ((request, mutability, expected) in cases) {
             val plan = call("refactor.preview", JsonObject(request + current))
             assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
             assertEquals(JsonPrimitive("property"), plan["renameTargetKind"])
-            assertEquals(JsonPrimitive(if (form == PropertyRenameForm.MEMBER) "member" else "top-level"), plan["propertyDeclarationKind"])
-            val compoundCount = if (form == PropertyRenameForm.TOP_LEVEL_COMPOUND) 3 else null
+            assertEquals(JsonPrimitive(form.declarationKind), plan["propertyDeclarationKind"])
+            val compoundCount = if (form in setOf(PropertyRenameForm.TOP_LEVEL_COMPOUND, PropertyRenameForm.MEMBER_COMPOUND)) 3 else null
+            val namedCount = if (form == PropertyRenameForm.CONSTRUCTOR) 1 else null
             assertEquals(compoundCount?.let(::JsonPrimitive), plan["provenReadWriteTokenCount"])
+            assertEquals(namedCount?.let(::JsonPrimitive), plan["provenNamedArgumentTokenCount"])
             assertEquals(JsonPrimitive(mutability), plan["propertyMutability"])
-            assertEquals(JsonPrimitive(if (mutability == "val") 2 else 4 + (compoundCount ?: 0)), plan["provenRenameTokenCount"])
+            val total = (if (mutability == "val") 2 else 4) + (compoundCount ?: 0) + (namedCount ?: 0)
+            assertEquals(JsonPrimitive(total), plan["provenRenameTokenCount"])
             assertEquals(testEvidence?.let(::JsonPrimitive), plan["javaEvidence"])
             assertEquals(testEvidence?.let { JsonPrimitive("test") }, plan["sourceSetKind"])
             assertEquals(listOf(JsonPrimitive(path)), plan.getValue("affectedFiles").jsonArray.toList())
@@ -5375,10 +5444,13 @@ class KotlinDraftAssistSteps {
     @When("a saved Kotlin function rename is requested with {string}")
     fun renameFromSavedCursor(consumer: String) {
         when (consumer) {
-            "private top-level property", "private top-level compound property", "private member property" -> {
+            "private top-level property", "private top-level compound property", "private member property",
+            "private member compound property", "private constructor property" -> {
                 val form = when (consumer) {
                     "private top-level compound property" -> PropertyRenameForm.TOP_LEVEL_COMPOUND
                     "private member property" -> PropertyRenameForm.MEMBER
+                    "private member compound property" -> PropertyRenameForm.MEMBER_COMPOUND
+                    "private constructor property" -> PropertyRenameForm.CONSTRUCTOR
                     else -> PropertyRenameForm.TOP_LEVEL
                 }
                 prepareSavedKotlinCycle()

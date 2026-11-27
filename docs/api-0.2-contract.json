@@ -694,6 +694,10 @@
         "kotlinSavedTestPrivateTopLevelReadWritePropertyCursorRename": true,
         "kotlinSavedPrivateMemberPropertyCursorRename": true,
         "kotlinSavedTestPrivateMemberPropertyCursorRename": true,
+        "kotlinSavedPrivateMemberReadWritePropertyCursorRename": true,
+        "kotlinSavedTestPrivateMemberReadWritePropertyCursorRename": true,
+        "kotlinSavedPrivateConstructorPropertyCursorRename": true,
+        "kotlinSavedTestPrivateConstructorPropertyCursorRename": true,
           "kotlinSavedOrganizeImports": true,
           "kotlinSavedOrganizeImportsLeaseRebind": true,
           "kotlinSavedFormatDocument": true,
@@ -3156,6 +3160,10 @@
           "kotlinSavedTestPrivateTopLevelReadWritePropertyRenameVerifiedApply": true,
           "kotlinSavedPrivateMemberPropertyRenameVerifiedApply": true,
           "kotlinSavedTestPrivateMemberPropertyRenameVerifiedApply": true,
+          "kotlinSavedPrivateMemberReadWritePropertyRenameVerifiedApply": true,
+          "kotlinSavedTestPrivateMemberReadWritePropertyRenameVerifiedApply": true,
+          "kotlinSavedPrivateConstructorPropertyRenameVerifiedApply": true,
+          "kotlinSavedTestPrivateConstructorPropertyRenameVerifiedApply": true,
           "kotlinSavedOrganizeImportsVerifiedApply": true,
           "kotlinSavedFormatDocumentVerifiedApply": true
         }
