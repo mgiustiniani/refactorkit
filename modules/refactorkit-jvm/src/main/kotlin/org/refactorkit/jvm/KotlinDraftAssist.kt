@@ -27,6 +27,7 @@ enum class KotlinDraftDefinitionOrigin(val protocolId: String) {
     LOCAL_KOTLIN_DRAFT("same-source-set-kotlin-draft"),
     LOCAL_KOTLIN_SAVED("same-source-set-kotlin-saved"),
     UPSTREAM_KOTLIN_DRAFT("upstream-kotlin-draft"),
+    UPSTREAM_KOTLIN_SAVED("upstream-kotlin-saved"),
     LOCAL_JAVA_SAVED("local-java-saved"),
 }
 
@@ -197,6 +198,7 @@ object KotlinDraftAssist {
         contextHash: String,
         cancellation: SemanticCancellationToken,
         boundContext: JavaBoundContext,
+        toolchain: KotlinSemanticToolchain,
         analyze: (ProjectSnapshot) -> MixedKotlinReadResult,
     ): KotlinDraftAssistResult {
         val document = overlay.document(path) ?: return refused("kotlin.draftDocumentMissing", "The selected Kotlin buffer is required")
@@ -231,15 +233,21 @@ object KotlinDraftAssist {
         val payload = when (kind) {
             KotlinDraftAssistKind.DEFINITION -> {
                 val mixed = analyze(project) as? MixedKotlinReadResult.Available
-                    ?: return if (cancellation.isCancellationRequested()) cancelled() else draftDefinitionUnavailable()
-                val compiler = provenCompiler(mixed)
-                    ?: return if (cancellation.isCancellationRequested()) cancelled() else draftDefinitionUnavailable()
-                if (MixedKotlinReadService.isOwnedTestSource(project, path) && testJavaEvidence == null) {
-                    return draftDefinitionUnavailable()
+                val compiler = mixed?.let(::provenCompiler)
+                val testScope = MixedKotlinReadService.isOwnedTestSource(project, path)
+                if (cancellation.isCancellationRequested()) return cancelled()
+                val local = if (mixed != null && compiler != null && (!testScope || testJavaEvidence != null)) {
+                    localDefinition(overlay, path, point, compiler)
+                        ?: localJavaDefinition(boundContext, overlay, path, point, mixed, compiler)
+                } else null
+                if (local == null) {
+                    if (testScope) return draftDefinitionUnavailable()
+                    return KotlinDownstreamPublicTypeRename.draftCallAssist(
+                        boundContext, overlay, kind, path, point, null, toolchain, cancellation,
+                        documentAuthorityVerified = true,
+                    ) ?: draftDefinitionUnavailable()
                 }
-                localDefinition(overlay, path, point, compiler)
-                    ?: localJavaDefinition(boundContext, overlay, path, point, mixed, compiler)
-                    ?: return draftDefinitionUnavailable()
+                local
             }
             KotlinDraftAssistKind.ADD_MISSING_IMPORT -> {
                 try {

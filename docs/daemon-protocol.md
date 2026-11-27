@@ -640,6 +640,17 @@ An unresolved or unproven call returns `kotlin.draftDefinitionUnavailable`.
 A stale expected document or overlay returns `kotlin.draftAuthorityStale`.
 An unrelated overlay document returns `kotlin.draftSourceSetScopeUnavailable`.
 
+Discover `kotlinDraftSavedUpstreamKotlinDefinition` for a MAIN consumer
+draft calling a saved public top-level Kotlin function in its direct MAIN
+dependency. The selected buffer can be the only overlay document. K2
+proves the callable against the library image and checks visible upstream
+signatures. A saved target returns `definitionOrigin: "upstream-kotlin-saved"`
+and `definitionContentSha256` keyed by the single library location. The
+result keeps `draftMainDependencyScope` and the JVM callable identity.
+When the library buffer is captured, its declaration and range take
+precedence under `upstream-kotlin-draft`. A captured edit that removes
+the target refuses navigation.
+
 Discover `kotlinDraftSameSourceSetDefinition` for calls to a top-level
 Kotlin function in a captured buffer of the same MAIN source set. Send
 `kind: "definition"` with the selected document version, digest, and

@@ -100,7 +100,8 @@ internal object KotlinDownstreamPublicTypeRename {
             val binding = definitionBinding(candidate, cursor, classes) ?: return@compileLibrary
             refusal = when {
                 pair.competingClass(binding.ownerBinaryName) -> ambiguousDefinition()
-                else -> verifyVisibleConstructor(pair.visibleOutputs, jar, binding.ownerBinaryName)
+                else -> verifyVisibleCallable(pair.visibleOutputs, jar,
+                    JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, binding.ownerBinaryName, "<init>", CONSTRUCTOR))
             }
             captured = candidate
             identity = binding
@@ -225,11 +226,12 @@ internal object KotlinDownstreamPublicTypeRename {
         cancellation: SemanticCancellationToken,
         documentAuthorityVerified: Boolean,
     ): KotlinDraftAssistResult? {
-        val pair = draftPair(context, overlay.providerSnapshot, path, overlay.documents.map { it.path }.toSet()) ?: return null
+        val definition = kind == KotlinDraftAssistKind.DEFINITION
+        val pair = draftPair(context, overlay.providerSnapshot, path, overlay.documents.map { it.path }.toSet(),
+            requireLibraryDocument = !definition) ?: return null
         if (!documentAuthorityVerified) return KotlinDraftAssistResult.Refused(
             "kotlin.draftAuthorityStale", "Expected Kotlin document version and digest are required",
         )
-        val definition = kind == KotlinDraftAssistKind.DEFINITION
         val unsupported = if (definition) KotlinDraftAssist.draftDefinitionUnavailable() else KotlinDraftAssistResult.Refused(
             "kotlin.draftShapeUnsupported", "The position has no proven Kotlin dependency member or positional call signature",
         )
@@ -256,12 +258,24 @@ internal object KotlinDownstreamPublicTypeRename {
                 usage.location.path == path && if (slot != null) usage.location.range == slot.nameRange
                 else point >= usage.location.range.start && point < usage.location.range.end
             }.distinct().singleOrNull() ?: return@compileLibrary
-            val member = draftLibraryMember(catalogue, classes, binding) ?: return@compileLibrary
+            val member = draftLibraryMember(catalogue, classes, binding, allowTopLevel = definition) ?: return@compileLibrary
             val payload = if (definition) {
-                if (overlay.document(member.location.path) == null) return@compileLibrary
-                KotlinDraftAssistPayload.Definition(member.location, JdtJavaJvmIdentity(
+                val identity = JdtJavaJvmIdentity(
                     JdtJavaJvmIdentityKind.CALLABLE, binding.jvmOwner, binding.callableName, binding.jvmDescriptor,
-                ), origin = KotlinDraftDefinitionOrigin.UPSTREAM_KOTLIN_DRAFT)
+                )
+                if (overlay.document(member.location.path) != null) {
+                    KotlinDraftAssistPayload.Definition(member.location, identity,
+                        origin = KotlinDraftDefinitionOrigin.UPSTREAM_KOTLIN_DRAFT)
+                } else {
+                    if (catalogue.declarations[member.id]?.isTopLevelFunction != true) return@compileLibrary
+                    verifyVisibleCallable(pair.visibleOutputs, jar, identity)?.let { refusal ->
+                        response = KotlinDraftAssistResult.Refused(refusal.code, refusal.message)
+                        return@compileLibrary
+                    }
+                    val source = pair.library.files.singleOrNull { it.path == member.location.path } ?: return@compileLibrary
+                    KotlinDraftAssistPayload.Definition(member.location, identity, KotlinDraftAssist.hash(listOf(source.content)),
+                        KotlinDraftDefinitionOrigin.UPSTREAM_KOTLIN_SAVED)
+                }
             } else {
                 val signature = KotlinDraftAssist.signature(pair.library, member) ?: return@compileLibrary
                 if (slot == null) KotlinDraftAssistPayload.Hover(binding.location.range, signature.label)
@@ -290,12 +304,13 @@ internal object KotlinDownstreamPublicTypeRename {
         catalogue: KotlinCompilerDiagnosticsResult.Available,
         classes: Set<String>,
         binding: KotlinCompilerExternalCallableUsage,
+        allowTopLevel: Boolean,
     ): Symbol? {
         if (binding.jvmOwner !in classes) return null
         return catalogue.symbols?.symbols.orEmpty().singleOrNull { symbol ->
             val declaration = catalogue.declarations[symbol.id]
             symbol.kind == Symbol.Kind.FUNCTION && symbol.name == binding.callableName &&
-                declaration?.visibility == KotlinDeclarationVisibility.PUBLIC && !declaration.isTopLevelFunction &&
+                declaration?.visibility == KotlinDeclarationVisibility.PUBLIC && (allowTopLevel || !declaration.isTopLevelFunction) &&
                 declaration.jvmOwner == binding.jvmOwner && declaration.jvmName == binding.callableName &&
                 declaration.jvmDescriptor == binding.jvmDescriptor
         }
@@ -385,11 +400,12 @@ internal object KotlinDownstreamPublicTypeRename {
         draft: ProjectSnapshot,
         path: Path,
         documents: Set<Path>,
+        requireLibraryDocument: Boolean = true,
     ): ScopedPair? {
         val pair = scopedPair(context, draft, path, fromConsumer = true, allowUnrelatedModules = true) ?: return null
         val libraryPaths = pair.library.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet()
         val applicationPaths = pair.application.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet()
-        if (path !in documents || path !in applicationPaths || documents.none { it in libraryPaths } ||
+        if (path !in documents || path !in applicationPaths || requireLibraryDocument && documents.none { it in libraryPaths } ||
             documents.any { !it.toString().endsWith(".kt") || it !in libraryPaths && it !in applicationPaths }
         ) return null
 
@@ -446,15 +462,14 @@ internal object KotlinDownstreamPublicTypeRename {
         return type.location
     }
 
-    private fun verifyVisibleConstructor(
+    private fun verifyVisibleCallable(
         outputs: List<Path>,
         jar: Path,
-        owner: String,
+        identity: JdtJavaJvmIdentity,
     ): MixedKotlinReadResult.Refused? {
-        val identity = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, owner, "<init>", CONSTRUCTOR)
-        val entry = owner.replace('.', '/') + ".class"
+        val entry = identity.ownerBinaryName.replace('.', '/') + ".class"
         fun stale() = MixedKotlinReadResult.Refused(
-            "kotlin.upstreamKotlinDefinitionStale", "The visible upstream binary disagrees with the saved Kotlin constructor signatures",
+            "kotlin.upstreamKotlinDefinitionStale", "The visible upstream binary disagrees with the saved Kotlin callable signatures",
         )
         return try {
             val fresh = KotlinUpstreamJavaDefinition.signatures(jar, entry, identity) ?: return stale()

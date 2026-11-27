@@ -306,3 +306,14 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-draft-main-java-definition-cold |
       | Maven        | test-draft-main-java-definition-warm |
       | Gradle multi | test-draft-main-java-definition-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-the-saved-main-dependency
+  Scenario Outline: Kotlin draft definition navigates to the saved MAIN dependency
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon resolves a Kotlin draft call into its saved MAIN dependency
+    Then the dependency draft definition preserves the saved workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

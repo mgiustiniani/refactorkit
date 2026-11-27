@@ -1602,7 +1602,7 @@ class DaemonSession(
                 else -> {
                     fun query(analyzer: (ProjectSnapshot) -> MixedKotlinReadResult) = KotlinDraftAssist.query(
                         overlay, operation, path, checkNotNull(point), limit, context.view.contextHash, cancellation,
-                        boundContext = context, analyze = analyzer,
+                        boundContext = context, toolchain = toolchain, analyze = analyzer,
                     )
                     KotlinDraftAssist.mainDependencyAssist(context, overlay, operation, path, checkNotNull(point), limit,
                         toolchain, cancellation, documentAuthorityVerified = verifyDocument)
@@ -5631,6 +5631,7 @@ class DaemonSession(
                     "kotlinDraftMainDependencySignatureHelp" to true,
                     "kotlinDraftMainDependencyAddMissingImport" to true,
                     "kotlinDraftMainDependencyDefinition" to true,
+                    "kotlinDraftSavedUpstreamKotlinDefinition" to true,
                     "kotlinDraftSameSourceSetDefinition" to true,
                     "kotlinTestDraftSameSourceSetDefinition" to true,
                     "kotlinDraftSameSourceSetSavedDefinition" to true,
