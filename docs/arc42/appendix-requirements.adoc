@@ -3656,6 +3656,16 @@ AppImage `4810bc6c` passed four scenarios and 40 steps per backend on X11 (`run-
 |All 226 runtime files matched. The replays verified three to two locations after editing the consumer draft, exact UTF-16 ranges and content digests, optional declaration inclusion, refusal of stale and peer overlays, and preservation of sources and outputs. The Cucumber check also refused a TEST document.
 AppImage `b96f8a91` passed two scenarios and 20 steps per backend on X11 (`run-q2pTCw`) and KWin Wayland (`run-GOQdUn`). Both backends matched all 226 runtime files, attested the direct lib-to-app scope, verified the three-to-two update and refusal followed by recovery after adding a TEST buffer, and preserved saved inputs without creating build output.
 
+|[[kotlin-draft-implementations]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find direct implementations of a Kotlin interface from a draft in its owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle context.
+|K2 resolves direct concrete types in the effective source set. The interface and result symbols carry exact UTF-16 ranges and digests of draft or saved content. A changed buffer replaces its saved authority.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-implementations-use-the-owning-source-set`
+|Discover `kotlinDraftSameSourceSetImplementations` or `kotlinTestDraftSameSourceSetImplementations`. The saved structural navigation wire is reused with overlay authority. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `fcfdc130b55a0fce40b97d9f20fa8c292564aa623a65e5dbd9ad8f61c5f149f5` passed six Cucumber examples and six packaged Maven and Gradle replays on JDK 21. MAIN was tested before build and TEST with and without existing MAIN outputs. Both saved structural navigation regression replays passed.
+|AppImage `49ec44d2` passed four scenarios and 40 steps per backend on X11 (`run-XerV3g`) and KWin Wayland (`run-TvhzDj`). Both matched 226 runtime files, verified exact interface and implementation evidence, reduced the results from three to two after a companion edit, excluded an indirect implementer, and preserved saved inputs and outputs.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.
