@@ -3624,6 +3624,16 @@ The IDE accepted four scenarios and 40 steps on X11 (`run-ZirKdN`) and KWin Wayl
 |All 226 runtime files matched. Both build tools verified a TEST-only JAR, precise draft and saved UTF-16 ranges and digests, removal of a captured occurrence, refusal of staleness and a mixed MAIN/TEST overlay, and preservation of workspace inputs and outputs.
 The IDE accepted four scenarios and 40 steps on X11 (`run-INdGnt`) and KWin Wayland (`run-PsEZIo`) with AppImage `4810bc6c`. Both backends verified all 226 runtime files, range and digest evidence, three to two occurrences before and after the MAIN build, refusal of a MAIN buffer, preservation of build outputs and clean shutdown.
 
+|[[kotlin-draft-member-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find usages of a class method overload from an unsaved Kotlin MAIN or TEST buffer.
+|The daemon uses an immutable editor overlay and an evaluated Maven or Gradle source set.
+|K2 binds the declaration or call to one method identity. Occurrences for another overload are excluded, and edits to a companion buffer replace its saved evidence.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-member-overloads`
+|Discover `kotlinDraftSameSourceSetMemberReferences` or `kotlinTestDraftSameSourceSetMemberReferences`. The existing draft references wire remains in use. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `9f134d305092586a84af58e919f32ffe25d4a7498335c5c2dab8d1fd003275ee` passed six Cucumber examples, six packaged replays and four top-level references or member definition regression replays on JDK 21. Maven and Gradle covered MAIN before build and TEST with and without existing MAIN output.
+|AppImage `4810bc6c` passed four scenarios and 40 steps per backend on X11 (`run-2aSi2I`) and KWin Wayland (`run-6Nk8Io`). Both backends matched all 226 runtime files, verified three to two Int results and exclusion of the String overload, checked exact ranges and digests, and preserved saved inputs and outputs.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.
