@@ -3815,6 +3815,28 @@ AppImage `f2263fbd` passed four scenarios and 40 steps per backend on X11 (`run-
 |The tests verified read/write/read reduced to read/read, property selection at the declaration and assignment target, one optional declaration, named labels and unsupported updates excluded, and source and build output bytes preserved.
 AppImage `f2263fbd` passed four scenarios and 40 steps per backend on X11 (`run-TBwM8T`) and KWin Wayland (`run-wb2hxi`). All 226 runtime files matched on each backend. Both runs exited without surviving processes.
 
+|[[kotlin-draft-read-write-constructor-property-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Go to Definition from a proven compound update to a primary-constructor Kotlin Int var in the owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable overlay and an evaluated Maven or Gradle context.
+|FIR proves that the same constructor property is the assignment target and that the operator is the standard Int plus, inc or dec. The exact name range follows the effective saved or draft declaration.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-read-write-constructor-property`
+|Discover `kotlinDraftSameSourceSetReadWriteConstructorPropertyDefinition` or `kotlinTestDraftSameSourceSetReadWriteConstructorPropertyDefinition`. The result adds `accessKind: "read-write"` to the constructor/var response. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `a359517228fc819d7faeb398e516d0dff5e42cc80f7e42c687e385abf2929bcd` passed six Cucumber examples, six packaged Maven and Gradle replays and a simple constructor-var definition regression on JDK 21.
+|The tests verified stable identity and exact saved or draft ranges, refusal after removal and for named labels, plusAssign or overloaded operators, and unchanged source and output bytes.
+AppImage `ea72c248` passed four scenarios and 40 steps per backend on X11 (`run-xochLo`) and KWin Wayland (`run-TgD7jU`). All 226 files matched on each backend, with no surviving processes.
+
+|[[kotlin-draft-read-write-constructor-property-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find usages of a Kotlin primary-constructor Int var, including proven read-write compound updates, in the owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable overlay and an evaluated Maven or Gradle context.
+|K2 distinguishes the property from the same-named parameter and supplies one read-write occurrence per supported update. Partial results also include simple accesses and the optional declaration, with exact ranges and source digests.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-read-write-constructor-property`
+|Discover `kotlinDraftSameSourceSetReadWriteConstructorPropertyReferences` or `kotlinTestDraftSameSourceSetReadWriteConstructorPropertyReferences`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. The same Linux candidate passed six Cucumber examples, six packaged Maven and Gradle replays and a class-body read-write references regression on JDK 21. All 226 runtime files matched.
+|The tests verified five locations reduced to four after removing +=, preserved simple reads and the other updates, included the declaration once when requested, and excluded named labels, unsupported compounds and homonyms. Source and output bytes were preserved.
+AppImage `ea72c248` passed four scenarios and 40 steps per backend on X11 (`run-vohbYt`) and KWin Wayland (`run-ogTSKL`). All 226 files matched on each backend, with no surviving processes.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.

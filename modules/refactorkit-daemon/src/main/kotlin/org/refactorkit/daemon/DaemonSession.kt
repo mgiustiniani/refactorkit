@@ -1718,12 +1718,11 @@ class DaemonSession(
                             KotlinPlainPropertyKind.TOP_LEVEL -> Unit
                             KotlinPlainPropertyKind.MEMBER -> put("propertyDeclarationKind", "member")
                             KotlinPlainPropertyKind.CONSTRUCTOR -> put("propertyDeclarationKind", "constructor")
-                            KotlinPlainPropertyKind.MUTABLE_CONSTRUCTOR -> {
-                                put("propertyDeclarationKind", "constructor")
-                                put("propertyMutability", "var")
-                            }
-                            KotlinPlainPropertyKind.MUTABLE_MEMBER -> {
-                                put("propertyDeclarationKind", "member")
+                            KotlinPlainPropertyKind.MUTABLE_CONSTRUCTOR, KotlinPlainPropertyKind.MUTABLE_MEMBER -> {
+                                val declarationKind = if (property.declarationKind == KotlinPlainPropertyKind.MUTABLE_CONSTRUCTOR) {
+                                    "constructor"
+                                } else "member"
+                                put("propertyDeclarationKind", declarationKind)
                                 put("propertyMutability", "var")
                                 if (payload.isReadWritePropertyAccess) put("accessKind", "read-write")
                             }
@@ -5724,12 +5723,14 @@ class DaemonSession(
                     "kotlinDraftSameSourceSetReadWritePropertyReferences" to true,
                     "kotlinDraftSameSourceSetConstructorPropertyReferences" to true,
                     "kotlinDraftSameSourceSetMutableConstructorPropertyReferences" to true,
+                    "kotlinDraftSameSourceSetReadWriteConstructorPropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetPropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetMemberPropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetMutablePropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetReadWritePropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetConstructorPropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetMutableConstructorPropertyReferences" to true,
+                    "kotlinTestDraftSameSourceSetReadWriteConstructorPropertyReferences" to true,
                     "kotlinDraftDownstreamMainTypeReferences" to true,
                     "kotlinTestDraftSameSourceSetDefinition" to true,
                     "kotlinDraftSameSourceSetSavedDefinition" to true,
@@ -5744,12 +5745,14 @@ class DaemonSession(
                     "kotlinDraftSameSourceSetReadWritePropertyDefinition" to true,
                     "kotlinDraftSameSourceSetConstructorPropertyDefinition" to true,
                     "kotlinDraftSameSourceSetMutableConstructorPropertyDefinition" to true,
+                    "kotlinDraftSameSourceSetReadWriteConstructorPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetMemberPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetMutablePropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetReadWritePropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetConstructorPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetMutableConstructorPropertyDefinition" to true,
+                    "kotlinTestDraftSameSourceSetReadWriteConstructorPropertyDefinition" to true,
                     "kotlinDraftLocalJavaDefinition" to true,
                     "kotlinTestDraftMainJavaDefinition" to true,
                     "kotlinDraftSameSourceSetOverlaySignatureHelp" to true,

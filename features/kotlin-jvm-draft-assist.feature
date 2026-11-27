@@ -622,3 +622,33 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-draft-references-mutable-constructor-property-cold |
       | Maven        | test-draft-references-mutable-constructor-property-warm |
       | Gradle multi | test-draft-references-mutable-constructor-property-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-read-write-constructor-property
+  Scenario Outline: Kotlin draft definition resolves a read-write constructor property
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon resolves a Kotlin property from a draft with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                                     |
+      | Maven        | read-write-constructor-main                              |
+      | Gradle multi | read-write-constructor-main                              |
+      | Maven        | test-draft-read-write-constructor-property-definition-cold |
+      | Gradle multi | test-draft-read-write-constructor-property-definition-cold |
+      | Maven        | test-draft-read-write-constructor-property-definition-warm |
+      | Gradle multi | test-draft-read-write-constructor-property-definition-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-read-write-constructor-property
+  Scenario Outline: Kotlin draft references bind a read-write constructor property
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon finds Kotlin draft property usages with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                                     |
+      | Maven        | read-write-constructor-main                              |
+      | Gradle multi | read-write-constructor-main                              |
+      | Maven        | test-draft-references-read-write-constructor-property-cold |
+      | Gradle multi | test-draft-references-read-write-constructor-property-cold |
+      | Maven        | test-draft-references-read-write-constructor-property-warm |
+      | Gradle multi | test-draft-references-read-write-constructor-property-warm |
