@@ -1731,7 +1731,7 @@ class DaemonSession(
         val requestId = params.string("requestId") ?: missing("requestId")
         val kind = params.string("kind") ?: missing("kind")
         val references = kind == "references"
-        val draftNavigation = kind in setOf("implementations", "typeHierarchy") &&
+        val draftNavigation = kind in setOf("implementations", "typeHierarchy", "callHierarchy") &&
             (params["sourceAuthority"] as? JsonObject)?.string("kind") == "immutable-editor-overlay"
         val navigationQuery = MixedKotlinNavigationQuery.entries.singleOrNull { it.wire == kind }
         val direction = when (navigationQuery) {
@@ -5728,6 +5728,8 @@ class DaemonSession(
                     "kotlinTestDraftSameSourceSetImplementations" to true,
                     "kotlinDraftSameSourceSetTypeHierarchy" to true,
                     "kotlinTestDraftSameSourceSetTypeHierarchy" to true,
+                    "kotlinDraftSameSourceSetCallHierarchy" to true,
+                    "kotlinTestDraftSameSourceSetCallHierarchy" to true,
                     "javaImmutableEditorOverlayImplementations" to true,
                     "snapshotKeyedJdtCache" to true,
                     "referencesAtPosition" to true,

@@ -126,6 +126,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-follow-the-direct-main-consumer or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-implementations-use-the-owning-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-type-hierarchy-uses-the-owning-source-set or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-call-hierarchy-uses-the-owning-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-main-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-a-saved-source-in-the-owning-source-set or " +
@@ -1246,12 +1247,16 @@ class KotlinDraftAssistSteps {
             savedKotlinTestReads(mode)
             return
         }
+        runMainDraftNavigation { source, outside -> prepareDraftStructuralNavigation(source, outside, hierarchy = hierarchy) }
+    }
+
+    private fun runMainDraftNavigation(prepare: (Path, Path) -> ((DaemonSession, JsonObject) -> Unit)) {
         prepareSavedKotlinCycle()
         val source = root.resolve(path)
         val outside = root.resolve(root.relativize(source).toString().replace("/src/main/", "/src/test/"))
         Files.createDirectories(outside.parent)
         Files.writeString(outside, "package outside\nclass Outside\n")
-        val verify = prepareDraftStructuralNavigation(source, outside, hierarchy = hierarchy)
+        val verify = prepare(source, outside)
         before = images()
         withSavedRefactoringDaemon { daemon, start -> verify(daemon, start()) }
         assertTrue(images().keys.none { it.toString().endsWith(".class") })
@@ -1390,6 +1395,146 @@ class KotlinDraftAssistSteps {
             }
             refuse(JsonObject(next + ("expectedOverlayHash" to oldHash)), "kotlin.draftAuthorityStale")
             refuse(request(peerDraft, 20, extra = true),
+                if (testEvidence == null) "kotlin.draftSourceSetScopeUnavailable" else "kotlin.testDraftScopeUnavailable")
+        }
+    }
+
+    @When("the daemon finds Kotlin draft call hierarchies with {string} evidence")
+    fun draftCallHierarchy(mode: String) {
+        if (mode != "main") {
+            savedKotlinTestReads(mode)
+            return
+        }
+        runMainDraftNavigation { source, outside -> prepareDraftCallHierarchy(source, outside) }
+    }
+
+    private fun prepareDraftCallHierarchy(
+        source: Path,
+        outside: Path,
+        testEvidence: String? = null,
+        testProbe: String = "",
+    ): (DaemonSession, JsonObject) -> Unit {
+        val pkg = Files.readAllLines(source).first()
+        val active = source.resolveSibling("CallsActive.kt")
+        val peer = source.resolveSibling("CallsPeer.kt")
+        val saved = source.resolveSibling("CallsSaved.kt")
+        val local = "fun localLeaf(value: Int): Int = value + 1"
+        val anchor = "/* 😀 */ fun anchor(value: Int): Int = /* 😀 */ localLeaf(value) + savedLeaf(value)"
+        val activeCaller = "fun activeCaller(value: Int): Int = /* 😀 */ anchor(value)"
+        val peerCaller = "fun peerCaller(value: Int): Int = /* 😀 */ anchor(value) + anchor(value + 1)"
+        val savedCaller = "fun savedCaller(value: Int): Int = /* 😀 */ anchor(value)"
+        val savedLeaf = "fun savedLeaf(value: Int): Int = value * 2"
+        val draft = "$pkg\n$local\n$anchor\n$activeCaller\n$testProbe"
+        val peerDraft = "$pkg\n\n$peerCaller\n"
+        val peerChanged = peerDraft.replace(" + anchor(value + 1)", "")
+        val savedSource = "$pkg\n$savedLeaf\n$savedCaller\n"
+        Files.writeString(active, "$pkg\nfun anchor(value: Int): Int = value\n")
+        Files.writeString(peer, "$pkg\nfun oldCaller(value: Int): Int = anchor(value)\n")
+        Files.writeString(saved, savedSource)
+
+        fun relative(file: Path) = root.relativize(file).joinToString("/")
+        fun digest(text: String) = sha(text.toByteArray(Charsets.UTF_8))
+        fun range(file: Path, row: Int, column: Int, length: Int) = buildJsonObject {
+            put("path", relative(file))
+            put("range", buildJsonObject { put("start", position(column, row)); put("end", position(column + length, row)) })
+        }
+        fun checkSymbol(record: JsonObject, file: Path, row: Int, line: String, name: String, text: String) {
+            assertEquals(JsonPrimitive(name), record["name"])
+            assertEquals(JsonPrimitive(digest(text)), record["contentSha256"])
+            assertEquals(range(file, row, line.indexOf(name), name.length), record["location"])
+        }
+        fun sites(file: Path, row: Int, line: String, name: String, text: String) =
+            Regex(Regex.escape(name) + "\\(").findAll(line).map {
+                JsonObject(range(file, row, it.range.first, name.length) + ("contentSha256" to JsonPrimitive(digest(text))))
+            }.toList()
+        fun checkItem(item: JsonObject, file: Path, row: Int, line: String, name: String, text: String, calls: List<JsonObject>) {
+            checkSymbol(item.getValue("method").jsonObject, file, row, line, name, text)
+            val identity = item.getValue("methodIdentity").jsonObject
+            assertEquals(JsonPrimitive("kotlin-callable-binding-identity-v1"), identity["schemaVersion"])
+            val binding = identity.getValue("jvmIdentity").jsonObject
+            assertEquals(JsonPrimitive(name), binding["memberName"])
+            assertEquals(JsonPrimitive("(I)I"), binding["descriptor"])
+            assertEquals(JsonPrimitive("available"), item.getValue("sourceNavigation").jsonObject["status"])
+            assertEquals(JsonArray(calls), item["callSites"])
+        }
+
+        return { daemon, authority ->
+            val caps = daemon.dispatch("server.capabilities", buildJsonObject {}).jsonObject.getValue("methods").jsonArray
+                .map { it.jsonObject }.single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
+            val flag = if (testEvidence == null) "kotlinDraftSameSourceSetCallHierarchy" else "kotlinTestDraftSameSourceSetCallHierarchy"
+            assertEquals(JsonPrimitive(true), caps[flag])
+            fun request(
+                direction: String, companion: String, version: Int, selectUse: Boolean = false, limit: Int = 20, extra: Boolean = false,
+            ) = JsonObject(authority + buildJsonObject {
+                put("requestId", "draft-call-hierarchy-$direction-$version"); put("kind", "callHierarchy"); put("languageId", "kotlin")
+                put("direction", direction); put("path", relative(active)); put("limit", limit)
+                put("position", if (selectUse) position(activeCaller.indexOf("anchor"), 3) else position(anchor.indexOf("anchor"), 2))
+                put("expectedDocumentVersion", 10); put("expectedDocumentSha256", digest(draft))
+                put("sourceAuthority", buildJsonObject {
+                    put("kind", "immutable-editor-overlay")
+                    put("documents", buildJsonArray {
+                        add(buildJsonObject { put("path", relative(active)); put("version", 10); put("content", draft) })
+                        add(buildJsonObject { put("path", relative(peer)); put("version", version); put("content", companion) })
+                        if (extra) add(buildJsonObject {
+                            put("path", relative(outside)); put("version", 1); put("content", Files.readString(outside))
+                        })
+                    })
+                })
+            })
+            fun call(query: JsonObject) = daemon.dispatch("intelligence.query", query).jsonObject
+            fun verify(query: JsonObject, companion: String, version: Int, total: Int, returned: Int = total): JsonObject {
+                val result = call(query)
+                assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+                assertEquals(JsonPrimitive("kotlin-k2-fir-call-hierarchy-v1"), result["providerId"])
+                assertEquals(JsonPrimitive("kotlin-source-set-direct-calls"), result["scope"])
+                assertEquals(JsonPrimitive("kotlin-source-set"), result["targetScope"])
+                assertEquals(query["direction"], result["direction"])
+                assertEquals(JsonPrimitive("partial"), result["completeness"])
+                assertEquals(JsonPrimitive(false), result["complete"])
+                assertEquals(JsonPrimitive(total), result["total"]); assertEquals(JsonPrimitive(returned), result["returned"])
+                assertEquals(JsonPrimitive(returned == total), result["scopeComplete"])
+                assertEquals(JsonPrimitive(returned != total), result["truncated"])
+                assertEquals(JsonPrimitive(if (testEvidence == null) "main" else "test"), result["sourceSetKind"])
+                assertEquals(testEvidence?.let(::JsonPrimitive), result["javaEvidence"])
+                checkSymbol(result.getValue("root").jsonObject, active, 2, anchor, "anchor", draft)
+                val proof = result.getValue("sourceAuthority").jsonObject
+                assertEquals(authority["expectedSnapshotHash"], proof["baseSnapshotHash"])
+                val documents = proof.getValue("documents").jsonArray.map { it.jsonObject }.associateBy {
+                    it.getValue("path").jsonPrimitive.content
+                }
+                assertEquals(setOf(relative(active), relative(peer)), documents.keys)
+                assertEquals(JsonPrimitive(10), documents.getValue(relative(active))["version"])
+                assertEquals(JsonPrimitive(digest(draft)), documents.getValue(relative(active))["contentSha256"])
+                assertEquals(JsonPrimitive(version), documents.getValue(relative(peer))["version"])
+                assertEquals(JsonPrimitive(digest(companion)), documents.getValue(relative(peer))["contentSha256"])
+                return result
+            }
+            fun items(result: JsonObject) = result.getValue("items").jsonArray.map { it.jsonObject }
+            val incoming = verify(request("incoming", peerDraft, 20), peerDraft, 20, 3)
+            val callers = items(incoming)
+            checkItem(callers[0], active, 3, activeCaller, "activeCaller", draft, sites(active, 3, activeCaller, "anchor", draft))
+            checkItem(callers[1], peer, 2, peerCaller, "peerCaller", peerDraft, sites(peer, 2, peerCaller, "anchor", peerDraft))
+            checkItem(callers[2], saved, 2, savedCaller, "savedCaller", savedSource, sites(saved, 2, savedCaller, "anchor", savedSource))
+            val outgoing = verify(request("outgoing", peerDraft, 20), peerDraft, 20, 2)
+            val callees = items(outgoing)
+            checkItem(callees[0], active, 1, local, "localLeaf", draft, sites(active, 2, anchor, "localLeaf", draft))
+            checkItem(callees[1], saved, 1, savedLeaf, "savedLeaf", savedSource, sites(active, 2, anchor, "savedLeaf", draft))
+            val old = incoming.getValue("sourceAuthority").jsonObject.getValue("overlayHash")
+            assertEquals(old, outgoing.getValue("sourceAuthority").jsonObject["overlayHash"])
+            val next = request("incoming", peerChanged, 21, selectUse = true)
+            val changed = verify(next, peerChanged, 21, 3)
+            assertNotEquals(old, changed.getValue("sourceAuthority").jsonObject["overlayHash"])
+            val changedLine = peerChanged.lines()[2]
+            checkItem(items(changed)[1], peer, 2, changedLine, "peerCaller", peerChanged, sites(peer, 2, changedLine, "anchor", peerChanged))
+            verify(request("incoming", peerChanged, 21, limit = 1), peerChanged, 21, 3, 1)
+            fun refuse(query: JsonObject, code: String) {
+                val response = call(query)
+                assertEquals(JsonPrimitive("refused"), response["status"], response.toString())
+                assertEquals(JsonPrimitive(code), response.getValue("error").jsonObject["code"])
+                assertFalse("items" in response || "scopeComplete" in response)
+            }
+            refuse(JsonObject(next + ("expectedOverlayHash" to old)), "kotlin.draftAuthorityStale")
+            refuse(request("incoming", peerDraft, 20, extra = true),
                 if (testEvidence == null) "kotlin.draftSourceSetScopeUnavailable" else "kotlin.testDraftScopeUnavailable")
         }
     }
@@ -3165,6 +3310,7 @@ class KotlinDraftAssistSteps {
         val ownedReferences = case.startsWith("test-owned-references-")
         val testDraftReferences = case.startsWith("test-draft-references-")
         val testDraftTypeReferences = case.startsWith("test-draft-type-references-")
+        val testDraftCallHierarchy = case.startsWith("test-draft-call-hierarchy-")
         val testDraftHierarchy = case.startsWith("test-draft-type-hierarchy-")
         val testDraftStructure = testDraftHierarchy || case.startsWith("test-draft-implementations-")
         val testEditor = case.startsWith("editor-test-")
@@ -3199,7 +3345,7 @@ class KotlinDraftAssistSteps {
         val hiddenJdkImport = case == "test-import-jdk-hidden"
         val exportedJdkImport = case == "test-import-jdk-exported"
         val withoutOutputs = mainDiagnostics || multiDraft || companionDraft && !case.endsWith("-warm") ||
-            (draftDefinition != null || testDraftMainJavaDefinition || testDraftReferences || testDraftTypeReferences || testDraftStructure) && case.endsWith("-cold") ||
+            (draftDefinition != null || testDraftMainJavaDefinition || testDraftReferences || testDraftTypeReferences || testDraftStructure || testDraftCallHierarchy) && case.endsWith("-cold") ||
             inferredOpen || case in setOf("source-only", "main-unproven", "test-references-cold",
             "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
             "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused", "test-diagnostics")
@@ -3479,6 +3625,11 @@ class KotlinDraftAssistSteps {
             hierarchy = testDraftHierarchy,
             testProbe = "val testProof = fixture.testonly.TestOnly.token() + $owner.fromJava()\n",
         ) else null
+        val verifyDraftCallHierarchy = if (testDraftCallHierarchy) prepareDraftCallHierarchy(
+            root.resolve(testPath), outside = root.resolve("$mainPath/Greeter.kt"),
+            testEvidence = if (withoutOutputs) "saved-main-source-classes" else "attested-main-output",
+            testProbe = "val testProof = fixture.testonly.TestOnly.token() + $owner.fromJava()\n",
+        ) else null
         val queriedPath = when (case) {
             "isolation", "main-isolated-error" -> "$mainPath/Isolation.kt".also { source ->
                 Files.writeString(root.resolve(source), "package $namespace\nimport fixture.testonly.TestOnly\nfun leak(): String = TestOnly.token()\n")
@@ -3496,6 +3647,11 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon(repository?.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
+            if (verifyDraftCallHierarchy != null) {
+                verifyDraftCallHierarchy(daemon, authority)
+                if (withoutOutputs) assertTrue(images().keys.none { it.toString().endsWith(".class") })
+                return@withSavedRefactoringDaemon
+            }
             if (verifyDraftStructure != null) {
                 verifyDraftStructure(daemon, authority)
                 if (withoutOutputs) assertTrue(images().keys.none { it.toString().endsWith(".class") })

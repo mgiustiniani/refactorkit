@@ -493,10 +493,21 @@ A completed search can return `ready` with `items: []`. Insufficient evidence
 returns `refused` with a typed status such as
 `kotlin.callHierarchyUnavailable`; an unsupported target returns
 `kotlin.callHierarchyTargetUnsupported`. Refusals carry no `items`.
-The [navigation feature](../features/kotlin-jvm-mixed-references.feature)
-owns executable coverage under `REQ-KOTLIN-CAPABILITY-BOUNDARY-001`.
-The [ARC42 crosscutting view](arc42/08-crosscutting-concepts.adoc) describes
-the shared authority model.
+Discover `kotlinDraftSameSourceSetCallHierarchy` in MAIN or
+`kotlinTestDraftSameSourceSetCallHierarchy` in TEST. Send the same
+`incoming` or `outgoing` query with an `immutable-editor-overlay` and the
+expected selected-buffer version and SHA-256. The provider, direction,
+scope, `root` and `items` fields are shared with the saved form.
+Hashes on methods and call sites identify their effective draft or saved
+bytes. `sourceAuthority` attests every captured buffer, with `sourceSetKind`
+and TEST `javaEvidence` in the result. A buffer change replaces that file's
+calls, so removing one site can leave its caller and other sites in the
+result. A stale authority or document outside the selected source set
+refuses without items.
+
+The [saved navigation feature](../features/kotlin-jvm-mixed-references.feature)
+and [draft assistance feature](../features/kotlin-jvm-draft-assist.feature)
+own executable coverage under `REQ-KOTLIN-CAPABILITY-BOUNDARY-001`.
 
 Kotlin draft assistance is discovered independently on
 `intelligence.query` through `kotlinImmutableEditorOverlayCompletion`,

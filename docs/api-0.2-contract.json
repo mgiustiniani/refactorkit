@@ -448,6 +448,8 @@
           "kotlinTestDraftSameSourceSetImplementations": true,
           "kotlinDraftSameSourceSetTypeHierarchy": true,
           "kotlinTestDraftSameSourceSetTypeHierarchy": true,
+          "kotlinDraftSameSourceSetCallHierarchy": true,
+          "kotlinTestDraftSameSourceSetCallHierarchy": true,
           "kotlinTestDraftSameSourceSetDefinition": true,
           "kotlinDraftSameSourceSetSavedDefinition": true,
           "kotlinTestDraftSameSourceSetSavedDefinition": true,
