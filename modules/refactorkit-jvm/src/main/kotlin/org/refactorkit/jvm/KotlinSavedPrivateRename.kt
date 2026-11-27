@@ -41,7 +41,8 @@ sealed interface KotlinSavedPrivateRenameResult {
         val editedTokens: Int,
         val testJavaEvidence: MixedKotlinJavaEvidence?,
         val publicJvmTargetKind: KotlinSavedPublicJvmTargetKind? = null,
-        val privateTopLevelPropertyKind: KotlinPlainPropertyKind? = null,
+        val privatePropertyKind: KotlinPlainPropertyKind? = null,
+        val provenReadWriteTokenCount: Int = 0,
     ) : KotlinSavedPrivateRenameResult
     data class Refused(val code: String, val message: String) : KotlinSavedPrivateRenameResult
 }
@@ -61,6 +62,14 @@ object KotlinSavedPrivateRename {
     const val TEST_LOCAL_VARIABLE_CAPABILITY = "kotlinSavedTestLocalVariableCursorRename"
     const val PROPERTY_CAPABILITY = "kotlinSavedPrivateTopLevelPropertyCursorRename"
     const val TEST_PROPERTY_CAPABILITY = "kotlinSavedTestPrivateTopLevelPropertyCursorRename"
+    const val READ_WRITE_PROPERTY_CAPABILITY = "kotlinSavedPrivateTopLevelReadWritePropertyCursorRename"
+    const val TEST_READ_WRITE_PROPERTY_CAPABILITY = "kotlinSavedTestPrivateTopLevelReadWritePropertyCursorRename"
+    const val MEMBER_PROPERTY_CAPABILITY = "kotlinSavedPrivateMemberPropertyCursorRename"
+    const val TEST_MEMBER_PROPERTY_CAPABILITY = "kotlinSavedTestPrivateMemberPropertyCursorRename"
+    const val READ_WRITE_PROPERTY_APPLY_CAPABILITY = "kotlinSavedPrivateTopLevelReadWritePropertyRenameVerifiedApply"
+    const val TEST_READ_WRITE_PROPERTY_APPLY_CAPABILITY = "kotlinSavedTestPrivateTopLevelReadWritePropertyRenameVerifiedApply"
+    const val MEMBER_PROPERTY_APPLY_CAPABILITY = "kotlinSavedPrivateMemberPropertyRenameVerifiedApply"
+    const val TEST_MEMBER_PROPERTY_APPLY_CAPABILITY = "kotlinSavedTestPrivateMemberPropertyRenameVerifiedApply"
     const val REBIND_CAPABILITY = "kotlinSavedPrivateRenameLeaseRebind"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedPrivateRenameToolchain"
     private const val GATE = "kotlin-saved-private-function-rename-v1"
@@ -126,9 +135,10 @@ object KotlinSavedPrivateRename {
         )
         if (selection.location.path != path || before.owningBuildSourceRoots(path).any { it.generated }) return unsupported()
         val propertyKind = if (selection.kind == Symbol.Kind.PROPERTY) {
-            evidence.plainPropertyKind?.takeIf { it.isTopLevel && evidence.jvmName == selection.name &&
+            evidence.plainPropertyKind?.takeIf { it !in setOf(KotlinPlainPropertyKind.CONSTRUCTOR, KotlinPlainPropertyKind.MUTABLE_CONSTRUCTOR) &&
+                evidence.jvmName == selection.name &&
                 !fileAnnotation.containsMatchIn(text) } ?: return refused(
-                "kotlin.renamePropertyUnsupported", "Select a private top-level Kotlin val or var with an initializer and implicit accessors",
+                "kotlin.renamePropertyUnsupported", "Select a private Kotlin val or var at top level or in a class body, with an initializer and implicit accessors",
             )
         } else null
         if (selection.kind != Symbol.Kind.VARIABLE && propertyKind == null) {
@@ -165,7 +175,7 @@ object KotlinSavedPrivateRename {
         ) return incomplete()
 
         val propertyAccesses = propertyKind?.let { kind ->
-            simplePropertyAccesses(compiler, selection.id, kind)?.takeIf { it.keys == usages } ?: return incomplete()
+            propertyAccessesForRename(compiler, selection.id, kind)?.takeIf { it.keys == usages } ?: return incomplete()
         }
         val sorted = locations.sortedBy { it.range.start }
         val edit = WorkspaceEdit(listOf(FileEdit.Modify(path, sorted.map { TextEdit(it.range, newName) })))
@@ -199,7 +209,7 @@ object KotlinSavedPrivateRename {
         val stagedAccesses = propertyAccesses?.mapKeys { moved(it.key, newName.length) }
         if (bindings(staged, after, oldName, bindingPath) != expectedOld ||
             bindings(staged, after, newName, bindingPath) != expectedNew ||
-            (propertyKind != null && simplePropertyAccesses(after, renamed.id, propertyKind) != stagedAccesses)
+            (propertyKind != null && propertyAccessesForRename(after, renamed.id, propertyKind) != stagedAccesses)
         ) return incomplete()
 
         val editHash = WorkspaceEditIdentity.sha256(edit)
@@ -222,10 +232,10 @@ object KotlinSavedPrivateRename {
             val proven = replay != null && when (candidate.hash) {
                 before.hash -> bindings(candidate, replay, oldName, bindingPath) == oldBindings &&
                     bindings(candidate, replay, newName, bindingPath) == emptyMap<SourceLocation, SymbolId>() &&
-                    (propertyKind == null || simplePropertyAccesses(replay, selection.id, propertyKind) == propertyAccesses)
+                    (propertyKind == null || propertyAccessesForRename(replay, selection.id, propertyKind) == propertyAccesses)
                 staged.hash -> bindings(candidate, replay, oldName, bindingPath) == expectedOld &&
                     bindings(candidate, replay, newName, bindingPath) == expectedNew &&
-                    (propertyKind == null || simplePropertyAccesses(replay, renamed.id, propertyKind) == stagedAccesses)
+                    (propertyKind == null || propertyAccessesForRename(replay, renamed.id, propertyKind) == stagedAccesses)
                 else -> false
             }
             context.authority.requireCurrent()
@@ -239,7 +249,9 @@ object KotlinSavedPrivateRename {
             requiresUserApproval = true, summary = "Rename private Kotlin ${selection.kind.name.lowercase()} '$oldName' to '$newName' across ${sorted.size} proven tokens.",
             workspaceEdit = edit, affectedFiles = edit.affectedFiles(), riskLevel = RiskLevel.MEDIUM,
             evidence = RefactoringEvidence.NATIVE_AST, authorityLease = lease,
-        ), gate, sorted.size, testScope?.javaEvidence, privateTopLevelPropertyKind = propertyKind)
+        ), gate, sorted.size, testScope?.javaEvidence, privatePropertyKind = propertyKind,
+            provenReadWriteTokenCount = propertyAccesses?.values?.count { it == KotlinCompilerPropertyAccess.READ_WRITE } ?: 0,
+        )
     }
 
     private data class TestScope(val javaEvidence: MixedKotlinJavaEvidence, val mainClasspathHash: String)
@@ -295,7 +307,7 @@ object KotlinSavedPrivateRename {
         return matches.distinct().singleOrNull()?.let(byId::get)
     }
 
-    private fun simplePropertyAccesses(
+    private fun propertyAccessesForRename(
         compiler: KotlinCompilerDiagnosticsResult.Available, id: SymbolId, kind: KotlinPlainPropertyKind,
     ): Map<SourceLocation, KotlinCompilerPropertyAccess>? {
         val callableReferences = compiler.callableReferences ?: return null
@@ -305,7 +317,11 @@ object KotlinSavedPrivateRename {
         val accesses = mutableMapOf<SourceLocation, KotlinCompilerPropertyAccess>()
         for (usage in compiler.usages.filter { it.targetId == id }) {
             val access = if (kind.isMutable) usage.propertyAccess else KotlinCompilerPropertyAccess.READ
-            if (access != KotlinCompilerPropertyAccess.READ && access != KotlinCompilerPropertyAccess.WRITE) return null
+            when (access) {
+                KotlinCompilerPropertyAccess.READ, KotlinCompilerPropertyAccess.WRITE -> Unit
+                KotlinCompilerPropertyAccess.READ_WRITE -> if (kind != KotlinPlainPropertyKind.MUTABLE_TOP_LEVEL) return null
+                else -> return null
+            }
             if (accesses.put(usage.location, access) != null) return null
         }
         return accesses.takeIf { callableReferences.none { it.targetId == null && it.location in accesses } }
