@@ -234,3 +234,18 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | Gradle multi | test-rename-property-constructor-cold |
       | Maven        | test-rename-property-constructor-warm |
       | Gradle multi | test-rename-property-constructor-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-primary-constructor-property-with-primitive-updates
+  Scenario Outline: Saved Kotlin cursor renames a primary constructor property with primitive updates
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When a saved Kotlin function rename is requested with "<authority>"
+    Then only the compiler-closed rename can apply and roll back exactly
+
+    Examples:
+      | build        | authority                                  |
+      | Maven        | private constructor compound property      |
+      | Gradle multi | private constructor compound property      |
+      | Maven        | test-rename-property-constructor-rmw-cold   |
+      | Gradle multi | test-rename-property-constructor-rmw-cold   |
+      | Maven        | test-rename-property-constructor-rmw-warm   |
+      | Gradle multi | test-rename-property-constructor-rmw-warm   |

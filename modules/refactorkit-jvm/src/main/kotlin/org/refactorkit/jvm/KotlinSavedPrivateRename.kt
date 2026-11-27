@@ -76,9 +76,13 @@ object KotlinSavedPrivateRename {
     const val TEST_MEMBER_READ_WRITE_PROPERTY_CAPABILITY = "kotlinSavedTestPrivateMemberReadWritePropertyCursorRename"
     const val TEST_MEMBER_READ_WRITE_PROPERTY_APPLY_CAPABILITY = "kotlinSavedTestPrivateMemberReadWritePropertyRenameVerifiedApply"
     const val CONSTRUCTOR_PROPERTY_CAPABILITY = "kotlinSavedPrivateConstructorPropertyCursorRename"
+    const val CONSTRUCTOR_READ_WRITE_PROPERTY_CAPABILITY = "kotlinSavedPrivateConstructorReadWritePropertyCursorRename"
     const val CONSTRUCTOR_PROPERTY_APPLY_CAPABILITY = "kotlinSavedPrivateConstructorPropertyRenameVerifiedApply"
+    const val CONSTRUCTOR_READ_WRITE_PROPERTY_APPLY_CAPABILITY = "kotlinSavedPrivateConstructorReadWritePropertyRenameVerifiedApply"
     const val TEST_CONSTRUCTOR_PROPERTY_CAPABILITY = "kotlinSavedTestPrivateConstructorPropertyCursorRename"
+    const val TEST_CONSTRUCTOR_READ_WRITE_PROPERTY_CAPABILITY = "kotlinSavedTestPrivateConstructorReadWritePropertyCursorRename"
     const val TEST_CONSTRUCTOR_PROPERTY_APPLY_CAPABILITY = "kotlinSavedTestPrivateConstructorPropertyRenameVerifiedApply"
+    const val TEST_CONSTRUCTOR_READ_WRITE_PROPERTY_APPLY_CAPABILITY = "kotlinSavedTestPrivateConstructorReadWritePropertyRenameVerifiedApply"
     const val REBIND_CAPABILITY = "kotlinSavedPrivateRenameLeaseRebind"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedPrivateRenameToolchain"
     private const val GATE = "kotlin-saved-private-function-rename-v1"
@@ -421,8 +425,7 @@ object KotlinSavedPrivateRename {
         for (usage in compiler.usages.filter { it.targetId == id }) {
             val access = if (kind.isMutable) usage.propertyAccess else KotlinCompilerPropertyAccess.READ
             when (access) {
-                KotlinCompilerPropertyAccess.READ, KotlinCompilerPropertyAccess.WRITE -> Unit
-                KotlinCompilerPropertyAccess.READ_WRITE -> if (kind.isConstructorProperty()) return null
+                KotlinCompilerPropertyAccess.READ, KotlinCompilerPropertyAccess.WRITE, KotlinCompilerPropertyAccess.READ_WRITE -> Unit
                 else -> return null
             }
             if (accesses.put(usage.location, access) != null) return null
