@@ -652,3 +652,33 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-draft-references-read-write-constructor-property-cold |
       | Maven        | test-draft-references-read-write-constructor-property-warm |
       | Gradle multi | test-draft-references-read-write-constructor-property-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-mutable-top-level-property
+  Scenario Outline: Kotlin draft definition resolves a mutable top-level property
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon resolves a Kotlin property from a draft with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                          |
+      | Maven        | mutable-top-level-main                        |
+      | Gradle multi | mutable-top-level-main                        |
+      | Maven        | test-draft-mutable-top-level-property-definition-cold |
+      | Gradle multi | test-draft-mutable-top-level-property-definition-cold |
+      | Maven        | test-draft-mutable-top-level-property-definition-warm |
+      | Gradle multi | test-draft-mutable-top-level-property-definition-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-mutable-top-level-property
+  Scenario Outline: Kotlin draft references bind a mutable top-level property
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon finds Kotlin draft property usages with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                          |
+      | Maven        | mutable-top-level-main                        |
+      | Gradle multi | mutable-top-level-main                        |
+      | Maven        | test-draft-references-mutable-top-level-property-cold |
+      | Gradle multi | test-draft-references-mutable-top-level-property-cold |
+      | Maven        | test-draft-references-mutable-top-level-property-warm |
+      | Gradle multi | test-draft-references-mutable-top-level-property-warm |

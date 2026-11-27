@@ -87,12 +87,13 @@ data class KotlinCompilerExternalFieldUsage(
 
 enum class KotlinDeclarationVisibility { PUBLIC, INTERNAL, PROTECTED, PRIVATE }
 
-enum class KotlinPlainPropertyKind(val isMutable: Boolean = false) {
-    TOP_LEVEL,
+enum class KotlinPlainPropertyKind(val isMutable: Boolean = false, val isTopLevel: Boolean = false) {
+    TOP_LEVEL(isTopLevel = true),
     MEMBER,
     CONSTRUCTOR,
     MUTABLE_MEMBER(isMutable = true),
     MUTABLE_CONSTRUCTOR(isMutable = true),
+    MUTABLE_TOP_LEVEL(isMutable = true, isTopLevel = true),
 }
 
 data class KotlinCompilerDeclarationEvidence(
@@ -902,7 +903,7 @@ class KotlinCompilerDiagnostics private constructor(
                 (!(isDataClass || isSealedClass || isValueClass) || kind == Symbol.Kind.CLASS) &&
                 (!isDelegatedProperty || kind == Symbol.Kind.PROPERTY) &&
                 (plainPropertyKind == null || (kind == Symbol.Kind.PROPERTY && !isDelegatedProperty && !hasExtensionReceiver &&
-                    (plainPropertyKind == KotlinPlainPropertyKind.TOP_LEVEL) == isTopLevelDeclaration)) &&
+                    plainPropertyKind.isTopLevel == isTopLevelDeclaration)) &&
                 (!hasJvmNameEffect || (kind == Symbol.Kind.FUNCTION && jvmName != name)) &&
                 (!hasExternalHierarchyBoundary || (kind == Symbol.Kind.FUNCTION && isHierarchyMember))) {
                 "Kotlin compiler advanced-shape evidence is invalid"

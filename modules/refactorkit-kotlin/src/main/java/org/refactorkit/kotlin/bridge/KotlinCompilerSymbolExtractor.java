@@ -469,7 +469,7 @@ final class KotlinCompilerSymbolExtractor {
             property.hasModifier(KtTokens.CONST_KEYWORD) || !property.getAnnotationEntries().isEmpty()) {
             return PlainPropertyKind.NONE;
         }
-        if (isTopLevelDeclaration(property)) return property.isVar() ? PlainPropertyKind.NONE : PlainPropertyKind.TOP_LEVEL;
+        if (isTopLevelDeclaration(property)) return property.isVar() ? PlainPropertyKind.MUTABLE_TOP_LEVEL : PlainPropertyKind.TOP_LEVEL;
         if (!(property.getParent() instanceof KtClassBody)) return PlainPropertyKind.NONE;
         org.jetbrains.kotlin.com.intellij.psi.PsiElement owner = property.getParent().getParent();
         if (!(owner instanceof KtClass) || !isTopLevelDeclaration((KtClass) owner) ||
@@ -607,7 +607,7 @@ final class KotlinCompilerSymbolExtractor {
         return "CLASS";
     }
 
-    enum PlainPropertyKind { NONE, TOP_LEVEL, MEMBER, CONSTRUCTOR, MUTABLE_MEMBER, MUTABLE_CONSTRUCTOR }
+    enum PlainPropertyKind { NONE, TOP_LEVEL, MEMBER, CONSTRUCTOR, MUTABLE_MEMBER, MUTABLE_CONSTRUCTOR, MUTABLE_TOP_LEVEL }
 
     static final class ExtractedSymbol {
         private final String identity;

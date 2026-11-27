@@ -1680,10 +1680,7 @@ class DaemonSession(
                     put("truncated", payload.locations.size < payload.total)
                     val mutable = payload.mutableProperty
                     if (mutable != null) {
-                        val declarationKind = if (mutable.declarationKind == KotlinPlainPropertyKind.MUTABLE_CONSTRUCTOR) {
-                            "constructor"
-                        } else "member"
-                        put("propertyDeclarationKind", declarationKind)
+                        put("propertyDeclarationKind", mutablePropertyDeclarationKind(mutable.declarationKind))
                         put("propertyMutability", "var")
                     }
                     val access = mutable?.accesses
@@ -1718,11 +1715,9 @@ class DaemonSession(
                             KotlinPlainPropertyKind.TOP_LEVEL -> Unit
                             KotlinPlainPropertyKind.MEMBER -> put("propertyDeclarationKind", "member")
                             KotlinPlainPropertyKind.CONSTRUCTOR -> put("propertyDeclarationKind", "constructor")
-                            KotlinPlainPropertyKind.MUTABLE_CONSTRUCTOR, KotlinPlainPropertyKind.MUTABLE_MEMBER -> {
-                                val declarationKind = if (property.declarationKind == KotlinPlainPropertyKind.MUTABLE_CONSTRUCTOR) {
-                                    "constructor"
-                                } else "member"
-                                put("propertyDeclarationKind", declarationKind)
+                            KotlinPlainPropertyKind.MUTABLE_CONSTRUCTOR, KotlinPlainPropertyKind.MUTABLE_MEMBER,
+                            KotlinPlainPropertyKind.MUTABLE_TOP_LEVEL -> {
+                                put("propertyDeclarationKind", mutablePropertyDeclarationKind(property.declarationKind))
                                 put("propertyMutability", "var")
                                 if (payload.isReadWritePropertyAccess) put("accessKind", "read-write")
                             }
@@ -2423,6 +2418,13 @@ class DaemonSession(
             put("code", code)
             put("message", message)
         })
+    }
+
+    private fun mutablePropertyDeclarationKind(kind: KotlinPlainPropertyKind): String = when (kind) {
+        KotlinPlainPropertyKind.MUTABLE_CONSTRUCTOR -> "constructor"
+        KotlinPlainPropertyKind.MUTABLE_MEMBER -> "member"
+        KotlinPlainPropertyKind.MUTABLE_TOP_LEVEL -> "top-level"
+        else -> error("Expected mutable Kotlin property evidence")
     }
 
     private fun intelligenceLocationToJson(location: SourceLocation): JsonObject = buildJsonObject {
@@ -5720,6 +5722,8 @@ class DaemonSession(
                     "kotlinDraftSameSourceSetPropertyReferences" to true,
                     "kotlinDraftSameSourceSetMemberPropertyReferences" to true,
                     "kotlinDraftSameSourceSetMutablePropertyReferences" to true,
+                    "kotlinDraftSameSourceSetMutableTopLevelPropertyReferences" to true,
+                    "kotlinDraftSameSourceSetReadWriteTopLevelPropertyReferences" to true,
                     "kotlinDraftSameSourceSetReadWritePropertyReferences" to true,
                     "kotlinDraftSameSourceSetConstructorPropertyReferences" to true,
                     "kotlinDraftSameSourceSetMutableConstructorPropertyReferences" to true,
@@ -5727,6 +5731,8 @@ class DaemonSession(
                     "kotlinTestDraftSameSourceSetPropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetMemberPropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetMutablePropertyReferences" to true,
+                    "kotlinTestDraftSameSourceSetMutableTopLevelPropertyReferences" to true,
+                    "kotlinTestDraftSameSourceSetReadWriteTopLevelPropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetReadWritePropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetConstructorPropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetMutableConstructorPropertyReferences" to true,
@@ -5742,6 +5748,8 @@ class DaemonSession(
                     "kotlinDraftSameSourceSetPropertyDefinition" to true,
                     "kotlinDraftSameSourceSetMemberPropertyDefinition" to true,
                     "kotlinDraftSameSourceSetMutablePropertyDefinition" to true,
+                    "kotlinDraftSameSourceSetMutableTopLevelPropertyDefinition" to true,
+                    "kotlinDraftSameSourceSetReadWriteTopLevelPropertyDefinition" to true,
                     "kotlinDraftSameSourceSetReadWritePropertyDefinition" to true,
                     "kotlinDraftSameSourceSetConstructorPropertyDefinition" to true,
                     "kotlinDraftSameSourceSetMutableConstructorPropertyDefinition" to true,
@@ -5749,6 +5757,8 @@ class DaemonSession(
                     "kotlinTestDraftSameSourceSetPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetMemberPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetMutablePropertyDefinition" to true,
+                    "kotlinTestDraftSameSourceSetMutableTopLevelPropertyDefinition" to true,
+                    "kotlinTestDraftSameSourceSetReadWriteTopLevelPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetReadWritePropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetConstructorPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetMutableConstructorPropertyDefinition" to true,

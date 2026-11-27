@@ -862,7 +862,8 @@ final class KotlinCompilerUsageExtractor {
         PropertyAccess access = PropertyAccess.NONE;
         KotlinCompilerSymbolExtractor.PlainPropertyKind propertyKind = target.plainPropertyKind();
         if (propertyKind == KotlinCompilerSymbolExtractor.PlainPropertyKind.MUTABLE_MEMBER ||
-            propertyKind == KotlinCompilerSymbolExtractor.PlainPropertyKind.MUTABLE_CONSTRUCTOR) {
+            propertyKind == KotlinCompilerSymbolExtractor.PlainPropertyKind.MUTABLE_CONSTRUCTOR ||
+            propertyKind == KotlinCompilerSymbolExtractor.PlainPropertyKind.MUTABLE_TOP_LEVEL) {
             Set<FirPropertySymbol> proven = readWriteProperties.get(usagePsi);
             access = "I".equals(target.descriptor()) && proven != null && proven.size() == 1 &&
                 proven.contains(reference.getResolvedSymbol()) ? PropertyAccess.READ_WRITE :
