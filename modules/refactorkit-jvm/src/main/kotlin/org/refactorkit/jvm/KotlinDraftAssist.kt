@@ -264,7 +264,7 @@ object KotlinDraftAssist {
                 if (MixedKotlinReadService.isOwnedTestSource(project, path) && testJavaEvidence == null) {
                     return draftReferencesUnavailable()
                 }
-                sameSourceSetReferences(project, path, point, compiler, includeDeclaration, limit)
+                sameSourceSetReferences(overlay, path, point, compiler, includeDeclaration, limit)
                     ?: return draftReferencesUnavailable()
             }
             KotlinDraftAssistKind.DEFINITION -> {
@@ -600,15 +600,16 @@ object KotlinDraftAssist {
     }
 
     private fun sameSourceSetReferences(
-        snapshot: ProjectSnapshot,
+        overlay: ImmutableEditorOverlay,
         path: Path,
         point: SourcePosition,
         compiler: KotlinCompilerDiagnosticsResult.Available,
         includeDeclaration: Boolean,
         limit: Int,
     ): KotlinDraftAssistPayload.References? {
-        val selectedIds = compiler.usages.asSequence()
-            .filter { contains(it.location, path, point) }.map { it.targetId }.toSet()
+        val snapshot = overlay.providerSnapshot
+        val selectedUsages = compiler.usages.filter { contains(it.location, path, point) }
+        val selectedIds = selectedUsages.map { it.targetId }.toSet()
         val symbols = compiler.symbols?.symbols ?: return null
         val selected = symbols.filter { it.id in selectedIds || contains(it.location, path, point) }
         val target = selected.map { symbol ->
@@ -627,7 +628,13 @@ object KotlinDraftAssist {
                 setOf(target.id)
             }
             Symbol.Kind.PROPERTY -> {
-                if (!declaration.isPlainVal || !declaration.isTopLevelDeclaration) return null
+                if (!declaration.isPlainVal) return null
+                if (!declaration.isTopLevelDeclaration) {
+                    if (!isOwnedClassMember(compiler, target)) return null
+                    if (!contains(target.location, path, point) &&
+                        selectedUsages.none { it.targetId == target.id && draftPropertyReceiverAt(overlay, it.location) }
+                    ) return null
+                }
                 setOf(target.id)
             }
             Symbol.Kind.CLASS -> {

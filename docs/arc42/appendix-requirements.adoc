@@ -3708,6 +3708,26 @@ AppImage `b17b7333` passed four scenarios and 40 steps per backend on X11 (`run-
 |The replays found three exact reads across the active buffer, the companion buffer and saved source, then two after a companion edit. They excluded same-named members, verified declaration inclusion, and refused stale or out-of-scope overlays while preserving source and output bytes.
 AppImage `fe24e28a` passed four scenarios and 40 steps per backend on X11 (`run-iA0cib`) and KWin Wayland (`run-zKDVdz`). The exact 226 runtime files matched the archive per backend. Both exited without surviving processes.
 
+|[[kotlin-draft-member-property-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Go to Definition from a qualified read of a Kotlin class-body val in the owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle context.
+|K2 proves the exact property declaration and its JVM class owner. The returned range follows the effective source. An absent target refuses, even when a top-level property or another class has the same name.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-member-property`
+|Discover `kotlinDraftSameSourceSetMemberPropertyDefinition` or `kotlinTestDraftSameSourceSetMemberPropertyDefinition`. The result adds `propertyDeclarationKind: "member"`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `dcb0c3ecf3854961a4a4799c68ebcac3b09c8ec4a34abe38acf5447ddd3b6aaa` passed six Cucumber examples, six packaged Maven and Gradle replays, and two top-level F12 regressions on JDK 21.
+|AppImage `9d8de853` passed four scenarios and 40 steps per backend on X11 (`run-7v9sKs`) and KWin Wayland (`run-TWTPGL`). All 226 files matched the runtime on each backend. The tests verified saved and draft ranges, exact owner and identity, refusal after removing only the selected property, preserved sources and outputs, and clean shutdown.
+
+|[[kotlin-draft-member-property-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find usages of an ordinary Kotlin class-body val from its declaration name or a qualified read in its owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle context.
+|K2 ties each read to the declaration identity of its owning JVM class. The daemon returns effective ranges and digests for draft and saved files, with partial coverage and optional inclusion of the declaration.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-member-property`
+|Discover `kotlinDraftSameSourceSetMemberPropertyReferences` or `kotlinTestDraftSameSourceSetMemberPropertyReferences`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `3012804d11e7e805ff68ee4f88cdf151b83d3e6a840e8fc575ff7cd58f12aa32` passed six Cucumber examples, six packaged Maven and Gradle replays and three property navigation and reference regressions on JDK 21. All 226 runtime files were verified.
+|The replays verified exact declaration and read selection, three reads reduced to two after a companion edit, both homonyms excluded, stale and out-of-scope refusal, and unchanged source and output bytes.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.

@@ -731,6 +731,14 @@ rules as other draft references. `includeDeclaration` adds the
 declaration once. Reads of same-named members with different K2 bindings
 are excluded. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-property-references).
 
+Discover `kotlinDraftSameSourceSetMemberPropertyReferences` in MAIN or
+`kotlinTestDraftSameSourceSetMemberPropertyReferences` in TEST for an
+initialized `val` declared in the body of an ordinary top-level class.
+Select the declaration name or a qualified read whose binding K2 proves.
+The same partial coverage, ranges, digests and overlay authority apply.
+The search excludes homonyms with a different declaration identity.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-member-property-references).
+
 Discover `kotlinDraftDownstreamMainTypeReferences` for a Kotlin MAIN class
 declared in the captured library buffer and used by one direct evaluated
 MAIN consumer. Include at least one Kotlin buffer from each source set.
@@ -754,6 +762,18 @@ property type, such as `I` for `Int`. The property response omits
 `jvmIdentity`. The qualified declaration has an initializer and default
 accessors and excludes extensions, delegated properties and custom getters.
 See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-property-definition).
+
+Discover `kotlinDraftSameSourceSetMemberPropertyDefinition` in MAIN or
+`kotlinTestDraftSameSourceSetMemberPropertyDefinition` in TEST for a
+qualified read of the same class-body property. The result has
+`propertyDeclarationKind: "member"`. In `kotlinPropertyIdentity`,
+`ownerBinaryName` identifies the declaring JVM class and `descriptor`
+is the property type. The saved and draft origin, name range and authority
+follow the top-level property contract. This scope covers initialized
+class-body properties with default accessors. Constructor properties,
+overrides, custom accessors, delegated and extension properties are outside
+that scope. The top-level property response continues to omit the marker.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-member-property-definition).
 
 Discover `kotlinDraftSavedUpstreamJavaDefinition` for a Kotlin MAIN
 draft calling a public static method in its direct Java-only MAIN

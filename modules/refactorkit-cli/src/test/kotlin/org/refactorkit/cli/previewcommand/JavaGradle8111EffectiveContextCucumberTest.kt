@@ -130,6 +130,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-top-level-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-member-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-top-level-property or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-member-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-main-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-a-saved-source-in-the-owning-source-set or " +
@@ -1004,14 +1005,18 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon finds Kotlin draft property usages with {string} evidence")
     fun draftPropertyReferences(mode: String) {
-        if (mode == "main") verifyMainDraftReferences(DraftReferenceTarget.PROPERTY)
-        else savedKotlinTestReads(mode)
+        when (mode) {
+            "main" -> verifyMainDraftReferences(DraftReferenceTarget.PROPERTY)
+            "member-main" -> verifyMainDraftReferences(DraftReferenceTarget.MEMBER_PROPERTY)
+            else -> savedKotlinTestReads(mode)
+        }
     }
 
     private enum class DraftReferenceTarget(val capabilitySuffix: String) {
         FUNCTION(""),
         MEMBER("Member"),
         PROPERTY("Property"),
+        MEMBER_PROPERTY("MemberProperty"),
     }
 
     private fun verifyMainDraftReferences(target: DraftReferenceTarget) {
@@ -1032,16 +1037,18 @@ class KotlinDraftAssistSteps {
         testProbe: String = "",
     ): (DaemonSession, JsonObject) -> Unit {
         val member = target == DraftReferenceTarget.MEMBER
-        val property = target == DraftReferenceTarget.PROPERTY
+        val memberProperty = target == DraftReferenceTarget.MEMBER_PROPERTY
+        val property = target == DraftReferenceTarget.PROPERTY || memberProperty
         val pkg = Files.readAllLines(source).first()
         val name = "overlayOffer"
         val owner = "UsageTarget"
-        val callee = if (member) "$owner().$name" else name
-        fun access(argument: Int) = if (property) name else "$callee($argument)"
+        val callee = if (member || memberProperty) "$owner().$name" else name
+        fun access(argument: Int) = if (property) callee else "$callee($argument)"
         val declaration = when (target) {
             DraftReferenceTarget.FUNCTION -> "fun $name(value: Int): Int = $body"
             DraftReferenceTarget.MEMBER -> "class $owner { fun $name(value: Int): Int = $body"
             DraftReferenceTarget.PROPERTY -> "val /* 😀 */ $name: Int = 7"
+            DraftReferenceTarget.MEMBER_PROPERTY -> "class $owner { val /* 😀 */ $name: Int = 7 }"
         }
         val overload = if (property) "class Shadow { val $name = 99 }" else "fun $name(value: String): String = value"
         val active = source.resolveSibling("ReferenceActive.kt")
@@ -1056,8 +1063,13 @@ class KotlinDraftAssistSteps {
         val savedContent = "$pkg\n$savedCall\n"
         Files.writeString(saved, savedContent)
         val activeCall = "val activeCaller = /* 😀 */ ${access(1)}"
-        val unrelated = if (property) "Shadow().$name" else "$callee(\"string\")"
-        val activeDraft = "$activeSaved$activeCall\nval unrelated = $unrelated\n$testProbe"
+        val unrelated = when (target) {
+            DraftReferenceTarget.MEMBER_PROPERTY -> "Shadow().$name + $name"
+            DraftReferenceTarget.PROPERTY -> "Shadow().$name"
+            else -> "$callee(\"string\")"
+        }
+        val topLevelHomonym = if (memberProperty) "val $name = 17\n" else ""
+        val activeDraft = "$activeSaved$activeCall\n${topLevelHomonym}val unrelated = $unrelated\n$testProbe"
         val peerCall = "val draftPeer = /* 😀 */ ${access(2)}"
         val peerOther = "val draftOther = /* 😀 */ $callee(\"other\")"
         val retainedOverload = if (member) "$peerOther\n" else ""
@@ -3705,17 +3717,21 @@ class KotlinDraftAssistSteps {
                     " + fixture.testonly.TestOnly.token() + $owner.fromJava()")
             }
         } else null
-        val testDraftPropertyReferences = case.startsWith("test-draft-references-property-")
+        val testDraftPropertyReferences = when {
+            case.startsWith("test-draft-references-member-property-") -> DraftReferenceTarget.MEMBER_PROPERTY
+            case.startsWith("test-draft-references-property-") -> DraftReferenceTarget.PROPERTY
+            else -> null
+        }
         val verifyDraftReferences = if (testDraftReferences) prepareDraftReferences(
             root.resolve(testPath), "value + fixture.testonly.TestOnly.token().length + $owner.fromJava().length",
             testEvidence = if (withoutOutputs) "saved-main-source-classes" else "attested-main-output",
             outsideScope = root.resolve("$mainPath/Greeter.kt"),
             target = when {
-                testDraftPropertyReferences -> DraftReferenceTarget.PROPERTY
+                testDraftPropertyReferences != null -> testDraftPropertyReferences
                 case.startsWith("test-draft-references-member-") -> DraftReferenceTarget.MEMBER
                 else -> DraftReferenceTarget.FUNCTION
             },
-            testProbe = if (testDraftPropertyReferences) {
+            testProbe = if (testDraftPropertyReferences != null) {
                 "val testProof = fixture.testonly.TestOnly.token() + $owner.fromJava()\n"
             } else "",
         ) else null
