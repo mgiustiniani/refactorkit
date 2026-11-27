@@ -1613,7 +1613,7 @@ class DaemonSession(
                         boundContext = context, toolchain = toolchain, analyze = analyzer, includeDeclaration = includeDeclaration,
                     )
                     KotlinDraftAssist.mainDependencyAssist(context, overlay, operation, path, checkNotNull(point), limit,
-                        toolchain, cancellation, documentAuthorityVerified = verifyDocument)
+                        toolchain, cancellation, documentAuthorityVerified = verifyDocument, includeDeclaration = includeDeclaration)
                         ?: if (quickFix) {
                             MixedKotlinReadService.withDraftImportAnalyzer(context, path, toolchain, cancellation, documents, ::query)
                         } else query(::analyze)
@@ -5658,6 +5658,7 @@ class DaemonSession(
                     "kotlinTestDraftSameSourceSetMemberReferences" to true,
                     "kotlinDraftSameSourceSetTypeReferences" to true,
                     "kotlinTestDraftSameSourceSetTypeReferences" to true,
+                    "kotlinDraftDownstreamMainTypeReferences" to true,
                     "kotlinTestDraftSameSourceSetDefinition" to true,
                     "kotlinDraftSameSourceSetSavedDefinition" to true,
                     "kotlinTestDraftSameSourceSetSavedDefinition" to true,

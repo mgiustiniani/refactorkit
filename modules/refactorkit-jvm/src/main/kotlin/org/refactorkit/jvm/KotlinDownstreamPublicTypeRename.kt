@@ -117,6 +117,74 @@ internal object KotlinDownstreamPublicTypeRename {
         )
     }
 
+    fun draftTypeReferences(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        path: Path,
+        point: SourcePosition,
+        includeDeclaration: Boolean,
+        limit: Int,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): KotlinDraftAssistResult {
+        val unavailable = KotlinDraftAssistResult.Refused(
+            "kotlin.draftMainDependencyUnavailable", "A unique Kotlin MAIN dependency and its consumer could not be proven",
+        )
+        val snapshot = overlay.providerSnapshot
+        val pair = scopedPair(context, snapshot, path, fromConsumer = false, allowUnrelatedModules = true)
+            ?: return unavailable
+        val libraryPaths = pair.library.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet()
+        val applicationPaths = pair.application.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet()
+        val documents = overlay.documents.map { it.path }.toSet()
+        if (path !in documents || path !in libraryPaths || documents.none { it in applicationPaths } ||
+            documents.any { it !in libraryPaths && it !in applicationPaths }
+        ) return KotlinDraftAssistResult.Refused(
+            "kotlin.draftSourceSetScopeUnavailable", "Every draft must belong to the selected Kotlin MAIN owner or its direct consumer",
+        )
+
+        val compiler = KotlinCompilerDiagnostics(toolchain)
+        var response: KotlinDraftAssistResult = unavailable
+        val library = compiler.compileLibrary(pair.library, cancellation) { jar, classes, catalogue ->
+            val symbols = catalogue.symbols?.symbols ?: return@compileLibrary
+            val target = symbols.singleOrNull {
+                it.kind == Symbol.Kind.CLASS && it.location.path == path &&
+                    point >= it.location.range.start && point < it.location.range.end
+            } ?: return@compileLibrary
+            val owner = catalogue.declarations[target.id]?.jvmIdentity ?: return@compileLibrary
+            if (owner !in classes || classes.any(pair::competingClass) ||
+                ownedClass(catalogue, owner) != target.location
+            ) return@compileLibrary
+            val constructor = symbols.singleOrNull {
+                it.kind == Symbol.Kind.CONSTRUCTOR && catalogue.declarations[it.id]?.jvmOwner == owner
+            } ?: return@compileLibrary
+            val consumer = compiler.analyzeWithAdditionalClasspath(pair.application, listOf(jar)).clean()
+                ?: return@compileLibrary
+
+            val ownerUses = catalogue.usages.filter { it.targetId == target.id || it.targetId == constructor.id }.map { it.location }
+            val consumerTypes = consumer.externalTypeUsages.filter { it.jvmBinaryName == owner }.map { it.location }
+            val consumerCalls = consumer.externalCallableUsages.filter {
+                it.jvmOwner == owner && it.callableName == "<init>" && it.jvmDescriptor == CONSTRUCTOR
+            }.map { it.location }
+            if (ownerUses.any { it.path !in libraryPaths } ||
+                (consumerTypes + consumerCalls).any { it.path !in applicationPaths }
+            ) return@compileLibrary
+            val locations = ownerUses + consumerTypes + consumerCalls + listOfNotNull(target.location.takeIf { includeDeclaration })
+            val payload = KotlinDraftAssist.referencePayload(snapshot, locations, limit) ?: return@compileLibrary
+            response = KotlinDraftAssistResult.Ready(
+                payload,
+                KotlinDraftAssist.hash(listOf(context.view.contextHash, overlay.baseSnapshotHash, overlay.overlayHash,
+                    "downstream-type-references", path.toString(), point.toString(), toolchain.provenance.projectionHash,
+                    catalogue.attestation.snapshotHash, consumer.attestation.snapshotHash, consumer.attestation.ephemeralClasspathHash)),
+                null,
+                pair.scope,
+            )
+        }
+        if (cancellation.isCancellationRequested()) return KotlinDraftAssistResult.Refused(
+            "intelligence.cancelled", "Interactive semantic query was cancelled",
+        )
+        return if (library == null) unavailable else response
+    }
+
     fun draftDiagnostics(
         context: JavaBoundContext,
         draft: ProjectSnapshot,
@@ -526,7 +594,10 @@ internal object KotlinDownstreamPublicTypeRename {
             it != ownership.module && it.attributes["baseModelProvider"] == provider
         }.flatMap { projected ->
             projected.sourceSets.mapNotNull { mainScope(model, projected, it) }
-        }.singleOrNull { !allowUnrelatedModules || it.module.id in selected.compileDependencies() } ?: return null
+        }.singleOrNull {
+            !allowUnrelatedModules || if (fromConsumer) it.module.id in selected.compileDependencies()
+            else selected.module.id in it.compileDependencies()
+        } ?: return null
         val (library, application) = if (fromConsumer) peer to selected else selected to peer
         if (library.compileDependencies().isNotEmpty() || application.compileDependencies() != setOf(library.module.id)) return null
 

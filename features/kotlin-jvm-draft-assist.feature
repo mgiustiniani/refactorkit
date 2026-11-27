@@ -386,3 +386,14 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-draft-type-references-cold |
       | Maven        | test-draft-type-references-warm |
       | Gradle multi | test-draft-type-references-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-follow-the-direct-main-consumer
+  Scenario Outline: Kotlin draft references follow the direct MAIN consumer
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon finds Kotlin draft class usages across its direct MAIN consumer
+    Then downstream references are attested and the saved workspace is preserved
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

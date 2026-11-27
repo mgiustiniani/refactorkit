@@ -689,6 +689,17 @@ Responses combine compiler-bound imports, type references and
 constructions, with at most one result per range. With `includeDeclaration`,
 the class name is included once. The same result and authority fields apply.
 
+Discover `kotlinDraftDownstreamMainTypeReferences` for a Kotlin MAIN class
+declared in the captured library buffer and used by one direct evaluated
+MAIN consumer. Include at least one Kotlin buffer from each source set.
+The library is Kotlin-only and the consumer Kotlin must compile against its
+temporary library image. A ready response includes references from both MAIN
+source sets, partial coverage and `draftMainDependencyScope` with the
+evaluated owner and consumer IDs. Hashes identify the effective draft or
+saved content for each returned path. A document outside the pair returns
+`kotlin.draftSourceSetScopeUnavailable`. An unproven dependency or class
+image returns `kotlin.draftMainDependencyUnavailable`.
+
 Discover `kotlinDraftSavedUpstreamJavaDefinition` for a Kotlin MAIN
 draft calling a public static method in its direct Java-only MAIN
 dependency. The response uses `upstream-java-saved` and returns one

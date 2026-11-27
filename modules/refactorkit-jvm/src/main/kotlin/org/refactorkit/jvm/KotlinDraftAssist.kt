@@ -133,8 +133,15 @@ object KotlinDraftAssist {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
         documentAuthorityVerified: Boolean,
+        includeDeclaration: Boolean = true,
     ): KotlinDraftAssistResult? {
         if (scopeRefusal(overlay, path) == null) return null
+        if (kind == KotlinDraftAssistKind.REFERENCES) {
+            if (MixedKotlinReadService.isOwnedTestSource(overlay.providerSnapshot, path)) return null
+            return KotlinDownstreamPublicTypeRename.draftTypeReferences(
+                context, overlay, path, point, includeDeclaration, limit, toolchain, cancellation,
+            )
+        }
         val text = overlay.document(path)?.content ?: return null
         val line = text.splitToSequence('\n').drop(point.line).firstOrNull()?.removeSuffix("\r") ?: return null
         if (point.character > line.length || line.length > MAX_LINE_LENGTH) return null
@@ -624,7 +631,15 @@ object KotlinDraftAssist {
         val uses = compiler.usages.asSequence().filter { it.targetId in ids }.map { it.location }.toList()
         val paths = uses.mapTo(mutableSetOf(path, target.location.path)) { it.path }
         if (MixedKotlinReadService.draftScopeRefusal(snapshot, path, paths) != null) return null
-        val all = (uses + listOfNotNull(target.location.takeIf { includeDeclaration })).distinct().sortedWith(
+        return referencePayload(snapshot, uses + listOfNotNull(target.location.takeIf { includeDeclaration }), limit)
+    }
+
+    internal fun referencePayload(
+        snapshot: ProjectSnapshot,
+        locations: List<SourceLocation>,
+        limit: Int,
+    ): KotlinDraftAssistPayload.References? {
+        val all = locations.distinct().sortedWith(
             compareBy({ it.path.toString() }, { it.range.start }, { it.range.end }),
         )
         val returned = all.take(limit)
