@@ -3411,6 +3411,17 @@ The reconciled source set covers twenty-eight feature documents, 60 repository-u
 |`@partial`. Four Cucumber examples passed on JDK 21. The Linux candidate `dbe2563af55bf29a4a260366be10a673cd309e9d10e48397b6cc876c84013990` passed all twelve packaged preview, rebind, Apply and rollback cycles across Maven 3.9.16 and Gradle 8.10.2 before and after the MAIN build.
 |The acceptance checks exact changes to three parameter tokens, two `val` tokens and four `var` tokens. Homonyms in MAIN and a separate TEST file are preserved. The same plan applies after lease renewal and the rollback restores the saved image with empty diagnostics. The IDE accepted this candidate in four AppImage scenarios and 40 steps with Maven and Gradle on X11 (`run-LICPs8`) and KWin Wayland (`run-ruwhEQ`). AppImage `71423878` used the verified runtime (`dbe2563a`), with all 226 files compared per backend. Each backend ran twelve preview, Apply, and Undo cycles. The named parameter, `var`, and `val` paths updated exactly three, four, and two tokens. The cold and warm runs reported `saved-main-source-classes` and `attested-main-output`, respectively. Apply and Undo diagnostics were empty. Homonyms and outputs were preserved, rollback restored the source bytes, and all processes exited.
 
+|[[kotlin-saved-private-top-level-property-rename]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Rename an ordinary file-private Kotlin top-level val or var from a saved declaration, read or simple assignment.
+|Daemon and IDE consumers in MAIN or an owning Maven CUSTOM test or Gradle TEST source set.
+|K2 proves the declaration and accesses in the saved file, then compares the staged property identity and access kinds under the existing private rename authority gate. The same plan applies after a matching lease rebind and the journal attests the restored pre-image.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-private-top-level-properties`
+|Discover `kotlinSavedPrivateTopLevelPropertyCursorRename` or `kotlinSavedTestPrivateTopLevelPropertyCursorRename` in preview. A ready plan reports `renameTargetKind: "property"`, the declaration kind and mutability. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-saved-private-rename.feature[Saved Kotlin rename feature]
+|`@partial`. Linux candidate `3db6b3e327a305c3bee1f81b569e41436b54c6e5cb4be880d9a74626b0274d2d` passed six Cucumber examples, twelve packaged preview, rebind, Apply and rollback cycles, and the TEST parameter and local variable regression on JDK 21.
+|Proven homonyms retain their bindings. Name collisions, stale authority, compound updates and unresolved consumers refuse without a journal entry.
+AppImage `bffe1e94` passed four scenarios and 40 steps per backend on X11 (`run-lJAMPV`) and KWin Wayland (`run-h5c8h9`). Each backend verified 226 runtime files and twelve Apply and rollback cycles across Maven and Gradle MAIN and TEST before and after MAIN compilation. The `val` and `var` cases updated two and four tokens, respectively. All rollbacks restored exact bytes with empty diagnostics. All processes exited. The first AppImage's Apply deadline was too short for some compiler proofs. The qualified AppImage uses the existing 90-second deadline for explicit JVM rename operations.
+
 |[[kotlin-saved-public-jvm-function-rename]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Rename a saved public top-level Kotlin function with direct Kotlin and Java callers in the owning MAIN module.
 |Daemon and IDE consumers working in the effective Maven or synchronized Gradle context.

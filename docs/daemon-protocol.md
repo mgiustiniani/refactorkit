@@ -1199,6 +1199,22 @@ function body. K2 binds the declaration and its exact Kotlin reads and
 writes. Named arguments, properties, destructuring and JVM signatures
 are outside the local-variable row.
 
+Discover `kotlinSavedPrivateTopLevelPropertyCursorRename` for MAIN and
+`kotlinSavedTestPrivateTopLevelPropertyCursorRename` for the owning TEST
+source set. The same saved `renameSymbol` request accepts the declaration
+or a bound read or simple assignment of an ordinary private top-level
+`val` or `var` in its own file. The preview reports
+`renameTargetKind: "property"`, `propertyDeclarationKind: "top-level"`
+and `propertyMutability: "val"` or `"var"`. K2 proves the declaration
+and the exact access kinds before and after the rename, preserving the
+bindings of proven homonyms. The existing private rename Apply and lease
+rebind capabilities cover the same plan. Rollback reports the clean
+diagnostics of the exact verified pre-image. TEST keeps its own
+`sourceSetKind` and `javaEvidence`. Custom accessors, delegates, callable
+references, compound updates, potential non-Kotlin consumers and ambiguous
+bindings remain outside this scope.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-private-top-level-property-rename).
+
 `refactor.apply` accepts the `planId`, the exact preview
 `expectedSnapshotHash` and `javaContext`, plus the active Kotlin
 `semanticLease` and current `expectedIndexGeneration` from `index.status`.
