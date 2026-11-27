@@ -175,6 +175,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-property-navigates-the-direct-main-dependency or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-java-accessors-define-the-upstream-kotlin-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-member-function or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-member-function-rename-preserves-overloads or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-parameters-and-local-variables or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-private-top-level-properties or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-top-level-property-with-primitive-updates or " +
@@ -5616,6 +5617,7 @@ class KotlinDraftAssistSteps {
             "public JVM property" -> return renamePublicJvmProperties()
             "public JVM property with downstream callers" -> return renamePublicJvmProperties(downstream = true)
             "public JVM function" -> return publicJvmRename(type = false)
+            "public JVM member function" -> return renamePublicJvmMemberFunction()
             "public JVM type" -> return publicJvmRename(type = true)
             "public JVM type with Int constructor" -> return publicJvmRename(type = true, intConstructor = true)
             "public JVM type with explicit imports" -> return publicJvmRename(type = true, intConstructor = true, explicitImports = true)
@@ -6368,6 +6370,125 @@ class KotlinDraftAssistSteps {
                 assertEquals(before, images())
                 authority = start()
             }
+        }
+    }
+
+    private fun renamePublicJvmMemberFunction() {
+        removeFixtureOutputs()
+        val kotlinDir = root.resolve(path).parent
+        val packageLine = Files.readAllLines(root.resolve(path)).first()
+        val namespace = packageLine.substringAfter("package ")
+        val module = if (maven) "app/" else ""
+        val javaName = if (maven) "Runner" else "Main"
+        Files.writeString(root.resolve("${module}src/main/java/$namespace/$javaName.java"), """
+            $packageLine;
+            public class $javaName {
+                public static String fromJava() { return "java"; }
+                public static String fromKotlin() { return Greeter.message(); }
+            }
+        """.trimIndent() + "\n")
+        Files.writeString(root.resolve(path), "$packageLine\nobject Greeter { @JvmStatic fun message() = $javaName.fromJava() }\n")
+
+        val declaration = kotlinDir.resolve("NumberBox.kt")
+        val caller = kotlinDir.resolve("KotlinMemberCaller.kt")
+        val java = root.resolve("${module}src/main/java/$namespace/JavaMemberCaller.java")
+        val originals = mapOf(
+            declaration to """
+                $packageLine
+                class NumberBox {
+                    public final fun calculate(value: Int): Int = value + 1
+                    public final fun calculate(value: String): Int = value.length
+                    public final fun occupied(value: Int): Int = value - 1
+                    public final fun blocked(value: Int): Int = value
+                }
+                class PeerBox { fun calculate(value: Int): Int = value * 3 }
+            """.trimIndent() + "\n",
+            caller to """
+                $packageLine
+                fun callMember(box: NumberBox): Int =
+                    /* 😀 */ box.calculate(41) + box.calculate("x") - 1 + PeerBox().calculate(7) - 21
+                fun usesBlocked(box: NumberBox): Int = box.blocked(42)
+                fun reference(box: NumberBox): (Int) -> Int = box::blocked
+            """.trimIndent() + "\n",
+            java to """
+                $packageLine;
+                public class JavaMemberCaller {
+                    public static int answer(NumberBox box) {
+                        return /* 😀 */ box.calculate(41) + box.calculate("x") - 1 + new PeerBox().calculate(7) - 21;
+                    }
+                    public static int usesBlocked(NumberBox box) { return box.blocked(42); }
+                }
+            """.trimIndent() + "\n",
+        )
+        originals.forEach { (file, text) -> Files.writeString(file, text) }
+        before = images()
+        withSavedRefactoringDaemon { daemon, start ->
+            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+            val advertised = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+            for ((method, flag) in listOf(
+                "refactor.preview" to "kotlinSavedPublicJvmMemberFunctionCursorRename",
+                "refactor.apply" to "kotlinSavedPublicJvmMemberFunctionRenameVerifiedApply",
+            )) {
+                val features = advertised.single { it["name"] == JsonPrimitive(method) }.getValue("features").jsonObject
+                assertEquals(JsonPrimitive(true), features[flag])
+            }
+            val authority = start()
+            fun request(source: Path, marker: String, token: String, replacement: String, accepted: Boolean): JsonObject {
+                val lines = originals.getValue(source).lines()
+                val row = lines.indexOfFirst { marker in it }
+                return JsonObject(authority + buildJsonObject {
+                    put("operation", "renameSymbol"); put("languageId", "kotlin")
+                    put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                    put("kotlinRenamePosition", buildJsonObject {
+                        put("path", root.relativize(source).toString()); put("position", position(lines[row].indexOf(token) + 1, row))
+                    })
+                    put("arguments", buildJsonObject {
+                        put("newName", replacement)
+                        if (accepted) put("acceptExternalConsumerRisk", true)
+                    })
+                })
+            }
+            val source = if (maven) declaration else caller
+            val marker = if (maven) "fun calculate(value: Int)" else "box.calculate(41)"
+            val journal = root.resolve(".refactorkit/transactions")
+            for ((params, code) in listOf(
+                request(source, marker, "calculate", "renamed", false) to "jvm.renameExternalConsumerApprovalRequired",
+                request(source, marker, "calculate", "occupied", true) to "jvm.renameConflict",
+                request(declaration, "fun blocked", "blocked", "unblocked", true) to "jvm.renameReferenceCompletenessUnavailable",
+            )) {
+                val error = runCatching { call("refactor.preview", params) }.exceptionOrNull() as? JsonRpcException
+                assertEquals(JsonPrimitive(code), error?.data?.jsonObject?.get("refusalCode"), error.toString())
+                assertFalse(Files.exists(journal))
+                assertEquals(before, images())
+            }
+            val preview = call("refactor.preview", request(source, marker, "calculate", "renamed", true))
+            assertEquals(JsonPrimitive("PREVIEW"), preview["status"])
+            assertEquals(JsonPrimitive("public-jvm"), preview["renameScope"])
+            assertEquals(JsonPrimitive("function"), preview["renameTargetKind"])
+            assertEquals(JsonPrimitive("member"), preview["functionDeclarationKind"])
+            assertEquals(JsonPrimitive(3), preview["provenRenameTokenCount"])
+            val paths = originals.keys.map { root.relativize(it).toString() }.toSet()
+            assertEquals(paths, preview.getValue("affectedFiles").jsonArray.map { it.jsonPrimitive.content }.toSet())
+            assertEquals(before, images())
+            assertFalse(Files.exists(journal))
+            assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+            val rebound = start()
+            assertNotEquals(authority["semanticLease"], rebound["semanticLease"])
+            assertEquals(authority["javaContext"], rebound["javaContext"])
+            val applied = call("refactor.apply", JsonObject(rebound + ("planId" to preview.getValue("planId"))))
+            assertEquals(JsonPrimitive("applied"), applied["status"])
+            assertEquals(preview["planId"], applied["planId"])
+            assertEquals(buildJsonArray {}, applied["diagnostics"])
+            for ((file, original) in originals) {
+                val expected = original.replace("fun calculate(value: Int): Int = value + 1", "fun renamed(value: Int): Int = value + 1")
+                    .replace("box.calculate(41)", "box.renamed(41)")
+                assertEquals(expected, Files.readString(file), file.toString())
+            }
+            val transaction = applied.getValue("transactionId")
+            assertTrue("kotlinCleanRollbackSnapshot" in Files.readString(journal.resolve(transaction.jsonPrimitive.content + ".json")))
+            val rollback = call("patch.rollback", buildJsonObject { put("transactionId", transaction) })
+            assertEquals(JsonPrimitive("rolledBack"), rollback["status"])
+            assertEquals(buildJsonArray {}, rollback["diagnostics"])
         }
     }
 

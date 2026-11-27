@@ -10,6 +10,7 @@ import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.RefactoringEvidence
 import org.refactorkit.core.RiskLevel
 import org.refactorkit.core.SourceLocation
+import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceFile
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolId
@@ -180,6 +181,8 @@ class KotlinJavaPublicTypeRenamePlanner(
         val javaConstructors: Set<SourceLocation> = emptySet(),
         val aliasedKotlinTypes: Set<SourceLocation> = emptySet(),
         val aliasedKotlinConstructors: Set<SourceLocation> = emptySet(),
+        val kotlinHomonyms: Map<SourceLocation, SymbolId> = emptyMap(),
+        val javaHomonyms: Map<SourceLocation, JdtJavaJvmIdentity> = emptyMap(),
     ) {
         val locations: Set<SourceLocation> get() = setOf(declaration) + kotlinUses + javaUses + kotlinConstructors + javaConstructors
 
@@ -209,6 +212,8 @@ class KotlinJavaPublicTypeRenamePlanner(
                 javaConstructors = javaConstructors.map { move(it) }.toSet(),
                 aliasedKotlinTypes = aliasedKotlinTypes.map { move(it, edited = false) }.toSet(),
                 aliasedKotlinConstructors = aliasedKotlinConstructors.map { move(it, edited = false) }.toSet(),
+                kotlinHomonyms = kotlinHomonyms.mapKeys { move(it.key, edited = false) },
+                javaHomonyms = javaHomonyms.mapKeys { move(it.key, edited = false) },
             )
         }
     }
@@ -312,6 +317,100 @@ class KotlinJavaPublicTypeRenamePlanner(
                 selectedText(sources[it.path] ?: return null, it) != name
             }) return null
         return bindings
+    }
+
+    internal fun savedMemberFunctionBindings(
+        snapshot: ProjectSnapshot,
+        scoped: ProjectSnapshot,
+        identity: JdtJavaJvmIdentity,
+        names: Set<String>,
+    ): SavedBindings? {
+        val evidence = freshMixed(scoped, identity.ownerBinaryName) ?: return null
+        val compiler = evidence.kotlin
+        val symbols = compiler.symbols?.symbols ?: return null
+        val target = symbols.singleOrNull { symbol ->
+            val declaration = compiler.declarations[symbol.id]
+            symbol.kind == Symbol.Kind.FUNCTION && declaration?.jvmOwner == identity.ownerBinaryName &&
+                declaration.jvmName == identity.memberName && declaration.jvmDescriptor == identity.descriptor
+        } ?: return null
+        val declaration = compiler.declarations.getValue(target.id)
+        val owner = symbols.singleOrNull {
+            it.kind == Symbol.Kind.CLASS && it.location.path == target.location.path &&
+                compiler.declarations[it.id]?.jvmIdentity == identity.ownerBinaryName
+        } ?: return null
+        val ownerDeclaration = compiler.declarations.getValue(owner.id)
+        val source = scoped.files.singleOrNull { it.path == target.location.path }?.content ?: return null
+        if (!isOrdinaryPublicMember(source, owner, ownerDeclaration, target, declaration)) return null
+
+        val references = compiler.callableReferences ?: return null
+        if (references.any { it.targetId == target.id }) return null
+        val kotlinUses = compiler.usages.filter { it.targetId == target.id }.map { it.location }.toSet()
+        val javaUses = evidence.java.bindingUses.filter {
+            it.jvmIdentity == identity && it.isKotlinBinaryOwner && !it.recovered && !it.isImport
+        }.map { SourceLocation(it.path, it.sourceRange) }.toSet()
+        val javaCalls = evidence.java.invocations.filter { !it.methodBindingRecovered && it.methodJvmIdentity == identity }
+            .map { SourceLocation(it.path, it.nameRange) }.toSet()
+        if (kotlinUses.isEmpty() || javaUses.isEmpty() || javaUses != javaCalls) return null
+        val sources = scoped.files.associate { it.path to it.content }
+        if ((kotlinUses + javaUses).any {
+                val text = sources[it.path] ?: return null
+                selectedText(text, it) != identity.memberName ||
+                    directCall.matchAt(text, TextEdits.offsetOf(text, it.range.end)) == null
+            }) return null
+
+        val kotlinNames = (symbols.map { it.location to it.id } + compiler.usages.map { it.location to it.targetId } +
+            references.mapNotNull { reference -> reference.targetId?.let { reference.location to it } })
+            .groupBy({ it.first }, { it.second })
+        val javaNames = (evidence.java.bindingUses.filter { !it.recovered }.mapNotNull { use ->
+            use.jvmIdentity?.let { SourceLocation(use.path, use.sourceRange) to it }
+        } + evidence.java.symbols.filter { !it.recovered }.mapNotNull { symbol ->
+            symbol.jvmIdentity?.let { SourceLocation(symbol.path, symbol.sourceRange) to it }
+        }).groupBy({ it.first }, { it.second })
+        val edited = kotlinUses + javaUses + target.location
+        val kotlinHomonyms = mutableMapOf<SourceLocation, SymbolId>()
+        val javaHomonyms = mutableMapOf<SourceLocation, JdtJavaJvmIdentity>()
+        val occurrences = snapshot.trackedFiles.flatMap { file -> names.flatMap { identifierOccurrences(file, it) } }.toSet()
+        if (!occurrences.containsAll(edited)) return null
+        for (location in occurrences - edited) {
+            when {
+                location in kotlinNames -> {
+                    val binding = kotlinNames.getValue(location).distinct().singleOrNull() ?: return null
+                    if (binding == target.id) return null
+                    kotlinHomonyms[location] = binding
+                }
+                location in javaNames -> {
+                    val binding = javaNames.getValue(location).distinct().singleOrNull() ?: return null
+                    if (binding == identity) return null
+                    javaHomonyms[location] = binding
+                }
+                else -> return null
+            }
+        }
+        return SavedBindings(target.location, kotlinUses, javaUses, null, kotlinHomonyms = kotlinHomonyms,
+            javaHomonyms = javaHomonyms)
+    }
+
+    private fun isOrdinaryPublicMember(
+        source: String,
+        owner: Symbol,
+        ownerDeclaration: KotlinCompilerDeclarationEvidence,
+        target: Symbol,
+        declaration: KotlinCompilerDeclarationEvidence,
+    ): Boolean {
+        if (!ownerDeclaration.isTopLevelDeclaration || ownerDeclaration.isDataClass || ownerDeclaration.isValueClass ||
+            ownerDeclaration.isSealedClass || declaration.visibility != KotlinDeclarationVisibility.PUBLIC ||
+            declaration.isTopLevelFunction || declaration.isCompanion || declaration.isHierarchyMember ||
+            declaration.hasExternalHierarchyBoundary || declaration.hasExtensionReceiver || declaration.isSuspendFunction ||
+            declaration.hasJvmNameEffect || declaration.jvmName != target.name || declaration.bodyRange == null ||
+            fileAnnotation.containsMatchIn(source)
+        ) return false
+        val ownerRange = ownerDeclaration.declarationRange ?: return false
+        val member = declaration.declarationRange ?: return false
+        if (member.start <= owner.location.range.end || member.end >= ownerRange.end) return false
+        fun header(start: SourceLocation, from: SourcePosition): String =
+            source.substring(TextEdits.offsetOf(source, from), TextEdits.offsetOf(source, start.range.start))
+        return finalClassHeader.matches(header(owner.location, ownerRange.start)) &&
+            publicFinalFunctionHeader.matches(header(target.location, member.start))
     }
 
     internal data class SavedPropertyBindings(
@@ -637,6 +736,13 @@ class KotlinJavaPublicTypeRenamePlanner(
             WorkspaceEdit(locations.groupBy { it.path.normalize() }.toSortedMap(compareBy { it.toString() }).map { (path, ranges) ->
                 FileEdit.Modify(path, ranges.sortedBy { it.range.start }.map { TextEdit(it.range, newName) })
             })
+
+        private val finalClassHeader = Regex("""(?:public\s+)?(?:final\s+)?class\s+""")
+        private val publicFinalFunctionHeader =
+            Regex("""(?:public\s+)?(?:final\s+)?fun\s+(?:/\*(?:[^*]++|\*(?!/))*+\*/\s*)*""")
+
+        internal fun containsSavedName(snapshot: ProjectSnapshot, name: String): Boolean =
+            snapshot.trackedFiles.any { identifierOccurrences(it, name).isNotEmpty() }
 
         private val plainPublicHeader = Regex("""(?:public\s+)?fun\s+""")
         private val plainPublicValHeader = Regex("""(?:public\s+)?val\s+""")

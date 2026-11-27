@@ -45,7 +45,7 @@ sealed interface KotlinSavedPrivateRenameResult {
         val provenReadWriteTokenCount: Int = 0,
         val provenNamedArgumentTokenCount: Int? = null,
         val jvmAccessorBindings: List<KotlinPublicJvmAccessorBinding> = emptyList(),
-        val privateMemberFunction: Boolean = false,
+        val memberFunction: Boolean = false,
     ) : KotlinSavedPrivateRenameResult
     data class Refused(val code: String, val message: String) : KotlinSavedPrivateRenameResult
 }
@@ -58,6 +58,8 @@ object KotlinSavedPrivateRename {
     const val PUBLIC_JVM_TYPE_APPLY_CAPABILITY = "kotlinSavedPublicJvmTypeRenameVerifiedApply"
     const val PUBLIC_JVM_CAPABILITY = "kotlinSavedPublicJvmFunctionCursorRename"
     const val PUBLIC_JVM_APPLY_CAPABILITY = "kotlinSavedPublicJvmFunctionRenameVerifiedApply"
+    const val PUBLIC_JVM_MEMBER_FUNCTION_CAPABILITY = "kotlinSavedPublicJvmMemberFunctionCursorRename"
+    const val PUBLIC_JVM_MEMBER_FUNCTION_APPLY_CAPABILITY = "kotlinSavedPublicJvmMemberFunctionRenameVerifiedApply"
     const val CAPABILITY = "kotlinSavedPrivateCursorRename"
     const val TEST_CAPABILITY = "kotlinSavedTestPrivateCursorRename"
     const val TEST_APPLY_CAPABILITY = "kotlinSavedTestPrivateRenameVerifiedApply"
@@ -147,7 +149,7 @@ object KotlinSavedPrivateRename {
         val evidence = compiler.declarations[selection.id] ?: return unavailable()
         val publicJvmTarget = when (selection.kind) {
             Symbol.Kind.CLASS -> evidence.isTopLevelDeclaration
-            Symbol.Kind.FUNCTION -> evidence.isTopLevelFunction
+            Symbol.Kind.FUNCTION -> true
             Symbol.Kind.PROPERTY -> evidence.isTopLevelDeclaration
             else -> false
         }
@@ -327,7 +329,7 @@ object KotlinSavedPrivateRename {
         ), gate, sorted.size, testScope?.javaEvidence, privatePropertyKind = propertyKind,
             provenReadWriteTokenCount = propertyAccesses?.values?.count { it == KotlinCompilerPropertyAccess.READ_WRITE } ?: 0,
             provenNamedArgumentTokenCount = constructorProperty?.namedArguments?.size,
-            privateMemberFunction = memberFunction,
+            memberFunction = memberFunction,
         )
     }
 

@@ -3138,7 +3138,7 @@ class DaemonSession(
                     })
                 }
             },
-        )) + (if (result.privateMemberFunction) mapOf(
+        )) + (if (result.memberFunction) mapOf(
             "renameTargetKind" to JsonPrimitive("function"), "functionDeclarationKind" to JsonPrimitive("member"),
         ) else emptyMap()) + (result.privatePropertyKind?.let {
             mapOf(
@@ -5999,6 +5999,7 @@ class DaemonSession(
                 KotlinSavedPrivateRename.PUBLIC_JVM_PROPERTY_CAPABILITY to true,
                 "kotlinSavedDownstreamPublicJvmPropertyCursorRename" to true,
                 KotlinSavedPrivateRename.PUBLIC_JVM_CAPABILITY to true,
+                KotlinSavedPrivateRename.PUBLIC_JVM_MEMBER_FUNCTION_CAPABILITY to true,
                 KotlinSavedPrivateRename.CAPABILITY to true, KotlinSavedPrivateRename.REBIND_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_PARAMETER_CAPABILITY to true,
@@ -6069,6 +6070,7 @@ class DaemonSession(
                 KotlinSavedPrivateRename.PUBLIC_JVM_PROPERTY_APPLY_CAPABILITY to true,
                 "kotlinSavedDownstreamPublicJvmPropertyRenameVerifiedApply" to true,
                 KotlinSavedPrivateRename.PUBLIC_JVM_APPLY_CAPABILITY to true,
+                KotlinSavedPrivateRename.PUBLIC_JVM_MEMBER_FUNCTION_APPLY_CAPABILITY to true,
                 "kotlinSavedPrivateRenameVerifiedApply" to true,
                 KotlinSavedPrivateRename.TEST_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.READ_WRITE_PROPERTY_APPLY_CAPABILITY to true,

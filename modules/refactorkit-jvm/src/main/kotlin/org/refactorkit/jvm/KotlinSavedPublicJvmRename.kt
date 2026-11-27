@@ -55,11 +55,12 @@ internal object KotlinSavedPublicJvmRename {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
     ): KotlinSavedPrivateRenameResult {
+        val memberFunction = target.kind == Symbol.Kind.FUNCTION && !declaration.isTopLevelFunction
         val targetKind = when (target.kind) {
             Symbol.Kind.CLASS -> if (declaration.isTopLevelDeclaration && '$' !in declaration.jvmOwner &&
                 declaration.jvmIdentity == declaration.jvmOwner && declaration.jvmDescriptor.isEmpty()
             ) KotlinSavedPublicJvmTargetKind.TYPE else return incomplete()
-            Symbol.Kind.FUNCTION -> if (declaration.isTopLevelFunction && !declaration.hasExtensionReceiver &&
+            Symbol.Kind.FUNCTION -> if (!declaration.hasExtensionReceiver &&
                 !declaration.isSuspendFunction && !declaration.hasJvmNameEffect && declaration.jvmName == target.name &&
                 declaration.jvmDescriptor.startsWith("(")
             ) KotlinSavedPublicJvmTargetKind.FUNCTION else return incomplete()
@@ -95,15 +96,25 @@ internal object KotlinSavedPublicJvmRename {
         }
         fun prove(snapshot: ProjectSnapshot, member: JdtJavaJvmIdentity, token: SemanticCancellationToken):
             KotlinJavaPublicTypeRenamePlanner.SavedBindings? {
-            val scoped = scopedMain(snapshot, path) ?: return KotlinDownstreamPublicTypeRename.prove(
-                context, snapshot, path, member, toolchain, token,
-            )?.bindings?.takeIf { it.closes(snapshot, member.ownerBinaryName.substringAfterLast('.')) }
+            val scoped = scopedMain(snapshot, path)
+            if (scoped == null) {
+                if (memberFunction) return null
+                return KotlinDownstreamPublicTypeRename.prove(context, snapshot, path, member, toolchain, token)
+                    ?.bindings?.takeIf { it.closes(snapshot, member.ownerBinaryName.substringAfterLast('.')) }
+            }
             // K2 can bootstrap Java from source, but the rename catalogue needs stable binary JVM bindings.
             return KotlinSavedJvmCompiler.evaluate(context, scoped, path, toolchain, token) { adapter ->
-                KotlinJavaPublicTypeRenamePlanner(adapter).savedBindings(snapshot, scoped, member)
+                val planner = KotlinJavaPublicTypeRenamePlanner(adapter)
+                if (memberFunction) planner.savedMemberFunctionBindings(snapshot, scoped, member, setOf(target.name, newName))
+                else planner.savedBindings(snapshot, scoped, member)
             }.value
         }
 
+        if (memberFunction && KotlinJavaPublicTypeRenamePlanner.containsSavedName(saved, newName)) {
+            return KotlinSavedPrivateRenameResult.Refused(
+                "jvm.renameConflict", "The new name already occurs in a saved input of the public JVM rename",
+            )
+        }
         val before = prove(saved, identity, cancellation)?.takeIf { it.declaration == target.location } ?: return incomplete()
         val edit = before.edit(newName)
         val staged = WorkspaceEditSimulator.apply(saved, edit)
@@ -115,7 +126,8 @@ internal object KotlinSavedPublicJvmRename {
         }
         val expected = before.relocate(saved, staged, target.name, newName)
         if (prove(staged, renamedIdentity, cancellation) != expected) return incomplete()
-        val prepared = PreparedRename(targetKind, staged, edit, before.locations.size, identity.toString())
+        val prepared = PreparedRename(targetKind, staged, edit, before.locations.size, identity.toString(),
+            memberFunction = memberFunction)
         return verifiedPlan(context, target, newName, prepared, toolchain, cancellation) { snapshot ->
             when (snapshot.hash) {
                 saved.hash -> prove(snapshot, identity, SemanticCancellationToken.NONE) == before
@@ -190,6 +202,7 @@ internal object KotlinSavedPublicJvmRename {
         val propertyKind: KotlinPlainPropertyKind? = null,
         val accessors: List<KotlinPublicJvmAccessorBinding> = emptyList(),
         val downstreamScope: KotlinDownstreamMainReferenceScope? = null,
+        val memberFunction: Boolean = false,
     )
 
     private fun verifiedPlan(
@@ -242,6 +255,7 @@ internal object KotlinSavedPublicJvmRename {
             riskLevel = RiskLevel.HIGH, evidence = RefactoringEvidence.NATIVE_AST, authorityLease = lease,
         ), gate, prepared.tokenCount, null, publicJvmTargetKind = prepared.targetKind,
             privatePropertyKind = prepared.propertyKind, jvmAccessorBindings = prepared.accessors,
+            memberFunction = prepared.memberFunction,
         )
     }
 

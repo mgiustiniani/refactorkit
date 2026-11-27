@@ -308,3 +308,14 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | Gradle multi | test-rename-member-function-cold     |
       | Maven        | test-rename-member-function-warm     |
       | Gradle multi | test-rename-member-function-warm     |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-member-function-rename-preserves-overloads
+  Scenario Outline: Saved Kotlin public member function rename preserves overloads
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When a saved Kotlin function rename is requested with "public JVM member function"
+    Then only the compiler-closed rename can apply and roll back exactly
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
