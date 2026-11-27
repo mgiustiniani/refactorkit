@@ -3634,6 +3634,17 @@ The IDE accepted four scenarios and 40 steps on X11 (`run-INdGnt`) and KWin Wayl
 |`@partial`. Linux candidate `9f134d305092586a84af58e919f32ffe25d4a7498335c5c2dab8d1fd003275ee` passed six Cucumber examples, six packaged replays and four top-level references or member definition regression replays on JDK 21. Maven and Gradle covered MAIN before build and TEST with and without existing MAIN output.
 |AppImage `4810bc6c` passed four scenarios and 40 steps per backend on X11 (`run-2aSi2I`) and KWin Wayland (`run-6Nk8Io`). Both backends matched all 226 runtime files, verified three to two Int results and exclusion of the String overload, checked exact ranges and digests, and preserved saved inputs and outputs.
 
+|[[kotlin-draft-type-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find usages of a top-level Kotlin class with an explicit primary Int constructor in the owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle source set.
+|K2 binds a declaration, explicit import, type annotation, or construction to the same class identity. Results combine the type and constructor ranges and deduplicate places with both bindings.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-type-and-its-constructions`
+|Discover `kotlinDraftSameSourceSetTypeReferences` or `kotlinTestDraftSameSourceSetTypeReferences`. The existing draft references wire remains in use. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `acf8a2a3d3ee0d552a77a88734e0126fccdd8b53ee58f33f48df09c392f79809` passed six Cucumber examples and six packaged replays on JDK 21, plus two member reference regression replays. Maven and Gradle covered MAIN before build and TEST with and without existing MAIN outputs.
+|All 226 runtime files matched. The direct replays confirmed eight exact references across draft and saved sources, exclusion of a same-named class in another package, updated results and exact overlay attestations, and preserved inputs and outputs after refusing a stale overlay.
+AppImage `4810bc6c` passed four scenarios and 40 steps per backend on X11 (`run-V3ZHoE`) and KWin Wayland (`run-32wHOj`). The IDE verified all 226 runtime files, exact import, type and construction ranges, removal of one draft occurrence, exclusion of the same-named class and refusal of a mixed-scope overlay.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.
