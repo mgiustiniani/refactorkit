@@ -440,6 +440,8 @@
           "kotlinTestDraftSameSourceSetSavedDefinition": true,
           "kotlinDraftSameSourceSetMemberDefinition": true,
           "kotlinTestDraftSameSourceSetMemberDefinition": true,
+          "kotlinDraftSameSourceSetTypeDefinition": true,
+          "kotlinTestDraftSameSourceSetTypeDefinition": true,
           "kotlinImmutableEditorOverlaySignatureHelp": true,
           "kotlinDraftOpenCallSignatureHelp": true,
           "kotlinDraftReceiverCompletion": true,

@@ -673,6 +673,15 @@ and proves its JVM owner, member name, and descriptor. The destination
 can be a saved file or a captured buffer of the same source set. It has
 the corresponding origin and authority from the contracts above.
 
+Discover `kotlinDraftSameSourceSetTypeDefinition` in MAIN or
+`kotlinTestDraftSameSourceSetTypeDefinition` in TEST for references to a
+top-level Kotlin class, including its explicit primary constructor.
+Both forms select the class name in the destination. A type reference
+uses `jvmIdentity.kind: "type"`, an empty `memberName`, and the JVM class
+descriptor. A construction uses `kind: "callable"`, `memberName: "<init>"`,
+and the constructor descriptor. The saved or captured origin and authority
+use the same contract as other definitions in that source set.
+
 Discover `kotlinDraftSameSourceSetOverlayDocuments` together with the
 advertised completion, hover, or diagnostics capability. Send the selected
 document and the other unsaved Kotlin files in the same

@@ -542,46 +542,92 @@ object KotlinDraftAssist {
         point: SourcePosition,
         compiler: KotlinCompilerDiagnosticsResult.Available,
     ): KotlinDraftAssistPayload.Definition? {
-        val usage = compiler.usages.filter { contains(it.location, path, point) }.distinct().singleOrNull()
-            ?: return null
-        val target = compiler.symbols?.symbols.orEmpty().singleOrNull {
-            it.id == usage.targetId && it.kind == Symbol.Kind.FUNCTION
-        } ?: return null
-        val declaration = compiler.declarations[target.id]?.takeIf {
-            it.jvmOwner.isNotBlank() && it.jvmName.isNotBlank() && it.jvmDescriptor.startsWith("(")
-        } ?: return null
-        val targetPath = target.location.path
-        if (!declaration.isTopLevelFunction) {
-            val owner = compiler.symbols?.symbols.orEmpty().singleOrNull {
-                val evidence = compiler.declarations[it.id]
-                it.kind == Symbol.Kind.CLASS && it.location.path == targetPath &&
-                    evidence?.isTopLevelDeclaration == true && evidence.jvmOwner == declaration.jvmOwner
-            } ?: return null
-            val ownerRange = compiler.declarations[owner.id]?.declarationRange ?: return null
-            if (declaration.isCompanion || declaration.hasExtensionReceiver || declaration.jvmName != target.name ||
-                target.location.range.start < ownerRange.start || target.location.range.end > ownerRange.end ||
-                !explicitMemberCall(overlay, usage.location)
-            ) return null
+        val usages = compiler.usages.filter { contains(it.location, path, point) }.distinct()
+        val ids = usages.map { it.targetId }.toSet()
+        val targets = compiler.symbols?.symbols.orEmpty().filter { it.id in ids }
+        if (targets.size != ids.size) return null
+        val target = selectLocalDefinitionTarget(compiler, targets) ?: return null
+        val usage = usages.singleOrNull { it.targetId == target.id } ?: return null
+        val declaration = compiler.declarations[target.id]?.takeIf { it.jvmOwner.isNotBlank() } ?: return null
+        val owner = declaration.jvmOwner
+        val (location, identity) = when (target.kind) {
+            Symbol.Kind.CLASS -> {
+                if (!declaration.isTopLevelDeclaration || draftCallAt(overlay, usage.location) ||
+                    compiler.externalCallableUsages.any {
+                        it.callableName == "<init>" && it.jvmOwner == owner && contains(it.location, path, point)
+                    }
+                ) return null
+                target.location to JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.TYPE, owner, "", "L${owner.replace('.', '/')};")
+            }
+            Symbol.Kind.CONSTRUCTOR -> {
+                if (declaration.jvmName != "<init>" || !declaration.jvmDescriptor.endsWith(")V") ||
+                    !draftCallAt(overlay, usage.location)
+                ) return null
+                val type = localClassOwner(compiler, target.location.path, owner) ?: return null
+                if (!explicitPrimaryConstructor(overlay.providerSnapshot, type.location, target.location)) return null
+                type.location to JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, owner, "<init>", declaration.jvmDescriptor)
+            }
+            Symbol.Kind.FUNCTION -> {
+                if (declaration.jvmName.isBlank() || !declaration.jvmDescriptor.startsWith("(")) return null
+                if (!declaration.isTopLevelFunction) {
+                    val type = localClassOwner(compiler, target.location.path, owner) ?: return null
+                    val ownerRange = compiler.declarations[type.id]?.declarationRange ?: return null
+                    if (declaration.isCompanion || declaration.hasExtensionReceiver || declaration.jvmName != target.name ||
+                        target.location.range.start < ownerRange.start || target.location.range.end > ownerRange.end ||
+                        !draftCallAt(overlay, usage.location, receiverRequired = true)
+                    ) return null
+                }
+                target.location to JdtJavaJvmIdentity(
+                    JdtJavaJvmIdentityKind.CALLABLE, owner, declaration.jvmName, declaration.jvmDescriptor,
+                )
+            }
+            else -> return null
         }
+        val targetPath = location.path
         val savedDigest = if (overlay.document(targetPath) == null) {
             val snapshot = overlay.providerSnapshot
             if (MixedKotlinReadService.draftScopeRefusal(snapshot, path, setOf(path, targetPath)) != null) return null
             val source = snapshot.files.singleOrNull { it.path == targetPath && it.languageId == "kotlin" } ?: return null
             hash(listOf(source.content))
         } else null
-        val identity = JdtJavaJvmIdentity(
-            JdtJavaJvmIdentityKind.CALLABLE, declaration.jvmOwner, declaration.jvmName, declaration.jvmDescriptor,
-        )
-        return KotlinDraftAssistPayload.Definition(target.location, identity, savedDigest)
+        return KotlinDraftAssistPayload.Definition(location, identity, savedDigest)
     }
 
-    private fun explicitMemberCall(overlay: ImmutableEditorOverlay, usage: SourceLocation): Boolean {
+    private fun selectLocalDefinitionTarget(
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        targets: List<Symbol>,
+    ): Symbol? {
+        targets.singleOrNull()?.let { return it }
+        val constructor = targets.singleOrNull { it.kind == Symbol.Kind.CONSTRUCTOR } ?: return null
+        val owner = compiler.declarations[constructor.id]?.jvmOwner ?: return null
+        val type = localClassOwner(compiler, constructor.location.path, owner) ?: return null
+        return constructor.takeIf { targets.size == 2 && type in targets }
+    }
+
+    private fun localClassOwner(compiler: KotlinCompilerDiagnosticsResult.Available, path: Path, owner: String): Symbol? =
+        compiler.symbols?.symbols.orEmpty().singleOrNull {
+            val evidence = compiler.declarations[it.id]
+            it.kind == Symbol.Kind.CLASS && it.location.path == path &&
+                evidence?.isTopLevelDeclaration == true && evidence.jvmOwner == owner
+        }
+
+    private fun explicitPrimaryConstructor(snapshot: ProjectSnapshot, type: SourceLocation, constructor: SourceLocation): Boolean {
+        val nameEnd = type.range.end
+        val opening = constructor.range.start
+        if (opening.line != nameEnd.line || opening.character < nameEnd.character) return false
+        val source = snapshot.files.singleOrNull { it.path == type.path }?.content ?: return false
+        val line = source.lineSequence().drop(nameEnd.line).firstOrNull() ?: return false
+        return line.getOrNull(opening.character) == '(' &&
+            line.substring(nameEnd.character, opening.character).all(Char::isWhitespace)
+    }
+
+    private fun draftCallAt(overlay: ImmutableEditorOverlay, usage: SourceLocation, receiverRequired: Boolean = false): Boolean {
         val range = usage.range
         if (range.start.line != range.end.line) return false
         val source = overlay.document(usage.path)?.content ?: return false
         val line = source.lineSequence().drop(range.start.line).firstOrNull() ?: return false
         if (range.end.character > line.length) return false
-        return line.substring(0, range.start.character).trimEnd().endsWith('.') &&
+        return (!receiverRequired || line.substring(0, range.start.character).trimEnd().endsWith('.')) &&
             line.substring(range.end.character).trimStart().startsWith('(')
     }
 

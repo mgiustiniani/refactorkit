@@ -121,6 +121,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-a-saved-source-in-the-owning-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-the-selected-class-method-overload or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-distinguishes-class-and-primary-constructor or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-diagnostics-use-the-direct-main-dependency-overlay or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-draft-diagnostics-report-compiler-ranges or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-int-to-long-preserves-test-bindings or " +
@@ -988,24 +989,31 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon validates Kotlin draft definitions against saved files with {string} evidence")
     fun draftDefinitionAgainstSaved(mode: String) {
-        if (mode == "main") exerciseMainDraftDefinition(checkSaved = true) else savedKotlinTestReads(mode)
+        if (mode == "main") exerciseMainDraftDefinition(DraftDefinitionCase.SAVED) else savedKotlinTestReads(mode)
     }
 
     @When("the daemon resolves overloaded Kotlin draft calls with {string} evidence")
     fun overloadedDraftDefinition(mode: String) {
-        if (mode == "main") exerciseMainDraftDefinition(checkMember = true) else savedKotlinTestReads(mode)
+        if (mode == "main") exerciseMainDraftDefinition(DraftDefinitionCase.MEMBER) else savedKotlinTestReads(mode)
     }
 
-    private fun exerciseMainDraftDefinition(checkSaved: Boolean = false, checkMember: Boolean = false) {
+    @When("the daemon resolves Kotlin draft types and constructors with {string} evidence")
+    fun typeDraftDefinition(mode: String) {
+        if (mode == "main") exerciseMainDraftDefinition(DraftDefinitionCase.TYPE) else savedKotlinTestReads(mode)
+    }
+
+    private enum class DraftDefinitionCase { DRAFT, SAVED, MEMBER, TYPE }
+
+    private fun exerciseMainDraftDefinition(definitionCase: DraftDefinitionCase = DraftDefinitionCase.DRAFT) {
         prepareSavedKotlinCycle()
         val source = root.resolve(path)
         val packageLine = Files.readAllLines(source).first()
         val files = prepareDraftDocuments(source.parent, source.parent, packageLine)
-        if (checkMember) Files.writeString(files.first, memberDefinitionSource(packageLine))
+        prepareDefinitionSource(files.first, packageLine, definitionCase)
         before = images()
         withSavedRefactoringDaemon { daemon, start ->
             verifySameSourceSetDraftDefinition(files, packageLine, daemon, start(),
-                checkSaved = checkSaved, checkMember = checkMember)
+                definitionCase = definitionCase)
         }
     }
 
@@ -1017,13 +1025,21 @@ class KotlinDraftAssistSteps {
         }
     """.trimIndent() + "\n"
 
+    private fun prepareDefinitionSource(file: Path, packageLine: String, definitionCase: DraftDefinitionCase, extra: String = "") {
+        when (definitionCase) {
+            DraftDefinitionCase.MEMBER -> Files.writeString(file, memberDefinitionSource(packageLine, extra))
+            DraftDefinitionCase.TYPE -> Files.writeString(file,
+                "$packageLine\n/* 😀 */ class LocalAnswer(val value: Int) { fun result(): String = value.toString()$extra }\n")
+            else -> Unit
+        }
+    }
+
     private fun verifySameSourceSetDraftDefinition(
         files: Pair<Path, Path>, packageLine: String, daemon: DaemonSession, authority: JsonObject,
         expectedJavaEvidence: String? = null,
         declarationBody: String = "text",
         outsideSourceSet: Path? = null,
-        checkSaved: Boolean = false,
-        checkMember: Boolean = false,
+        definitionCase: DraftDefinitionCase = DraftDefinitionCase.DRAFT,
     ) {
         val (declarations, uses) = files
         val declarationPath = root.relativize(declarations).joinToString("/")
@@ -1035,15 +1051,20 @@ class KotlinDraftAssistSteps {
         val capabilityName = if (expectedJavaEvidence == null) "kotlinDraftSameSourceSetDefinition"
             else "kotlinTestDraftSameSourceSetDefinition"
         assertEquals(JsonPrimitive(true), features[capabilityName])
-        if (checkSaved) {
+        if (definitionCase == DraftDefinitionCase.SAVED) {
             val savedCapability = if (expectedJavaEvidence == null) "kotlinDraftSameSourceSetSavedDefinition"
                 else "kotlinTestDraftSameSourceSetSavedDefinition"
             assertEquals(JsonPrimitive(true), features[savedCapability])
         }
-        if (checkMember) {
+        if (definitionCase == DraftDefinitionCase.MEMBER) {
             val memberCapability = if (expectedJavaEvidence == null) "kotlinDraftSameSourceSetMemberDefinition"
                 else "kotlinTestDraftSameSourceSetMemberDefinition"
             assertEquals(JsonPrimitive(true), features[memberCapability])
+        }
+        if (definitionCase == DraftDefinitionCase.TYPE) {
+            val typeCapability = if (expectedJavaEvidence == null) "kotlinDraftSameSourceSetTypeDefinition"
+                else "kotlinTestDraftSameSourceSetTypeDefinition"
+            assertEquals(JsonPrimitive(true), features[typeCapability])
         }
         fun document(file: String, version: Int, text: String) = buildJsonObject {
             put("path", file); put("version", version); put("content", text)
@@ -1069,6 +1090,8 @@ class KotlinDraftAssistSteps {
             descriptor: String = "(Ljava/lang/String;)Ljava/lang/String;",
             savedTarget: Boolean = false,
             declarationMarker: String = "fun $name(",
+            identityKind: String = "callable",
+            memberName: String = name,
         ): JsonElement {
             val response = call("intelligence.query", args)
             assertEquals(JsonPrimitive("ready"), response["status"], response.toString())
@@ -1078,7 +1101,7 @@ class KotlinDraftAssistSteps {
             assertEquals(expectedJavaEvidence?.let { JsonPrimitive("test") }, response["sourceSetKind"])
             assertEquals(expectedJavaEvidence?.let(::JsonPrimitive), response["javaEvidence"])
             assertEquals(buildJsonObject {
-                put("kind", "callable"); put("ownerBinaryName", "$pkg.$owner"); put("memberName", name)
+                put("kind", identityKind); put("ownerBinaryName", "$pkg.$owner"); put("memberName", memberName)
                 put("descriptor", descriptor)
             }, response["jvmIdentity"])
             val location = response.getValue("locations").jsonArray.single().jsonObject
@@ -1112,7 +1135,31 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive(code), response["error"]?.jsonObject?.get("code"))
             assertFalse("locations" in response)
         }
-        if (checkMember) {
+        if (definitionCase == DraftDefinitionCase.TYPE) {
+            val name = "LocalAnswer"
+            val marker = "class $name"
+            val typeDescriptor = "L${pkg.replace('.', '/')}/LocalAnswer;"
+            val saved = Files.readString(declarations)
+            val savedTarget = document(declarationPath, 0, saved)
+            val typeUse = document(usePath, 10, "$packageLine\nval draftUse: /* 😀 */ LocalAnswer? = null\n")
+            val construction = document(usePath, 11, "$packageLine\nval draftUse = /* 😀 */ LocalAnswer(7)\n")
+            val firstHash = ready(request(name, typeUse), savedTarget, name, name, typeDescriptor,
+                savedTarget = true, declarationMarker = marker, identityKind = "type", memberName = "")
+            ready(request(name, construction), savedTarget, name, name, "(I)V",
+                savedTarget = true, declarationMarker = marker, memberName = "<init>")
+            val moved = document(declarationPath, 20, saved.replace("/* 😀 */ class", "\n\n/* 😀 */ class"))
+            val newType = request(name, typeUse, moved)
+            refuse(JsonObject(newType + ("expectedOverlayHash" to firstHash)), "kotlin.draftAuthorityStale")
+            ready(newType, moved, name, name, typeDescriptor, declarationMarker = marker, identityKind = "type", memberName = "")
+            ready(request(name, construction, moved), moved, name, name, "(I)V",
+                declarationMarker = marker, memberName = "<init>")
+            val changed = document(declarationPath, 21, saved.replace("val value: Int", "val value: String"))
+            refuse(request(name, construction, changed), "kotlin.draftDefinitionUnavailable")
+            ready(request(name, typeUse, changed), changed, name, name, typeDescriptor,
+                declarationMarker = marker, identityKind = "type", memberName = "")
+            return
+        }
+        if (definitionCase == DraftDefinitionCase.MEMBER) {
             val name = "render"
             val intDescriptor = "(I)Ljava/lang/String;"
             val intMarker = "fun render(value: Int)"
@@ -1155,7 +1202,7 @@ class KotlinDraftAssistSteps {
         assertNotEquals(first, ready(changed, moved, peer, "DraftDeclarationKt"))
         refuse(request(peer, selected, document(declarationPath, 22, "$packageLine\n${declaration("other")}\n")),
             "kotlin.draftDefinitionUnavailable")
-        if (checkSaved) {
+        if (definitionCase == DraftDefinitionCase.SAVED) {
             val name = "savedOnlyOffer"
             val saved = Files.readString(declarations)
             val uncaptured = document(usePath, 12, "$packageLine\nval draftUse = /* 😀 */ $name(1)\n")
@@ -2550,9 +2597,13 @@ class KotlinDraftAssistSteps {
         val testReferences = case.startsWith("test-references-")
         val ownedReferences = case.startsWith("test-owned-references-")
         val testEditor = case.startsWith("editor-test-")
-        val testDraftSavedDefinition = case.startsWith("test-draft-saved-definition-")
-        val testDraftMemberDefinition = case.startsWith("test-draft-member-definition-")
-        val testDraftDefinition = testDraftSavedDefinition || testDraftMemberDefinition || case.startsWith("test-draft-definition-")
+        val draftDefinition = when {
+            case.startsWith("test-draft-saved-definition-") -> DraftDefinitionCase.SAVED
+            case.startsWith("test-draft-member-definition-") -> DraftDefinitionCase.MEMBER
+            case.startsWith("test-draft-type-definition-") -> DraftDefinitionCase.TYPE
+            case.startsWith("test-draft-definition-") -> DraftDefinitionCase.DRAFT
+            else -> null
+        }
         val testDraftDiagnostics = case == "test-diagnostics"
         val multiDraft = case.startsWith("multi-")
         val companionDraft = case.startsWith("companion-test")
@@ -2576,7 +2627,7 @@ class KotlinDraftAssistSteps {
         val hiddenJdkImport = case == "test-import-jdk-hidden"
         val exportedJdkImport = case == "test-import-jdk-exported"
         val withoutOutputs = mainDiagnostics || multiDraft || companionDraft && !case.endsWith("-warm") ||
-            testDraftDefinition && case.endsWith("-cold") || inferredOpen || case in setOf("source-only", "main-unproven", "test-references-cold",
+            draftDefinition != null && case.endsWith("-cold") || inferredOpen || case in setOf("source-only", "main-unproven", "test-references-cold",
             "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
             "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused", "test-diagnostics")
         if (withoutOutputs || (testRename || testDelete || testOrganize || testFormat || localInitializer || testMethod || testReorder || testAdd || testRemove || testWiden) && !case.endsWith("-warm")) {
@@ -2829,11 +2880,11 @@ class KotlinDraftAssistSteps {
             val testRoot = root.resolve(testPath).parent
             prepareDraftDocuments(testRoot, testRoot, "package $namespace")
         } else null
-        val definitionFiles = if (testDraftDefinition) {
+        val definitionFiles = if (draftDefinition != null) {
             val testRoot = root.resolve(testPath).parent
             prepareDraftDocuments(testRoot, testRoot, "package $namespace").also { files ->
-                if (testDraftMemberDefinition) Files.writeString(files.first,
-                    memberDefinitionSource("package $namespace", " + fixture.testonly.TestOnly.token() + $owner.fromJava()"))
+                prepareDefinitionSource(files.first, "package $namespace", draftDefinition,
+                    " + fixture.testonly.TestOnly.token() + $owner.fromJava()")
             }
         } else null
         val queriedPath = when (case) {
@@ -2858,8 +2909,7 @@ class KotlinDraftAssistSteps {
                     expectedJavaEvidence = if (withoutOutputs) "saved-main-source-classes" else "attested-main-output",
                     declarationBody = "text + fixture.testonly.TestOnly.token() + $owner.fromJava()",
                     outsideSourceSet = root.resolve("$mainPath/Greeter.kt"),
-                    checkSaved = testDraftSavedDefinition,
-                    checkMember = testDraftMemberDefinition)
+                    definitionCase = checkNotNull(draftDefinition))
                 return@withSavedRefactoringDaemon
             }
             if (companionFiles != null) {

@@ -267,3 +267,18 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-draft-member-definition-cold |
       | Maven        | test-draft-member-definition-warm |
       | Gradle multi | test-draft-member-definition-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-distinguishes-class-and-primary-constructor
+  Scenario Outline: Kotlin draft definition distinguishes class and primary constructor
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon resolves Kotlin draft types and constructors with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                              |
+      | Maven        | main                              |
+      | Gradle multi | main                              |
+      | Maven        | test-draft-type-definition-cold   |
+      | Gradle multi | test-draft-type-definition-cold   |
+      | Maven        | test-draft-type-definition-warm   |
+      | Gradle multi | test-draft-type-definition-warm   |
