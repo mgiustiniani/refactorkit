@@ -195,6 +195,7 @@ public final class KotlinCompilerBridgeMain {
                 .append(",\"sealedClass\":").append(symbol.isSealedClass())
                 .append(",\"valueClass\":").append(symbol.isValueClass())
                 .append(",\"delegatedProperty\":").append(symbol.isDelegatedProperty())
+                .append(",\"plainTopLevelVal\":").append(symbol.isPlainTopLevelVal())
                 .append(",\"jvmNameEffect\":").append(symbol.hasJvmNameEffect())
                 .append(",\"externalHierarchyBoundary\":").append(symbol.hasExternalHierarchyBoundary())
                 .append(",\"startOffset\":").append(symbol.startOffset())

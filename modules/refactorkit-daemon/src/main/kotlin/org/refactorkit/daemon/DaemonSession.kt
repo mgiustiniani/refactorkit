@@ -1691,12 +1691,23 @@ class DaemonSession(
                             put(ProtocolPath.serialize(payload.location.path), digest)
                         })
                     }
-                    put("jvmIdentity", buildJsonObject {
-                        put("kind", payload.identity.kind.name.lowercase())
-                        put("ownerBinaryName", payload.identity.ownerBinaryName)
-                        put("memberName", payload.identity.memberName)
-                        put("descriptor", payload.identity.descriptor)
-                    })
+                    payload.identity?.let { identity ->
+                        put("jvmIdentity", buildJsonObject {
+                            put("kind", identity.kind.name.lowercase())
+                            put("ownerBinaryName", identity.ownerBinaryName)
+                            put("memberName", identity.memberName)
+                            put("descriptor", identity.descriptor)
+                        })
+                    }
+                    payload.propertyIdentity?.let { property ->
+                        put("kotlinPropertyIdentity", buildJsonObject {
+                            put("kind", "property")
+                            put("ownerBinaryName", property.ownerBinaryName)
+                            put("propertyName", property.propertyName)
+                            put("descriptor", property.descriptor)
+                            put("symbolId", property.symbolId)
+                        })
+                    }
                 }
                 is KotlinDraftAssistPayload.SignatureHelp -> {
                     put("activeSignature", 0)
@@ -5687,6 +5698,8 @@ class DaemonSession(
                     "kotlinTestDraftSameSourceSetMemberDefinition" to true,
                     "kotlinDraftSameSourceSetTypeDefinition" to true,
                     "kotlinTestDraftSameSourceSetTypeDefinition" to true,
+                    "kotlinDraftSameSourceSetPropertyDefinition" to true,
+                    "kotlinTestDraftSameSourceSetPropertyDefinition" to true,
                     "kotlinDraftLocalJavaDefinition" to true,
                     "kotlinTestDraftMainJavaDefinition" to true,
                     "kotlinDraftSameSourceSetOverlaySignatureHelp" to true,

@@ -457,6 +457,8 @@
           "kotlinTestDraftSameSourceSetMemberDefinition": true,
           "kotlinDraftSameSourceSetTypeDefinition": true,
           "kotlinTestDraftSameSourceSetTypeDefinition": true,
+          "kotlinDraftSameSourceSetPropertyDefinition": true,
+          "kotlinTestDraftSameSourceSetPropertyDefinition": true,
           "kotlinDraftLocalJavaDefinition": true,
           "kotlinTestDraftMainJavaDefinition": true,
           "kotlinImmutableEditorOverlaySignatureHelp": true,

@@ -32,6 +32,13 @@ enum class KotlinDraftDefinitionOrigin(val protocolId: String) {
     LOCAL_JAVA_SAVED("local-java-saved"),
 }
 
+data class KotlinDraftPropertyIdentity(
+    val ownerBinaryName: String,
+    val propertyName: String,
+    val descriptor: String,
+    val symbolId: String,
+)
+
 sealed interface KotlinDraftAssistPayload {
     data class Diagnostics(val path: Path, val items: List<Diagnostic>, val total: Int) : KotlinDraftAssistPayload
     data class AddMissingImport(val path: Path, val qualifiedName: String, val edit: TextEdit) : KotlinDraftAssistPayload
@@ -45,10 +52,15 @@ sealed interface KotlinDraftAssistPayload {
     ) : KotlinDraftAssistPayload
     data class Definition(
         val location: SourceLocation,
-        val identity: JdtJavaJvmIdentity,
+        val identity: JdtJavaJvmIdentity?,
         val savedContentSha256: String? = null,
         val origin: KotlinDraftDefinitionOrigin = KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_DRAFT,
-    ) : KotlinDraftAssistPayload
+        val propertyIdentity: KotlinDraftPropertyIdentity? = null,
+    ) : KotlinDraftAssistPayload {
+        init {
+            require((identity == null) != (propertyIdentity == null)) { "A definition requires exactly one semantic identity" }
+        }
+    }
 }
 
 sealed interface KotlinDraftAssistResult {
@@ -691,6 +703,10 @@ object KotlinDraftAssist {
                     JdtJavaJvmIdentityKind.CALLABLE, owner, declaration.jvmName, declaration.jvmDescriptor,
                 )
             }
+            Symbol.Kind.PROPERTY -> {
+                if (!declaration.isPlainTopLevelVal) return null
+                target.location to null
+            }
             else -> return null
         }
         val targetPath = location.path
@@ -702,7 +718,10 @@ object KotlinDraftAssist {
         } else null
         val origin = if (savedDigest == null) KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_DRAFT
             else KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_SAVED
-        return KotlinDraftAssistPayload.Definition(location, identity, savedDigest, origin)
+        val property = if (identity == null) KotlinDraftPropertyIdentity(
+            owner, target.name, declaration.jvmDescriptor, target.id.value,
+        ) else null
+        return KotlinDraftAssistPayload.Definition(location, identity, savedDigest, origin, property)
     }
 
     private fun upstreamJavaDefinition(

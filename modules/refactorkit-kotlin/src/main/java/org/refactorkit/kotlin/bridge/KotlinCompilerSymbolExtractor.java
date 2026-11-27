@@ -187,7 +187,7 @@ final class KotlinCompilerSymbolExtractor {
                 type instanceof KtClass && ((KtClass) type).hasModifier(KtTokens.DATA_KEYWORD),
                 type.hasModifier(KtTokens.SEALED_KEYWORD),
                 type instanceof KtClass && ((KtClass) type).hasModifier(KtTokens.VALUE_KEYWORD),
-                false, false, false
+                false, false, false, false
             ));
             if (type instanceof KtClass) {
                 KtClass klass = (KtClass) type;
@@ -257,7 +257,7 @@ final class KotlinCompilerSymbolExtractor {
             body == null ? -1 : body.getTextRange().getStartOffset(),
             body == null ? -1 : body.getTextRange().getEndOffset(), simpleIntegerExpressionBody,
             function.getReceiverTypeReference() != null, function.hasModifier(KtTokens.SUSPEND_KEYWORD),
-            false, false, false, false, !jvmName.equals(name), signature.hasExternalHierarchyBoundary()
+            false, false, false, false, !jvmName.equals(name), signature.hasExternalHierarchyBoundary(), false
         ));
         List<KtTypeParameter> typeParameters = function.getTypeParameters();
         for (int index = 0; index < typeParameters.size(); index++) {
@@ -447,7 +447,11 @@ final class KotlinCompilerSymbolExtractor {
             isTopLevelDeclaration(property), sourceTopLevelDeclarationCount(property),
             property.getTextRange().getStartOffset(), property.getTextRange().getEndOffset(), -1, -1, false,
             property.getReceiverTypeReference() != null, false, false, false, false,
-            property.hasDelegate(), false, false
+            property.hasDelegate(), false, false,
+            isTopLevelDeclaration(property) && !property.isVar() && property.hasInitializer() &&
+                property.getGetter() == null && property.getSetter() == null &&
+                property.getReceiverTypeReference() == null && !property.hasModifier(KtTokens.CONST_KEYWORD) &&
+                property.getAnnotationEntries().isEmpty()
         ));
     }
 
@@ -614,6 +618,7 @@ final class KotlinCompilerSymbolExtractor {
         private final boolean delegatedProperty;
         private final boolean jvmNameEffect;
         private final boolean externalHierarchyBoundary;
+        private final boolean plainTopLevelVal;
 
         ExtractedSymbol(
             String identity,
@@ -717,7 +722,7 @@ final class KotlinCompilerSymbolExtractor {
                 containsCallableReference, overrideFamilyId, hierarchyMember, topLevelDeclaration,
                 sourceTopLevelDeclarationCount, declarationStartOffset, declarationEndOffset,
                 bodyStartOffset, bodyEndOffset, simpleIntegerExpressionBody,
-                false, false, false, false, false, false, false, false
+                false, false, false, false, false, false, false, false, false
             );
         }
 
@@ -753,7 +758,8 @@ final class KotlinCompilerSymbolExtractor {
             boolean valueClass,
             boolean delegatedProperty,
             boolean jvmNameEffect,
-            boolean externalHierarchyBoundary
+            boolean externalHierarchyBoundary,
+            boolean plainTopLevelVal
         ) {
             this.identity = identity;
             this.name = name;
@@ -787,6 +793,7 @@ final class KotlinCompilerSymbolExtractor {
             this.delegatedProperty = delegatedProperty;
             this.jvmNameEffect = jvmNameEffect;
             this.externalHierarchyBoundary = externalHierarchyBoundary;
+            this.plainTopLevelVal = plainTopLevelVal;
         }
 
         String identity() { return identity; }
@@ -821,6 +828,7 @@ final class KotlinCompilerSymbolExtractor {
         boolean isDelegatedProperty() { return delegatedProperty; }
         boolean hasJvmNameEffect() { return jvmNameEffect; }
         boolean hasExternalHierarchyBoundary() { return externalHierarchyBoundary; }
+        boolean isPlainTopLevelVal() { return plainTopLevelVal; }
     }
 
     private static final class JvmField {
