@@ -3729,6 +3729,26 @@ AppImage `fe24e28a` passed four scenarios and 40 steps per backend on X11 (`run-
 |The replays verified exact declaration and read selection, three reads reduced to two after a companion edit, both homonyms excluded, stale and out-of-scope refusal, and unchanged source and output bytes.
 AppImage `9d8de853` passed four scenarios and 40 steps per backend on X11 (`run-ADGaIi`) and KWin Wayland (`run-tDaPGq`). All 226 runtime files matched on each backend, and both exited without surviving processes.
 
+|[[kotlin-draft-constructor-property-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Go to Definition from a qualified Kotlin read to a val in the primary constructor of a top-level class in the owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable overlay and an evaluated Maven or Gradle context.
+|The K2 usage binds to the property identity distinct from the constructor parameter. The returned range is the name of the parameter-property in the effective saved or draft source.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-constructor-property`
+|Discover `kotlinDraftSameSourceSetConstructorPropertyDefinition` or `kotlinTestDraftSameSourceSetConstructorPropertyDefinition`. See link:../daemon-protocol.md[the daemon protocol] for the `constructor` property marker and scope.
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `c47165dc5a081f3b6c507e879c9bf87be50c680e2e35cffcafc92323fc54b75c` passed six Cucumber examples, six packaged Maven and Gradle replays and three property-definition regressions on JDK 21.
+|AppImage `60b0bc76` passed four scenarios and 40 steps per backend on X11 (`run-4D7hf7`) and KWin Wayland (`run-GMhtyf`). The 226 runtime files matched on each backend. The tests followed the exact property after moving it, refused after renaming it, preserved saved bytes and build outputs, and left no surviving process.
+
+|[[kotlin-draft-constructor-property-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find usages of a qualified Kotlin primary-constructor val from the shared declaration name or an explicit read in its owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable overlay and an evaluated Maven or Gradle context.
+|K2 distinguishes the property and constructor parameter identities. The daemon selects the property at the shared declaration and reports compiler-bound reads, with effective ranges and digests and partial coverage.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-constructor-property`
+|Discover `kotlinDraftSameSourceSetConstructorPropertyReferences` or `kotlinTestDraftSameSourceSetConstructorPropertyReferences`. See link:../daemon-protocol.md[the daemon protocol] for partial coverage and declaration inclusion.
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `0647eed0a7e9ad885b4280e6676dc1ea2fc76aadd3b29da273b65a62fa1b99fe` passed six Cucumber examples, six packaged Maven and Gradle replays and three property navigation and reference regressions on JDK 21. All 226 runtime files matched.
+|The tests verified three reads reduced to two, one optional declaration, exclusion of named argument labels and homonyms, refusal from a label cursor or stale or foreign overlay, and preservation of source and output bytes.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.

@@ -517,3 +517,18 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-draft-constructor-property-definition-cold |
       | Maven        | test-draft-constructor-property-definition-warm |
       | Gradle multi | test-draft-constructor-property-definition-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-constructor-property
+  Scenario Outline: Kotlin draft references bind a constructor property
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon finds Kotlin draft property usages with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                            |
+      | Maven        | constructor-main                                |
+      | Gradle multi | constructor-main                                |
+      | Maven        | test-draft-references-constructor-property-cold |
+      | Gradle multi | test-draft-references-constructor-property-cold |
+      | Maven        | test-draft-references-constructor-property-warm |
+      | Gradle multi | test-draft-references-constructor-property-warm |

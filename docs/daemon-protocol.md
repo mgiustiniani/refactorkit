@@ -739,6 +739,16 @@ The same partial coverage, ranges, digests and overlay authority apply.
 The search excludes homonyms with a different declaration identity.
 See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-member-property-references).
 
+Discover `kotlinDraftSameSourceSetConstructorPropertyReferences` in MAIN
+or `kotlinTestDraftSameSourceSetConstructorPropertyReferences` in TEST
+for the qualified primary-constructor `val` shape described below. Select
+the property name in the primary constructor or an explicit K2-bound read.
+At the shared declaration token the query selects the property identity.
+Named constructor argument labels retain a separate parameter identity.
+The same partial coverage, overlay authority and digests apply.
+`includeDeclaration` includes the shared declaration range once.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-constructor-property-references).
+
 Discover `kotlinDraftDownstreamMainTypeReferences` for a Kotlin MAIN class
 declared in the captured library buffer and used by one direct evaluated
 MAIN consumer. Include at least one Kotlin buffer from each source set.
@@ -774,6 +784,16 @@ class-body properties with default accessors. Constructor properties,
 overrides, custom accessors, delegated and extension properties are outside
 that scope. The top-level property response continues to omit the marker.
 See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-member-property-definition).
+
+Discover `kotlinDraftSameSourceSetConstructorPropertyDefinition` in MAIN
+or `kotlinTestDraftSameSourceSetConstructorPropertyDefinition` in TEST
+for a qualified read of a `val` declared in the primary constructor of a
+top-level Kotlin class. The result uses `propertyDeclarationKind: "constructor"`
+and returns the range of the parameter-property name. The JVM owner, property
+descriptor, source digest and overlay authority follow the other property
+results. The qualified shape has the standard accessor and excludes
+ordinary parameters, `var`, overrides, annotated properties and varargs.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-constructor-property-definition).
 
 Discover `kotlinDraftSavedUpstreamJavaDefinition` for a Kotlin MAIN
 draft calling a public static method in its direct Java-only MAIN

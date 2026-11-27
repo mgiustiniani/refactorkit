@@ -132,6 +132,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-constructor-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-top-level-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-member-property or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-constructor-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-main-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-a-saved-source-in-the-owning-source-set or " +
@@ -1009,6 +1010,7 @@ class KotlinDraftAssistSteps {
         when (mode) {
             "main" -> verifyMainDraftReferences(DraftReferenceTarget.PROPERTY)
             "member-main" -> verifyMainDraftReferences(DraftReferenceTarget.MEMBER_PROPERTY)
+            "constructor-main" -> verifyMainDraftReferences(DraftReferenceTarget.CONSTRUCTOR_PROPERTY)
             else -> savedKotlinTestReads(mode)
         }
     }
@@ -1018,6 +1020,7 @@ class KotlinDraftAssistSteps {
         MEMBER("Member"),
         PROPERTY("Property"),
         MEMBER_PROPERTY("MemberProperty"),
+        CONSTRUCTOR_PROPERTY("ConstructorProperty"),
     }
 
     private fun verifyMainDraftReferences(target: DraftReferenceTarget) {
@@ -1038,18 +1041,24 @@ class KotlinDraftAssistSteps {
         testProbe: String = "",
     ): (DaemonSession, JsonObject) -> Unit {
         val member = target == DraftReferenceTarget.MEMBER
-        val memberProperty = target == DraftReferenceTarget.MEMBER_PROPERTY
-        val property = target == DraftReferenceTarget.PROPERTY || memberProperty
+        val constructorProperty = target == DraftReferenceTarget.CONSTRUCTOR_PROPERTY
+        val classProperty = target == DraftReferenceTarget.MEMBER_PROPERTY || constructorProperty
+        val property = target == DraftReferenceTarget.PROPERTY || classProperty
         val pkg = Files.readAllLines(source).first()
         val name = "overlayOffer"
         val owner = "UsageTarget"
-        val callee = if (member || memberProperty) "$owner().$name" else name
+        val callee = when {
+            constructorProperty -> "$owner(7).$name"
+            member || classProperty -> "$owner().$name"
+            else -> name
+        }
         fun access(argument: Int) = if (property) callee else "$callee($argument)"
         val declaration = when (target) {
             DraftReferenceTarget.FUNCTION -> "fun $name(value: Int): Int = $body"
             DraftReferenceTarget.MEMBER -> "class $owner { fun $name(value: Int): Int = $body"
             DraftReferenceTarget.PROPERTY -> "val /* 😀 */ $name: Int = 7"
             DraftReferenceTarget.MEMBER_PROPERTY -> "class $owner { val /* 😀 */ $name: Int = 7 }"
+            DraftReferenceTarget.CONSTRUCTOR_PROPERTY -> "class $owner(val /* 😀 */ $name: Int)"
         }
         val overload = if (property) "class Shadow { val $name = 99 }" else "fun $name(value: String): String = value"
         val active = source.resolveSibling("ReferenceActive.kt")
@@ -1065,12 +1074,13 @@ class KotlinDraftAssistSteps {
         Files.writeString(saved, savedContent)
         val activeCall = "val activeCaller = /* 😀 */ ${access(1)}"
         val unrelated = when (target) {
-            DraftReferenceTarget.MEMBER_PROPERTY -> "Shadow().$name + $name"
+            DraftReferenceTarget.MEMBER_PROPERTY, DraftReferenceTarget.CONSTRUCTOR_PROPERTY -> "Shadow().$name + $name"
             DraftReferenceTarget.PROPERTY -> "Shadow().$name"
             else -> "$callee(\"string\")"
         }
-        val topLevelHomonym = if (memberProperty) "val $name = 17\n" else ""
-        val activeDraft = "$activeSaved$activeCall\n${topLevelHomonym}val unrelated = $unrelated\n$testProbe"
+        val topLevelHomonym = if (classProperty) "val $name = 17\n" else ""
+        val namedConstructor = if (constructorProperty) "val namedConstructor = $owner($name = 10)\n" else ""
+        val activeDraft = "$activeSaved$activeCall\n${topLevelHomonym}val unrelated = $unrelated\n$namedConstructor$testProbe"
         val peerCall = "val draftPeer = /* 😀 */ ${access(2)}"
         val peerOther = "val draftOther = /* 😀 */ $callee(\"other\")"
         val retainedOverload = if (member) "$peerOther\n" else ""
@@ -1148,6 +1158,14 @@ class KotlinDraftAssistSteps {
                 verify(request(peerRemoved, 18, includeDeclaration = true),
                     listOf(location(active, 1, declaration), activeLocation, savedLocation),
                     mapOf(active to activeDraft, saved to savedContent), 3)
+            }
+            if (constructorProperty) {
+                val row = activeDraft.lineSequence().indexOfFirst { it.startsWith("val namedConstructor") }
+                val named = JsonObject(request(peerRemoved, 18) + ("position" to position(namedConstructor.indexOf(name), row)))
+                val denied = daemon.dispatch("intelligence.query", named).jsonObject
+                assertEquals(JsonPrimitive("refused"), denied["status"], denied.toString())
+                assertEquals(JsonPrimitive("kotlin.draftReferencesUnavailable"), denied.getValue("error").jsonObject["code"])
+                assertFalse("references" in denied)
             }
             val stale = daemon.dispatch("intelligence.query",
                 JsonObject(request(peerRemoved, 18) + ("expectedOverlayHash" to beforeRemoval.getValue("overlayHash")))).jsonObject
@@ -3755,6 +3773,7 @@ class KotlinDraftAssistSteps {
             }
         } else null
         val testDraftPropertyReferences = when {
+            case.startsWith("test-draft-references-constructor-property-") -> DraftReferenceTarget.CONSTRUCTOR_PROPERTY
             case.startsWith("test-draft-references-member-property-") -> DraftReferenceTarget.MEMBER_PROPERTY
             case.startsWith("test-draft-references-property-") -> DraftReferenceTarget.PROPERTY
             else -> null

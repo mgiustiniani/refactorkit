@@ -613,7 +613,8 @@ object KotlinDraftAssist {
         val selectedIds = selectedUsages.map { it.targetId }.toSet()
         val symbols = compiler.symbols?.symbols ?: return null
         val selected = symbols.filter { it.id in selectedIds || contains(it.location, path, point) }
-        val target = selected.map { symbol ->
+        val constructorProperty = if (selectedUsages.isEmpty()) constructorPropertyDeclaration(compiler, selected) else null
+        val target = constructorProperty ?: selected.map { symbol ->
             if (symbol.kind != Symbol.Kind.CONSTRUCTOR) symbol
             else {
                 val owner = compiler.declarations[symbol.id]?.jvmOwner ?: return null
@@ -629,8 +630,7 @@ object KotlinDraftAssist {
                 setOf(target.id)
             }
             Symbol.Kind.PROPERTY -> {
-                val kind = declaration.plainValKind ?: return null
-                if (kind == KotlinPlainValKind.CONSTRUCTOR) return null
+                if (declaration.plainValKind == null) return null
                 if (!declaration.isTopLevelDeclaration) {
                     if (!isOwnedClassMember(compiler, target)) return null
                     if (!contains(target.location, path, point) &&
@@ -658,6 +658,22 @@ object KotlinDraftAssist {
         val paths = uses.mapTo(mutableSetOf(path, target.location.path)) { it.path }
         if (MixedKotlinReadService.draftScopeRefusal(snapshot, path, paths) != null) return null
         return referencePayload(snapshot, uses + listOfNotNull(target.location.takeIf { includeDeclaration }), limit)
+    }
+
+    private fun constructorPropertyDeclaration(
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        candidates: List<Symbol>,
+    ): Symbol? {
+        if (candidates.size != 2) return null
+        val property = candidates.singleOrNull { it.kind == Symbol.Kind.PROPERTY } ?: return null
+        val parameter = candidates.singleOrNull { it.kind == Symbol.Kind.PARAMETER } ?: return null
+        val propertyEvidence = compiler.declarations[property.id] ?: return null
+        val parameterEvidence = compiler.declarations[parameter.id] ?: return null
+        return property.takeIf {
+            propertyEvidence.plainValKind == KotlinPlainValKind.CONSTRUCTOR &&
+                parameter.location == property.location && parameter.name == property.name &&
+                parameterEvidence.jvmName == "<init>" && parameterEvidence.jvmOwner == propertyEvidence.jvmOwner
+        }
     }
 
     internal fun referencePayload(
