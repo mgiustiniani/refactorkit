@@ -37,6 +37,8 @@ import org.jetbrains.kotlin.fir.expressions.FirImplicitInvokeCall;
 import org.jetbrains.kotlin.fir.expressions.FirIntegerLiteralOperatorCall;
 import org.jetbrains.kotlin.fir.expressions.FirNamedArgumentExpression;
 import org.jetbrains.kotlin.fir.expressions.FirResolvedQualifier;
+import org.jetbrains.kotlin.fir.expressions.FirQualifiedAccessExpression;
+import org.jetbrains.kotlin.fir.expressions.FirVariableAssignment;
 import org.jetbrains.kotlin.fir.expressions.impl.FirResolvedArgumentList;
 import org.jetbrains.kotlin.fir.pipeline.FirResult;
 import org.jetbrains.kotlin.fir.pipeline.ModuleCompilerAnalyzedOutput;
@@ -44,6 +46,7 @@ import org.jetbrains.kotlin.fir.scopes.jvm.SignatureUtilsKt;
 import org.jetbrains.kotlin.fir.java.declarations.FirJavaField;
 import org.jetbrains.kotlin.fir.references.FirResolvedCallableReference;
 import org.jetbrains.kotlin.fir.references.FirResolvedNamedReference;
+import org.jetbrains.kotlin.fir.references.FirReference;
 import org.jetbrains.kotlin.fir.resolve.LookupTagUtilsKt;
 import org.jetbrains.kotlin.fir.types.AbbreviatedTypeAttributeKt;
 import org.jetbrains.kotlin.fir.types.ConeClassLikeType;
@@ -69,6 +72,7 @@ import org.jetbrains.kotlin.name.ClassId;
 import org.jetbrains.kotlin.name.FqName;
 import org.jetbrains.kotlin.name.Name;
 import org.jetbrains.kotlin.load.java.JvmAbi;
+import org.jetbrains.kotlin.lexer.KtTokens;
 import org.jetbrains.kotlin.load.kotlin.JvmPackagePartSource;
 import org.jetbrains.kotlin.resolve.jvm.JvmClassName;
 import org.jetbrains.kotlin.serialization.deserialization.descriptors.DeserializedContainerSource;
@@ -95,6 +99,8 @@ import org.jetbrains.kotlin.psi.KtOperationReferenceExpression;
 import org.jetbrains.kotlin.psi.KtParameter;
 import org.jetbrains.kotlin.psi.KtProperty;
 import org.jetbrains.kotlin.psi.KtPropertyAccessor;
+import org.jetbrains.kotlin.psi.KtQualifiedExpression;
+import org.jetbrains.kotlin.psi.KtUnaryExpression;
 import org.jetbrains.kotlin.psi.KtSimpleNameExpression;
 import org.jetbrains.kotlin.psi.KtTypeReference;
 import org.jetbrains.kotlin.psi.KtTypeParameter;
@@ -234,6 +240,7 @@ final class KotlinCompilerUsageExtractor {
             for (ModuleCompilerAnalyzedOutput output : result.getOutputs()) {
                 for (org.jetbrains.kotlin.fir.declarations.FirFile file : output.getFir()) file.accept(typeParameterVisitor);
             }
+            Set<FirReference> assignmentTargets = new HashSet<FirReference>();
             FirVisitorVoid visitor = new FirVisitorVoid() {
                 @Override public void visitElement(FirElement element) { element.acceptChildren(this); }
                 @Override public Object visitElement(FirElement element, Object ignored) {
@@ -246,9 +253,20 @@ final class KotlinCompilerUsageExtractor {
                     }
                     declaration.acceptChildren(this);
                 }
+                @Override public void visitVariableAssignment(FirVariableAssignment assignment) {
+                    FirReference reference = assignment.getLValue() instanceof FirQualifiedAccessExpression
+                        ? ((FirQualifiedAccessExpression) assignment.getLValue()).getCalleeReference() : null;
+                    boolean added = reference != null && assignmentTargets.add(reference);
+                    try {
+                        assignment.acceptChildren(this);
+                    } finally {
+                        if (added) assignmentTargets.remove(reference);
+                    }
+                }
                 @Override public void visitResolvedNamedReference(FirResolvedNamedReference reference) {
                     callableReferences.record(reference, declarationTargets);
-                    collectNamedReference(reference, declarationTargets, importAliases, identities, usages, externalFields);
+                    collectNamedReference(reference, declarationTargets, importAliases, identities, usages, externalFields,
+                        assignmentTargets.contains(reference));
                     reference.acceptChildren(this);
                 }
                 @Override public void visitResolvedCallableReference(FirResolvedCallableReference reference) {
@@ -691,7 +709,8 @@ final class KotlinCompilerUsageExtractor {
         Map<String, String> importAliases,
         Set<String> identities,
         List<ExtractedUsage> usages,
-        ExternalJavaFields externalFields
+        ExternalJavaFields externalFields,
+        boolean assignmentTarget
     ) {
         KtSourceElement usageSource = reference.getSource();
         KtSourceElement targetSource = reference.getResolvedSymbol().getSource();
@@ -833,7 +852,37 @@ final class KotlinCompilerUsageExtractor {
             }
             return;
         }
-        addUsage(usageIdentifier, target, identities, usages);
+        PropertyAccess access = target.plainPropertyKind() == KotlinCompilerSymbolExtractor.PlainPropertyKind.MUTABLE_MEMBER
+            ? mutablePropertyAccess((KtSimpleNameExpression) usagePsi, assignmentTarget) : PropertyAccess.NONE;
+        addUsage(usageIdentifier, target, identities, usages, access);
+    }
+
+    private static PropertyAccess mutablePropertyAccess(KtSimpleNameExpression name, boolean assignmentTarget) {
+        PsiElement expression = name;
+        PsiElement parent = expression.getParent();
+        if (parent instanceof KtQualifiedExpression && ((KtQualifiedExpression) parent).getSelectorExpression() == expression) {
+            expression = parent;
+            parent = expression.getParent();
+        }
+        while (parent instanceof KtParenthesizedExpression && ((KtParenthesizedExpression) parent).getExpression() == expression) {
+            expression = parent;
+            parent = expression.getParent();
+        }
+        if (parent instanceof KtBinaryExpression) {
+            KtBinaryExpression binary = (KtBinaryExpression) parent;
+            if (binary.getLeft() == expression && KtTokens.ALL_ASSIGNMENTS.contains(binary.getOperationToken())) {
+                return binary.getOperationToken() == KtTokens.EQ && assignmentTarget
+                    ? PropertyAccess.WRITE : PropertyAccess.UNSUPPORTED;
+            }
+        }
+        if (parent instanceof KtUnaryExpression) {
+            KtUnaryExpression unary = (KtUnaryExpression) parent;
+            if (unary.getBaseExpression() == expression &&
+                (unary.getOperationToken() == KtTokens.PLUSPLUS || unary.getOperationToken() == KtTokens.MINUSMINUS)) {
+                return PropertyAccess.UNSUPPORTED;
+            }
+        }
+        return assignmentTarget ? PropertyAccess.UNSUPPORTED : PropertyAccess.READ;
     }
 
     private static void addResolvedFunctionUsage(
@@ -1140,6 +1189,16 @@ final class KotlinCompilerUsageExtractor {
         Set<String> identities,
         List<ExtractedUsage> usages
     ) {
+        addUsage(identifier, target, identities, usages, PropertyAccess.NONE);
+    }
+
+    private static void addUsage(
+        PsiElement identifier,
+        KotlinCompilerSymbolExtractor.ExtractedSymbol target,
+        Set<String> identities,
+        List<ExtractedUsage> usages,
+        PropertyAccess access
+    ) {
         if (!(identifier.getContainingFile() instanceof KtFile)) throw failure("kotlin.usageLocationUnavailable");
         Path path = canonicalPath((KtFile) identifier.getContainingFile());
         int start = identifier.getTextRange().getStartOffset();
@@ -1147,7 +1206,7 @@ final class KotlinCompilerUsageExtractor {
         String identity = path + "\u0000" + start + "\u0000" + end + "\u0000" + target.identity();
         if (!identities.add(identity)) return;
         if (usages.size() >= MAX_USAGES) throw failure("kotlin.usageLimitExceeded");
-        usages.add(new ExtractedUsage(path.toString(), target.identity(), identifier.getText(), start, end));
+        usages.add(new ExtractedUsage(path.toString(), target.identity(), identifier.getText(), start, end, access));
     }
 
     private static void addExternalUsage(
@@ -1467,6 +1526,8 @@ final class KotlinCompilerUsageExtractor {
         return new KotlinCompilerSymbolExtractor.SymbolExtractionException(code);
     }
 
+    enum PropertyAccess { NONE, READ, WRITE, UNSUPPORTED }
+
     static final class ExtractedUsage {
         private final String path;
         private final String targetIdentity;
@@ -1474,7 +1535,16 @@ final class KotlinCompilerUsageExtractor {
         private final int startOffset;
         private final int endOffset;
 
+        private final PropertyAccess propertyAccess;
+
         private ExtractedUsage(String path, String targetIdentity, String selectionText, int startOffset, int endOffset) {
+            this(path, targetIdentity, selectionText, startOffset, endOffset, PropertyAccess.NONE);
+        }
+
+        private ExtractedUsage(
+            String path, String targetIdentity, String selectionText, int startOffset, int endOffset, PropertyAccess propertyAccess
+        ) {
+            this.propertyAccess = propertyAccess;
             this.path = path;
             this.targetIdentity = targetIdentity;
             this.selectionText = selectionText;
@@ -1487,5 +1557,6 @@ final class KotlinCompilerUsageExtractor {
         String selectionText() { return selectionText; }
         int startOffset() { return startOffset; }
         int endOffset() { return endOffset; }
+        PropertyAccess propertyAccess() { return propertyAccess; }
     }
 }

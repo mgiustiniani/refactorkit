@@ -195,7 +195,7 @@ public final class KotlinCompilerBridgeMain {
                 .append(",\"sealedClass\":").append(symbol.isSealedClass())
                 .append(",\"valueClass\":").append(symbol.isValueClass())
                 .append(",\"delegatedProperty\":").append(symbol.isDelegatedProperty())
-                .append(",\"plainValKind\":\"").append(symbol.plainValKind().name()).append('"')
+                .append(",\"plainPropertyKind\":\"").append(symbol.plainPropertyKind().name()).append('"')
                 .append(",\"jvmNameEffect\":").append(symbol.hasJvmNameEffect())
                 .append(",\"externalHierarchyBoundary\":").append(symbol.hasExternalHierarchyBoundary())
                 .append(",\"startOffset\":").append(symbol.startOffset())
@@ -219,7 +219,8 @@ public final class KotlinCompilerBridgeMain {
                 .append("\",\"targetIdentity\":\"").append(escape(usage.targetIdentity()))
                 .append("\",\"selectionText\":\"").append(escape(usage.selectionText()))
                 .append("\",\"startOffset\":").append(usage.startOffset())
-                .append(",\"endOffset\":").append(usage.endOffset()).append('}');
+                .append(",\"endOffset\":").append(usage.endOffset())
+                .append(",\"propertyAccess\":\"").append(usage.propertyAccess().name()).append("\"}");
         }
         json.append(']');
     }

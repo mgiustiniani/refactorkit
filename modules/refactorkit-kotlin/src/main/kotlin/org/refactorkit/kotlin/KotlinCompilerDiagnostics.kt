@@ -56,9 +56,12 @@ data class KotlinCompilerDiagnosticsAttestation(
     val ephemeralClasspathHash: String = "",
 )
 
+enum class KotlinCompilerPropertyAccess { READ, WRITE, UNSUPPORTED }
+
 data class KotlinCompilerResolvedUsage(
     val targetId: SymbolId,
     val location: SourceLocation,
+    val propertyAccess: KotlinCompilerPropertyAccess? = null,
 )
 
 data class KotlinCompilerCallableReference(val targetId: SymbolId?, val location: SourceLocation)
@@ -84,7 +87,7 @@ data class KotlinCompilerExternalFieldUsage(
 
 enum class KotlinDeclarationVisibility { PUBLIC, INTERNAL, PROTECTED, PRIVATE }
 
-enum class KotlinPlainValKind { TOP_LEVEL, MEMBER, CONSTRUCTOR }
+enum class KotlinPlainPropertyKind { TOP_LEVEL, MEMBER, CONSTRUCTOR, MUTABLE_MEMBER }
 
 data class KotlinCompilerDeclarationEvidence(
     val id: SymbolId,
@@ -110,7 +113,7 @@ data class KotlinCompilerDeclarationEvidence(
     val isSealedClass: Boolean = false,
     val isValueClass: Boolean = false,
     val isDelegatedProperty: Boolean = false,
-    val plainValKind: KotlinPlainValKind? = null,
+    val plainPropertyKind: KotlinPlainPropertyKind? = null,
     val hasJvmNameEffect: Boolean = false,
     val hasExternalHierarchyBoundary: Boolean = false,
 )
@@ -879,9 +882,9 @@ class KotlinCompilerDiagnostics private constructor(
                 ?: error("Kotlin compiler value-class evidence is missing")
             val isDelegatedProperty = value.boolean("delegatedProperty")
                 ?: error("Kotlin compiler delegated-property evidence is missing")
-            val plainValKind = value.string("plainValKind").let { shape ->
+            val plainPropertyKind = value.string("plainPropertyKind").let { shape ->
                 if (shape == "NONE") null
-                else KotlinPlainValKind.entries.singleOrNull { it.name == shape }
+                else KotlinPlainPropertyKind.entries.singleOrNull { it.name == shape }
                     ?: error("Kotlin compiler plain property evidence is invalid")
             }
             val hasJvmNameEffect = value.boolean("jvmNameEffect")
@@ -892,8 +895,8 @@ class KotlinCompilerDiagnostics private constructor(
                 (!isSuspendFunction || kind == Symbol.Kind.FUNCTION) &&
                 (!(isDataClass || isSealedClass || isValueClass) || kind == Symbol.Kind.CLASS) &&
                 (!isDelegatedProperty || kind == Symbol.Kind.PROPERTY) &&
-                (plainValKind == null || (kind == Symbol.Kind.PROPERTY && !isDelegatedProperty && !hasExtensionReceiver &&
-                    (plainValKind == KotlinPlainValKind.TOP_LEVEL) == isTopLevelDeclaration)) &&
+                (plainPropertyKind == null || (kind == Symbol.Kind.PROPERTY && !isDelegatedProperty && !hasExtensionReceiver &&
+                    (plainPropertyKind == KotlinPlainPropertyKind.TOP_LEVEL) == isTopLevelDeclaration)) &&
                 (!hasJvmNameEffect || (kind == Symbol.Kind.FUNCTION && jvmName != name)) &&
                 (!hasExternalHierarchyBoundary || (kind == Symbol.Kind.FUNCTION && isHierarchyMember))) {
                 "Kotlin compiler advanced-shape evidence is invalid"
@@ -953,7 +956,7 @@ class KotlinCompilerDiagnostics private constructor(
                     isSealedClass = isSealedClass,
                     isValueClass = isValueClass,
                     isDelegatedProperty = isDelegatedProperty,
-                    plainValKind = plainValKind,
+                    plainPropertyKind = plainPropertyKind,
                     hasJvmNameEffect = hasJvmNameEffect,
                     hasExternalHierarchyBoundary = hasExternalHierarchyBoundary,
                 )) == null) {
@@ -1018,6 +1021,14 @@ class KotlinCompilerDiagnostics private constructor(
                     MAX_SYMBOL_NAME_CHARS + MAX_JVM_DESCRIPTOR_CHARS)
             } ?: throw SymbolPayloadException("kotlin.compilerUsageTargetEncodingInvalid")
             val targetId = identityIds[targetIdentity]
+            val propertyAccess = value.string("propertyAccess").let { encodedAccess ->
+                if (encodedAccess == "NONE") null
+                else KotlinCompilerPropertyAccess.entries.singleOrNull { it.name == encodedAccess }
+                    ?: throw SymbolPayloadException("kotlin.compilerPropertyAccessInvalid")
+            }
+            if (propertyAccess != null && (callableReference || targetId == null || "#property:" !in targetIdentity)) {
+                throw SymbolPayloadException("kotlin.compilerPropertyAccessInvalid")
+            }
             val externalTypeIdentity = targetIdentity.removePrefix(EXTERNAL_JVM_TYPE_PREFIX).takeIf {
                 targetId == null && targetIdentity.startsWith(EXTERNAL_JVM_TYPE_PREFIX) &&
                     it.length in 1..MAX_SYMBOL_IDENTITY_CHARS && SYMBOL_IDENTITY.matches(it)
@@ -1116,7 +1127,7 @@ class KotlinCompilerDiagnostics private constructor(
                     }
                     checkNotNull(references).add(KotlinCompilerCallableReference(targetId, location))
                 }
-                targetId != null -> internal += KotlinCompilerResolvedUsage(targetId, location)
+                targetId != null -> internal += KotlinCompilerResolvedUsage(targetId, location, propertyAccess)
                 externalTypeIdentity != null -> externalTypes += KotlinCompilerExternalTypeUsage(externalTypeIdentity, location)
                 externalFieldIdentity != null -> {
                     val (owner, name, descriptor) = externalFieldIdentity
@@ -1582,10 +1593,10 @@ class KotlinCompilerDiagnostics private constructor(
         private val JVM_FIELD_DESCRIPTOR = Regex("\\[*(?:[BCDFIJSZ]|L[A-Za-z0-9_$/]+;)")
         private val KOTLIN_OVERRIDE_FAMILY = Regex("kotlin-override-family-v1:[0-9a-f]{64}")
         private val SYMBOL_FIELDS = setOf(
-            "identity", "name", "kind", "path", "owner", "jvmName", "descriptor", "selectionText", "visibility", "companion", "topLevelFunction", "movePlainFunction", "containsCallableReference", "overrideFamilyId", "hierarchyMember", "topLevelDeclaration", "sourceTopLevelDeclarationCount", "declarationStartOffset", "declarationEndOffset", "bodyStartOffset", "bodyEndOffset", "simpleIntegerExpressionBody", "extensionReceiver", "suspendFunction", "dataClass", "sealedClass", "valueClass", "delegatedProperty", "plainValKind", "jvmNameEffect", "externalHierarchyBoundary", "startOffset", "endOffset",
+            "identity", "name", "kind", "path", "owner", "jvmName", "descriptor", "selectionText", "visibility", "companion", "topLevelFunction", "movePlainFunction", "containsCallableReference", "overrideFamilyId", "hierarchyMember", "topLevelDeclaration", "sourceTopLevelDeclarationCount", "declarationStartOffset", "declarationEndOffset", "bodyStartOffset", "bodyEndOffset", "simpleIntegerExpressionBody", "extensionReceiver", "suspendFunction", "dataClass", "sealedClass", "valueClass", "delegatedProperty", "plainPropertyKind", "jvmNameEffect", "externalHierarchyBoundary", "startOffset", "endOffset",
         )
         private val USAGE_FIELDS = setOf(
-            "path", "targetIdentity", "selectionText", "startOffset", "endOffset",
+            "path", "targetIdentity", "selectionText", "startOffset", "endOffset", "propertyAccess",
         )
         private val SYMBOL_KINDS = setOf(
             Symbol.Kind.CLASS,

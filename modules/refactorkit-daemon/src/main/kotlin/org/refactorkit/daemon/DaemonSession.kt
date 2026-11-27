@@ -127,7 +127,7 @@ import org.refactorkit.java.JavaJdtHoverProjection
 import org.refactorkit.java.JavaJdtReferencesProjection
 import org.refactorkit.java.JdtJavaAnalysisCache
 import org.refactorkit.kotlin.KotlinAdapterRegistration
-import org.refactorkit.kotlin.KotlinPlainValKind
+import org.refactorkit.kotlin.KotlinPlainPropertyKind
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinCompilerSymbolsResult
@@ -1702,9 +1702,13 @@ class DaemonSession(
                     }
                     payload.propertyIdentity?.let { property ->
                         when (property.declarationKind) {
-                            KotlinPlainValKind.TOP_LEVEL -> Unit
-                            KotlinPlainValKind.MEMBER -> put("propertyDeclarationKind", "member")
-                            KotlinPlainValKind.CONSTRUCTOR -> put("propertyDeclarationKind", "constructor")
+                            KotlinPlainPropertyKind.TOP_LEVEL -> Unit
+                            KotlinPlainPropertyKind.MEMBER -> put("propertyDeclarationKind", "member")
+                            KotlinPlainPropertyKind.CONSTRUCTOR -> put("propertyDeclarationKind", "constructor")
+                            KotlinPlainPropertyKind.MUTABLE_MEMBER -> {
+                                put("propertyDeclarationKind", "member")
+                                put("propertyMutability", "var")
+                            }
                         }
                         put("kotlinPropertyIdentity", buildJsonObject {
                             put("kind", "property")
@@ -5712,9 +5716,11 @@ class DaemonSession(
                     "kotlinTestDraftSameSourceSetTypeDefinition" to true,
                     "kotlinDraftSameSourceSetPropertyDefinition" to true,
                     "kotlinDraftSameSourceSetMemberPropertyDefinition" to true,
+                    "kotlinDraftSameSourceSetMutablePropertyDefinition" to true,
                     "kotlinDraftSameSourceSetConstructorPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetMemberPropertyDefinition" to true,
+                    "kotlinTestDraftSameSourceSetMutablePropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetConstructorPropertyDefinition" to true,
                     "kotlinDraftLocalJavaDefinition" to true,
                     "kotlinTestDraftMainJavaDefinition" to true,

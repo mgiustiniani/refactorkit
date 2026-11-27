@@ -17,7 +17,8 @@ import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
-import org.refactorkit.kotlin.KotlinPlainValKind
+import org.refactorkit.kotlin.KotlinCompilerPropertyAccess
+import org.refactorkit.kotlin.KotlinPlainPropertyKind
 import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -38,7 +39,7 @@ data class KotlinDraftPropertyIdentity(
     val propertyName: String,
     val descriptor: String,
     val symbolId: String,
-    val declarationKind: KotlinPlainValKind,
+    val declarationKind: KotlinPlainPropertyKind,
 )
 
 sealed interface KotlinDraftAssistPayload {
@@ -630,7 +631,8 @@ object KotlinDraftAssist {
                 setOf(target.id)
             }
             Symbol.Kind.PROPERTY -> {
-                if (declaration.plainValKind == null) return null
+                val kind = declaration.plainPropertyKind ?: return null
+                if (kind == KotlinPlainPropertyKind.MUTABLE_MEMBER) return null
                 if (!declaration.isTopLevelDeclaration) {
                     if (!isOwnedClassMember(compiler, target)) return null
                     if (!contains(target.location, path, point) &&
@@ -670,7 +672,7 @@ object KotlinDraftAssist {
         val propertyEvidence = compiler.declarations[property.id] ?: return null
         val parameterEvidence = compiler.declarations[parameter.id] ?: return null
         return property.takeIf {
-            propertyEvidence.plainValKind == KotlinPlainValKind.CONSTRUCTOR &&
+            propertyEvidence.plainPropertyKind == KotlinPlainPropertyKind.CONSTRUCTOR &&
                 parameter.location == property.location && parameter.name == property.name &&
                 parameterEvidence.jvmName == "<init>" && parameterEvidence.jvmOwner == propertyEvidence.jvmOwner
         }
@@ -734,7 +736,10 @@ object KotlinDraftAssist {
                 )
             }
             Symbol.Kind.PROPERTY -> {
-                if (declaration.plainValKind == null) return null
+                val kind = declaration.plainPropertyKind ?: return null
+                if (kind == KotlinPlainPropertyKind.MUTABLE_MEMBER &&
+                    usage.propertyAccess !in setOf(KotlinCompilerPropertyAccess.READ, KotlinCompilerPropertyAccess.WRITE)
+                ) return null
                 if (!declaration.isTopLevelDeclaration &&
                     (!isOwnedClassMember(compiler, target) || !draftPropertyReceiverAt(overlay, usage.location))
                 ) return null
@@ -752,7 +757,7 @@ object KotlinDraftAssist {
         val origin = if (savedDigest == null) KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_DRAFT
             else KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_SAVED
         val property = if (identity == null) KotlinDraftPropertyIdentity(
-            owner, target.name, declaration.jvmDescriptor, target.id.value, requireNotNull(declaration.plainValKind),
+            owner, target.name, declaration.jvmDescriptor, target.id.value, requireNotNull(declaration.plainPropertyKind),
         ) else null
         return KotlinDraftAssistPayload.Definition(location, identity, savedDigest, origin, property)
     }
