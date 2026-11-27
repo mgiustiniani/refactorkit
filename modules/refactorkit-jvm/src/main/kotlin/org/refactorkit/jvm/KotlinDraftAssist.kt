@@ -625,6 +625,10 @@ object KotlinDraftAssist {
                 ) return null
                 setOf(target.id)
             }
+            Symbol.Kind.PROPERTY -> {
+                if (!declaration.isPlainTopLevelVal) return null
+                setOf(target.id)
+            }
             Symbol.Kind.CLASS -> {
                 if (!declaration.isTopLevelDeclaration) return null
                 val constructor = symbols.singleOrNull {

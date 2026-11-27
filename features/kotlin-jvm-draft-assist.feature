@@ -457,3 +457,18 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-draft-property-definition-cold |
       | Maven        | test-draft-property-definition-warm |
       | Gradle multi | test-draft-property-definition-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-top-level-property
+  Scenario Outline: Kotlin draft references bind a top-level property
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon finds Kotlin draft property usages with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                |
+      | Maven        | main                                |
+      | Gradle multi | main                                |
+      | Maven        | test-draft-references-property-cold |
+      | Gradle multi | test-draft-references-property-cold |
+      | Maven        | test-draft-references-property-warm |
+      | Gradle multi | test-draft-references-property-warm |

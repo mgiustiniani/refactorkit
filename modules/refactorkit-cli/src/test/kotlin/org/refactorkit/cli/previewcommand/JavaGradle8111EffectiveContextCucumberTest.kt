@@ -128,6 +128,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-type-hierarchy-uses-the-owning-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-call-hierarchy-uses-the-owning-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-top-level-property or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-top-level-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-main-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-a-saved-source-in-the-owning-source-set or " +
@@ -998,12 +999,24 @@ class KotlinDraftAssistSteps {
     }
 
     @When("the daemon finds Kotlin MAIN references across draft and saved files")
-    fun mainDraftReferences() = verifyMainDraftReferences(member = false)
+    fun mainDraftReferences() = verifyMainDraftReferences(DraftReferenceTarget.FUNCTION)
 
-    private fun verifyMainDraftReferences(member: Boolean) {
+    @When("the daemon finds Kotlin draft property usages with {string} evidence")
+    fun draftPropertyReferences(mode: String) {
+        if (mode == "main") verifyMainDraftReferences(DraftReferenceTarget.PROPERTY)
+        else savedKotlinTestReads(mode)
+    }
+
+    private enum class DraftReferenceTarget(val capabilitySuffix: String) {
+        FUNCTION(""),
+        MEMBER("Member"),
+        PROPERTY("Property"),
+    }
+
+    private fun verifyMainDraftReferences(target: DraftReferenceTarget) {
         prepareSavedKotlinCycle()
         val source = root.resolve(path)
-        val verify = prepareDraftReferences(source, "value", member = member)
+        val verify = prepareDraftReferences(source, "value", target = target)
         before = images()
         withSavedRefactoringDaemon { daemon, start -> verify(daemon, start()) }
         assertTrue(images().keys.none { it.toString().endsWith(".class") })
@@ -1014,28 +1027,37 @@ class KotlinDraftAssistSteps {
         body: String,
         testEvidence: String? = null,
         outsideScope: Path? = null,
-        member: Boolean = false,
+        target: DraftReferenceTarget = DraftReferenceTarget.FUNCTION,
+        testProbe: String = "",
     ): (DaemonSession, JsonObject) -> Unit {
+        val member = target == DraftReferenceTarget.MEMBER
+        val property = target == DraftReferenceTarget.PROPERTY
         val pkg = Files.readAllLines(source).first()
         val name = "overlayOffer"
         val owner = "UsageTarget"
         val callee = if (member) "$owner().$name" else name
-        val declaration = (if (member) "class $owner { " else "") + "fun $name(value: Int): Int = $body"
-        val overload = "fun $name(value: String): String = value"
+        fun access(argument: Int) = if (property) name else "$callee($argument)"
+        val declaration = when (target) {
+            DraftReferenceTarget.FUNCTION -> "fun $name(value: Int): Int = $body"
+            DraftReferenceTarget.MEMBER -> "class $owner { fun $name(value: Int): Int = $body"
+            DraftReferenceTarget.PROPERTY -> "val /* 😀 */ $name: Int = 7"
+        }
+        val overload = if (property) "class Shadow { val $name = 99 }" else "fun $name(value: String): String = value"
         val active = source.resolveSibling("ReferenceActive.kt")
         val peer = source.resolveSibling("ReferencePeer.kt")
         val saved = source.resolveSibling("ReferenceSaved.kt")
         val activeSaved = "$pkg\n$declaration\n$overload\n" + if (member) "}\n" else ""
         val activeRow = activeSaved.lineSequence().count() - 1
         Files.writeString(active, activeSaved)
-        val oldCall = "val oldPeer = $callee(8)"
+        val oldCall = "val oldPeer = ${access(8)}"
         Files.writeString(peer, "$pkg\n$oldCall\n")
-        val savedCall = "val savedCaller = /* 😀 */ $callee(3)"
+        val savedCall = "val savedCaller = /* 😀 */ ${access(3)}"
         val savedContent = "$pkg\n$savedCall\n"
         Files.writeString(saved, savedContent)
-        val activeCall = "val activeCaller = /* 😀 */ $callee(1)"
-        val activeDraft = "$activeSaved$activeCall\nval unrelated = $callee(\"string\")\n"
-        val peerCall = "val draftPeer = /* 😀 */ $callee(2)"
+        val activeCall = "val activeCaller = /* 😀 */ ${access(1)}"
+        val unrelated = if (property) "Shadow().$name" else "$callee(\"string\")"
+        val activeDraft = "$activeSaved$activeCall\nval unrelated = $unrelated\n$testProbe"
+        val peerCall = "val draftPeer = /* 😀 */ ${access(2)}"
         val peerOther = "val draftOther = /* 😀 */ $callee(\"other\")"
         val retainedOverload = if (member) "$peerOther\n" else ""
         val peerDraft = "$pkg\n\n$peerCall\n$retainedOverload"
@@ -1051,7 +1073,7 @@ class KotlinDraftAssistSteps {
             val features = daemon.dispatch("server.capabilities", buildJsonObject {}).jsonObject.getValue("methods")
                 .jsonArray.map { it.jsonObject }.single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
             val scope = if (testEvidence == null) "kotlinDraft" else "kotlinTestDraft"
-            val feature = scope + "SameSourceSet" + (if (member) "Member" else "") + "References"
+            val feature = scope + "SameSourceSet" + target.capabilitySuffix + "References"
             assertEquals(JsonPrimitive(true), features[feature])
             fun request(
                 content: String, version: Int, declarationCursor: Boolean = false, includeDeclaration: Boolean = false, limit: Int = 20,
@@ -1095,7 +1117,7 @@ class KotlinDraftAssistSteps {
             }
             val activeLocation = location(active, activeRow, activeCall)
             val savedLocation = location(saved, 1, savedCall)
-            val first = request(peerDraft, 17, declarationCursor = member)
+            val first = request(peerDraft, 17, declarationCursor = member || property)
             val beforeRemoval = verify(first, listOf(activeLocation, location(peer, 2, peerCall), savedLocation),
                 mapOf(active to activeDraft, peer to peerDraft, saved to savedContent), 3)
             val afterRemoval = verify(request(peerRemoved, 18), listOf(activeLocation, savedLocation),
@@ -1108,6 +1130,11 @@ class KotlinDraftAssistSteps {
             }
             verify(request(peerRemoved, 18, declarationCursor = true, includeDeclaration = true, limit = 1),
                 listOf(location(active, 1, declaration)), mapOf(active to activeDraft), 3)
+            if (property) {
+                verify(request(peerRemoved, 18, includeDeclaration = true),
+                    listOf(location(active, 1, declaration), activeLocation, savedLocation),
+                    mapOf(active to activeDraft, saved to savedContent), 3)
+            }
             val stale = daemon.dispatch("intelligence.query",
                 JsonObject(request(peerRemoved, 18) + ("expectedOverlayHash" to beforeRemoval.getValue("overlayHash")))).jsonObject
             assertEquals(JsonPrimitive("refused"), stale["status"])
@@ -3350,7 +3377,7 @@ class KotlinDraftAssistSteps {
     @When("the daemon qualifies saved Kotlin TEST reads with {string} evidence")
     fun savedKotlinTestReads(case: String) {
         if (case == "main-draft-member-references") {
-            verifyMainDraftReferences(member = true)
+            verifyMainDraftReferences(DraftReferenceTarget.MEMBER)
             return
         }
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
@@ -3657,11 +3684,19 @@ class KotlinDraftAssistSteps {
                     " + fixture.testonly.TestOnly.token() + $owner.fromJava()")
             }
         } else null
+        val testDraftPropertyReferences = case.startsWith("test-draft-references-property-")
         val verifyDraftReferences = if (testDraftReferences) prepareDraftReferences(
             root.resolve(testPath), "value + fixture.testonly.TestOnly.token().length + $owner.fromJava().length",
             testEvidence = if (withoutOutputs) "saved-main-source-classes" else "attested-main-output",
             outsideScope = root.resolve("$mainPath/Greeter.kt"),
-            member = case.startsWith("test-draft-references-member-"),
+            target = when {
+                testDraftPropertyReferences -> DraftReferenceTarget.PROPERTY
+                case.startsWith("test-draft-references-member-") -> DraftReferenceTarget.MEMBER
+                else -> DraftReferenceTarget.FUNCTION
+            },
+            testProbe = if (testDraftPropertyReferences) {
+                "val testProof = fixture.testonly.TestOnly.token() + $owner.fromJava()\n"
+            } else "",
         ) else null
         val verifyDraftTypeReferences = if (testDraftTypeReferences) prepareDraftTypeReferences(
             root.resolve(testPath),

@@ -3687,6 +3687,26 @@ AppImage `b96f8a91` passed two scenarios and 20 steps per backend on X11 (`run-q
 |The direct replays matched all 226 files and verified three callers, two callees, two sites from one companion caller reduced to one, exact UTF-16 ranges and digests, authority updates, empty and limited results, and stale and out-of-scope refusals. They preserved saved inputs and existing build outputs.
 AppImage `b17b7333` passed four scenarios and 40 steps per backend on X11 (`run-R0uhTY`) and KWin Wayland (`run-7CKffI`). All 226 files matched the runtime used on each backend. Both exited without surviving processes.
 
+|[[kotlin-draft-property-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Go to Definition from an unsaved Kotlin read of an ordinary top-level val in its owning MAIN or TEST source set.
+|Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle context.
+|K2 binds the property read to its exact declaration in the effective draft or saved source. The daemon attests the declaration range and property identity, and refuses when the declaration is removed or the source authority is stale.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-top-level-property`
+|Discover `kotlinDraftSameSourceSetPropertyDefinition` or `kotlinTestDraftSameSourceSetPropertyDefinition`. See link:../daemon-protocol.md[the daemon protocol] for `kotlinPropertyIdentity` and destination authority.
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `b990a7ecfd47d48efe7cf610b8b6d8f730cff8b3cb300a1e8ae46eb41fe14591` passed six Cucumber examples, six packaged Maven and Gradle replays and two type and constructor regression replays on JDK 21.
+|AppImage `fe24e28a` passed four scenarios and 40 steps per backend on X11 (`run-R5s1pm`) and KWin Wayland (`run-LIOZiw`). All 226 runtime files matched per backend. The tests verified the saved destination, the new draft range, and refusal after removal, with source bytes and outputs preserved and no surviving processes.
+
+|[[kotlin-draft-property-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find usages of an ordinary top-level Kotlin val from an immutable editor overlay in its owning MAIN or TEST source set.
+|Daemon and IDE consumers with an evaluated Maven or Gradle context.
+|K2 binds reads to the selected declaration. Captured buffers replace their saved versions. Each returned range and digest comes from the effective bytes. Results state partial coverage and can include the declaration.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-top-level-property`
+|Discover `kotlinDraftSameSourceSetPropertyReferences` or `kotlinTestDraftSameSourceSetPropertyReferences`. See link:../daemon-protocol.md[the daemon protocol] for reference and overlay authority.
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `a9d940f76f761074d9103e9e5d33f9ed07ebcf0935c2bce5e05b2af4eb98bebb` passed six Cucumber examples, six packaged Maven and Gradle replays and two F12 property regression replays on JDK 21. All 226 runtime files were verified.
+|The replays found three exact reads across the active buffer, the companion buffer and saved source, then two after a companion edit. They excluded same-named members, verified declaration inclusion, and refused stale or out-of-scope overlays while preserving source and output bytes.
+
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
 |Kotlin JVM workspace maintainer through the daemon. An authoritative cursor read returns the declaration order for editor selection.

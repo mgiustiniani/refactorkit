@@ -722,6 +722,15 @@ Responses combine compiler-bound imports, type references and
 constructions, with at most one result per range. With `includeDeclaration`,
 the class name is included once. The same result and authority fields apply.
 
+Discover `kotlinDraftSameSourceSetPropertyReferences` in MAIN or
+`kotlinTestDraftSameSourceSetPropertyReferences` in TEST for reads of an
+ordinary top-level Kotlin `val` in the owning source set. Select its
+declaration name or a compiler-resolved read. `references` and
+`referenceContentSha256` use the same effective source and authority
+rules as other draft references. `includeDeclaration` adds the
+declaration once. Reads of same-named members with different K2 bindings
+are excluded. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-property-references).
+
 Discover `kotlinDraftDownstreamMainTypeReferences` for a Kotlin MAIN class
 declared in the captured library buffer and used by one direct evaluated
 MAIN consumer. Include at least one Kotlin buffer from each source set.
@@ -732,6 +741,19 @@ evaluated owner and consumer IDs. Hashes identify the effective draft or
 saved content for each returned path. A document outside the pair returns
 `kotlin.draftSourceSetScopeUnavailable`. An unproven dependency or class
 image returns `kotlin.draftMainDependencyUnavailable`.
+
+Discover `kotlinDraftSameSourceSetPropertyDefinition` in MAIN or
+`kotlinTestDraftSameSourceSetPropertyDefinition` in TEST to navigate from
+a read of an ordinary top-level `val` to its declaration name. The
+response uses the same saved and draft origins and overlay authority as
+other local Kotlin definitions. A saved target includes
+`definitionContentSha256`. The property response carries
+`kotlinPropertyIdentity` with `kind: "property"`, `ownerBinaryName`,
+`propertyName`, `descriptor` and `symbolId`. The descriptor is the JVM
+property type, such as `I` for `Int`. The property response omits
+`jvmIdentity`. The qualified declaration has an initializer and default
+accessors and excludes extensions, delegated properties and custom getters.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-property-definition).
 
 Discover `kotlinDraftSavedUpstreamJavaDefinition` for a Kotlin MAIN
 draft calling a public static method in its direct Java-only MAIN
