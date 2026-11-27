@@ -252,3 +252,18 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-draft-saved-definition-cold |
       | Maven        | test-draft-saved-definition-warm |
       | Gradle multi | test-draft-saved-definition-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-the-selected-class-method-overload
+  Scenario Outline: Kotlin draft definition resolves the selected class method overload
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon resolves overloaded Kotlin draft calls with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                             |
+      | Maven        | main                             |
+      | Gradle multi | main                             |
+      | Maven        | test-draft-member-definition-cold |
+      | Gradle multi | test-draft-member-definition-cold |
+      | Maven        | test-draft-member-definition-warm |
+      | Gradle multi | test-draft-member-definition-warm |

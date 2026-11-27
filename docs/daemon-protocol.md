@@ -666,6 +666,13 @@ path. If the destination is captured in the overlay, the current draft
 supplies the declaration and range under the draft origin. A captured
 edit that removes the binding returns `kotlin.draftDefinitionUnavailable`.
 
+Discover `kotlinDraftSameSourceSetMemberDefinition` in MAIN or
+`kotlinTestDraftSameSourceSetMemberDefinition` in TEST for explicit
+receiver calls such as `LocalAnswer().render(7)`. K2 selects the overload
+and proves its JVM owner, member name, and descriptor. The destination
+can be a saved file or a captured buffer of the same source set. It has
+the corresponding origin and authority from the contracts above.
+
 Discover `kotlinDraftSameSourceSetOverlayDocuments` together with the
 advertised completion, hover, or diagnostics capability. Send the selected
 document and the other unsaved Kotlin files in the same

@@ -548,9 +548,21 @@ object KotlinDraftAssist {
             it.id == usage.targetId && it.kind == Symbol.Kind.FUNCTION
         } ?: return null
         val declaration = compiler.declarations[target.id]?.takeIf {
-            it.isTopLevelFunction && it.jvmOwner.isNotBlank() && it.jvmName.isNotBlank() && it.jvmDescriptor.startsWith("(")
+            it.jvmOwner.isNotBlank() && it.jvmName.isNotBlank() && it.jvmDescriptor.startsWith("(")
         } ?: return null
         val targetPath = target.location.path
+        if (!declaration.isTopLevelFunction) {
+            val owner = compiler.symbols?.symbols.orEmpty().singleOrNull {
+                val evidence = compiler.declarations[it.id]
+                it.kind == Symbol.Kind.CLASS && it.location.path == targetPath &&
+                    evidence?.isTopLevelDeclaration == true && evidence.jvmOwner == declaration.jvmOwner
+            } ?: return null
+            val ownerRange = compiler.declarations[owner.id]?.declarationRange ?: return null
+            if (declaration.isCompanion || declaration.hasExtensionReceiver || declaration.jvmName != target.name ||
+                target.location.range.start < ownerRange.start || target.location.range.end > ownerRange.end ||
+                !explicitMemberCall(overlay, usage.location)
+            ) return null
+        }
         val savedDigest = if (overlay.document(targetPath) == null) {
             val snapshot = overlay.providerSnapshot
             if (MixedKotlinReadService.draftScopeRefusal(snapshot, path, setOf(path, targetPath)) != null) return null
@@ -561,6 +573,16 @@ object KotlinDraftAssist {
             JdtJavaJvmIdentityKind.CALLABLE, declaration.jvmOwner, declaration.jvmName, declaration.jvmDescriptor,
         )
         return KotlinDraftAssistPayload.Definition(target.location, identity, savedDigest)
+    }
+
+    private fun explicitMemberCall(overlay: ImmutableEditorOverlay, usage: SourceLocation): Boolean {
+        val range = usage.range
+        if (range.start.line != range.end.line) return false
+        val source = overlay.document(usage.path)?.content ?: return false
+        val line = source.lineSequence().drop(range.start.line).firstOrNull() ?: return false
+        if (range.end.character > line.length) return false
+        return line.substring(0, range.start.character).trimEnd().endsWith('.') &&
+            line.substring(range.end.character).trimStart().startsWith('(')
     }
 
     internal fun signature(snapshot: ProjectSnapshot, symbol: Symbol): SemanticSignature? {
