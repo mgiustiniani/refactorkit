@@ -37,6 +37,7 @@ data class KotlinDraftPropertyIdentity(
     val propertyName: String,
     val descriptor: String,
     val symbolId: String,
+    val isMember: Boolean,
 )
 
 sealed interface KotlinDraftAssistPayload {
@@ -621,12 +622,12 @@ object KotlinDraftAssist {
         val ids = when (target.kind) {
             Symbol.Kind.FUNCTION -> {
                 if (!declaration.isTopLevelFunction &&
-                    (!declaration.jvmDescriptor.startsWith("(") || !isOwnedClassMethod(compiler, target))
+                    (!declaration.jvmDescriptor.startsWith("(") || !isOwnedClassMember(compiler, target))
                 ) return null
                 setOf(target.id)
             }
             Symbol.Kind.PROPERTY -> {
-                if (!declaration.isPlainTopLevelVal) return null
+                if (!declaration.isPlainVal || !declaration.isTopLevelDeclaration) return null
                 setOf(target.id)
             }
             Symbol.Kind.CLASS -> {
@@ -701,14 +702,17 @@ object KotlinDraftAssist {
             Symbol.Kind.FUNCTION -> {
                 if (declaration.jvmName.isBlank() || !declaration.jvmDescriptor.startsWith("(")) return null
                 if (!declaration.isTopLevelFunction &&
-                    (!isOwnedClassMethod(compiler, target) || !draftCallAt(overlay, usage.location, receiverRequired = true))
+                    (!isOwnedClassMember(compiler, target) || !draftCallAt(overlay, usage.location, receiverRequired = true))
                 ) return null
                 target.location to JdtJavaJvmIdentity(
                     JdtJavaJvmIdentityKind.CALLABLE, owner, declaration.jvmName, declaration.jvmDescriptor,
                 )
             }
             Symbol.Kind.PROPERTY -> {
-                if (!declaration.isPlainTopLevelVal) return null
+                if (!declaration.isPlainVal) return null
+                if (!declaration.isTopLevelDeclaration &&
+                    (!isOwnedClassMember(compiler, target) || !draftPropertyReceiverAt(overlay, usage.location))
+                ) return null
                 target.location to null
             }
             else -> return null
@@ -723,7 +727,7 @@ object KotlinDraftAssist {
         val origin = if (savedDigest == null) KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_DRAFT
             else KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_SAVED
         val property = if (identity == null) KotlinDraftPropertyIdentity(
-            owner, target.name, declaration.jvmDescriptor, target.id.value,
+            owner, target.name, declaration.jvmDescriptor, target.id.value, isMember = !declaration.isTopLevelDeclaration,
         ) else null
         return KotlinDraftAssistPayload.Definition(location, identity, savedDigest, origin, property)
     }
@@ -796,7 +800,7 @@ object KotlinDraftAssist {
         return constructor.takeIf { targets.size == 2 && type in targets }
     }
 
-    private fun isOwnedClassMethod(compiler: KotlinCompilerDiagnosticsResult.Available, target: Symbol): Boolean {
+    private fun isOwnedClassMember(compiler: KotlinCompilerDiagnosticsResult.Available, target: Symbol): Boolean {
         val declaration = compiler.declarations[target.id] ?: return false
         if (declaration.isCompanion || declaration.hasExtensionReceiver || declaration.jvmName != target.name) return false
         val owner = localClassOwner(compiler, target.location.path, declaration.jvmOwner) ?: return false
@@ -819,6 +823,13 @@ object KotlinDraftAssist {
         val line = source.lineSequence().drop(nameEnd.line).firstOrNull() ?: return false
         return line.getOrNull(opening.character) == '(' &&
             line.substring(nameEnd.character, opening.character).all(Char::isWhitespace)
+    }
+
+    private fun draftPropertyReceiverAt(overlay: ImmutableEditorOverlay, usage: SourceLocation): Boolean {
+        val source = overlay.document(usage.path)?.content ?: return false
+        val start = usage.range.start
+        val line = source.lineSequence().drop(start.line).firstOrNull() ?: return false
+        return line.take(start.character).trimEnd().endsWith('.')
     }
 
     private fun draftCallAt(overlay: ImmutableEditorOverlay, usage: SourceLocation, receiverRequired: Boolean = false): Boolean {

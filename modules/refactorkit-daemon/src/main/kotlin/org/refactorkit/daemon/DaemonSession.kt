@@ -1700,6 +1700,7 @@ class DaemonSession(
                         })
                     }
                     payload.propertyIdentity?.let { property ->
+                        if (property.isMember) put("propertyDeclarationKind", "member")
                         put("kotlinPropertyIdentity", buildJsonObject {
                             put("kind", "property")
                             put("ownerBinaryName", property.ownerBinaryName)
@@ -5701,7 +5702,9 @@ class DaemonSession(
                     "kotlinDraftSameSourceSetTypeDefinition" to true,
                     "kotlinTestDraftSameSourceSetTypeDefinition" to true,
                     "kotlinDraftSameSourceSetPropertyDefinition" to true,
+                    "kotlinDraftSameSourceSetMemberPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetPropertyDefinition" to true,
+                    "kotlinTestDraftSameSourceSetMemberPropertyDefinition" to true,
                     "kotlinDraftLocalJavaDefinition" to true,
                     "kotlinTestDraftMainJavaDefinition" to true,
                     "kotlinDraftSameSourceSetOverlaySignatureHelp" to true,

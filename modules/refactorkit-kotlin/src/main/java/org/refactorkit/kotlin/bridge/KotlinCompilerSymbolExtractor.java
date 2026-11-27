@@ -16,6 +16,7 @@ import org.jetbrains.kotlin.name.Name;
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil;
 import org.jetbrains.kotlin.psi.KtCallableReferenceExpression;
 import org.jetbrains.kotlin.psi.KtClass;
+import org.jetbrains.kotlin.psi.KtClassBody;
 import org.jetbrains.kotlin.psi.KtClassOrObject;
 import org.jetbrains.kotlin.psi.KtConstructor;
 import org.jetbrains.kotlin.psi.KtDeclaration;
@@ -448,11 +449,19 @@ final class KotlinCompilerSymbolExtractor {
             property.getTextRange().getStartOffset(), property.getTextRange().getEndOffset(), -1, -1, false,
             property.getReceiverTypeReference() != null, false, false, false, false,
             property.hasDelegate(), false, false,
-            isTopLevelDeclaration(property) && !property.isVar() && property.hasInitializer() &&
+            hasPlainValOwner(property) && !property.isVar() && property.hasInitializer() &&
                 property.getGetter() == null && property.getSetter() == null &&
                 property.getReceiverTypeReference() == null && !property.hasModifier(KtTokens.CONST_KEYWORD) &&
                 property.getAnnotationEntries().isEmpty()
         ));
+    }
+
+    private static boolean hasPlainValOwner(KtProperty property) {
+        if (isTopLevelDeclaration(property)) return true;
+        if (!(property.getParent() instanceof KtClassBody)) return false;
+        org.jetbrains.kotlin.com.intellij.psi.PsiElement owner = property.getParent().getParent();
+        return owner instanceof KtClass && isTopLevelDeclaration((KtClass) owner) &&
+            !property.hasModifier(KtTokens.OVERRIDE_KEYWORD);
     }
 
     private static List<JvmField> readFields(Path outputDirectory, String owner) {
@@ -618,7 +627,7 @@ final class KotlinCompilerSymbolExtractor {
         private final boolean delegatedProperty;
         private final boolean jvmNameEffect;
         private final boolean externalHierarchyBoundary;
-        private final boolean plainTopLevelVal;
+        private final boolean plainVal;
 
         ExtractedSymbol(
             String identity,
@@ -759,7 +768,7 @@ final class KotlinCompilerSymbolExtractor {
             boolean delegatedProperty,
             boolean jvmNameEffect,
             boolean externalHierarchyBoundary,
-            boolean plainTopLevelVal
+            boolean plainVal
         ) {
             this.identity = identity;
             this.name = name;
@@ -793,7 +802,7 @@ final class KotlinCompilerSymbolExtractor {
             this.delegatedProperty = delegatedProperty;
             this.jvmNameEffect = jvmNameEffect;
             this.externalHierarchyBoundary = externalHierarchyBoundary;
-            this.plainTopLevelVal = plainTopLevelVal;
+            this.plainVal = plainVal;
         }
 
         String identity() { return identity; }
@@ -828,7 +837,7 @@ final class KotlinCompilerSymbolExtractor {
         boolean isDelegatedProperty() { return delegatedProperty; }
         boolean hasJvmNameEffect() { return jvmNameEffect; }
         boolean hasExternalHierarchyBoundary() { return externalHierarchyBoundary; }
-        boolean isPlainTopLevelVal() { return plainTopLevelVal; }
+        boolean isPlainVal() { return plainVal; }
     }
 
     private static final class JvmField {
