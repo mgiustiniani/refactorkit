@@ -1336,6 +1336,26 @@ total `provenRenameTokenCount`. Require
 applying that plan. Unproven operators, overloaded operators and
 `plusAssign` refuse. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-private-compound-property-rename).
 
+Discover `kotlinSavedPrivateMemberFunctionCursorRename` in MAIN or
+`kotlinSavedTestPrivateMemberFunctionCursorRename` in the owning TEST
+source set. Use saved `renameSymbol` and `kotlinRenamePosition` on the
+declaration or a direct Kotlin invocation of a private function in an
+ordinary top-level class. The preview adds `renameTargetKind: "function"`
+and `functionDeclarationKind: "member"`. It keeps
+`provenRenameTokenCount` and returns one file modification.
+
+K2 proves the class owner and the exact JVM callable descriptor. Preview
+and verified Apply preserve compiler bindings for the other overloads and
+homonyms. A callable reference to the selected function, a name collision,
+or missing binding evidence refuses. Discover
+`kotlinSavedPrivateMemberFunctionRenameVerifiedApply` or
+`kotlinSavedTestPrivateMemberFunctionRenameVerifiedApply` on `refactor.apply`.
+The plan supports the existing saved-rename lease rebind and rechecks the
+preimage and staged image under the Apply lock. Undo uses the attested
+preimage in the transaction journal and the existing
+`kotlinSavedTestPrivateRenameRollbackDiagnostics` capability for both scopes.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-private-member-function-rename).
+
 Discover `kotlinSavedPrivateMemberPropertyCursorRename` in MAIN or
 `kotlinSavedTestPrivateMemberPropertyCursorRename` in TEST for an ordinary
 `private val` or `private var` with an initializer and implicit

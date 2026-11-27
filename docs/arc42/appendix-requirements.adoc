@@ -3432,6 +3432,17 @@ AppImage `bffe1e94` passed four scenarios and 40 steps per backend on X11 (`run-
 |`@partial`. Linux candidate `72fb0868f9c3e27182ce9c12866a748a1c2f9a3f9dc91a77b2a219625bc5b824` passed six Cucumber examples and six packaged Maven and Gradle replays on JDK 21. An additional Maven replay qualified postfix ++ and prefix --.
 |Seven source tokens changed, including three read-write locations. Unproven compound forms, including plusAssign and overloaded plus, refused without a journal entry.
 
+|[[kotlin-saved-private-member-function-rename]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Rename a saved private Kotlin member function in an ordinary top-level class and its exact direct Kotlin invocations.
+|Evaluated Maven/Gradle Kotlin MAIN or owning TEST. Selection from the declaration or a bound call. The plan stays within the selected source file.
+|K2 proves the private owner and callable identity before and after staging. The planner retains the bindings of other overloads and same-named declarations, including a callable reference to the String overload. A callable reference to the target, a name collision or stale authority refuses before a transaction exists.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-member-function`
+|Discover `kotlinSavedPrivateMemberFunctionCursorRename` and `kotlinSavedPrivateMemberFunctionRenameVerifiedApply` or their TEST equivalents. The preview marks `functionDeclarationKind: "member"`. Apply supports lease rebind and Undo uses the existing Kotlin rollback diagnostics capability. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-saved-private-rename.feature[Saved Kotlin rename feature]
+|`@partial`.
+|Linux runtime `14f90aab431410de8ea65c08518b2414ab330fb7a27e43ac2a042d5859f0859e` passed eight offline Maven and Gradle replays on JDK 21, in MAIN and TEST before and after a MAIN build. Each plan changed three tokens, retained the bound overload and peer, applied after lease rebind with empty diagnostics, and restored the exact source and output bytes from the attested journal. Negative controls created no journal. Post-Apply build and execution passed on a disposable copy, with `javap` confirming the renamed Int callable and the preserved String overload and peer.
+All six selected Story BDD examples passed. Packaged regressions passed for private MAIN member properties and TEST lexical rename. The IDE integration agent confirmed the packaged Rust boundary test from a Maven call site. X11 and KWin Wayland AppImage runs for R002 are blocked by the automatic-review usage limit.
+
 |[[kotlin-saved-private-member-property-rename]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Rename a saved private Kotlin val or var with implicit accessors in the body of a top-level class.
 |Daemon and IDE consumers in MAIN or an owning Maven CUSTOM test or Gradle TEST source set.
