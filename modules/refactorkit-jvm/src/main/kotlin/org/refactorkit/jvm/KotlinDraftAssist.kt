@@ -28,6 +28,7 @@ enum class KotlinDraftDefinitionOrigin(val protocolId: String) {
     LOCAL_KOTLIN_SAVED("same-source-set-kotlin-saved"),
     UPSTREAM_KOTLIN_DRAFT("upstream-kotlin-draft"),
     UPSTREAM_KOTLIN_SAVED("upstream-kotlin-saved"),
+    UPSTREAM_JAVA_SAVED("upstream-java-saved"),
     LOCAL_JAVA_SAVED("local-java-saved"),
 }
 
@@ -242,10 +243,14 @@ object KotlinDraftAssist {
                 } else null
                 if (local == null) {
                     if (testScope) return draftDefinitionUnavailable()
-                    return KotlinDownstreamPublicTypeRename.draftCallAssist(
+                    val upstreamKotlin = KotlinDownstreamPublicTypeRename.draftCallAssist(
                         boundContext, overlay, kind, path, point, null, toolchain, cancellation,
                         documentAuthorityVerified = true,
-                    ) ?: draftDefinitionUnavailable()
+                    )
+                    if (upstreamKotlin is KotlinDraftAssistResult.Ready ||
+                        upstreamKotlin is KotlinDraftAssistResult.Refused && upstreamKotlin.code != "kotlin.draftDefinitionUnavailable"
+                    ) return upstreamKotlin
+                    return upstreamJavaDefinition(boundContext, overlay, path, point, toolchain, cancellation)
                 }
                 local
             }
@@ -617,6 +622,42 @@ object KotlinDraftAssist {
             else KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_SAVED
         return KotlinDraftAssistPayload.Definition(location, identity, savedDigest, origin)
     }
+
+    private fun upstreamJavaDefinition(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        path: Path,
+        point: SourcePosition,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): KotlinDraftAssistResult {
+        val cursor = SourceLocation(path, SourceRange(point, point))
+        val mixed = MixedKotlinReadService.analyzeDraftUpstreamJavaDefinition(
+            context, overlay.providerSnapshot, cursor, overlay.documents.map { it.path }.toSet(), toolchain, cancellation,
+        )
+        if (cancellation.isCancellationRequested()) return cancelled()
+        if (mixed is MixedKotlinReadResult.Refused) return upstreamJavaRefusal(mixed.code, mixed.message)
+        mixed as MixedKotlinReadResult.Available
+        val proof = when (val resolved = mixed.upstreamDefinition) {
+            is KotlinUpstreamDefinition.Available -> resolved
+            is KotlinUpstreamDefinition.Refused -> return upstreamJavaRefusal(resolved.code, resolved.message)
+            else -> return draftDefinitionUnavailable()
+        }
+        val scope = proof.mainDependencyScope ?: return draftDefinitionUnavailable()
+        val source = context.snapshot.files.singleOrNull { it.path == proof.location.path && it.languageId == "java" }
+            ?: return draftDefinitionUnavailable()
+        return KotlinDraftAssistResult.Ready(
+            KotlinDraftAssistPayload.Definition(proof.location, proof.identity, hash(listOf(source.content)),
+                KotlinDraftDefinitionOrigin.UPSTREAM_JAVA_SAVED),
+            hash(listOf(overlay.overlayHash, "definition", MixedKotlinReadService.provenance(context, mixed, proof.location))),
+            null,
+            scope,
+        )
+    }
+
+    private fun upstreamJavaRefusal(code: String, message: String): KotlinDraftAssistResult.Refused =
+        if (code == "kotlin.upstreamDefinitionAmbiguous" || code == "kotlin.upstreamDefinitionStale") refused(code, message)
+        else draftDefinitionUnavailable()
 
     private fun localJavaDefinition(
         context: JavaBoundContext,

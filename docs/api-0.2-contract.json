@@ -435,6 +435,7 @@
           "kotlinDraftMainDependencyAddMissingImport": true,
           "kotlinDraftMainDependencyDefinition": true,
           "kotlinDraftSavedUpstreamKotlinDefinition": true,
+          "kotlinDraftSavedUpstreamJavaDefinition": true,
           "kotlinDraftSameSourceSetDefinition": true,
           "kotlinTestDraftSameSourceSetDefinition": true,
           "kotlinDraftSameSourceSetSavedDefinition": true,

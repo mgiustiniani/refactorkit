@@ -25,6 +25,7 @@ sealed interface KotlinUpstreamDefinition {
         val location: SourceLocation,
         val identity: JdtJavaJvmIdentity,
         val origin: KotlinUpstreamDefinitionOrigin = KotlinUpstreamDefinitionOrigin.JAVA_SOURCE,
+        val mainDependencyScope: KotlinDownstreamMainReferenceScope? = null,
     ) : KotlinUpstreamDefinition
     data class Local(val location: SourceLocation) : KotlinUpstreamDefinition
     data class Refused(val code: String, val message: String) : KotlinUpstreamDefinition

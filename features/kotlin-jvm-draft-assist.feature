@@ -317,3 +317,18 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | build        |
       | Maven        |
       | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-binds-a-saved-upstream-java-method
+  Scenario Outline: Kotlin draft definition binds a saved upstream Java method
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon requests an upstream Java definition with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case            |
+      | Maven        | draft-clean     |
+      | Gradle multi | draft-clean     |
+      | Maven        | draft-stale     |
+      | Gradle multi | draft-stale     |
+      | Maven        | draft-ambiguous |
+      | Gradle multi | draft-ambiguous |

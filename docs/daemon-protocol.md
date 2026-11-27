@@ -651,6 +651,15 @@ When the library buffer is captured, its declaration and range take
 precedence under `upstream-kotlin-draft`. A captured edit that removes
 the target refuses navigation.
 
+Discover `kotlinDraftSavedUpstreamJavaDefinition` for a Kotlin MAIN
+draft calling a public static method in its direct Java-only MAIN
+dependency. The response uses `upstream-java-saved` and returns one
+location, the matching JVM callable, `definitionContentSha256` for the
+saved Java file, and `draftMainDependencyScope` for the evaluated
+consumer and owner. A competing class or output that disagrees with the
+saved signatures returns `kotlin.upstreamDefinitionAmbiguous` or
+`kotlin.upstreamDefinitionStale`.
+
 Discover `kotlinDraftSameSourceSetDefinition` for calls to a top-level
 Kotlin function in a captured buffer of the same MAIN source set. Send
 `kind: "definition"` with the selected document version, digest, and

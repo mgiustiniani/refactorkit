@@ -118,6 +118,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-missing-import-uses-the-direct-main-dependency or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-the-direct-main-dependency or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-the-saved-main-dependency or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-binds-a-saved-upstream-java-method or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-main-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-a-saved-source-in-the-owning-source-set or " +
@@ -2625,7 +2626,9 @@ class KotlinDraftAssistSteps {
     }
 
     @When("the daemon requests an upstream Java definition with {string} evidence")
-    fun upstreamJavaDefinition(case: String) {
+    fun upstreamJavaDefinition(mode: String) {
+        val draft = mode.startsWith("draft-")
+        val case = mode.removePrefix("draft-")
         prepareSavedKotlinCycle()
         val runner = root.resolve("app/src/main/java/pkg/Runner.java")
         val mavenBridge = if (maven) Files.readString(runner) else null
@@ -2658,9 +2661,9 @@ class KotlinDraftAssistSteps {
         }
         val kotlinPath = root.resolve(path)
         val existing = Files.readString(kotlinPath).trimEnd()
-        val callLine = "fun upstream(): Int = workspace.shared.SourceWidget.choose(7)"
+        val callLine = "fun upstream(): Int = ${if (draft) "/* 😀 */ " else ""}workspace.shared.SourceWidget.choose(7)"
         val contents = "$existing\n\n$callLine\n"
-        Files.writeString(kotlinPath, contents)
+        if (!draft) Files.writeString(kotlinPath, contents)
         before = images()
         withSavedRefactoringDaemon(repository.toString()) { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
@@ -2671,12 +2674,22 @@ class KotlinDraftAssistSteps {
                 put("languageId", "kotlin")
                 put("path", path)
                 put("position", position(callLine.indexOf("choose"), contents.lines().indexOf(callLine)))
-                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                if (draft) {
+                    put("expectedDocumentVersion", 10)
+                    put("expectedDocumentSha256", sha(contents.toByteArray(Charsets.UTF_8)))
+                }
+                put("sourceAuthority", buildJsonObject {
+                    put("kind", if (draft) "immutable-editor-overlay" else "saved-snapshot")
+                    if (draft) put("documents", buildJsonArray { add(buildJsonObject {
+                        put("path", path); put("version", 10); put("content", contents)
+                    }) })
+                })
             })
             val response = call("intelligence.query", request)
             val flags = call("server.capabilities").getValue("methods").jsonArray
                 .first { it.jsonObject["name"] == JsonPrimitive("intelligence.query") }.jsonObject.getValue("features").jsonObject
-            assertEquals(JsonPrimitive(true), flags["kotlinSavedUpstreamJavaDefinition"])
+            assertEquals(JsonPrimitive(true), flags[if (draft) "kotlinDraftSavedUpstreamJavaDefinition"
+                else "kotlinSavedUpstreamJavaDefinition"])
             if (case != "clean") {
                 assertEquals(JsonPrimitive("refused"), response["status"], response.toString())
                 val expected = if (case == "ambiguous") "kotlin.upstreamDefinitionAmbiguous" else "kotlin.upstreamDefinitionStale"
@@ -2685,7 +2698,7 @@ class KotlinDraftAssistSteps {
                 return@withSavedRefactoringDaemon
             }
             assertEquals(JsonPrimitive("ready"), response["status"], response.toString())
-            assertEquals(JsonPrimitive("upstream-java-source"), response["definitionOrigin"])
+            assertEquals(JsonPrimitive(if (draft) "upstream-java-saved" else "upstream-java-source"), response["definitionOrigin"])
             val relative = root.relativize(javaPath).toString()
             val column = signature.indexOf("choose")
             assertEquals(buildJsonObject {
@@ -2698,6 +2711,21 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive("workspace.shared.SourceWidget"), identity["ownerBinaryName"])
             assertEquals(JsonPrimitive("choose"), identity["memberName"])
             assertEquals(JsonPrimitive("(I)I"), identity["descriptor"])
+            if (draft) {
+                val scope = response.getValue("draftMainDependencyScope").jsonObject
+                assertEquals(JsonPrimitive(if (maven) "shared" else ":shared"), scope["ownerModuleId"])
+                assertEquals(JsonPrimitive("main"), scope["ownerSourceSetId"])
+                assertEquals(JsonPrimitive(if (maven) "app" else ":lib"), scope["consumerModuleId"])
+                val overlay = response.getValue("sourceAuthority").jsonObject
+                val document = overlay.getValue("documents").jsonArray.single().jsonObject
+                assertEquals(JsonPrimitive(path), document["path"])
+                assertEquals(request["expectedDocumentVersion"], document["version"])
+                assertEquals(request["expectedDocumentSha256"], document["contentSha256"])
+                val stale = call("intelligence.query", JsonObject(request + ("expectedDocumentVersion" to JsonPrimitive(9))))
+                assertEquals(JsonPrimitive("kotlin.draftAuthorityStale"), stale["error"]?.jsonObject?.get("code"))
+                Files.walk(root).use { entries -> assertFalse(entries.anyMatch { it.toString().endsWith(".class") }) }
+                return@withSavedRefactoringDaemon
+            }
             val token = "fromJava"
             val kotlinRow = contents.lines().indexOfFirst { token in it }
             val local = call("intelligence.query", JsonObject(request + mapOf(

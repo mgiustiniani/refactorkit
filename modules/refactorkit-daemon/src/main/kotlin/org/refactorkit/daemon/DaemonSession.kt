@@ -5632,6 +5632,7 @@ class DaemonSession(
                     "kotlinDraftMainDependencyAddMissingImport" to true,
                     "kotlinDraftMainDependencyDefinition" to true,
                     "kotlinDraftSavedUpstreamKotlinDefinition" to true,
+                    "kotlinDraftSavedUpstreamJavaDefinition" to true,
                     "kotlinDraftSameSourceSetDefinition" to true,
                     "kotlinTestDraftSameSourceSetDefinition" to true,
                     "kotlinDraftSameSourceSetSavedDefinition" to true,

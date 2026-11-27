@@ -119,6 +119,19 @@ object MixedKotlinReadService {
         captureReferenceBinaries = false, upstreamCursor = cursor,
     ).takeUnless { it is MixedKotlinReadResult.Refused && it.code == KotlinUpstreamJavaDefinition.NOT_APPLICABLE }
 
+    internal fun analyzeDraftUpstreamJavaDefinition(
+        context: JavaBoundContext,
+        draft: ProjectSnapshot,
+        cursor: SourceLocation,
+        documents: Set<Path>,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): MixedKotlinReadResult {
+        requireDraftContext(context, draft)
+        return analyzeSnapshot(context, draft, cursor.path, toolchain, cancellation, captureReferenceBinaries = false,
+            upstreamCursor = cursor, testEditorDocuments = documents)
+    }
+
     internal fun draftScopeRefusal(
         saved: ProjectSnapshot,
         selected: Path,
@@ -292,6 +305,13 @@ object MixedKotlinReadService {
             return MixedKotlinReadResult.Refused("kotlin.upstreamDefinitionUnavailable",
                 "Upstream definition requires one declared Java workspace dependency in the evaluated compile source scope")
         }
+        if (upstreamCursor != null && snapshot !== context.snapshot && snapshot.buildModels.any { kotlin ->
+                kotlin.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && kotlin.modules.any { peer ->
+                    peer.attributes["baseModelProvider"] == provider && peer.attributes["baseModuleId"] in upstreamIds &&
+                        peer.sourceSets.any { it.kind == SourceSetKind.MAIN || it.attributes["visibility"] == "main" }
+                }
+            }
+        ) return unavailable("Draft navigation requires a Java-only upstream MAIN dependency")
         if (captureImportScope && sourceSet.moduleDependencies.any {
                 it.scope in setOf(DependencyScope.COMPILE, DependencyScope.PROVIDED, DependencyScope.SYSTEM) &&
                     it.targetModuleId != module.id && it.targetModuleId !in upstreamIds
@@ -419,7 +439,14 @@ object MixedKotlinReadService {
         val localJavaPaths = javaSources.map { it.path }.toSet() - upstreamSourcePaths
         fun prove(kotlin: KotlinCompilerDiagnosticsResult, javaJar: Path): KotlinUpstreamDefinition? =
             upstreamCursor?.let {
-                KotlinUpstreamJavaDefinition.prove(context, it, kotlin, javaJar, upstreamSourcePaths, localJavaPaths, visibleUpstreamOutputs)
+                val proof = KotlinUpstreamJavaDefinition.prove(context, it, kotlin, javaJar,
+                    upstreamSourcePaths, localJavaPaths, visibleUpstreamOutputs)
+                if (proof is KotlinUpstreamDefinition.Available) {
+                    val (owner, ownerSourceSet) = upstream.single()
+                    proof.copy(mainDependencyScope = KotlinDownstreamMainReferenceScope(
+                        provider, owner.id, ownerSourceSet.id, module.id, javaSet.id, sourceSet.id,
+                    ))
+                } else proof
             }
         var result: KotlinCompilerDiagnosticsResult? = null
         var upstreamProof: KotlinUpstreamDefinition? = null
