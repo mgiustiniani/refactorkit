@@ -682,6 +682,7 @@
         "features": {
           "kotlinSavedPublicJvmTypeCursorRename": true,
           "kotlinSavedPublicJvmPropertyCursorRename": true,
+          "kotlinSavedDownstreamPublicJvmPropertyCursorRename": true,
           "kotlinSavedPublicJvmFunctionCursorRename": true,
           "kotlinSavedPrivateCursorRename": true,
           "kotlinSavedPrivateRenameLeaseRebind": true,
@@ -3158,6 +3159,7 @@
         "features": {
           "kotlinSavedPublicJvmTypeRenameVerifiedApply": true,
           "kotlinSavedPublicJvmPropertyRenameVerifiedApply": true,
+          "kotlinSavedDownstreamPublicJvmPropertyRenameVerifiedApply": true,
           "kotlinSavedPublicJvmFunctionRenameVerifiedApply": true,
           "kotlinSavedPrivateRenameVerifiedApply": true,
           "kotlinSavedPrivateTopLevelReadWritePropertyRenameVerifiedApply": true,

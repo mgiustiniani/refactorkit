@@ -3496,6 +3496,18 @@ AppImage `605ba216` passed four scenarios, 40 steps and six Apply and rollback c
 |Only direct Java getter and setter calls and compiler-bound Kotlin reads or simple assignments qualify. Callback edges in the same module retain their binding. The val and var edits changed three and five tokens, and the exact Java and Kotlin homonyms stayed intact.
 AppImage `b06c8df6` passed two scenarios and 20 steps per backend on X11 (`run-jRPVPQ`) and KWin Wayland (`run-octMIn`). Both backends verified 226 runtime files and four Apply and rollback cycles. The same plans applied after lease rebind. Diagnostics were empty, and all processes exited.
 
+|[[kotlin-saved-downstream-public-jvm-property-rename]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Rename a saved public Kotlin Int val or var and exact accessor calls through one evaluated direct MAIN module dependency.
+|Daemon and IDE consumers in an evaluated Maven reactor or synchronized Gradle build. Cursor on the Kotlin-only library declaration and explicit external JVM consumer risk acceptance.
+|The direct dependency proof scopes the library and consumer classpaths. A temporary library JAR feeds the reciprocal Kotlin and Java consumer bootstrap. K2 attests external property reads and simple writes, and JDT verifies direct getter and setter calls. Apply rechecks the same scoped closure and homonym bindings under lock.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-property-rename-updates-direct-downstream-callers`
+|Discover `kotlinSavedDownstreamPublicJvmPropertyCursorRename` and `kotlinSavedDownstreamPublicJvmPropertyRenameVerifiedApply`. The plan keeps the public-property accessor fields and adds `downstreamMainScope`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-saved-private-rename.feature[Saved Kotlin rename feature]
+|`@partial`.
+|The closure covers the two selected MAIN source sets. Competing binaries, unproved writes and consumer uses outside that scope refuse.
+Linux runtime `a177f428ec53d926c98b97a4b2dc8a0196506812f9bcc841ac30b135239e05c4` passed both Story BDD examples and four packaged replays on JDK 21, with Maven and Gradle before and after a MAIN build. The plans changed three tokens for the val and five for the var. Each replay preserved the reciprocal app bindings and peer homonyms, built and ran offline with `RENAME:42:42`, and restored source and output bytes. A var without a proven Kotlin write and a reference in TEST both refused without a journal. Packaged regressions passed for the same-module public property and cross-module public type.
+AppImage `6e4dec89679b21c978bd8199c0ebe803f95ee3fc87b2be4066ebac51dbd441c9` passed two scenarios, 20 steps, and four Apply and rollback cycles on each backend, X11 (`run-HG6kMy`) and KWin Wayland (`run-E4nEjG`). Both verified all 226 runtime files, blocked Undo with a dirty Java caller, and reported empty diagnostics and zero surviving processes. The same-module AppImage regression passed in `run-B5kyEJ`.
+
 |[[kotlin-saved-public-jvm-type-rename]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Rename a saved top-level Kotlin class with direct Kotlin and Java construction in the owning MAIN module.
 |Daemon and IDE consumers working in the effective Maven or synchronized Gradle context.

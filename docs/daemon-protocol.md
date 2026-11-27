@@ -1221,6 +1221,27 @@ target accessor imports, custom accessors, and JVM name annotations
 refuse. Apply and rollback reuse the saved public JVM rename authority.
 See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-public-jvm-property-rename).
 
+Discover `kotlinSavedDownstreamPublicJvmPropertyCursorRename` on
+`refactor.preview` and `kotlinSavedDownstreamPublicJvmPropertyRenameVerifiedApply`
+on `refactor.apply` for an ordinary public top-level Kotlin `Int` property
+declared in a Kotlin-only MAIN library with one evaluated direct MAIN
+consumer. Start F2 from the library's saved declaration. The same consent,
+property markers, and `jvmAccessorBindings` contract apply. The preview
+adds `downstreamMainScope` with `buildModelProviderId`, `ownerModuleId`,
+`ownerSourceSetId`, `consumerModuleId`, `javaSourceSetId` and
+`kotlinSourceSetId`. The authority binds the same evaluated direct
+compile or provided dependency edge before and after the change.
+
+The consumer's Kotlin and Java sources are bootstrapped against the same
+temporary library JAR, then K2 and JDT rebind the consumer. The external
+getter identity and FIR access evidence must prove a read for a `val`,
+or both a read and a simple write for a `var`. Direct Java calls must
+prove the getter and, for a `var`, the setter. Peer symbols in the proven
+source sets keep their bindings. Competing binaries, unproved writes,
+aliases, and any use outside the proven MAIN source sets refuse. Apply
+rechecks the staged closure under lock without using project build outputs.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-downstream-public-jvm-property-rename).
+
 Discover `kotlinSavedPrivateTopLevelPropertyCursorRename` for MAIN and
 `kotlinSavedTestPrivateTopLevelPropertyCursorRename` for the owning TEST
 source set. The same saved `renameSymbol` request accepts the declaration
