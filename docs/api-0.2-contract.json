@@ -421,6 +421,7 @@
           "javaSavedSnapshotDefinition": true,
           "mixedJvmJavaContext": true,
           "kotlinDefinitionToolchain": true,
+          "javaSavedUpstreamKotlinPropertyDefinition": true,
           "kotlinSavedUpstreamKotlinDefinition": true,
           "kotlinSavedUpstreamKotlinTypeDefinition": true,
           "kotlinSavedUpstreamKotlinPropertyDefinition": true,

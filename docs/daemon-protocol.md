@@ -149,6 +149,36 @@ Other archive layouts and ambiguous bytecode retain a typed refusal.
 The response keeps the Java binding provider and includes the producer, compiler
 and binary evidence in `provenanceHash`. The opt-in applies to this read-only
 query.
+
+A separate `javaSavedUpstreamKotlinPropertyDefinition` capability qualifies
+a saved direct Java getter or setter invocation in the evaluated direct MAIN
+consumer of a Kotlin-only Maven or Gradle MAIN library. Send
+`kind: "definition"`, `languageId: "java"`, the saved Java cursor,
+`javaContext`, and `kotlinDefinitionToolchain` on either build tool.
+The compiler can prove the bindings before the first build. The query
+uses the explicit toolchain from the request and does not need a Kotlin
+semantic lease.
+
+A ready property response keeps Java JDT provider and source authority
+fields. Its provenance binds both compiler projections and the exact
+invocation. It adds `definitionOrigin: "upstream-kotlin-source"`,
+`definitionContentSha256`, `downstreamMainScope`,
+`kotlinPropertyIdentity`, `propertyDeclarationKind: "top-level"`,
+`propertyMutability`, and `accessKind: "read"` or `"write"`.
+The single UTF-16 location points to the saved Kotlin property name.
+The property descriptor is `I`. JDT verifies the getter `()I` and
+setter `(I)V` against the Kotlin file facade, independently of
+same-spelled Java methods and alternate JVM overloads.
+
+Java declarations retain precedence and their existing response shape.
+A visible property accessor ABI that disagrees with the saved sources
+returns `java.definitionKotlinBinaryDrift`. Competing classpath origins
+return `java.definitionKotlinBinaryAmbiguous`. The provider returns
+`java.definitionKotlinPropertyUnqualified` when a property cannot be
+resolved safely after the exact branch is selected. Read-only discovery
+leaves source and output bytes unchanged. See
+[ARC42 requirement evidence](arc42/appendix-requirements.adoc#java-saved-upstream-kotlin-property-definition).
+
 For saved Kotlin sources that call Java, discover
 `features.mixedJvmJavaContext: true` on both `intelligence.query` and
 `kotlin.diagnostics`. Open the project, synchronize Gradle when applicable,

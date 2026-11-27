@@ -3519,6 +3519,17 @@ AppImage `6e4dec89679b21c978bd8199c0ebe803f95ee3fc87b2be4066ebac51dbd441c9` pass
 |Linux runtime `4beed1c4c82627e960dcc7aa9f7c290097498a60d48eb0e69d522de01de5be01` passed four packaged replays on JDK 21, with Maven and Gradle before and after a MAIN build. Each replay verified exact UTF-16 ranges and saved digests, two val and four var usages, read/write classification, overload and owner exclusions, and digest projection under truncation. The stale and competing-origin controls refused in both queries on both build tools. All fixtures preserved source and output bytes and created no transaction journal.
 AppImage `0fe1a9a5cd5bf4a6fa2faa3b6b8b809e5624c77f9c425512dbe02896e1eee68d` passed two scenarios and 20 steps per backend on X11 (`run-QWN8dd`) and KWin Wayland (`run-cIOqn8`). Each run verified all 226 runtime files, six definitions and four references responses, with no project outputs or surviving processes.
 
+|[[java-saved-upstream-kotlin-property-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Navigate from a saved Java getter or setter invocation to its public Kotlin top-level Int property in a direct MAIN library dependency.
+|Java MAIN source in an evaluated Maven or Gradle consumer, with explicit Kotlin query toolchain. The library is Kotlin-only and the consumer can contain reciprocal Java and Kotlin calls.
+|Reuses the temporary library and reciprocal consumer proof. JDT attests the exact accessor owner, name and descriptor. K2 identifies the property declaration and verifies the compiler projections. Ordinary Java peer and overload targets keep their original locations.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-java-accessors-define-the-upstream-kotlin-property`
+|Discover `javaSavedUpstreamKotlinPropertyDefinition` on `intelligence.query`. The Java provider includes the exact UTF-16 location and digest, property identity, access kind, and six-field downstream scope. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-saved-private-rename.feature[Saved Java accessor definition scenario]
+|`@partial`.
+|Linux runtime `b6018c41ba5fa404e0b2622360f2078c7c3ab4dd338aecbbd98dd22560c79208` passed the two selected Story BDD examples and four packaged JDK 21 replays before and after a MAIN build. Each packaged replay proved the val getter and both var accessors without a Kotlin semantic lease, preserved both Java peer overloads, and left the source and output bytes unchanged. On Maven and Gradle, altered accessor signatures and duplicate classpath origins refused both the getter and setter with typed errors.
+AppImage `155bfb39a582496698a6305d7616713ac134d3825e81d8985bf6d0c6bfd46b8a` passed two scenarios and 20 steps each on X11 (`run-o9wuKh`) and KWin Wayland (`run-ffskq4`). Both verified all 226 runtime files, six property definitions, both Java control locations, and zero surviving processes. The packaged Kotlin F12 and Find Usages regressions passed on both build tools.
+
 |[[kotlin-saved-public-jvm-type-rename]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Rename a saved top-level Kotlin class with direct Kotlin and Java construction in the owning MAIN module.
 |Daemon and IDE consumers working in the effective Maven or synchronized Gradle context.
