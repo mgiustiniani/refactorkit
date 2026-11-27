@@ -3780,6 +3780,7 @@ AppImage `eef8185b` passed four scenarios and 40 steps per backend on X11 (`run-
 |link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
 |`@partial`. Linux candidate `a246e97c580d06e3262d713606633b7e4b9ae77e9567bcb37cb11a3bf9347bae` passed six Cucumber examples, six packaged Maven and Gradle replays and a simple-access regression on JDK 21.
 |The tests verified the same property identity and exact draft and saved ranges, refusal after removal or for an unsupported operator, and unchanged source and output bytes.
+AppImage `df3521c2` passed four scenarios and 40 steps per backend on X11 (`run-uJn9m2`) and KWin Wayland (`run-ZNlcrq`). All 226 files matched on each backend, with no surviving processes. The first X11 attempt (`run-TXd8R3`) reached the 300-second TEST step timeout. The repeat kept the same AppImage and runtime with a 420-second step timeout.
 
 |[[kotlin-draft-read-write-property-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Find usages of a qualified Kotlin class-body Int var from its declaration, a read, a write or a proven compound update within its owning MAIN or TEST source set.
