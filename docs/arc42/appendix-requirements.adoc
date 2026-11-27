@@ -3440,8 +3440,29 @@ AppImage `bffe1e94` passed four scenarios and 40 steps per backend on X11 (`run-
 |Dedicated preview and Apply features for both scopes, with `propertyDeclarationKind: "member"` in the preview. See link:../daemon-protocol.md[the daemon protocol].
 |link:../../features/kotlin-jvm-saved-private-rename.feature[Saved Kotlin rename feature]
 |`@partial`. The same Linux candidate passed six Cucumber examples and twelve packaged member preview, Apply and rollback cycles on JDK 21, plus the simple top-level rename regression.
-|The val and var edits changed two and four source tokens. Only reads and simple assignments qualify. Constructor-property targets and ambiguous bindings refuse.
+|The val and var edits changed two and four source tokens. This candidate covered reads and simple assignments. Ambiguous bindings refuse.
 Both extensions passed AppImage `2d443898` on X11 (`run-q5ziOZ`) and KWin Wayland (`run-LE2aVg`). Each backend passed four scenarios, 40 steps and 18 Apply and rollback cycles across Maven and Gradle MAIN and TEST before and after MAIN compilation. All 226 runtime files matched the ZIP. Homonyms and outputs were preserved, rollback diagnostics were empty and no processes survived. A supplementary X11 run (`run-2dbBzf`) passed the same matrix with the homonymous class in the same file. The initial GUI fixture needed a correction to read the complete buffer.
+
+|[[kotlin-saved-private-member-read-write-rename]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Rename a private Kotlin Int var in a top-level class body with proven primitive updates.
+|Daemon and IDE consumers in MAIN or an owning Maven CUSTOM test or Gradle TEST source set.
+|FIR proves the property and primitive Int operator. The same-file binding and access maps are replayed under lock. Each compound access contributes one token.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-member-property-with-primitive-updates`
+|Dedicated MAIN and TEST preview and Apply flags with member/var markers and `provenReadWriteTokenCount`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-saved-private-rename.feature[Saved Kotlin rename feature]
+|`@partial`. Linux candidate `8adb47abbf4a5dd361a22a06b163d83019c3ba3bbe0168b7b2d4c2e8387137ac` passed six Cucumber examples and six packaged Maven and Gradle replays on JDK 21. A separate Maven replay covered postfix ++ and prefix --.
+|The plan edited seven tokens, including three read-write accesses. Unproved compounds refused, and the simple member rename regression preserved the existing contract.
+
+|[[kotlin-saved-private-primary-property-rename]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Rename a private Kotlin val or var declared by the single Int parameter of a private class primary constructor.
+|Daemon and IDE consumers in MAIN or an owning Maven CUSTOM test or Gradle TEST source set.
+|Link the co-located property and parameter by owner, JVM descriptor and ordinal. Rebind the same direct calls and named labels before and after staging under lock. The shared declaration is one edit.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-private-primary-constructor-properties`
+|Dedicated preview and Apply flags and constructor/val or constructor/var metadata, including `provenNamedArgumentTokenCount`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-saved-private-rename.feature[Saved Kotlin rename feature]
+|`@partial`. The same candidate passed six Cucumber examples and six packaged Maven and Gradle source-set cases with 13 successful preview, rebind, Apply and rollback cycles on JDK 21. Maven selected declarations and reads. Gradle selected the exact named labels.
+|The val and var plans edited three and five tokens, with one named label each. The positional-only control edited two tokens and reported zero named labels. Positional calls and homonyms remained intact. Compound updates and defaulted constructors refused before writes. The contract also refuses constructor references and unproven consumer bindings.
+Both extensions passed four AppImage scenarios and 40 steps per backend with Maven and Gradle MAIN and TEST before and after MAIN compilation. AppImage `42e7f07e` ran on X11 (`run-NFA761`) and KWin Wayland (`run-856Pil`). Each run compared all 226 runtime files, passed 18 Apply and rollback cycles, restored exact source bytes with empty diagnostics and left no processes running.
 
 |[[kotlin-saved-public-jvm-function-rename]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Rename a saved public top-level Kotlin function with direct Kotlin and Java callers in the owning MAIN module.

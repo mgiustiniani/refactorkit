@@ -1240,9 +1240,35 @@ reports `propertyDeclarationKind: "member"` and omits
 `kotlinSavedTestPrivateMemberPropertyRenameVerifiedApply` for this plan.
 The gate rechecks the same owner, declaration shape and bound accesses
 after staging. Proven homonyms in other owners retain their original
-bindings. Constructor properties and compound member updates refuse.
-Lease rebind and rollback use the existing private rename path for both
-extensions. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-private-member-property-rename).
+bindings. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-private-member-property-rename).
+
+Discover `kotlinSavedPrivateMemberReadWritePropertyCursorRename` in MAIN or
+`kotlinSavedTestPrivateMemberReadWritePropertyCursorRename` in TEST for a
+private member `Int var` with implicit accessors and the proven primitive
+updates listed above. The preview reports `propertyDeclarationKind: "member"`,
+`propertyMutability: "var"`, and a positive `provenReadWriteTokenCount`.
+Require `kotlinSavedPrivateMemberReadWritePropertyRenameVerifiedApply` or
+`kotlinSavedTestPrivateMemberReadWritePropertyRenameVerifiedApply` before
+applying that plan. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-private-member-read-write-rename).
+
+Discover `kotlinSavedPrivateConstructorPropertyCursorRename` in MAIN or
+`kotlinSavedTestPrivateConstructorPropertyCursorRename` in TEST for a
+private `val` or `var` declared as the single explicit `Int` parameter of
+the primary constructor of an ordinary private top-level class. Use the
+same saved-cursor request from the declaration, a read, a simple assignment
+or a compiler-bound named argument label in the same file.
+K2 must attest the shared property and parameter name range, the
+constructor owner, descriptor and parameter ordinal, and the direct calls.
+The plan counts the shared declaration once, edits the proved property
+references and named labels, and preserves positional calls and homonyms.
+It reports `propertyDeclarationKind: "constructor"` and the nonnegative
+`provenNamedArgumentTokenCount`, including zero when all calls are positional.
+Require `kotlinSavedPrivateConstructorPropertyRenameVerifiedApply` or
+`kotlinSavedTestPrivateConstructorPropertyRenameVerifiedApply` before
+applying that plan. Defaulted or overloaded constructors, constructor
+callable references, compound constructor-property updates and unproven
+uses refuse. Lease rebind and rollback use the existing private rename
+path for both extensions. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-private-primary-property-rename).
 
 `refactor.apply` accepts the `planId`, the exact preview
 `expectedSnapshotHash` and `javaContext`, plus the active Kotlin
