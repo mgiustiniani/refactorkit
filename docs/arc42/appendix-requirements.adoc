@@ -3557,6 +3557,7 @@ The IDE accepted eight scenarios and 80 steps with AppImage `97670bfb` on X11 (`
 |link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
 |`@partial`. Linux candidate `e362958b786ba28e35a889f8c9b60ca8f5d310bac4daed0c0e2e338e21363871` passed six Cucumber examples and six packaged Maven and Gradle replays on JDK 21, including MAIN before its first build and TEST with temporary or attested MAIN output. Function and method definition regressions passed on the same archive.
 |The replay verified the shared UTF-16 class range and distinct JVM identities for a type reference and `<init>(I)V`. It tracked the class as it moved in its draft, refused the old call after changing the parameter to `String`, and verified the new constructor descriptor and the unaffected type reference. Stale authority, removed targets, and a MAIN overlay document in TEST were refused. All 226 runtime files were compared and the project and outputs were preserved.
+The IDE accepted eight scenarios and 80 steps with AppImage `f024dd46` on X11 (`run-1r6btm`) and KWin Wayland (`run-9jrCo5`). It covered both build tools, MAIN and TEST before and after the MAIN build, the shared class range and distinct identities, and refusal after a class rename. Both backends verified all 226 runtime files.
 
 |REQ-KOTLIN-CHANGE-SIGNATURE-004
 |Reorder two explicit Int parameters of one saved private Kotlin top-level function
