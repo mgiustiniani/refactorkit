@@ -680,6 +680,15 @@ uses the same wire fields and partial coverage as the top-level function
 route. K2 selects a single overload and only returns occurrences bound
 to that declaration, including when a companion draft removes a call.
 
+Discover `kotlinDraftSameSourceSetTypeReferences` in MAIN or
+`kotlinTestDraftSameSourceSetTypeReferences` in TEST for a top-level Kotlin
+class with a single explicit primary `Int` constructor in the owning
+source set. A cursor on the class declaration, an explicit import or type
+annotation, or a proven construction selects the same class identity.
+Responses combine compiler-bound imports, type references and
+constructions, with at most one result per range. With `includeDeclaration`,
+the class name is included once. The same result and authority fields apply.
+
 Discover `kotlinDraftSavedUpstreamJavaDefinition` for a Kotlin MAIN
 draft calling a public static method in its direct Java-only MAIN
 dependency. The response uses `upstream-java-saved` and returns one

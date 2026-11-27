@@ -371,3 +371,18 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-draft-references-member-cold  |
       | Maven        | test-draft-references-member-warm  |
       | Gradle multi | test-draft-references-member-warm  |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-type-and-its-constructions
+  Scenario Outline: Kotlin draft references bind a type and its constructions
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon finds Kotlin draft type usages with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                            |
+      | Maven        | main                            |
+      | Gradle multi | main                            |
+      | Maven        | test-draft-type-references-cold |
+      | Gradle multi | test-draft-type-references-cold |
+      | Maven        | test-draft-type-references-warm |
+      | Gradle multi | test-draft-type-references-warm |

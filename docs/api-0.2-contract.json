@@ -441,6 +441,8 @@
           "kotlinTestDraftSameSourceSetReferences": true,
           "kotlinDraftSameSourceSetMemberReferences": true,
           "kotlinTestDraftSameSourceSetMemberReferences": true,
+          "kotlinDraftSameSourceSetTypeReferences": true,
+          "kotlinTestDraftSameSourceSetTypeReferences": true,
           "kotlinTestDraftSameSourceSetDefinition": true,
           "kotlinDraftSameSourceSetSavedDefinition": true,
           "kotlinTestDraftSameSourceSetSavedDefinition": true,

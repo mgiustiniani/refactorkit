@@ -589,16 +589,39 @@ object KotlinDraftAssist {
     ): KotlinDraftAssistPayload.References? {
         val selectedIds = compiler.usages.asSequence()
             .filter { contains(it.location, path, point) }.map { it.targetId }.toSet()
-        val target = compiler.symbols?.symbols?.singleOrNull {
-            it.id in selectedIds || contains(it.location, path, point)
-        } ?: return null
-        if (target.kind != Symbol.Kind.FUNCTION) return null
+        val symbols = compiler.symbols?.symbols ?: return null
+        val selected = symbols.filter { it.id in selectedIds || contains(it.location, path, point) }
+        val target = selected.map { symbol ->
+            if (symbol.kind != Symbol.Kind.CONSTRUCTOR) symbol
+            else {
+                val owner = compiler.declarations[symbol.id]?.jvmOwner ?: return null
+                localClassOwner(compiler, symbol.location.path, owner) ?: return null
+            }
+        }.distinctBy { it.id }.singleOrNull() ?: return null
         val declaration = compiler.declarations[target.id] ?: return null
-        if (!declaration.isTopLevelFunction &&
-            (!declaration.jvmDescriptor.startsWith("(") || !isOwnedClassMethod(compiler, target))
-        ) return null
+        val ids = when (target.kind) {
+            Symbol.Kind.FUNCTION -> {
+                if (!declaration.isTopLevelFunction &&
+                    (!declaration.jvmDescriptor.startsWith("(") || !isOwnedClassMethod(compiler, target))
+                ) return null
+                setOf(target.id)
+            }
+            Symbol.Kind.CLASS -> {
+                if (!declaration.isTopLevelDeclaration) return null
+                val constructor = symbols.singleOrNull {
+                    it.kind == Symbol.Kind.CONSTRUCTOR && it.location.path == target.location.path &&
+                        compiler.declarations[it.id]?.jvmOwner == declaration.jvmOwner
+                } ?: return null
+                val evidence = compiler.declarations[constructor.id] ?: return null
+                if (evidence.jvmName != "<init>" || evidence.jvmDescriptor != "(I)V" ||
+                    !explicitPrimaryConstructor(snapshot, target.location, constructor.location)
+                ) return null
+                setOf(target.id, constructor.id)
+            }
+            else -> return null
+        }
 
-        val uses = compiler.usages.asSequence().filter { it.targetId == target.id }.map { it.location }.toList()
+        val uses = compiler.usages.asSequence().filter { it.targetId in ids }.map { it.location }.toList()
         val paths = uses.mapTo(mutableSetOf(path, target.location.path)) { it.path }
         if (MixedKotlinReadService.draftScopeRefusal(snapshot, path, paths) != null) return null
         val all = (uses + listOfNotNull(target.location.takeIf { includeDeclaration })).distinct().sortedWith(
@@ -791,7 +814,7 @@ object KotlinDraftAssist {
     internal fun draftDefinitionUnavailable() =
         refused("kotlin.draftDefinitionUnavailable", "The call has no compiler-proven declaration in the qualified Kotlin source set")
     private fun draftReferencesUnavailable() =
-        refused("kotlin.draftReferencesUnavailable", "The position does not select a compiler-proven top-level function or class method in the owning Kotlin source set")
+        refused("kotlin.draftReferencesUnavailable", "The position does not select a supported compiler-proven Kotlin declaration in the owning source set")
     private fun shapeUnavailable() = refused("kotlin.draftShapeUnsupported", "The selected position has no supported Kotlin function or positional call")
     private fun cancelled() = refused("intelligence.cancelled", "Interactive semantic query was cancelled")
     private fun refused(code: String, message: String) = KotlinDraftAssistResult.Refused(code, message)
