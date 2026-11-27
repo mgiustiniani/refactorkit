@@ -1582,12 +1582,7 @@ class DaemonSession(
                     JsonRpcErrorCodes.INVALID_PARAMS, "includeDeclaration must be boolean",
                 ) else true
         } else false
-        val expectedOverlayHash = if ("expectedOverlayHash" in params) {
-            (params["expectedOverlayHash"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
-                ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: throw JsonRpcException(
-                JsonRpcErrorCodes.INVALID_PARAMS, "Expected overlay hash must be a lowercase SHA-256 digest",
-            )
-        } else null
+        val expectedOverlayHash = expectedKotlinOverlayHash(params)
         val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
             val overlay = parseIntelligenceOverlay(params.getValue("sourceAuthority").jsonObject, context.snapshot, "kotlin")
             val quickFix = operation == KotlinDraftAssistKind.ADD_MISSING_IMPORT
@@ -1717,6 +1712,13 @@ class DaemonSession(
         }
     }
 
+    private fun expectedKotlinOverlayHash(params: JsonObject): String? = if ("expectedOverlayHash" in params) {
+        (params["expectedOverlayHash"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
+            ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: throw JsonRpcException(
+            JsonRpcErrorCodes.INVALID_PARAMS, "Expected overlay hash must be a lowercase SHA-256 digest",
+        )
+    } else null
+
     private fun matchesKotlinDraftDocument(params: JsonObject, overlay: ImmutableEditorOverlay, path: Path): Boolean {
         val version = (params["expectedDocumentVersion"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.longOrNull
             ?.takeIf { it >= 0 } ?: missing("expectedDocumentVersion")
@@ -1729,6 +1731,8 @@ class DaemonSession(
         val requestId = params.string("requestId") ?: missing("requestId")
         val kind = params.string("kind") ?: missing("kind")
         val references = kind == "references"
+        val draftImplementations = kind == "implementations" &&
+            (params["sourceAuthority"] as? JsonObject)?.string("kind") == "immutable-editor-overlay"
         val navigationQuery = MixedKotlinNavigationQuery.entries.singleOrNull { it.wire == kind }
         val direction = when (navigationQuery) {
             MixedKotlinNavigationQuery.HIERARCHY -> {
@@ -1781,7 +1785,7 @@ class DaemonSession(
         if (toolchain == null || lease != kotlinSemanticLease) {
             return refuse("intelligence.semanticLeaseStale", "Kotlin semantic lease is missing or stale")
         }
-        if (params["sourceAuthority"] != buildJsonObject { put("kind", "saved-snapshot") }) {
+        if (!draftImplementations && params["sourceAuthority"] != buildJsonObject { put("kind", "saved-snapshot") }) {
             return refuse("intelligence.${kind}SavedSnapshotRequired", "Mixed Kotlin navigation requires saved-snapshot source authority")
         }
         val path = protocolRelativePath(params.string("path") ?: missing("path"))
@@ -1794,11 +1798,23 @@ class DaemonSession(
             "$kind position must be non-negative")
         val point = SourcePosition(line, character)
         val cursor = SourceLocation(path, SourceRange(point, point))
+        val expectedOverlayHash = if (draftImplementations) expectedKotlinOverlayHash(params) else null
         val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
-            val evidence = if (kind == "definition") {
-                MixedKotlinReadService.analyzeDefinition(context, cursor, toolchain, cancellation)
-            } else MixedKotlinReadService.analyze(context, path, toolchain, cancellation,
-                captureReferenceBinaries = references, savedNavigation = navigationQuery?.mode)
+            val overlay = if (draftImplementations)
+                parseIntelligenceOverlay(params.getValue("sourceAuthority").jsonObject, context.snapshot, "kotlin")
+            else null
+            val evidence = when {
+                overlay != null -> {
+                    if ((expectedOverlayHash != null && expectedOverlayHash != overlay.overlayHash) ||
+                        !matchesKotlinDraftDocument(params, overlay, path)
+                    ) MixedKotlinReadResult.Refused("kotlin.draftAuthorityStale", "The Kotlin draft authority is stale")
+                    else MixedKotlinReadService.analyzeDraft(context, overlay.providerSnapshot, path, toolchain, cancellation,
+                        testEditorDocuments = overlay.documents.map { it.path }.toSet(), savedNavigation = navigationQuery?.mode)
+                }
+                kind == "definition" -> MixedKotlinReadService.analyzeDefinition(context, cursor, toolchain, cancellation)
+                else -> MixedKotlinReadService.analyze(context, path, toolchain, cancellation,
+                    captureReferenceBinaries = references, savedNavigation = navigationQuery?.mode)
+            }
             val available = evidence as? MixedKotlinReadResult.Available
             val compiler = available?.compiler as? KotlinCompilerDiagnosticsResult.Available
             val usages = if (references && available != null && compiler != null) {
@@ -1807,11 +1823,12 @@ class DaemonSession(
             val lookup = if (navigationQuery != null && compiler != null) {
                 MixedKotlinSavedNavigation.find(cursor, compiler, navigationQuery, direction, cancellation)
             } else null
-            Triple(evidence, usages, lookup)
+            overlay to Triple(evidence, usages, lookup)
         }
         if (read is JavaBoundReadResult.Refused) return refuse(read.code, read.message)
         val bound = read as JavaBoundReadResult.Available
-        val (evidence, usages, lookup) = bound.value
+        val (overlay, analysis) = bound.value
+        val (evidence, usages, lookup) = analysis
         if (evidence is MixedKotlinReadResult.Refused) return refuse(evidence.code, evidence.message)
         evidence as MixedKotlinReadResult.Available
         val upstreamProof = evidence.upstreamDefinition
@@ -1829,24 +1846,30 @@ class DaemonSession(
             val ready = lookup as? MixedKotlinNavigationResult.Available
                 ?: return refuse("kotlin.${kind}Unavailable", "The compiler did not attest Kotlin navigation relations")
             val items = ready.items.take(limit)
-            val savedPaths = buildSet {
+            val destinationPaths = buildSet {
                 add(ready.target.location.path.normalize())
                 items.forEach { item ->
                     add(item.symbol.location.path.normalize())
                     if (item is MixedKotlinNavigationItem.Call) item.sites.forEach { add(it.path.normalize()) }
                 }
             }
-            val hashes = index.sources.filter { it.path.normalize() in savedPaths }
-                .associate { it.path.normalize() to it.contentSha256 }
-            if (hashes.keys != savedPaths) return refuse(
+            val hashes = index.sources.filter { it.path.normalize() in destinationPaths }.associate {
+                val normalized = it.path.normalize()
+                normalized to (overlay?.authority(normalized)?.contentSha256 ?: it.contentSha256)
+            }
+            if (hashes.keys != destinationPaths) return refuse(
                 when (navigationQuery) {
                     MixedKotlinNavigationQuery.IMPLEMENTATIONS -> "kotlin.implementationSourceUnavailable"
                     MixedKotlinNavigationQuery.HIERARCHY -> "kotlin.typeHierarchySourceUnavailable"
                     MixedKotlinNavigationQuery.CALL_HIERARCHY -> "kotlin.callHierarchySourceUnavailable"
                 },
-                "A destination is absent from the attested saved snapshot",
+                if (overlay == null) "A destination is absent from the attested saved snapshot"
+                else "A destination is absent from the attested sources",
             )
-            return kotlinSavedNavigationResponse(requestId, index, source.path, source.contentSha256, bound.context,
+            val authority = if (overlay != null) overlaySourceAuthority(overlay) else buildJsonObject {
+                put("kind", "saved-snapshot"); put("path", ProtocolPath.serialize(source.path)); put("contentSha256", source.contentSha256)
+            }
+            return kotlinNavigationResponse(requestId, index, authority, overlay?.overlayHash, bound.context,
                 evidence, compiler, navigationQuery, direction, ready.target, items, ready.items.size, hashes)
         }
         val testScope = evidence.testMainClasses != null
@@ -1936,11 +1959,11 @@ class DaemonSession(
         put("kotlinSourceSetId", scope.kotlinSourceSetId)
     }
 
-    private fun kotlinSavedNavigationResponse(
+    private fun kotlinNavigationResponse(
         requestId: String,
         index: WorkspaceIndex,
-        sourcePath: Path,
-        sourceSha256: String,
+        authority: JsonElement,
+        overlayHash: String?,
         context: JavaBoundContext,
         evidence: MixedKotlinReadResult.Available,
         compiler: KotlinCompilerDiagnosticsResult.Available,
@@ -1951,7 +1974,7 @@ class DaemonSession(
         total: Int,
         hashes: Map<Path, String>,
     ): JsonObject = buildJsonObject {
-        val provenance = MixedKotlinReadService.provenance(context, evidence, target.location)
+        val provenance = MixedKotlinReadService.provenance(context, evidence, target.location, overlayHash)
         fun symbol(value: Symbol) = buildJsonObject {
             put("id", value.id.value); put("name", value.name)
             put("symbolKind", value.kind.name.lowercase().replace('_', '-'))
@@ -1970,11 +1993,9 @@ class DaemonSession(
         if (evidence.testMainClasses != null) {
             put("sourceSetKind", "test")
             put("javaEvidence", evidence.javaEvidence.protocolId)
-        }
+        } else if (overlayHash != null) put("sourceSetKind", "main")
         put("platformIdentities", JsonArray(context.view.sdk.map { JsonPrimitive(it.identitySha256) }))
-        put("sourceAuthority", buildJsonObject {
-            put("kind", "saved-snapshot"); put("path", ProtocolPath.serialize(sourcePath)); put("contentSha256", sourceSha256)
-        })
+        put("sourceAuthority", authority)
         if (direction == null) put("targetKind", "type") else put("direction", direction.wire)
         if (query == MixedKotlinNavigationQuery.CALL_HIERARCHY) put("targetScope", "kotlin-source-set")
         put("root", symbol(target))
@@ -5703,6 +5724,8 @@ class DaemonSession(
                     "implementationsAtPosition" to true,
                     "javaSavedSnapshotImplementations" to true,
                     "kotlinSavedSnapshotImplementations" to true,
+                    "kotlinDraftSameSourceSetImplementations" to true,
+                    "kotlinTestDraftSameSourceSetImplementations" to true,
                     "javaImmutableEditorOverlayImplementations" to true,
                     "snapshotKeyedJdtCache" to true,
                     "referencesAtPosition" to true,

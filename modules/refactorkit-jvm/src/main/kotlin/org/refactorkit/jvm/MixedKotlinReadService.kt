@@ -165,12 +165,14 @@ object MixedKotlinReadService {
         testEditorDocuments: Set<Path>? = null,
         captureInitializerExpressions: Boolean = false,
         captureDraftDiagnosticRanges: Boolean = false,
+        savedNavigation: KotlinCompilerSavedNavigation? = null,
     ): MixedKotlinReadResult {
         requireDraftContext(context, draft)
         return analyzeSnapshot(context, draft, path, toolchain, cancellation, captureReferenceBinaries = false,
             captureLocalVariables = captureLocalVariables, captureExternalJavaFields = captureExternalJavaFields,
             captureImportScope = captureImportScope, testEditorDocuments = testEditorDocuments,
-            captureInitializerExpressions = captureInitializerExpressions, captureDraftDiagnosticRanges = captureDraftDiagnosticRanges)
+            captureInitializerExpressions = captureInitializerExpressions, captureDraftDiagnosticRanges = captureDraftDiagnosticRanges,
+            savedNavigation = savedNavigation)
     }
 
     fun analyzeDraftDiagnostics(
@@ -718,12 +720,20 @@ object MixedKotlinReadService {
         return (javaDeclarations + kotlinDeclarations).distinct().singleOrNull()
     }
 
-    fun provenance(context: JavaBoundContext, evidence: MixedKotlinReadResult.Available, location: SourceLocation): String =
-        MessageDigest.getInstance("SHA-256").digest(listOf(
+    fun provenance(
+        context: JavaBoundContext,
+        evidence: MixedKotlinReadResult.Available,
+        location: SourceLocation,
+        overlayHash: String? = null,
+    ): String {
+        val facts = listOf(
             context.view.contextHash, context.snapshot.hash, evidence.javaOutputHash, evidence.compiler.attestation.snapshotHash,
             evidence.compiler.attestation.toolchainProjectionHash, evidence.compiler.attestation.buildProjectionHash,
             location.path, location.range,
-        ).joinToString("\u0000").toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        ) + listOfNotNull(overlayHash)
+        return MessageDigest.getInstance("SHA-256").digest(facts.joinToString("\u0000").toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+    }
 
     private fun ambiguousJavaBinary(upstream: Boolean = false): MixedKotlinReadResult.Refused {
         if (upstream) {

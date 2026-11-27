@@ -382,8 +382,21 @@ supply the analysis returns `status: "refused"` with a typed `error.code`
 such as `kotlin.implementationsUnavailable`, and no `items` or completion
 claim. An unsupported selection returns `kotlin.implementationsTargetUnsupported`.
 
-The [navigation feature](../features/kotlin-jvm-mixed-references.feature)
-owns the executable contract under `REQ-KOTLIN-CAPABILITY-BOUNDARY-001`.
+Discover `kotlinDraftSameSourceSetImplementations` in MAIN and
+`kotlinTestDraftSameSourceSetImplementations` in TEST. Use the same
+`implementations` request with an `immutable-editor-overlay`, including
+the selected buffer and its expected version and SHA-256. Buffers must
+belong to the same evaluated source set. The existing provider ID and
+`root`/`items` response apply. Each symbol's `contentSha256` identifies
+the effective buffer or saved source for its UTF-16 range. The response
+attests the versions and hashes of all captured documents and reports
+`sourceSetKind` and, for TEST, `javaEvidence`. A captured edit replaces
+the saved source when determining its direct implementations. A stale
+overlay or document expectation refuses without navigable items.
+
+The [saved navigation feature](../features/kotlin-jvm-mixed-references.feature)
+and [draft assistance feature](../features/kotlin-jvm-draft-assist.feature)
+own the executable contract under `REQ-KOTLIN-CAPABILITY-BOUNDARY-001`.
 The [ARC42 crosscutting view](arc42/08-crosscutting-concepts.adoc) describes
 the shared authority model.
 
