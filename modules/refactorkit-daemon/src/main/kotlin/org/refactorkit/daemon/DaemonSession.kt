@@ -1717,6 +1717,7 @@ class DaemonSession(
                             KotlinPlainPropertyKind.MUTABLE_MEMBER -> {
                                 put("propertyDeclarationKind", "member")
                                 put("propertyMutability", "var")
+                                if (payload.isReadWritePropertyAccess) put("accessKind", "read-write")
                             }
                         }
                         put("kotlinPropertyIdentity", buildJsonObject {
@@ -5728,10 +5729,12 @@ class DaemonSession(
                     "kotlinDraftSameSourceSetPropertyDefinition" to true,
                     "kotlinDraftSameSourceSetMemberPropertyDefinition" to true,
                     "kotlinDraftSameSourceSetMutablePropertyDefinition" to true,
+                    "kotlinDraftSameSourceSetReadWritePropertyDefinition" to true,
                     "kotlinDraftSameSourceSetConstructorPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetMemberPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetMutablePropertyDefinition" to true,
+                    "kotlinTestDraftSameSourceSetReadWritePropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetConstructorPropertyDefinition" to true,
                     "kotlinDraftLocalJavaDefinition" to true,
                     "kotlinTestDraftMainJavaDefinition" to true,

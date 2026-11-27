@@ -31,6 +31,7 @@ import org.jetbrains.kotlin.fir.declarations.FirReceiverParameter;
 import org.jetbrains.kotlin.fir.declarations.FirRegularClass;
 import org.jetbrains.kotlin.fir.declarations.FirResolvedImport;
 import org.jetbrains.kotlin.fir.declarations.FirTypeParameter;
+import org.jetbrains.kotlin.fir.expressions.FirDesugaredAssignmentValueReferenceExpression;
 import org.jetbrains.kotlin.fir.expressions.FirFunctionCall;
 import org.jetbrains.kotlin.fir.expressions.FirFunctionCallOrigin;
 import org.jetbrains.kotlin.fir.expressions.FirImplicitInvokeCall;
@@ -222,7 +223,8 @@ final class KotlinCompilerUsageExtractor {
             final Map<String, String> importAliases = new HashMap<String, String>();
             final boolean[] seenBoundedTypealias = { false };
             final FirSession usageSession = result.getOutputs().get(0).getSession();
-            FirVisitorVoid typeParameterVisitor = new FirVisitorVoid() {
+            Map<PsiElement, Set<FirPropertySymbol>> readWriteProperties = new HashMap<PsiElement, Set<FirPropertySymbol>>();
+            FirVisitorVoid declarationEvidenceVisitor = new FirVisitorVoid() {
                 @Override public void visitElement(FirElement element) { element.acceptChildren(this); }
                 @Override public Object visitElement(FirElement element, Object ignored) {
                     visitElement(element);
@@ -232,13 +234,17 @@ final class KotlinCompilerUsageExtractor {
                     collectTypeParameter(parameter, declarationTargets, typeParameters);
                     parameter.acceptChildren(this);
                 }
+                @Override public void visitVariableAssignment(FirVariableAssignment assignment) {
+                    collectReadWriteProperty(assignment, readWriteProperties);
+                    assignment.acceptChildren(this);
+                }
                 @Override public void visitResolvedImport(FirResolvedImport resolvedImport) {
                     collectImportAlias(resolvedImport, typeTargets, importAliases);
                     resolvedImport.acceptChildren(this);
                 }
             };
             for (ModuleCompilerAnalyzedOutput output : result.getOutputs()) {
-                for (org.jetbrains.kotlin.fir.declarations.FirFile file : output.getFir()) file.accept(typeParameterVisitor);
+                for (org.jetbrains.kotlin.fir.declarations.FirFile file : output.getFir()) file.accept(declarationEvidenceVisitor);
             }
             Set<FirReference> assignmentTargets = new HashSet<FirReference>();
             FirVisitorVoid visitor = new FirVisitorVoid() {
@@ -266,7 +272,7 @@ final class KotlinCompilerUsageExtractor {
                 @Override public void visitResolvedNamedReference(FirResolvedNamedReference reference) {
                     callableReferences.record(reference, declarationTargets);
                     collectNamedReference(reference, declarationTargets, importAliases, identities, usages, externalFields,
-                        assignmentTargets.contains(reference));
+                        assignmentTargets.contains(reference), readWriteProperties);
                     reference.acceptChildren(this);
                 }
                 @Override public void visitResolvedCallableReference(FirResolvedCallableReference reference) {
@@ -710,7 +716,8 @@ final class KotlinCompilerUsageExtractor {
         Set<String> identities,
         List<ExtractedUsage> usages,
         ExternalJavaFields externalFields,
-        boolean assignmentTarget
+        boolean assignmentTarget,
+        Map<PsiElement, Set<FirPropertySymbol>> readWriteProperties
     ) {
         KtSourceElement usageSource = reference.getSource();
         KtSourceElement targetSource = reference.getResolvedSymbol().getSource();
@@ -852,12 +859,17 @@ final class KotlinCompilerUsageExtractor {
             }
             return;
         }
-        PropertyAccess access = target.plainPropertyKind() == KotlinCompilerSymbolExtractor.PlainPropertyKind.MUTABLE_MEMBER
-            ? mutablePropertyAccess((KtSimpleNameExpression) usagePsi, assignmentTarget) : PropertyAccess.NONE;
+        PropertyAccess access = PropertyAccess.NONE;
+        if (target.plainPropertyKind() == KotlinCompilerSymbolExtractor.PlainPropertyKind.MUTABLE_MEMBER) {
+            Set<FirPropertySymbol> proven = readWriteProperties.get(usagePsi);
+            access = "I".equals(target.descriptor()) && proven != null && proven.size() == 1 &&
+                proven.contains(reference.getResolvedSymbol()) ? PropertyAccess.READ_WRITE :
+                mutablePropertyAccess((KtSimpleNameExpression) usagePsi, assignmentTarget);
+        }
         addUsage(usageIdentifier, target, identities, usages, access);
     }
 
-    private static PropertyAccess mutablePropertyAccess(KtSimpleNameExpression name, boolean assignmentTarget) {
+    private static PsiElement propertyExpression(KtSimpleNameExpression name) {
         PsiElement expression = name;
         PsiElement parent = expression.getParent();
         if (parent instanceof KtQualifiedExpression && ((KtQualifiedExpression) parent).getSelectorExpression() == expression) {
@@ -868,6 +880,57 @@ final class KotlinCompilerUsageExtractor {
             expression = parent;
             parent = expression.getParent();
         }
+        return expression;
+    }
+
+    private static void collectReadWriteProperty(
+        FirVariableAssignment assignment, Map<PsiElement, Set<FirPropertySymbol>> readWriteProperties
+    ) {
+        if (!(assignment.getLValue() instanceof FirDesugaredAssignmentValueReferenceExpression) ||
+            !(assignment.getRValue() instanceof FirFunctionCall)) return;
+        FirDesugaredAssignmentValueReferenceExpression lvalue =
+            (FirDesugaredAssignmentValueReferenceExpression) assignment.getLValue();
+        if (!(lvalue.getExpressionRef().getValue() instanceof FirQualifiedAccessExpression)) return;
+        FirReference reference = ((FirQualifiedAccessExpression) lvalue.getExpressionRef().getValue()).getCalleeReference();
+        if (!(reference instanceof FirResolvedNamedReference) || !(reference.getSource() instanceof KtPsiSourceElement)) return;
+        FirResolvedNamedReference bound = (FirResolvedNamedReference) reference;
+        if (!(bound.getResolvedSymbol() instanceof FirPropertySymbol)) return;
+        PsiElement name = ((KtPsiSourceElement) reference.getSource()).getPsi();
+        if (!(name instanceof KtSimpleNameExpression)) return;
+        PsiElement expression = propertyExpression((KtSimpleNameExpression) name);
+        PsiElement parent = expression.getParent();
+        String operator;
+        if (parent instanceof KtBinaryExpression && ((KtBinaryExpression) parent).getLeft() == expression &&
+            ((KtBinaryExpression) parent).getOperationToken() == KtTokens.PLUSEQ) {
+            operator = "plus";
+        } else if (parent instanceof KtUnaryExpression && ((KtUnaryExpression) parent).getBaseExpression() == expression) {
+            KtUnaryExpression unary = (KtUnaryExpression) parent;
+            if (unary.getOperationToken() == KtTokens.PLUSPLUS) operator = "inc";
+            else if (unary.getOperationToken() == KtTokens.MINUSMINUS) operator = "dec";
+            else return;
+        } else {
+            return;
+        }
+        FirReference callee = ((FirFunctionCall) assignment.getRValue()).getCalleeReference();
+        if (isIntOperator(callee, operator, "plus".equals(operator) ? "(I)I" : "()I")) {
+            readWriteProperties.computeIfAbsent(name, key -> new HashSet<FirPropertySymbol>())
+                .add((FirPropertySymbol) bound.getResolvedSymbol());
+        }
+    }
+
+    private static boolean isIntOperator(FirReference reference, String name, String descriptor) {
+        if (!(reference instanceof FirResolvedNamedReference)) return false;
+        FirResolvedNamedReference resolved = (FirResolvedNamedReference) reference;
+        if (!(resolved.getResolvedSymbol() instanceof FirNamedFunctionSymbol)) return false;
+        FirNamedFunctionSymbol symbol = (FirNamedFunctionSymbol) resolved.getResolvedSymbol();
+        ClassId owner = symbol.getCallableId().getClassId();
+        return owner != null && owner.asSingleFqName().asString().equals("kotlin.Int") &&
+            symbol.getName().asString().equals(name) && jvmDescriptor(symbol.getFir(), name).equals(descriptor);
+    }
+
+    private static PropertyAccess mutablePropertyAccess(KtSimpleNameExpression name, boolean assignmentTarget) {
+        PsiElement expression = propertyExpression(name);
+        PsiElement parent = expression.getParent();
         if (parent instanceof KtBinaryExpression) {
             KtBinaryExpression binary = (KtBinaryExpression) parent;
             if (binary.getLeft() == expression && KtTokens.ALL_ASSIGNMENTS.contains(binary.getOperationToken())) {
@@ -1526,7 +1589,7 @@ final class KotlinCompilerUsageExtractor {
         return new KotlinCompilerSymbolExtractor.SymbolExtractionException(code);
     }
 
-    enum PropertyAccess { NONE, READ, WRITE, UNSUPPORTED }
+    enum PropertyAccess { NONE, READ, WRITE, READ_WRITE, UNSUPPORTED }
 
     static final class ExtractedUsage {
         private final String path;

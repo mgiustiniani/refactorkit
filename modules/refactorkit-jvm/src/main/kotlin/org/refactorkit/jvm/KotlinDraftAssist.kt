@@ -62,6 +62,7 @@ sealed interface KotlinDraftAssistPayload {
         val savedContentSha256: String? = null,
         val origin: KotlinDraftDefinitionOrigin = KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_DRAFT,
         val propertyIdentity: KotlinDraftPropertyIdentity? = null,
+        val isReadWritePropertyAccess: Boolean = false,
     ) : KotlinDraftAssistPayload {
         init {
             require((identity == null) != (propertyIdentity == null)) { "A definition requires exactly one semantic identity" }
@@ -679,7 +680,7 @@ object KotlinDraftAssist {
     private fun KotlinCompilerPropertyAccess?.toDraftAccess(): KotlinDraftPropertyReferenceAccess? = when (this) {
         KotlinCompilerPropertyAccess.READ -> KotlinDraftPropertyReferenceAccess.READ
         KotlinCompilerPropertyAccess.WRITE -> KotlinDraftPropertyReferenceAccess.WRITE
-        KotlinCompilerPropertyAccess.UNSUPPORTED, null -> null
+        KotlinCompilerPropertyAccess.READ_WRITE, KotlinCompilerPropertyAccess.UNSUPPORTED, null -> null
     }
 
     private fun constructorPropertyDeclaration(
@@ -758,7 +759,7 @@ object KotlinDraftAssist {
             Symbol.Kind.PROPERTY -> {
                 val kind = declaration.plainPropertyKind ?: return null
                 if (kind == KotlinPlainPropertyKind.MUTABLE_MEMBER &&
-                    usage.propertyAccess !in setOf(KotlinCompilerPropertyAccess.READ, KotlinCompilerPropertyAccess.WRITE)
+                    (usage.propertyAccess == null || usage.propertyAccess == KotlinCompilerPropertyAccess.UNSUPPORTED)
                 ) return null
                 if (!declaration.isTopLevelDeclaration &&
                     (!isOwnedClassMember(compiler, target) || !draftPropertyReceiverAt(overlay, usage.location))
@@ -779,7 +780,8 @@ object KotlinDraftAssist {
         val property = if (identity == null) KotlinDraftPropertyIdentity(
             owner, target.name, declaration.jvmDescriptor, target.id.value, requireNotNull(declaration.plainPropertyKind),
         ) else null
-        return KotlinDraftAssistPayload.Definition(location, identity, savedDigest, origin, property)
+        return KotlinDraftAssistPayload.Definition(location, identity, savedDigest, origin, property,
+            isReadWritePropertyAccess = usage.propertyAccess == KotlinCompilerPropertyAccess.READ_WRITE)
     }
 
     private fun upstreamJavaDefinition(

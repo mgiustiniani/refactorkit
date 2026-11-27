@@ -562,3 +562,18 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-draft-references-mutable-property-cold |
       | Maven        | test-draft-references-mutable-property-warm |
       | Gradle multi | test-draft-references-mutable-property-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-read-write-property
+  Scenario Outline: Kotlin draft definition resolves a read-write property
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon resolves a Kotlin property from a draft with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                           |
+      | Maven        | read-write-main                                |
+      | Gradle multi | read-write-main                                |
+      | Maven        | test-draft-read-write-property-definition-cold |
+      | Gradle multi | test-draft-read-write-property-definition-cold |
+      | Maven        | test-draft-read-write-property-definition-warm |
+      | Gradle multi | test-draft-read-write-property-definition-warm |

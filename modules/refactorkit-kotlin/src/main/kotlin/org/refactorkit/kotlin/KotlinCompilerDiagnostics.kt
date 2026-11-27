@@ -56,7 +56,7 @@ data class KotlinCompilerDiagnosticsAttestation(
     val ephemeralClasspathHash: String = "",
 )
 
-enum class KotlinCompilerPropertyAccess { READ, WRITE, UNSUPPORTED }
+enum class KotlinCompilerPropertyAccess { READ, WRITE, READ_WRITE, UNSUPPORTED }
 
 data class KotlinCompilerResolvedUsage(
     val targetId: SymbolId,
