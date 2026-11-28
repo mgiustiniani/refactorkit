@@ -8844,7 +8844,7 @@ release publication.
 
 [[IDENativeProjectContextCompositeFailsafe]]
 [[kotlin-standalone-script-query]]
-=== Saved standalone Kotlin script diagnostics and definition
+=== Standalone Kotlin script diagnostics and definition
 
 `REQ-KOTLIN-MATRIX-001#standalone-script-compiles-local-editor-evidence`
 qualifies the standard standalone saved-read cell. The dedicated
@@ -8871,6 +8871,19 @@ edit, reopening the workspace attested a new digest and script context.
 The absolute body sentinel, sources, and output inventory remained unchanged.
 The IDE agent confirmed the packaged Rust path and standalone dry run.
 Native AppImage acceptance remains pending due to the automatic-review usage limit.
+
+`REQ-KOTLIN-MATRIX-001#standalone-script-draft-attests-one-editor-buffer`
+qualifies the same route on an immutable overlay of the selected script.
+The Linux ZIP `a061a76a1b6f3d9335d6c60cb6eae57b0e62c1f1e08c54007f574bb19a3a4dff`
+passed the Story BDD and direct daemon replay with all 226 runtime files
+verified. In LF and CRLF, F12 moved from the saved Int overload to the
+draft String overload, and the diagnostic appeared and cleared at attested
+buffer versions. Each replay exercised eight typed refusals. The saved
+contract passed its packaged regression on the same ZIP. Saved files,
+outputs and the absolute body sentinel remained unchanged.
+The IDE agent passed both packaged Rust cases and verified that the hook
+discards stale responses. Native AppImage acceptance remains pending due
+to the automatic-review usage limit.
 
 
 === IDE native project-context consumer qualification — 2026-10-23

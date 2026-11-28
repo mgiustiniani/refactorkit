@@ -404,7 +404,7 @@ origins refuse with `kotlin.upstreamKotlinDefinitionAmbiguous`. A local
 references response with no downstream proof omits the scope and property
 markers. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-downstream-public-jvm-property-navigation).
 
-Saved standalone Kotlin scripts
+Standalone Kotlin scripts
 
 Discover `kotlin.script.query` with `standaloneSavedDiagnostics` or
 `standaloneSavedDefinition`. Open the workspace with
@@ -441,6 +441,34 @@ with `error.code` and `error.message`. Common codes are
 A stale response can report the daemon's current snapshot hash, while a
 ready response attests the requested snapshot. File edits remain outside
 this read contract. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-standalone-script-query).
+
+Discover `standaloneDraftDiagnostics` and `standaloneDraftDefinition` for
+the same route and kinds on a single unsaved buffer. Keep the workspace
+snapshot in `expectedSnapshotHash`, and send the base file digest in
+`expectedBaseContentSha256`. Use this draft source authority in the request:
+
+```json
+{
+  "kind": "immutable-editor-overlay",
+  "documents": [{"path": "Demo.kts", "version": 12, "content": "val answer = 42\n"}]
+}
+```
+
+Supply `expectedDocumentVersion`, `expectedDocumentSha256`, and
+`expectedOverlayHash` as request fields. The canonical overlay hash is
+SHA-256 of the UTF-8 workspace-relative path, decimal version, and UTF-8
+content, with a NUL byte after each field. The sole document path equals
+the query path. Coordinates and diagnostic ranges refer to the buffer text.
+
+Ready draft authority contains `kind: "immutable-editor-overlay"`,
+`baseSnapshotHash`, `baseContentSha256`, `overlayHash`, and
+`documents: [{path, version, contentSha256}]`. The definition digest is the
+digest of the buffer. The script context hash binds the overlay and base
+snapshot. Snapshot or base drift returns `kotlin.scriptAuthorityStale`,
+overlay digest or version mismatch returns `kotlin.scriptOverlayStale`,
+and an overlay of the wrong path or size returns
+`kotlin.scriptOverlayScopeUnsupported`. Clients compare the attested
+version and digest against the current buffer before consuming the result.
 
 Saved Kotlin/JVM Find Implementations
 

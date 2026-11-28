@@ -641,7 +641,9 @@
         "writesWorkspace": false,
         "features": {
           "standaloneSavedDiagnostics": true,
-          "standaloneSavedDefinition": true
+          "standaloneSavedDefinition": true,
+          "standaloneDraftDiagnostics": true,
+          "standaloneDraftDefinition": true
         }
       },
       {
