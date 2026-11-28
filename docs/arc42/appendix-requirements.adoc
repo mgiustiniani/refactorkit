@@ -8891,6 +8891,17 @@ refuse before writes or journaling. Offline copies preserve runtime value
 homonym. The IDE verified an extracted-runtime MAIN cycle with empty
 diagnostics and byte-exact Undo. Native AppImage replay is pending.
 
+`REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-a-private-extension`
+qualifies the same shape in the owning TEST source set. The Linux ZIP
+`c1a501a70aab71391387271676fd45f3a1b7b01a90ad9e5722dec52264476a8a`
+passed the four Story BDD cases for Maven and Gradle with cold and warm
+MAIN. The packaged replays verify the corresponding `javaEvidence`,
+separate Preview and Apply capabilities, and eight rebind/Apply/Undo
+cycles with empty diagnostics. The offline copies run with an isolated
+TEST dependency and print `EXTENSION_RENAME:28:TEST`. The same-name MAIN
+and peer TEST declarations and all original outputs remain intact.
+Native AppImage replay is pending.
+
 [[IDENativeProjectContextCompositeFailsafe]]
 [[kotlin-standalone-script-query]]
 === Standalone Kotlin script diagnostics and definition

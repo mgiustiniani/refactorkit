@@ -1598,7 +1598,17 @@ to the target, an unproved binding, a potential consumer outside the
 scope, a collision or stale authority refuses. Apply reuses the existing
 lease rebind and verifies both images and their JVM identity under lock.
 Undo restores the journal-attested preimage with empty diagnostics.
-See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-private-extension-rename).
+
+For the owning TEST source set, discover
+`kotlinSavedTestPrivateExtensionFunctionCursorRename` and
+`kotlinSavedTestPrivateExtensionFunctionRenameVerifiedApply` on the same
+methods. The preview keeps the callable identities and reports
+`sourceSetKind: "test"` and `javaEvidence: "saved-main-source-classes"`
+before the first build or `"attested-main-output"` for current MAIN outputs.
+The compiler uses the isolated TEST classpath. A same-name extension in
+MAIN or in another file stays outside the edit. The same Apply rebind and
+journal-attested Undo guarantees apply. See
+[ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-private-extension-rename).
 
 Discover `kotlinSavedPrivateMemberPropertyCursorRename` in MAIN or
 `kotlinSavedTestPrivateMemberPropertyCursorRename` in TEST for an ordinary
