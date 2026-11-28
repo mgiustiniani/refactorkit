@@ -210,7 +210,7 @@ object MixedKotlinReferences {
             (root in binaries.outputDirectories || root == binaries.mainArtifact) && hash == expected
     }.getOrDefault(false)
 
-    private fun classHash(root: Path, name: String): String? {
+    internal fun classHash(root: Path, name: String): String? {
         if (!Files.exists(root, NOFOLLOW_LINKS)) return null
         require(!Files.isSymbolicLink(root))
         if (Files.isDirectory(root, NOFOLLOW_LINKS)) {

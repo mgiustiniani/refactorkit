@@ -4,6 +4,7 @@ import org.refactorkit.core.BuildModelStatus
 import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.ImmutableEditorOverlay
 import org.refactorkit.core.SemanticCancellationToken
+import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourceSetKind
 import org.refactorkit.core.Symbol
@@ -16,13 +17,17 @@ import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.java.JdtJavaSemanticAnalyzer
 import org.refactorkit.java.JdtJavaSemanticEvidence
+import org.refactorkit.java.JdtJavaSemanticAnalysisResult
+import org.refactorkit.java.JdtJavaSemanticInvocation
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinJvmBuildModelIntegration
 import org.refactorkit.kotlin.KotlinJvmBuildModelProjector
+import org.refactorkit.kotlin.KotlinSemanticToolchain
 import org.refactorkit.kotlin.KotlinToolchainDiscoverer
 import org.refactorkit.kotlin.KotlinToolchainDiscovery
 import org.refactorkit.kotlin.KotlinToolchainRequest
 import java.io.IOException
+import java.nio.file.Path
 
 sealed interface KotlinSavedJavaJvmStaticDefinition {
     data class Ready(
@@ -30,12 +35,14 @@ sealed interface KotlinSavedJavaJvmStaticDefinition {
         val identity: JdtJavaJvmIdentity,
         val bridgeIdentity: JdtJavaJvmIdentity,
         val provenanceHash: String,
+        val references: List<SourceLocation> = emptyList(),
+        val providerSnapshotHash: String = "",
     ) : KotlinSavedJavaJvmStaticDefinition
 
     data class Refused(val code: String, val message: String) : KotlinSavedJavaJvmStaticDefinition
 }
 
-/** Joins a saved Java call to the unique Kotlin declaration reached by its emitted static bridge. */
+/** Joins saved JVM calls through a compiler-proven companion method and its emitted static bridge. */
 object KotlinSavedJavaJvmStaticDefinitionService {
     fun resolve(
         context: JavaBoundContext,
@@ -51,24 +58,51 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         cancellation: SemanticCancellationToken,
         overlay: ImmutableEditorOverlay?,
     ): KotlinSavedJavaJvmStaticDefinition? {
-        if (overlay != null && (overlay.baseSnapshotHash != context.snapshot.hash || overlay.document(cursor.path) == null)) {
-            return overlayScopeUnavailable()
+        val toolchain = discover(request) ?: return null
+        return resolve(context, cursor, toolchain, cancellation, overlay, references = false)
+    }
+
+    fun references(
+        context: JavaBoundContext,
+        cursor: SourceLocation,
+        request: KotlinToolchainRequest,
+        cancellation: SemanticCancellationToken,
+    ): KotlinSavedJavaJvmStaticDefinition? = discover(request)?.let {
+        references(context, cursor, it, cancellation)
+    }
+
+    fun references(
+        context: JavaBoundContext,
+        cursor: SourceLocation,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): KotlinSavedJavaJvmStaticDefinition? =
+        resolve(context, cursor, toolchain, cancellation, overlay = null, references = true)
+
+    fun selectsCompanionBridge(compiler: KotlinCompilerDiagnosticsResult.Available, cursor: SourceLocation): Boolean {
+        fun selected(location: SourceLocation) = location.path == cursor.path &&
+            cursor.range.start >= location.range.start && cursor.range.start < location.range.end
+        return compiler.symbols?.symbols.orEmpty().any {
+            selected(it.location) && compiler.declarations[it.id]?.jvmStaticBridgeOwner != null
+        } || compiler.usages.any {
+            selected(it.location) && compiler.declarations[it.targetId]?.jvmStaticBridgeOwner != null
         }
-        if (cancellation.isCancellationRequested()) return cancelled()
-        val javaOwner = context.snapshot.owningBuildSourceRoots(cursor.path).singleOrNull {
+    }
+
+    private fun discover(request: KotlinToolchainRequest): KotlinSemanticToolchain? =
+        (KotlinToolchainDiscoverer().discover(request) as? KotlinToolchainDiscovery.Available)?.toolchain
+
+    private fun javaSelectionScope(context: JavaBoundContext, snapshot: ProjectSnapshot, path: Path): Path? {
+        val javaOwner = context.snapshot.owningBuildSourceRoots(path).singleOrNull {
             it.providerId in setOf("maven-effective-v1", "gradle-effective-v1") &&
                 it.modelStatus == BuildModelStatus.AVAILABLE && it.sourceSet.kind == SourceSetKind.MAIN && !it.generated
         } ?: return null
-        val discovered = KotlinToolchainDiscoverer().discover(request) as? KotlinToolchainDiscovery.Available ?: return null
-        val toolchain = discovered.toolchain
-        if (context.view.sdk.none { it.platformHome == toolchain.jdkHome }) return null
         val kotlinMainSetIds = javaOwner.module.sourceSets.asSequence().filter { set ->
             set.id == javaOwner.sourceSet.id ||
                 javaOwner.providerId == "maven-effective-v1" && set.kind == SourceSetKind.CUSTOM &&
                 set.attributes["visibility"] == "main" && set.outputDirectories.isNotEmpty() &&
                 set.outputDirectories.toSet() == javaOwner.sourceSet.outputDirectories.toSet()
         }.map { it.id }.toSet()
-        val snapshot = KotlinJvmBuildModelIntegration.attach(context.snapshot, toolchain)
         val kotlinSources = snapshot.files.asSequence()
             .filter { it.languageId == "kotlin" && it.path.toString().endsWith(".kt") }
             .mapNotNull { file ->
@@ -81,40 +115,49 @@ object KotlinSavedJavaJvmStaticDefinitionService {
                 }
                 owner?.sourceSet?.id?.let { it to file.path }
             }.distinctBy { it.first }.toList()
-        val kotlinPath = kotlinSources.singleOrNull()?.second ?: return null
-        val scoped = KotlinSavedPublicJvmRename.scopedMain(snapshot, kotlinPath) ?: return null
-        if (scoped.files.none { it.path == cursor.path && it.languageId == "java" }) return null
+        return kotlinSources.singleOrNull()?.second
+    }
 
+    private fun resolve(
+        context: JavaBoundContext,
+        cursor: SourceLocation,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        overlay: ImmutableEditorOverlay?,
+        references: Boolean,
+    ): KotlinSavedJavaJvmStaticDefinition? {
+        if (overlay != null && (overlay.baseSnapshotHash != context.snapshot.hash || overlay.document(cursor.path) == null)) {
+            return overlayScopeUnavailable()
+        }
+        if (cancellation.isCancellationRequested()) return cancelled()
+        if (context.view.sdk.none { it.platformHome == toolchain.jdkHome }) return null
+        val source = context.snapshot.files.singleOrNull { it.path == cursor.path } ?: return null
+        val kotlinSelection = references && source.languageId == "kotlin"
+        val snapshot = KotlinJvmBuildModelIntegration.attach(context.snapshot, toolchain)
+        val kotlinPath = if (kotlinSelection) cursor.path else javaSelectionScope(context, snapshot, cursor.path) ?: return null
+        val scoped = KotlinSavedPublicJvmRename.scopedMain(snapshot, kotlinPath) ?: return null
+        if (scoped.files.none { it.path == cursor.path }) return null
+
+        val moduleName = if (references) evaluatedKotlinModuleName(scoped, kotlinPath) else null
         val scopedJava = scoped.files.filter { it.languageId == "java" }.map { it.path }.toSet()
         if (overlay != null && overlay.documents.any { it.path !in scopedJava }) return overlayScopeUnavailable()
         val javaSnapshot = if (overlay == null) scoped else scoped.copy(files = scoped.files.map { source ->
             overlay.document(source.path)?.let { source.copy(content = it.content) } ?: source
         })
-        var javaBinding: JavaBridgeBinding? = null
+        var javaAnalysis: JdtJavaSemanticAnalysisResult? = null
+        var stagedClasses = emptyMap<String, String>()
         val evaluation = try {
             KotlinSavedJvmCompiler.evaluate(context, scoped, kotlinPath, toolchain, cancellation) { kotlin ->
-                kotlin.compilerDiagnosticsWithOutput(scoped) { output ->
+                val analyzeJava: (Path) -> Unit = { output ->
                     val analyzer = JdtJavaSemanticAnalyzer()
-                    val analysis = if (overlay == null) analyzer.analyze(scoped, cancellation, listOf(output))
+                    javaAnalysis = if (overlay == null) analyzer.analyze(scoped, cancellation, listOf(output))
                     else JavaLanguageAdapter().withDiagnosticsOverlay(javaSnapshot) { staged ->
                         analyzer.analyze(staged, cancellation, listOf(output))
                     }
-                    val use = analysis.invocations.singleOrNull {
-                        it.path == cursor.path && cursor.range.start >= it.nameRange.start &&
-                            cursor.range.start < it.nameRange.end && !it.methodBindingRecovered &&
-                            it.receiverKind == JdtJavaInvocationReceiverKind.EXPLICIT &&
-                            it.evidence == JdtJavaSemanticEvidence.JDT_BINDING
-                    }
-                    val identity = use?.methodJvmIdentity
-                    if (use != null && identity?.kind == JdtJavaJvmIdentityKind.CALLABLE && identity.descriptor == "(I)I") {
-                        val binding = analysis.bindingUses.singleOrNull {
-                            it.path == use.path && it.sourceRange == use.nameRange && it.jvmIdentity == identity &&
-                                it.bindingKey == use.methodBindingKey && !it.recovered &&
-                                it.evidence == JdtJavaSemanticEvidence.JDT_BINDING
-                        }
-                        if (binding != null) javaBinding = JavaBridgeBinding(identity, binding.isKotlinBinaryOwner, binding.bindingKey)
-                    }
+                    if (references) stagedClasses = MixedKotlinReferences.fingerprints(output)
                 }
+                if (moduleName == null) kotlin.compilerDiagnosticsWithOutput(scoped, analyzeJava)
+                else kotlin.compilerDiagnosticsWithNamedModuleOutput(scoped, moduleName, analyzeJava)
             }
         } catch (failure: JavaContextAuthorityException) {
             if (failure.code == "intelligence.cancelled") return cancelled()
@@ -130,32 +173,115 @@ object KotlinSavedJavaJvmStaticDefinitionService {
             compiler.attestation.snapshotHash != scoped.hash || evaluation.javaOutputHash == null ||
             compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }
         ) return null
-        val binding = javaBinding ?: return null
+        val analysis = javaAnalysis ?: return null
+        val point = cursor.range.start
+        fun selected(location: SourceLocation) =
+            location.path == cursor.path && point >= location.range.start && point < location.range.end
+        val binding = if (kotlinSelection) null else {
+            val selectedCall = analysis.invocations.singleOrNull { selected(SourceLocation(it.path, it.nameRange)) }
+                ?: return null
+            javaBridgeBinding(analysis, selectedCall) ?: return null
+        }
+        val selectedIds = if (kotlinSelection) compiler.usages.filter { selected(it.location) }.map { it.targetId }.toSet()
+            else emptySet()
         val declarations = compiler.symbols?.symbols.orEmpty().mapNotNull { symbol ->
             if (symbol.kind != Symbol.Kind.FUNCTION) return@mapNotNull null
             val evidence = compiler.declarations[symbol.id] ?: return@mapNotNull null
-            if (evidence.jvmStaticBridgeOwner != binding.bridge.ownerBinaryName ||
-                evidence.jvmName != binding.bridge.memberName || evidence.jvmDescriptor != binding.bridge.descriptor ||
+            val owner = evidence.jvmStaticBridgeOwner ?: return@mapNotNull null
+            if (evidence.jvmDescriptor != "(I)I" ||
                 !KotlinDraftAssist.isOwnedCompanionFunction(scoped, compiler, symbol, evidence, allowJvmStatic = true)
             ) return@mapNotNull null
-            symbol.location to binding.bridge.copy(ownerBinaryName = evidence.jvmOwner)
+            val bridge = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, owner, evidence.jvmName, evidence.jvmDescriptor)
+            if (kotlinSelection && symbol.id !in selectedIds && !selected(symbol.location)) return@mapNotNull null
+            if (!kotlinSelection && bridge != binding?.bridge) return@mapNotNull null
+            Triple(symbol, bridge.copy(ownerBinaryName = evidence.jvmOwner), bridge)
         }
         if (declarations.isEmpty()) return null
-        val (location, identity) = declarations.singleOrNull() ?: return ambiguous()
-        if (KotlinJavaPublicTypeRenamePlanner.hasCompetingClass(scoped, identity.ownerBinaryName) ||
-            KotlinJavaPublicTypeRenamePlanner.hasCompetingClass(scoped, binding.bridge.ownerBinaryName)
-        ) return ambiguous()
-        if (!binding.kotlinBinary) return null
+        val (symbol, identity, bridge) = declarations.singleOrNull() ?: return ambiguous()
+        try {
+            if (listOf(identity, bridge).any { KotlinJavaPublicTypeRenamePlanner.hasCompetingClass(scoped, it.ownerBinaryName) }) {
+                return ambiguous()
+            }
+        } catch (_: IOException) {
+            return ambiguous()
+        }
+        if (binding?.kotlinBinary == false) return if (references) ambiguous() else null
+        val location = symbol.location
+        val classEntries = listOf(identity, bridge).map { it.ownerBinaryName.replace('.', '/') + ".class" }
+        val binaryDigests = if (references) classEntries.associateWith { stagedClasses[it] ?: return stale() } else emptyMap()
+        val uses = if (references) {
+            val binaryFailure = verifyBridgeOutputs(scoped, binaryDigests)
+            if (binaryFailure != null) return binaryFailure
+            val kotlinUses = compiler.usages.filter { it.targetId == symbol.id }.map { it.location }
+            val javaUses = analysis.invocations.filter { it.methodJvmIdentity == bridge }.mapNotNull { use ->
+                val bound = javaBridgeBinding(analysis, use) ?: return@mapNotNull null
+                if (!bound.kotlinBinary) return ambiguous()
+                SourceLocation(use.path, use.nameRange)
+            }
+            (kotlinUses + javaUses).distinct()
+        } else emptyList()
         val provenance = KotlinDraftAssist.hash(buildList {
             addAll(listOf(context.view.contextHash, context.snapshot.hash, scoped.hash, compiler.attestation.buildProjectionHash,
-                toolchain.provenance.projectionHash, evaluation.javaOutputHash, binding.bindingKey, identity.toString(),
-                binding.bridge.toString(), location.toString()))
+                toolchain.provenance.projectionHash, evaluation.javaOutputHash, identity.toString(),
+                bridge.toString(), location.toString()))
+            binding?.let { add(it.bindingKey) }
+            binaryDigests.forEach { (entry, digest) -> add(entry); add(digest) }
+            uses.forEach { add(it.toString()) }
             if (overlay != null) add(overlay.overlayHash)
         })
-        return KotlinSavedJavaJvmStaticDefinition.Ready(location, identity, binding.bridge, provenance)
+        return KotlinSavedJavaJvmStaticDefinition.Ready(location, identity, bridge, provenance, uses, scoped.hash)
+    }
+
+    private fun evaluatedKotlinModuleName(snapshot: ProjectSnapshot, kotlinPath: Path): String? {
+        val owner = snapshot.owningBuildSourceRoots(kotlinPath).singleOrNull {
+            it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID
+        } ?: return null
+        val model = snapshot.buildModels.singleOrNull { it.providerId == owner.module.attributes["baseModelProvider"] }
+            ?: return null
+        val module = model.modules.singleOrNull { it.id == owner.module.attributes["baseModuleId"] } ?: return null
+        val name = if (model.providerId == "maven-effective-v1") module.attributes["java.maven.artifactId"]
+            else module.sourceSets.singleOrNull { it.id == owner.sourceSet.id }?.attributes?.get("kotlin.moduleName")
+        return name?.takeIf { it.matches(Regex("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")) }
+    }
+
+    private fun verifyBridgeOutputs(
+        scoped: ProjectSnapshot,
+        stagedClasses: Map<String, String>,
+    ): KotlinSavedJavaJvmStaticDefinition.Refused? {
+        val root = scoped.workspace.root
+        val outputs = scoped.buildModels.flatMap { model ->
+            model.modules.flatMap { module -> module.sourceSets.flatMap { it.outputDirectories } }
+        }.map { root.resolve(it).normalize() }.distinct()
+        val observed = runCatching {
+            stagedClasses.keys.associateWith { name -> outputs.mapNotNull { MixedKotlinReferences.classHash(it, name) } }
+        }.getOrElse { return stale() }
+        if (observed.values.any { it.size > 1 }) return ambiguous()
+        if (observed.values.all { it.isEmpty() }) return null
+        if (stagedClasses.any { (name, sha) -> observed.getValue(name).singleOrNull() != sha }) return stale()
+        return null
     }
 
     private data class JavaBridgeBinding(val bridge: JdtJavaJvmIdentity, val kotlinBinary: Boolean, val bindingKey: String)
+
+    private fun javaBridgeBinding(
+        analysis: JdtJavaSemanticAnalysisResult,
+        use: JdtJavaSemanticInvocation,
+    ): JavaBridgeBinding? {
+        val identity = use.methodJvmIdentity ?: return null
+        if (use.methodBindingRecovered || use.receiverKind != JdtJavaInvocationReceiverKind.EXPLICIT ||
+            use.evidence != JdtJavaSemanticEvidence.JDT_BINDING ||
+            identity.kind != JdtJavaJvmIdentityKind.CALLABLE || identity.descriptor != "(I)I"
+        ) return null
+        val binding = analysis.bindingUses.singleOrNull {
+            it.path == use.path && it.sourceRange == use.nameRange && it.jvmIdentity == identity &&
+                it.bindingKey == use.methodBindingKey && !it.recovered && it.evidence == JdtJavaSemanticEvidence.JDT_BINDING
+        } ?: return null
+        return JavaBridgeBinding(identity, binding.isKotlinBinaryOwner, binding.bindingKey)
+    }
+
+    private fun stale() = KotlinSavedJavaJvmStaticDefinition.Refused(
+        "java.definitionKotlinBinaryDrift", "The Kotlin companion or its static bridge differs from the saved sources",
+    )
 
     private fun overlayScopeUnavailable() = KotlinSavedJavaJvmStaticDefinition.Refused(
         "java.overlay.jvmStaticScopeUnavailable", "Every overlay document must belong to the selected evaluated Java MAIN source set",

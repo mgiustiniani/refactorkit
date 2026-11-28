@@ -103,6 +103,17 @@ class KotlinLanguageAdapter(
             unconfiguredAttestation(project, KotlinCompilerDiagnostics.BACKEND),
         )
 
+    fun compilerDiagnosticsWithNamedModuleOutput(
+        project: ProjectSnapshot,
+        moduleName: String,
+        consumer: (java.nio.file.Path) -> Unit,
+    ): KotlinCompilerDiagnosticsResult = compilerDiagnostics?.analyzeWithAdditionalClasspathAndCompiledOutput(
+        project, emptyList(), moduleName, consumer,
+    ) ?: KotlinCompilerDiagnosticsResult.Refused(
+        compilerNotConfigured(),
+        unconfiguredAttestation(project, KotlinCompilerDiagnostics.BACKEND),
+    )
+
     fun compilerDiagnosticsWithAdditionalClasspathAndOutput(
         project: ProjectSnapshot,
         additionalClasspath: List<java.nio.file.Path>,

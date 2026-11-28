@@ -23,6 +23,7 @@ import org.refactorkit.core.JsonRpcErrorCodes
 import org.refactorkit.daemon.DaemonSession
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.jar.JarEntry
@@ -125,6 +126,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-companion-overloads or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-navigation-proves-a-jvmstatic-companion-bridge or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-java-definition-resolves-a-local-jvmstatic-companion or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-jvmstatic-companion-references-cross-java-and-kotlin or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-draft-definition-resolves-a-saved-jvmstatic-companion or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-companion-navigation-uses-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-member-overloads or " +
@@ -3798,6 +3800,8 @@ class KotlinDraftAssistSteps {
             "main-draft-companion-references" -> return verifyMainDraftReferences(DraftReferenceTarget.COMPANION)
             "main-draft-jvm-static-companion-references" -> return verifyMainDraftReferences(DraftReferenceTarget.JVM_STATIC_COMPANION)
             "main-saved-java-jvmstatic-definition" -> return verifySavedJavaJvmStaticDefinition()
+            "main-saved-static-references-cold", "main-saved-static-references-warm" ->
+                return verifySavedJavaJvmStaticDefinition(referenceMode = case.removePrefix("main-saved-static-references-"))
             "main-java-draft-jvmstatic-definition" -> return verifySavedJavaJvmStaticDefinition(draftMode = true)
         }
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
@@ -6314,7 +6318,7 @@ class KotlinDraftAssistSteps {
     @When("the daemon resolves saved Java accessors to their upstream Kotlin property")
     fun defineUpstreamKotlinPropertyFromJava() = renamePublicJvmProperties(downstream = true, javaNavigation = true)
 
-    private fun verifySavedJavaJvmStaticDefinition(draftMode: Boolean = false) {
+    private fun verifySavedJavaJvmStaticDefinition(draftMode: Boolean = false, referenceMode: String? = null) {
         prepareSavedKotlinCycle()
         val kotlinRoot = root.resolve(path).parent
         val packageLine = Files.readAllLines(root.resolve(path)).first()
@@ -6349,6 +6353,30 @@ class KotlinDraftAssistSteps {
         val argument = javaRoot.resolve("DraftArgument.java")
         val savedArgument = "$packageLine;\nclass DraftArgument { static long value = 41L; }\n"
         if (draftMode) Files.writeString(argument, savedArgument)
+        val callers = kotlinRoot.resolve("JvmStaticUses.kt")
+        val calls = """
+            $packageLine
+            val direct = /* 😀 */ Answer.score(41)
+            val explicit = /* 😀 */ Answer.Companion.score(41)
+            val overload = Answer.score("other")
+            val peer = OtherAnswer.score(41)
+            val instance = Answer().score(41L)
+        """.trimIndent() + "\n"
+        if (referenceMode != null) Files.writeString(callers, calls)
+        if (referenceMode == "warm") {
+            val executable = if (maven) requireNotNull(System.getenv("REFACTORKIT_KOTLIN_DRAFT_MAVEN"))
+                else setting("GRADLE")
+            val command = if (maven) listOf(executable, "-o", "-Dmaven.repo.local=${setting("MAVEN_REPOSITORY")}", "compile")
+                else listOf(executable, "--offline", "--no-daemon", "--max-workers=2",
+                    "-Pkotlin.compiler.execution.strategy=in-process", ":lib:classes")
+            val output = Files.createTempFile(root.parent, "jvmstatic-build-", ".log")
+            val build = ProcessBuilder(command).directory(root.toFile()).redirectErrorStream(true)
+                .redirectOutput(output.toFile()).start()
+            val built = build.waitFor(180, TimeUnit.SECONDS)
+            if (!built) build.destroyForcibly()
+            assertTrue(built && build.exitValue() == 0, Files.readString(output))
+            assertTrue(Files.walk(root).use { paths -> paths.anyMatch { it.fileName.toString() == "Answer.class" } })
+        }
         before = images()
         val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
         fun relative(file: Path) = root.relativize(file).joinToString("/")
@@ -6365,7 +6393,8 @@ class KotlinDraftAssistSteps {
             put("memberName", "score"); put("descriptor", "(I)I")
         }
         withSavedRefactoringDaemon { daemon, start ->
-            val authority = start() - "semanticLease"
+            val kotlinAuthority = start()
+            val authority = kotlinAuthority - "semanticLease"
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val features = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
                 .single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
@@ -6379,6 +6408,60 @@ class KotlinDraftAssistSteps {
                     put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
                     put("kotlinDefinitionToolchain", compiler)
                 }))
+            }
+            if (referenceMode != null) {
+                assertEquals(JsonPrimitive(true), features["mixedJvmSavedJvmStaticCompanionFunctionReferences"])
+                val declaration = location(kotlin, declarations, "@JvmStatic")
+                val javaUse = location(java, javaSource, "int bridge()")
+                val callSites = listOf(javaUse, location(callers, calls, "val direct"), location(callers, calls, "val explicit"))
+                val sourceHashes = mapOf(
+                    relative(kotlin) to sha(declarations.toByteArray()), relative(java) to sha(javaSource.toByteArray()),
+                    relative(callers) to sha(calls.toByteArray()),
+                )
+                fun references(selected: JsonObject, language: String, include: Boolean = false, limit: Int = 20): JsonObject {
+                    val input = if (language == "java") authority + ("kotlinDefinitionToolchain" to compiler) else kotlinAuthority
+                    return call("intelligence.query", JsonObject(input + buildJsonObject {
+                        put("requestId", "references-$language-$include-$limit"); put("kind", "references")
+                        put("languageId", language); put("path", selected.getValue("path"))
+                        put("position", selected.getValue("range").jsonObject.getValue("start"))
+                        put("expectedIndexGeneration", call("index.status").getValue("generation"))
+                        put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                        put("includeDeclaration", include); put("limit", limit)
+                    }))
+                }
+                for ((cursor, language) in listOf(declaration to "kotlin", javaUse to "java")) {
+                    fun verify(include: Boolean, limit: Int) {
+                        val expected = (callSites + listOfNotNull(declaration.takeIf { include }))
+                            .sortedWith(compareBy({ it.getValue("path").jsonPrimitive.content },
+                                { it.getValue("range").jsonObject.getValue("start").jsonObject.getValue("line").jsonPrimitive.content.toInt() }))
+                        val reply = references(cursor, language, include, limit)
+                        assertEquals(JsonPrimitive("ready"), reply["status"], reply.toString())
+                        assertEquals(JsonPrimitive(if (language == "java") "java-jdt-bindings-v1" else "kotlin-k2-fir-usages-v1"), reply["providerId"])
+                        assertEquals(JsonPrimitive("companion"), reply["functionDeclarationKind"])
+                        assertEquals(identity("Answer\$Companion"), reply["jvmIdentity"])
+                        assertEquals(identity("Answer"), reply["jvmStaticBridgeIdentity"])
+                        assertEquals(JsonPrimitive(false), reply["complete"])
+                        assertEquals(JsonPrimitive("partial"), reply["completeness"])
+                        assertEquals(JsonPrimitive(expected.size), reply["total"])
+                        assertEquals(JsonPrimitive(minOf(limit, expected.size)), reply["returned"])
+                        assertEquals(JsonPrimitive(limit < expected.size), reply["truncated"])
+                        assertEquals(JsonArray(expected.take(limit)), reply["references"])
+                        assertEquals(JsonObject(expected.take(limit).associate {
+                            val name = it.getValue("path").jsonPrimitive.content
+                            name to JsonPrimitive(sourceHashes.getValue(name))
+                        }), reply["referenceContentSha256"])
+                        assertTrue(listOf("backend", "indexGeneration", "contextHash", "platformIdentities", "provenanceHash",
+                            "sourceAuthority", "warningCount").all(reply::containsKey))
+                    }
+                    verify(false, 20)
+                    verify(true, 20)
+                    verify(true, 1)
+                }
+                val peer = references(location(java, javaSource, "int peer()"), "java")
+                assertEquals(JsonPrimitive("ready"), peer["status"], peer.toString())
+                assertFalse("jvmStaticBridgeIdentity" in peer)
+                assertEquals(JsonPrimitive("semantic"), peer["completeness"])
+                return@withSavedRefactoringDaemon
             }
             if (draftMode) {
                 assertEquals(JsonPrimitive(true), features["javaDraftJvmStaticCompanionFunctionDefinition"])
@@ -6443,7 +6526,7 @@ class KotlinDraftAssistSteps {
             assertFalse("jvmStaticBridgeIdentity" in peer)
             assertFalse("jvmStaticBridgeIdentity" in define("int instance()"))
         }
-        assertTrue(images().keys.none { it.toString().endsWith(".class") })
+        assertEquals(referenceMode == "warm", images().keys.any { it.toString().endsWith(".class") })
     }
 
     private fun checkJavaUpstreamPropertyDefinition(

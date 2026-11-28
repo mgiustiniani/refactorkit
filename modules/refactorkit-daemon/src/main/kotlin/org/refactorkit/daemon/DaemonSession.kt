@@ -1145,6 +1145,8 @@ class DaemonSession(
             if (kind == "definition" && "kotlinDefinitionToolchain" in params && (unresolvedKotlin || emptyDefinition)) {
                 javaKotlinDefinition(params, context, requestId, index, cancellation, allowLegacyGradle = unresolvedKotlin)
                     ?: result
+            } else if (kind == "references" && "kotlinDefinitionToolchain" in params && result.string("status") == "ready") {
+                javaJvmStaticReferences(params, context, requestId, index, result, cancellation) ?: result
             } else result
         }
         return when (result) {
@@ -1158,6 +1160,66 @@ class DaemonSession(
                 ))
             }
         }
+    }
+
+    private fun javaJvmStaticReferences(
+        params: JsonObject,
+        context: JavaBoundContext,
+        requestId: String,
+        index: WorkspaceIndex,
+        ordinary: JsonObject,
+        cancellation: SemanticCancellationToken,
+    ): JsonObject? {
+        val path = protocolRelativePath(requireNotNull(params.string("path")))
+        val position = params.getValue("position").jsonObject
+        val point = SourcePosition(requireNotNull(position.string("line")).toInt(),
+            requireNotNull(position.string("character")).toInt())
+        val proof = KotlinSavedJavaJvmStaticDefinitionService.references(
+            context, SourceLocation(path, SourceRange(point, point)),
+            javaKotlinDefinitionToolchain(params, context.snapshot.workspace.root), cancellation,
+        ) ?: return null
+        return savedJvmStaticReferencesResponse(
+            requestId, index, ordinary, proof,
+            params.string("includeDeclaration")?.toBooleanStrictOrNull() ?: true,
+            params.string("limit")?.toIntOrNull() ?: ProtocolLimits.MAX_REFERENCE_RESULTS,
+        )
+    }
+
+    private fun savedJvmStaticReferencesResponse(
+        requestId: String,
+        index: WorkspaceIndex,
+        metadata: JsonObject,
+        proof: KotlinSavedJavaJvmStaticDefinition,
+        includeDeclaration: Boolean,
+        limit: Int,
+    ): JsonObject {
+        if (proof is KotlinSavedJavaJvmStaticDefinition.Refused) {
+            return intelligenceRefusal(requestId, "references", index, proof.code, proof.message).jsonObject
+        }
+        proof as KotlinSavedJavaJvmStaticDefinition.Ready
+        val all = (proof.references + listOfNotNull(proof.location.takeIf { includeDeclaration })).distinct()
+            .sortedWith(compareBy({ ProtocolPath.serialize(it.path) }, { it.range.start }, { it.range.end }))
+        val returned = all.take(limit)
+        val sources = index.sources.associateBy { it.path.normalize() }
+        val digests = returned.map { it.path.normalize() }.distinct().associate { path ->
+            val source = sources[path] ?: return intelligenceRefusal(
+                requestId, "references", index, "kotlin.mixedReferenceSourceUnavailable",
+                "A reference destination is absent from the attested saved snapshot",
+            ).jsonObject
+            ProtocolPath.serialize(path) to JsonPrimitive(source.contentSha256)
+        }
+        return JsonObject(metadata + buildJsonObject {
+            put("provenanceHash", proof.provenanceHash)
+            put("functionDeclarationKind", "companion")
+            put("jvmIdentity", kotlinJvmIdentityJson(proof.identity))
+            put("jvmStaticBridgeIdentity", kotlinJvmIdentityJson(proof.bridgeIdentity))
+            put("sourceSetKind", "main")
+            put("completeness", "partial")
+            put("complete", false)
+            put("total", all.size); put("returned", returned.size); put("truncated", returned.size < all.size)
+            put("references", JsonArray(returned.map(::intelligenceLocationToJson)))
+            put("referenceContentSha256", JsonObject(digests))
+        })
     }
 
     private fun javaKotlinDefinition(
@@ -1951,6 +2013,7 @@ class DaemonSession(
         val point = SourcePosition(line, character)
         val cursor = SourceLocation(path, SourceRange(point, point))
         val expectedOverlayHash = if (draftNavigation) expectedKotlinOverlayHash(params) else null
+        var bridgeReferences: KotlinSavedJavaJvmStaticDefinition? = null
         val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
             val overlay = if (draftNavigation)
                 parseIntelligenceOverlay(params.getValue("sourceAuthority").jsonObject, context.snapshot, "kotlin")
@@ -1969,7 +2032,12 @@ class DaemonSession(
             }
             val available = evidence as? MixedKotlinReadResult.Available
             val compiler = available?.compiler as? KotlinCompilerDiagnosticsResult.Available
-            val usages = if (references && available != null && compiler != null) {
+            if (references && available?.testMainClasses == null && compiler != null &&
+                KotlinSavedJavaJvmStaticDefinitionService.selectsCompanionBridge(compiler, cursor)
+            ) {
+                bridgeReferences = KotlinSavedJavaJvmStaticDefinitionService.references(context, cursor, toolchain, cancellation)
+            }
+            val usages = if (references && bridgeReferences == null && available != null && compiler != null) {
                 MixedKotlinReferences.find(context, cursor, available, compiler, toolchain, cancellation)
             } else null
             val lookup = if (navigationQuery != null && compiler != null) {
@@ -2025,6 +2093,25 @@ class DaemonSession(
             }
             return kotlinNavigationResponse(requestId, index, authority, overlay?.overlayHash, bound.context,
                 evidence, compiler, navigationQuery, direction, ready.target, items, ready.items.size, hashes)
+        }
+        bridgeReferences?.let { proof ->
+            val metadata = buildJsonObject {
+                put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", kind)
+                put("snapshotHash", index.snapshotHash); put("indexGeneration", index.generation)
+                put("providerId", "kotlin-k2-fir-usages-v1"); put("backend", KotlinCompilerDiagnostics.SYMBOL_BACKEND)
+                put("evidence", "compiler"); put("warningCount", 1)
+                put("contextHash", bound.context.view.contextHash); put("contextSchemaVersion", bound.context.contextSchemaVersion)
+                put("platformIdentities", JsonArray(bound.context.view.sdk.map { JsonPrimitive(it.identitySha256) }))
+                put("providerSnapshotHash", (proof as? KotlinSavedJavaJvmStaticDefinition.Ready)?.providerSnapshotHash
+                    ?: compiler.attestation.snapshotHash)
+                put("sameModuleKotlinTestsAnalyzed", false)
+                put("sourceAuthority", buildJsonObject {
+                    put("kind", "saved-snapshot"); put("path", ProtocolPath.serialize(source.path))
+                    put("contentSha256", source.contentSha256)
+                })
+                put("cache", buildJsonObject { put("entries", 1); put("hits", 0); put("misses", 1) })
+            }
+            return savedJvmStaticReferencesResponse(requestId, index, metadata, proof, includeDeclaration, limit)
         }
         val testScope = evidence.testMainClasses != null
         if (references && usages == null) {
@@ -6099,6 +6186,7 @@ class DaemonSession(
                     "kotlinDefinitionToolchain" to true,
                     "javaSavedUpstreamKotlinPropertyDefinition" to true,
                     "javaSavedJvmStaticCompanionFunctionDefinition" to true,
+                    "mixedJvmSavedJvmStaticCompanionFunctionReferences" to true,
                     "javaDraftJvmStaticCompanionFunctionDefinition" to true,
                     "kotlinSavedUpstreamJavaDefinition" to true,
                     "kotlinSavedUpstreamKotlinDefinition" to true,

@@ -169,6 +169,30 @@ caller. Proven Java declarations continue to use their ordinary Java
 locations. Ambiguous binary origins and stale context retain their typed
 refusals.
 
+Discover `mixedJvmSavedJvmStaticCompanionFunctionReferences` for Find Usages
+across Kotlin and Java in the same evaluated Maven or Gradle MAIN module.
+Send `kind: "references"`, `sourceAuthority.kind: "saved-snapshot"` and
+`javaContext`. A Kotlin request uses its semantic lease. A Java request
+includes `kotlinDefinitionToolchain` and uses the regular Java provider
+metadata. The qualified bridge delegates the outer static `(I)I` callable
+to the exact Kotlin companion method. K2 and JDT contribute the saved Kotlin
+and Java call sites for that overload. Before the first build the daemon uses
+temporary compiler output. When the class pair exists in project outputs,
+both classes must match the temporary compilation under the evaluated module
+name.
+
+A ready mixed result reports `functionDeclarationKind: "companion"`,
+`sourceSetKind: "main"`, `jvmIdentity` for the Kotlin declaration and
+`jvmStaticBridgeIdentity` for the Java entry point. `references` holds exact
+UTF-16 locations and `referenceContentSha256` attests the returned paths.
+`includeDeclaration` includes the Kotlin declaration once. The daemon applies
+`limit` after deduplicating and sorting by path and range, and reports
+`total`, `returned` and `truncated`. Coverage is `completeness: "partial"`
+and `complete: false`. Ordinary Java references retain their existing
+metadata and coverage. `java.definitionKotlinBinaryAmbiguous` and
+`java.definitionKotlinBinaryDrift` refuse ambiguous and stale pairs without
+returning reference locations.
+
 Discover `javaDraftJvmStaticCompanionFunctionDefinition` for the same
 navigation from a closed Java editor overlay in the owning MAIN source
 set. Send `kind: "definition"`, `languageId: "java"`, `javaContext`,
