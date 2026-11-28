@@ -8866,15 +8866,30 @@ saved definition targets before opening them. AppImage X11 and Wayland
 remain pending after the focused two-scenario dry run. See
 link:../requirements/kotlin-advanced-shapes-and-platform-matrices.md#top-level-extension-navigation[the extension navigation boundary].
 
-Managed rename for these extension receivers remains actionable. The
-saved-cursor probe on the same ZIP returns
+The saved-cursor baseline on this ZIP returns
 `kotlin.renameCursorUnsupported` at both declarations and calls for
 private `String.score()` and `Int.score()` in mixed Maven and Gradle MAIN.
 The ordinary private overload remains previewable with two exact tokens.
 The probes preserve the file and create no journal. A separate K2
 candidate-image probe verifies the JVM descriptors and runtime result
-with both renames tested independently. Qualification of managed Apply
-and Undo remains open under the existing private rename requirement.
+with both renames tested independently.
+
+[[kotlin-private-extension-rename]]
+=== Saved Kotlin private top-level extension rename
+
+`REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-extension`
+extends saved-cursor rename in MAIN to file-private `String` and `Int`
+extension functions, including an ordinary `Int` parameter. K2 verifies
+the exact old and new JVM callable identities and closure of reference
+bindings. The existing managed gate checks the plan under lock and retains
+the clean preimage for Undo. The Linux ZIP
+`7fde854ade0d3da471bb92b3520776db5c28ece3d2031a98f7c3c38ff5f01ea2`
+passed both MAIN Story BDD examples and independent daemon replay on
+Maven and Gradle with JDK 21. A target callable reference and Apply drift
+refuse before writes or journaling. Offline copies preserve runtime value
+28, unrelated extension and regular overloads, and the class-member
+homonym. The IDE verified an extracted-runtime MAIN cycle with empty
+diagnostics and byte-exact Undo. Native AppImage replay is pending.
 
 [[IDENativeProjectContextCompositeFailsafe]]
 [[kotlin-standalone-script-query]]

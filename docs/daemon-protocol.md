@@ -1579,6 +1579,27 @@ preimage in the transaction journal and the existing
 `kotlinSavedTestPrivateRenameRollbackDiagnostics` capability for both scopes.
 See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-private-member-function-rename).
 
+Discover `kotlinSavedPrivateExtensionFunctionCursorRename` on
+`refactor.preview` and `kotlinSavedPrivateExtensionFunctionRenameVerifiedApply`
+on `refactor.apply`. Use the same saved `renameSymbol` request and
+`kotlinRenamePosition` on a top-level private extension function or a
+direct invocation in its saved MAIN file. The first scope covers a plain
+`String` or `Int` receiver, zero or one ordinary `Int` parameter, and
+an `Int` result. A ready preview identifies
+`renameTargetKind: "function"`, `functionDeclarationKind: "top-level-extension"`,
+the exact token count, and one modified file. `jvmCallableBindings`
+contains `before` and `after` objects with `kind: "callable"`,
+`ownerBinaryName`, `memberName`, and `descriptor`. The verified owner and
+descriptor agree across both images.
+
+K2 checks the selected overload and preserves bindings of same-name
+extensions, regular functions, and class members. A callable reference
+to the target, an unproved binding, a potential consumer outside the
+scope, a collision or stale authority refuses. Apply reuses the existing
+lease rebind and verifies both images and their JVM identity under lock.
+Undo restores the journal-attested preimage with empty diagnostics.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-private-extension-rename).
+
 Discover `kotlinSavedPrivateMemberPropertyCursorRename` in MAIN or
 `kotlinSavedTestPrivateMemberPropertyCursorRename` in TEST for an ordinary
 `private val` or `private var` with an initializer and implicit
