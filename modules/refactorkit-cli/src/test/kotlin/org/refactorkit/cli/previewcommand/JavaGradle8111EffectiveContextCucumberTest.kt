@@ -58,6 +58,7 @@ import org.junit.platform.suite.api.Suite
 @SelectClasspathResource("kotlin-jvm-change-signature-parameter-type.feature")
 @SelectClasspathResource("kotlin-jvm-inline-variable.feature")
 @SelectClasspathResource("kotlin-jvm-saved-private-rename.feature")
+@SelectClasspathResource("kotlin-script-semantics-matrix.feature")
 @SelectClasspathResource("kotlin-jvm-project-style-aware-formatting.feature")
 @SelectClasspathResource("java-27-maven-semantic-analysis-refusal.feature")
 @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "org.refactorkit.cli.previewcommand")
@@ -176,6 +177,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-java-accessors-define-the-upstream-kotlin-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-member-function or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-member-function-rename-preserves-overloads or " +
+        "@REQ-KOTLIN-MATRIX-001#standalone-script-compiles-local-editor-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-parameters-and-local-variables or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-private-top-level-properties or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-top-level-property-with-primitive-updates or " +

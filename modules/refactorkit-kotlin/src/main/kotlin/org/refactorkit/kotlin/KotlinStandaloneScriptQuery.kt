@@ -1,0 +1,229 @@
+package org.refactorkit.kotlin
+
+import org.refactorkit.core.Diagnostic
+import org.refactorkit.core.ProjectSnapshot
+import org.refactorkit.core.SemanticCancellationToken
+import org.refactorkit.core.SemanticWorkspaceOverlay
+import org.refactorkit.core.SourceLocation
+import org.refactorkit.core.SourcePosition
+import org.refactorkit.core.SourceRange
+import org.refactorkit.core.TextEdits
+import org.refactorkit.kotlin.bridge.KotlinStandaloneScriptBridgeMain
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.jar.JarFile
+
+/** Read authority for an explicitly requested standard script with no custom scripting host. */
+object KotlinStandaloneScriptQuery {
+    const val METHOD = "kotlin.script.query"
+    const val HOST = "standalone"
+    const val ANALYSIS_MODE = "k2-psi-frontend-only"
+    private const val MAX_SOURCE_BYTES = 256 * 1024
+    private val digestPattern = Regex("[0-9a-f]{64}")
+    private val diagnosticCode = Regex("[A-Z][A-Z_0-9]{0,127}")
+    private val permittedToolchainJars = setOf(
+        "kotlin-compiler-embeddable-2.0.21.jar", "kotlin-stdlib-2.0.21.jar",
+        "kotlin-script-runtime-2.0.21.jar", "kotlin-reflect-1.6.10.jar", "kotlin-daemon-embeddable-2.0.21.jar",
+        "trove4j-1.0.20200330.jar", "kotlinx-coroutines-core-jvm-1.6.4.jar", "annotations-13.0.jar",
+    )
+
+    enum class Kind(val wire: String) { DIAGNOSTICS("diagnostics"), DEFINITION("definition") }
+
+    data class Request(
+        val kind: Kind,
+        val host: String,
+        val path: Path,
+        val expectedSnapshotHash: String,
+        val contentSha256: String,
+        val toolchain: KotlinToolchainRequest,
+        val position: SourcePosition? = null,
+    )
+
+    data class ScriptDiagnostic(
+        val code: String,
+        val severity: Diagnostic.Severity,
+        val message: String,
+        val range: SourceRange?,
+    )
+
+    sealed interface Result {
+        data class Ready(
+            val scriptContextHash: String,
+            val diagnostics: List<ScriptDiagnostic>,
+            val definition: SourceLocation?,
+        ) : Result
+        data class Refused(val code: String, val message: String) : Result
+    }
+
+    fun read(snapshot: ProjectSnapshot, request: Request, cancellation: SemanticCancellationToken): Result {
+        if (cancellation.isCancellationRequested()) return cancelled()
+        if (!digestPattern.matches(request.expectedSnapshotHash) || !digestPattern.matches(request.contentSha256) ||
+            snapshot.hash != request.expectedSnapshotHash
+        ) return stale()
+        val name = request.path.fileName?.toString().orEmpty()
+        if (name.endsWith(".gradle.kts") || request.host.startsWith("gradle")) return Result.Refused(
+            "kotlin.scriptGradleDslUnsupported", "Gradle Kotlin DSL requires its own evaluated host model",
+        )
+        if (request.host != HOST || !name.endsWith(".kts") || name.endsWith(".main.kts")) return Result.Refused(
+            "kotlin.scriptHostUnsupported", "The standard standalone Kotlin script host is required",
+        )
+        val source = snapshot.trackedFiles.singleOrNull {
+            it.path.normalize() == request.path && it.languageId in setOf("kotlin", "java-safe-delete-text")
+        } ?: return stale()
+        val content = source.content
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        if (bytes.size > MAX_SOURCE_BYTES) return evidenceLimit()
+        if (hash(bytes) != request.contentSha256 || !matchesDisk(snapshot, request)) return stale()
+
+        // Kotlin PSI uses LF offsets. Saved authority continues to bind the original bytes.
+        val logicalText = content.replace("\r\n", "\n")
+        if ('\r' in logicalText || logicalText.startsWith('\uFEFF')) return unavailable()
+        val selected = if (request.kind == Kind.DEFINITION) {
+            val position = request.position ?: return definitionUnavailable()
+            runCatching { TextEdits.offsetOf(logicalText, position) }.getOrNull() ?: return definitionUnavailable()
+        } else null
+
+        val discovery = KotlinToolchainDiscoverer().discover(request.toolchain) as? KotlinToolchainDiscovery.Available
+            ?: return toolchainUnavailable()
+        val toolchain = discovery.toolchain
+        if (!qualifiedCompilerClasspath(toolchain)) return toolchainUnavailable()
+        val stdlib = compilerJar(toolchain, "kotlin-stdlib-2.0.21.jar") ?: return toolchainUnavailable()
+        val scriptRuntime = compilerJar(toolchain, "kotlin-script-runtime-2.0.21.jar") ?: return toolchainUnavailable()
+        val jdkModules = toolchain.jdkHome.resolve("lib/modules")
+        val modulesHash = platformHash(jdkModules) ?: return toolchainUnavailable()
+        val contextHash = hash(listOf(
+            "standalone-kotlin-script-v1", ANALYSIS_MODE, request.path.joinToString("/"),
+            request.contentSha256, toolchain.provenance.projectionHash, modulesHash,
+        ).joinToString("\u0000").toByteArray(Charsets.UTF_8))
+        if (cancellation.isCancellationRequested()) return cancelled()
+
+        val result = try {
+            SemanticWorkspaceOverlay.create(snapshot.copy(files = listOf(source.copy(languageId = "kotlin")), auxiliaryFiles = emptyList()), 1,
+                MAX_SOURCE_BYTES.toLong()).use { overlay ->
+                val file = overlay.toOverlayPath(request.path) ?: return unavailable()
+                val compiler = KotlinCompilerDiagnostics(toolchain, KotlinCompilerDiagnostics.REQUEST_TIMEOUT_MILLIS,
+                    KotlinStandaloneScriptBridgeMain::class.java)
+                val payload = compiler.standaloneScriptWorker(contextHash, overlay,
+                    listOf(file, toolchain.jdkHome, stdlib, scriptRuntime).map(Path::toString) + request.kind.wire,
+                    cancellation)
+                if (cancellation.isCancellationRequested()) return cancelled()
+                if (payload == null || overlay.verifySourcesUnchanged().isNotEmpty()) return unavailable()
+                parse(payload, contextHash, logicalText, request.path, selected)
+            }
+        } catch (_: IOException) {
+            return unavailable()
+        } catch (_: IllegalArgumentException) {
+            return unavailable()
+        }
+        if (!matchesDisk(snapshot, request)) return stale()
+        if (platformHash(jdkModules) != modulesHash) return toolchainUnavailable()
+        return result
+    }
+
+    private fun parse(
+        payload: String,
+        contextHash: String,
+        text: String,
+        path: Path,
+        selected: Int?,
+    ): Result {
+        val lines = payload.lineSequence().filter(String::isNotEmpty).toList()
+        when (lines.firstOrNull()) {
+            "REFUSED\tkotlin.scriptDirectiveUnsupported" -> return Result.Refused(
+                "kotlin.scriptDirectiveUnsupported", "File-level scripting directives require a qualified script host",
+            )
+            "REFUSED\tkotlin.scriptEvidenceLimit" -> return evidenceLimit()
+            "READY\t$contextHash" -> Unit
+            else -> return unavailable()
+        }
+        val diagnostics = mutableListOf<ScriptDiagnostic>()
+        val destinations = mutableSetOf<SourceLocation>()
+        for (row in lines.drop(1)) {
+            val fields = row.split('\t')
+            when {
+                fields.size == 6 && fields[0] == "D" -> {
+                    val code = fields[1].takeIf(diagnosticCode::matches) ?: return unavailable()
+                    val severity = Diagnostic.Severity.entries.singleOrNull { it.name == fields[2] } ?: return unavailable()
+                    val message = runCatching { Base64.getDecoder().decode(fields[5]).toString(Charsets.UTF_8) }
+                        .getOrNull()?.takeIf { it.length <= KotlinCompilerDiagnostics.MAX_MESSAGE_CHARS } ?: return unavailable()
+                    val range = if (fields[3] == "-1" && fields[4] == "-1") null
+                        else range(text, fields[3], fields[4]) ?: return unavailable()
+                    diagnostics += ScriptDiagnostic(code, severity, message, range)
+                }
+                fields.size == 5 && fields[0] == "B" && selected != null -> {
+                    val use = range(text, fields[1], fields[2]) ?: return unavailable()
+                    val declaration = range(text, fields[3], fields[4]) ?: return unavailable()
+                    val start = TextEdits.offsetOf(text, use.start)
+                    val end = TextEdits.offsetOf(text, use.end)
+                    if (start == end || declaration.start == declaration.end) return unavailable()
+                    if (selected in start until end) destinations += SourceLocation(path, declaration)
+                }
+                else -> return unavailable()
+            }
+        }
+        if (selected == null) return Result.Ready(contextHash, diagnostics.distinct(), null)
+        if (diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return definitionUnavailable()
+        val definition = destinations.singleOrNull() ?: return definitionUnavailable()
+        return Result.Ready(contextHash, emptyList(), definition)
+    }
+
+    private fun range(text: String, start: String, end: String): SourceRange? {
+        val from = start.toIntOrNull()?.takeIf { it in 0..text.length } ?: return null
+        val to = end.toIntOrNull()?.takeIf { it in from..text.length } ?: return null
+        return TextEdits.rangeForOffset(text, from, to - from)
+    }
+
+    private fun matchesDisk(snapshot: ProjectSnapshot, request: Request): Boolean = runCatching {
+        val root = snapshot.workspace.root.toRealPath()
+        val file = root.resolve(request.path).normalize()
+        Files.isRegularFile(file, NOFOLLOW_LINKS) && file.startsWith(root) && file.toRealPath() == file &&
+            Files.newInputStream(file, NOFOLLOW_LINKS).use {
+                val bytes = it.readNBytes(MAX_SOURCE_BYTES + 1)
+                bytes.size <= MAX_SOURCE_BYTES && hash(bytes) == request.contentSha256
+            }
+    }.getOrDefault(false)
+
+    private fun compilerJar(toolchain: KotlinSemanticToolchain, name: String): Path? =
+        toolchain.compilerClasspath.singleOrNull { it.fileName.toString() == name }
+
+    private fun qualifiedCompilerClasspath(toolchain: KotlinSemanticToolchain): Boolean = runCatching {
+        toolchain.compilerJar.fileName.toString() == "kotlin-compiler-embeddable-2.0.21.jar" &&
+            toolchain.compilerClasspath.map { it.fileName.toString() }.let { names ->
+                names.all { it in permittedToolchainJars } && names.distinct().size == names.size
+            } && toolchain.compilerClasspath.all { path ->
+                JarFile(path.toFile(), false).use { it.manifest?.mainAttributes?.getValue("Class-Path").isNullOrBlank() }
+            }
+    }.getOrDefault(false)
+
+    private fun platformHash(path: Path): String? = runCatching {
+        if (!Files.isRegularFile(path, NOFOLLOW_LINKS) || path.toRealPath() != path) return null
+        val size = Files.size(path)
+        if (size !in 1..(512L * 1024 * 1024)) return null
+        val digest = MessageDigest.getInstance("SHA-256")
+        Files.newInputStream(path, NOFOLLOW_LINKS).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > size) return null
+                digest.update(buffer, 0, count)
+            }
+            if (total != size) return null
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
+
+    private fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    private fun stale() = Result.Refused("kotlin.scriptAuthorityStale", "The saved Kotlin script authority is stale")
+    private fun cancelled() = Result.Refused("intelligence.cancelled", "The Kotlin script query was cancelled")
+    private fun unavailable() = Result.Refused("kotlin.scriptAnalysisUnavailable", "Standalone Kotlin script analysis is unavailable")
+    private fun evidenceLimit() = Result.Refused("kotlin.scriptEvidenceLimit", "Standalone Kotlin script evidence exceeded its limit")
+    private fun toolchainUnavailable() = Result.Refused("kotlin.scriptToolchainUnavailable", "The explicit standalone Kotlin compiler toolchain is unavailable")
+    private fun definitionUnavailable() = Result.Refused("kotlin.scriptDefinitionUnavailable", "No unique local declaration was proven for this script position")
+}

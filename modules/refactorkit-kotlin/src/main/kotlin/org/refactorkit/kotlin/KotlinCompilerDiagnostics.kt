@@ -14,6 +14,7 @@ import org.refactorkit.core.DiagnosticCategory
 import org.refactorkit.core.DiagnosticEvidence
 import org.refactorkit.core.DiagnosticLocationPrecision
 import org.refactorkit.core.ExternalSemanticProcessManager
+import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.ProtocolLimits
 import org.refactorkit.core.SemanticProcessLimits
@@ -557,10 +558,22 @@ class KotlinCompilerDiagnostics private constructor(
         }
     }
 
+    internal fun standaloneScriptWorker(
+        contextHash: String,
+        overlay: SemanticWorkspaceOverlay,
+        arguments: List<String>,
+        cancellation: SemanticCancellationToken,
+    ): String? {
+        if (validateToolchain() != null) return null
+        val result = runCatching { execute(contextHash, overlay, arguments, cancellation).output }.getOrNull()
+        return result?.takeIf { !cancellation.isCancellationRequested() && validateToolchain() == null }
+    }
+
     private fun execute(
         snapshotHash: String,
         overlay: SemanticWorkspaceOverlay,
         compilerArguments: List<String>,
+        cancellation: SemanticCancellationToken? = null,
     ): CompilerExecution {
         val bridgeLocation = Path.of(execution.bridgeClass.protectionDomain.codeSource.location.toURI())
             .toAbsolutePath().normalize()
@@ -598,7 +611,7 @@ class KotlinCompilerDiagnostics private constructor(
         repeat(2) { attempt ->
             val remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(1)
             try {
-                return executeAttempt(arguments, overlay.root, remainingMillis)
+                return executeAttempt(arguments, overlay.root, remainingMillis, cancellation)
             } catch (failure: KotlinCompilerExecutionException) {
                 if (attempt != 0 || failure.code != "kotlin.compilerDiagnosticsFailed" ||
                     System.nanoTime() >= deadline) throw failure
@@ -611,6 +624,7 @@ class KotlinCompilerDiagnostics private constructor(
         arguments: List<String>,
         workingDirectory: Path,
         timeoutMillis: Long,
+        cancellation: SemanticCancellationToken?,
     ): CompilerExecution {
         val manager = ExternalSemanticProcessManager(maxProcesses = 1)
         val process = manager.launch(SemanticProcessSpec(
@@ -630,7 +644,16 @@ class KotlinCompilerDiagnostics private constructor(
         }
         try {
             val future = reader.submit<String> { process.output.bufferedReader(Charsets.UTF_8).readText() }
-            if (!process.awaitExit(timeoutMillis)) {
+            val exited = if (cancellation == null) process.awaitExit(timeoutMillis) else {
+                val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+                var completed = false
+                while (!completed && !cancellation.isCancellationRequested() && System.nanoTime() < deadline) {
+                    val left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(1)
+                    completed = process.awaitExit(minOf(left, 100))
+                }
+                completed
+            }
+            if (!exited) {
                 val provenance = process.provenance
                 process.cancel()
                 throw KotlinCompilerExecutionException(

@@ -137,6 +137,7 @@ import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinCompilerSymbolsResult
 import org.refactorkit.kotlin.KotlinJvmBuildModelIntegration
 import org.refactorkit.kotlin.KotlinLanguageAdapter
+import org.refactorkit.kotlin.KotlinStandaloneScriptQuery
 import org.refactorkit.kotlin.KotlinExtractMethodPlanner
 import org.refactorkit.kotlin.KotlinInlineMethodPlanner
 import org.refactorkit.kotlin.KotlinOrganizeImportsPlanner
@@ -281,6 +282,7 @@ class DaemonSession(
         "kotlin.semantic.start" -> kotlinSemanticStart(params)
         "kotlin.semantic.stop" -> kotlinSemanticStop()
         "kotlin.diagnostics" -> kotlinDiagnostics(params, cancellation)
+        KotlinStandaloneScriptQuery.METHOD -> kotlinScriptQuery(params ?: missing("params"), cancellation)
         "kotlin.symbols" -> kotlinSymbols(params)
         KotlinSavedReorderParameters.PARAMETERS_METHOD -> kotlinSavedSelection(
             params ?: missing("params"), KotlinSavedReorderParameters.OPERATION, "kotlinChangeSignaturePosition",
@@ -4798,6 +4800,76 @@ class DaemonSession(
         return buildJsonObject { put("languageId", "kotlin"); put("stopped", stopped) }
     }
 
+    private fun kotlinScriptQuery(params: JsonObject, cancellation: SemanticCancellationToken): JsonElement {
+        val current = requireSnapshot()
+        val requestId = params.string("requestId")?.takeIf { it.isNotBlank() && it.length <= 256 } ?: missing("requestId")
+        val kind = KotlinStandaloneScriptQuery.Kind.entries.singleOrNull { it.wire == params.string("kind") } ?: missing("kind")
+        val host = params.string("host")?.takeIf { it.isNotBlank() && it.length <= 128 } ?: missing("host")
+        val path = protocolRelativePath(params.string("path") ?: missing("path"))
+        val authority = params["sourceAuthority"] as? JsonObject ?: missing("sourceAuthority")
+        if (authority.keys != setOf("kind", "path", "contentSha256") || authority.string("kind") != "saved-snapshot" ||
+            authority.string("path") != ProtocolPath.serialize(path)
+        ) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Standalone script authority must identify the saved source path")
+        val digest = authority.string("contentSha256") ?: missing("sourceAuthority.contentSha256")
+        val expected = params.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")
+        val position = if (kind == KotlinStandaloneScriptQuery.Kind.DEFINITION) {
+            val value = params["position"] as? JsonObject ?: missing("position")
+            fun coordinate(field: String) = (value[field] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+                ?.takeIf { it >= 0 } ?: missing("position.$field")
+            SourcePosition(coordinate("line"), coordinate("character"))
+        } else null
+        val toolchain = params["toolchain"] as? JsonObject ?: missing("toolchain")
+        if (toolchain.keys != setOf("jdkHome", "compilerJar", "compilerClasspath")) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Standalone script toolchain fields are invalid")
+        }
+        fun absolute(value: JsonElement?): Path {
+            val text = (value as? JsonPrimitive)?.takeIf { it.isString && it.content.length in 1..4096 }?.content
+                ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Standalone script toolchain paths must be bounded strings")
+            return runCatching { Path.of(text) }.getOrNull()?.takeIf { it.isAbsolute }
+                ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Standalone script toolchain paths must be absolute")
+        }
+        val classpath = (toolchain["compilerClasspath"] as? JsonArray)?.takeIf { it.size in 1..64 }
+            ?: missing("toolchain.compilerClasspath")
+        val request = KotlinStandaloneScriptQuery.Request(kind, host, path, expected, digest, KotlinToolchainRequest(
+            current.workspace.root, absolute(toolchain["jdkHome"]), absolute(toolchain["compilerJar"]), classpath.map(::absolute),
+        ), position)
+        val result = KotlinStandaloneScriptQuery.read(current, request, cancellation)
+        return buildJsonObject {
+            put("schemaVersion", 1); put("requestId", requestId); put("kind", kind.wire)
+            put("snapshotHash", current.hash); put("host", host)
+            when (result) {
+                is KotlinStandaloneScriptQuery.Result.Refused -> {
+                    put("status", "refused")
+                    put("error", buildJsonObject { put("code", result.code); put("message", result.message) })
+                }
+                is KotlinStandaloneScriptQuery.Result.Ready -> {
+                    put("status", "ready"); put("analysisMode", KotlinStandaloneScriptQuery.ANALYSIS_MODE)
+                    put("scriptContextHash", result.scriptContextHash)
+                    put("sourceAuthority", buildJsonObject {
+                        put("kind", "saved-snapshot"); put("path", ProtocolPath.serialize(path)); put("contentSha256", digest)
+                    })
+                    when (kind) {
+                        KotlinStandaloneScriptQuery.Kind.DIAGNOSTICS -> put("diagnostics", buildJsonArray {
+                            result.diagnostics.forEach { diagnostic ->
+                                add(buildJsonObject {
+                                    put("code", diagnostic.code)
+                                    put("severity", diagnostic.severity.name.lowercase())
+                                    put("message", diagnostic.message)
+                                    diagnostic.range?.let { put("range", rangeToJson(it)) }
+                                })
+                            }
+                        })
+                        KotlinStandaloneScriptQuery.Kind.DEFINITION -> {
+                            val location = checkNotNull(result.definition)
+                            put("locations", buildJsonArray { add(intelligenceLocationToJson(location)) })
+                            put("definitionContentSha256", buildJsonObject { put(ProtocolPath.serialize(location.path), digest) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun kotlinDiagnostics(params: JsonObject?, cancellation: SemanticCancellationToken): JsonElement {
         val p = params ?: missing("params")
         val current = requireSnapshot()
@@ -5959,6 +6031,10 @@ class DaemonSession(
             DaemonMethodCapability(
                 "kotlin.semantic.start", "experimental", true, false,
                 mapOf("explicitToolchain" to true, "hashBoundProvenance" to true, "noBuildExecution" to true),
+            ),
+            DaemonMethodCapability(
+                KotlinStandaloneScriptQuery.METHOD, "experimental", true, false,
+                mapOf("standaloneSavedDiagnostics" to true, "standaloneSavedDefinition" to true),
             ),
             DaemonMethodCapability("kotlin.semantic.stop", "experimental", true, false),
             DaemonMethodCapability(
