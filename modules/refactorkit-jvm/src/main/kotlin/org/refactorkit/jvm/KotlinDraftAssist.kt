@@ -20,6 +20,7 @@ import org.refactorkit.java.JdtJavaAnalysisCancelledException
 import org.refactorkit.java.JdtJavaSemanticAnalysisResult
 import org.refactorkit.java.JdtJavaSemanticAnalyzer
 import org.refactorkit.java.JdtJavaSemanticEvidence
+import org.refactorkit.java.JdtJavaSemanticSymbolKind
 import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.kotlin.KotlinCompilerDeclarationEvidence
@@ -289,7 +290,7 @@ object KotlinDraftAssist {
         ), proof.provenanceHash, null)
     }
 
-    private fun localJavaMethodReferences(
+    internal fun localJavaMethodReferences(
         context: JavaBoundContext,
         overlay: ImmutableEditorOverlay,
         cursor: SourceLocation,
@@ -299,14 +300,27 @@ object KotlinDraftAssist {
         javaOutputHash: String,
         includeDeclaration: Boolean,
         limit: Int,
+        javaCursor: Boolean = false,
     ): KotlinDraftAssistResult.Ready? {
         val javaPaths = snapshot.files.filter { it.languageId == "java" }.mapTo(mutableSetOf()) { it.path }
-        val candidates = compiler.externalCallableUsages.asSequence().filter { use ->
+        fun selected(location: SourceLocation) = contains(location, cursor.path, cursor.range.start)
+        val jdtCalls = analysis.invocations.filter { use ->
+            use.path in javaPaths && !use.methodBindingRecovered && use.evidence == JdtJavaSemanticEvidence.JDT_BINDING
+        }
+        val identities = if (javaCursor) {
+            val declarations = analysis.symbols.asSequence().filter { symbol ->
+                symbol.path in javaPaths && symbol.kind == JdtJavaSemanticSymbolKind.METHOD && !symbol.recovered &&
+                    symbol.evidence == JdtJavaSemanticEvidence.JDT_BINDING && selected(SourceLocation(symbol.path, symbol.sourceRange))
+            }.mapNotNull { it.jvmIdentity }
+            declarations + jdtCalls.asSequence().filter { selected(SourceLocation(it.path, it.nameRange)) }
+                .mapNotNull { it.methodJvmIdentity }
+        } else compiler.externalCallableUsages.asSequence().filter { use ->
             use.propertyAccess == null && use.jvmDescriptor.startsWith("(") && use.callableName != "<init>" &&
-                contains(use.location, cursor.path, cursor.range.start) && draftCallAt(overlay, use.location)
+                selected(use.location) && draftCallAt(overlay, use.location)
         }.map { use ->
             JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, use.jvmOwner, use.callableName, use.jvmDescriptor)
-        }.distinct().mapNotNull { identity ->
+        }
+        val candidates = identities.distinct().mapNotNull { identity ->
             MixedKotlinReadService.localJavaStaticMethod(analysis, javaPaths, identity)?.let { identity to it }
         }.toList()
         val (identity, declaration) = candidates.singleOrNull() ?: return null
@@ -355,11 +369,10 @@ object KotlinDraftAssist {
             }
             use.location
         }
-        if (kotlinUses.none { contains(it, cursor.path, cursor.range.start) }) return null
-        val javaUses = analysis.invocations.filter {
-            it.path in javaPaths && !it.methodBindingRecovered && it.evidence == JdtJavaSemanticEvidence.JDT_BINDING &&
-                it.methodJvmIdentity == identity
-        }.mapNotNull { use -> SourceLocation(use.path, use.nameRange).takeIf(::exactMember) }
+        val javaUses = jdtCalls.filter { it.methodJvmIdentity == identity }
+            .mapNotNull { use -> SourceLocation(use.path, use.nameRange).takeIf(::exactMember) }
+        val selectedUse = if (javaCursor) selected(declaration) || javaUses.any(::selected) else kotlinUses.any(::selected)
+        if (!selectedUse) return null
         val locations = kotlinUses + javaUses + listOfNotNull(declaration.takeIf { includeDeclaration })
         val references = referencePayload(snapshot, locations, limit, javaPaths) ?: return null
         val provenance = hash(listOf(context.view.contextHash, overlay.overlayHash, compiler.attestation.snapshotHash,

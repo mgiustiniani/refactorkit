@@ -107,7 +107,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         val toolchain = discover(request) ?: return JavaMixedDraftDefinition(null, null)
         var ordinary: JavaJdtDefinitionProjection.Available? = null
         val proof = resolve(context, cursor, toolchain, cancellation, overlay, references = false, kotlinJavaDraft = true) {
-            snapshot, analysis ->
+            snapshot, analysis, _, _ ->
             ordinary = (capturedJavaAdapter(analysis).semanticDefinition(snapshot, cursor, cancellation)
                 as? JavaJdtDefinitionProjection.Available)?.takeIf { it.location != null }
         }
@@ -117,6 +117,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
     data class JavaMixedDraftReferences(
         val companion: KotlinSavedJavaJvmStaticDefinition?,
         val ordinary: JavaJdtReferencesProjection.Available?,
+        val localJavaMethod: KotlinDraftAssistResult.Ready? = null,
     )
 
     fun javaMixedDraftReferences(
@@ -127,11 +128,18 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         cancellation: SemanticCancellationToken,
         includeDeclaration: Boolean,
         limit: Int,
+        includeSameModuleKotlinCallers: Boolean = false,
     ): JavaMixedDraftReferences {
         val toolchain = discover(request) ?: return JavaMixedDraftReferences(null, null)
         var ordinary: JavaJdtReferencesProjection.Available? = null
-        val proof = resolve(context, cursor, toolchain, cancellation, overlay, references = true, kotlinJavaDraft = true) {
-            snapshot, analysis ->
+        var localJavaMethod: KotlinDraftAssistResult.Ready? = null
+        val proof = resolve(context, cursor, toolchain, cancellation, overlay, references = true, kotlinJavaDraft = true,
+            reportJavaBinaryCollision = includeSameModuleKotlinCallers,
+        ) { snapshot, analysis, compiler, javaOutputHash ->
+            if (includeSameModuleKotlinCallers) {
+                localJavaMethod = KotlinDraftAssist.localJavaMethodReferences(context, overlay, cursor, snapshot,
+                    compiler, analysis, javaOutputHash, includeDeclaration, limit, javaCursor = true)
+            }
             val adapter = capturedJavaAdapter(analysis)
             val target = adapter.semanticDefinition(snapshot, cursor, cancellation)
             if (target is JavaJdtDefinitionProjection.Available && target.location != null) {
@@ -139,7 +147,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
                     as? JavaJdtReferencesProjection.Available
             }
         }
-        return JavaMixedDraftReferences(proof, ordinary)
+        return JavaMixedDraftReferences(proof, ordinary, localJavaMethod)
     }
 
     private fun capturedJavaAdapter(analysis: JdtJavaSemanticAnalysisResult) =
@@ -232,7 +240,8 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         kotlinDraft: ImmutableEditorOverlay? = null,
         kotlinJavaDraft: Boolean = false,
         onKotlinJavaMethod: ((ProjectSnapshot, KotlinCompilerDiagnosticsResult.Available, JdtJavaSemanticAnalysisResult, String) -> Unit)? = null,
-        onOrdinaryJavaTarget: ((ProjectSnapshot, JdtJavaSemanticAnalysisResult) -> Unit)? = null,
+        reportJavaBinaryCollision: Boolean = false,
+        onOrdinaryJavaTarget: ((ProjectSnapshot, JdtJavaSemanticAnalysisResult, KotlinCompilerDiagnosticsResult.Available, String) -> Unit)? = null,
     ): KotlinSavedJavaJvmStaticDefinition? {
         if (overlay != null && (overlay.baseSnapshotHash != context.snapshot.hash || overlay.document(cursor.path) == null)) {
             return overlayScopeUnavailable()
@@ -279,7 +288,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
             }
         } catch (failure: JavaContextAuthorityException) {
             if (failure.code == "intelligence.cancelled") return cancelled()
-            if (onKotlinJavaMethod != null && failure.code == "kotlin.mixedJavaBinaryAmbiguous") {
+            if ((onKotlinJavaMethod != null || reportJavaBinaryCollision) && failure.code == "kotlin.mixedJavaBinaryAmbiguous") {
                 return KotlinSavedJavaJvmStaticDefinition.Refused(failure.code, failure.message.orEmpty())
             }
             return null
@@ -297,7 +306,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         ) return null
         val analysis = javaAnalysis ?: return null
         fun ordinaryJavaTarget(): KotlinSavedJavaJvmStaticDefinition? {
-            onOrdinaryJavaTarget?.invoke(compilerSnapshot, analysis)
+            onOrdinaryJavaTarget?.invoke(compilerSnapshot, analysis, compiler, javaOutputHash)
             return null
         }
         val point = cursor.range.start

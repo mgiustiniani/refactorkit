@@ -1399,9 +1399,17 @@ class DaemonSession(
         val kotlinToolchain = if (kind in setOf("definition", "references") && "kotlinDefinitionToolchain" in params) {
             javaKotlinDefinitionToolchain(params, root)
         } else null
+        val includeSameModuleKotlinCallers = if (kind == "references" && "includeSameModuleKotlinCallers" in params) {
+            (params["includeSameModuleKotlinCallers"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.booleanOrNull
+                ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "includeSameModuleKotlinCallers must be boolean")
+        } else false
+        if (includeSameModuleKotlinCallers && kotlinToolchain == null) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "includeSameModuleKotlinCallers requires kotlinDefinitionToolchain")
+        }
         val expectedOverlayHash = if (kotlinToolchain != null) expectedKotlinOverlayHash(params) else null
         var mixedCapture = false
         var ordinaryReferences: JavaJdtReferencesProjection.Available? = null
+        var localJavaMethodReferences: KotlinDraftAssistResult.Ready? = null
         var companionMetadata: JsonObject? = null
         var companionReferences: KotlinSavedJavaJvmStaticDefinition.Ready? = null
         return when (val result = javaEditorOverlaySession.query(javaContextRequest(params),
@@ -1457,12 +1465,16 @@ class DaemonSession(
             },
             attestReferences = kotlinToolchain?.takeIf { kind == "references" }?.let { toolchain ->
                 { context, overlay, cursor ->
-                    val proof = if (mixedCapture) {
+                    val proof = if (mixedCapture || includeSameModuleKotlinCallers) {
                         val attested = KotlinSavedJavaJvmStaticDefinitionService.javaMixedDraftReferences(
                             context, overlay, cursor, toolchain, cancellation, includeDeclaration, limit,
+                            includeSameModuleKotlinCallers,
                         )
                         ordinaryReferences = attested.ordinary
-                        if (attested.companion == null && ordinaryReferences == null) {
+                        localJavaMethodReferences = attested.localJavaMethod
+                        if (mixedCapture && attested.companion == null && ordinaryReferences == null &&
+                            localJavaMethodReferences == null
+                        ) {
                             throw org.refactorkit.java.JavaContextAuthorityException(
                                 "java.overlay.jvmStaticReferencesUnavailable", "The mixed capture does not prove the Java reference target",
                             )
@@ -1471,7 +1483,9 @@ class DaemonSession(
                     } else KotlinSavedJavaJvmStaticDefinitionService.javaDraftReferences(
                         context, overlay, cursor, toolchain, cancellation,
                     )
-                    if (proof is KotlinSavedJavaJvmStaticDefinition.Refused && (mixedCapture || proof.code == "intelligence.cancelled")) {
+                    if (proof is KotlinSavedJavaJvmStaticDefinition.Refused && (mixedCapture || proof.code == "intelligence.cancelled" ||
+                            includeSameModuleKotlinCallers && proof.code == "kotlin.mixedJavaBinaryAmbiguous")
+                    ) {
                         throw org.refactorkit.java.JavaContextAuthorityException(proof.code, proof.message)
                     }
                     companionReferences = proof as? KotlinSavedJavaJvmStaticDefinition.Ready
@@ -1519,7 +1533,7 @@ class DaemonSession(
                     val metadata = if (mixedCapture) JsonObject(response + ("sameModuleMixedDraftCallersAnalyzed" to JsonPrimitive(true)))
                         else response
                     savedJvmStaticReferencesResponse(requestId, index, metadata, proof, includeDeclaration, limit, result.overlay)
-                } ?: response
+                } ?: localJavaMethodReferences?.let { javaLocalMethodReferencesResponse(response, it) } ?: response
                 JsonObject(qualified + companionMetadata.orEmpty() + mapOf(
                     "contextHash" to JsonPrimitive(result.context.view.contextHash),
                     "contextSchemaVersion" to JsonPrimitive(result.context.contextSchemaVersion),
@@ -2512,6 +2526,25 @@ class DaemonSession(
             })
             put("cache", buildJsonObject { put("entries", 1); put("hits", 0); put("misses", 1) })
         }
+    }
+
+    private fun javaLocalMethodReferencesResponse(metadata: JsonObject, proof: KotlinDraftAssistResult.Ready): JsonObject {
+        val result = proof.payload as KotlinDraftAssistPayload.References
+        return JsonObject(metadata + buildJsonObject {
+            put("sourceSetKind", "main")
+            put("sameModuleJavaMethodReferencesAnalyzed", true)
+            put("jvmIdentity", kotlinJvmIdentityJson(requireNotNull(result.javaMethodIdentity)))
+            put("provenanceHash", proof.provenanceHash)
+            put("completeness", "partial"); put("complete", false)
+            put("total", result.total); put("returned", result.locations.size); put("truncated", result.locations.size < result.total)
+            put("references", JsonArray(result.locations.map { location ->
+                val encoded = intelligenceLocationToJson(location)
+                result.javaMethodSourceNames[location]?.let { JsonObject(encoded + ("sourceName" to JsonPrimitive(it))) } ?: encoded
+            }))
+            put("referenceContentSha256", buildJsonObject {
+                result.contentSha256.forEach { (path, hash) -> put(ProtocolPath.serialize(path), hash) }
+            })
+        })
     }
 
     private fun javaReferencesResponse(
@@ -6285,6 +6318,7 @@ class DaemonSession(
                     "javaMixedDraftJvmStaticCompanionFunctionDefinition" to true,
                     "javaDraftJvmStaticCompanionFunctionReferences" to true,
                     "javaMixedDraftJvmStaticCompanionFunctionReferences" to true,
+                    "javaDraftLocalJavaOverlayReferences" to true,
                     "mixedJvmSavedKotlinJavaDraftJvmStaticCompanionFunctionReferences" to true,
                     "mixedJvmKotlinJavaDraftJvmStaticCompanionFunctionReferences" to true,
                     "kotlinSavedUpstreamJavaDefinition" to true,

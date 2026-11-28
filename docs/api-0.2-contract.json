@@ -428,6 +428,7 @@
           "javaMixedDraftJvmStaticCompanionFunctionDefinition": true,
           "javaDraftJvmStaticCompanionFunctionReferences": true,
           "javaMixedDraftJvmStaticCompanionFunctionReferences": true,
+          "javaDraftLocalJavaOverlayReferences": true,
           "mixedJvmSavedKotlinJavaDraftJvmStaticCompanionFunctionReferences": true,
           "mixedJvmKotlinJavaDraftJvmStaticCompanionFunctionReferences": true,
           "kotlinSavedUpstreamKotlinDefinition": true,

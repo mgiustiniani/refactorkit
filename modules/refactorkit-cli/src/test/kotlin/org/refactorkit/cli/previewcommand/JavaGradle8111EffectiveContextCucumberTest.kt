@@ -135,6 +135,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-companion-definition-includes-kotlin-and-java-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-java-definition-includes-editor-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-java-references-include-editor-drafts or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-local-method-references-include-kotlin-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-draft-definition-resolves-a-saved-jvmstatic-companion or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-companion-navigation-uses-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-member-overloads or " +
@@ -3848,6 +3849,8 @@ class KotlinDraftAssistSteps {
                 return verifyKotlinJavaOverlayDefinition(warm = case.endsWith("-warm"))
             "kotlin-java-overlay-references-cold", "kotlin-java-overlay-references-warm" ->
                 return verifyKotlinJavaOverlayDefinition(warm = case.endsWith("-warm"), findUsages = true)
+            "java-local-method-references-cold", "java-local-method-references-warm" ->
+                return verifyJavaLocalMethodReferences(warm = case.endsWith("-warm"))
         }
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
         val testReferences = case.startsWith("test-references-")
@@ -6535,6 +6538,152 @@ class KotlinDraftAssistSteps {
                 assertEquals(JsonPrimitive(code), refusal["error"]?.jsonObject?.get("code"))
                 assertFalse("locations" in refusal)
             }
+        }
+    }
+
+    private fun verifyJavaLocalMethodReferences(warm: Boolean) {
+        prepareSavedKotlinCycle()
+        val module = if (maven) "app" else "lib"
+        val pkg = if (maven) "pkg" else "fixture"
+        val javaRoot = "$module/src/main/java/$pkg"
+        val target = "$javaRoot/OverloadTarget.java"
+        val helper = "$javaRoot/DraftInput.java"
+        val caller = "$javaRoot/JavaCaller.java"
+        val kotlin = "$module/src/main/kotlin/$pkg/Calls.kt"
+        val declaration = """
+            package $pkg;
+            public class OverloadTarget {
+                public static int score(int arg) { return arg; }
+                public static int score(String arg) { return arg.length(); }
+            }
+        """.trimIndent() + "\n"
+        val moved = declaration.replace("public static int score(", "public static int /* 😀 */ score(").let { "\n\n$it" }
+        val input = "package $pkg; public class DraftInput { public static int input() { return 41; } }\n"
+        val editedInput = input.replace("int input() { return 41;", "String input() { return \"draft\";")
+        val javaSource = """
+            package $pkg;
+            public class JavaCaller {
+                public static int answer() { return /* 😀 */ OverloadTarget.score(DraftInput.input()); }
+            }
+        """.trimIndent() + "\n"
+        val kotlinSource = """
+            package $pkg
+            import $pkg.OverloadTarget.score as viaScore
+            val intUse = OverloadTarget.score(41)
+            val stringUse = /* 😀 */ viaScore("kotlin")
+        """.trimIndent() + "\n"
+        val kotlinDraft = "\n$kotlinSource"
+        for ((path, text) in mapOf(target to declaration, helper to input, caller to javaSource, kotlin to kotlinSource)) {
+            val file = root.resolve(path)
+            Files.createDirectories(file.parent)
+            Files.writeString(file, text)
+        }
+        if (warm) compileJvmStaticMain("OverloadTarget.class")
+        before = images()
+        val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
+        fun digest(text: String) = sha(text.toByteArray(Charsets.UTF_8))
+        fun document(path: String, version: Int, text: String) = buildJsonObject {
+            put("path", path); put("version", version); put("content", text)
+        }
+        fun site(path: String, text: String, marker: String, token: String = "score") = buildJsonObject {
+            val row = text.lines().indexOfFirst { marker in it }
+            val col = text.lines()[row].indexOf(token)
+            put("path", path)
+            put("range", buildJsonObject { put("start", position(col, row)); put("end", position(col + token.length, row)) })
+            if (token != "score") put("sourceName", token)
+        }
+        withSavedRefactoringDaemon { daemon, _ ->
+            fun call(method: String, args: JsonObject = buildJsonObject {}) = daemon.dispatch(method, args).jsonObject
+            val snapshot = call("index.status").getValue("snapshotHash")
+            val context = call("project.context.aggregate", buildJsonObject {
+                put("sdkHome", compiler.getValue("jdkHome")); put("expectedSnapshotHash", snapshot)
+            })
+            assertEquals(JsonPrimitive("available"), context["status"], context.toString())
+            val features = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+                .single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
+            assertEquals(JsonPrimitive(true), features["javaDraftLocalJavaOverlayReferences"])
+            fun query(
+                id: String, selection: JsonObject, documents: List<JsonObject>, enabled: Boolean,
+                declaration: Boolean = false, limit: Int = 20, expectedHash: String? = null,
+            ): JsonObject {
+                val current = call("index.status")
+                val path = selection.getValue("path")
+                val anchor = documents.single { it["path"] == path }
+                return call("intelligence.query", buildJsonObject {
+                    put("requestId", id); put("languageId", "java"); put("kind", "references"); put("path", path)
+                    put("position", selection.getValue("range").jsonObject.getValue("start"))
+                    put("expectedSnapshotHash", snapshot); put("expectedIndexGeneration", current.getValue("generation"))
+                    put("kotlinDefinitionToolchain", compiler); put("includeDeclaration", declaration); put("limit", limit)
+                    put("expectedDocumentVersion", anchor.getValue("version"))
+                    put("expectedDocumentSha256", digest(anchor.getValue("content").jsonPrimitive.content))
+                    if (enabled) put("includeSameModuleKotlinCallers", true)
+                    expectedHash?.let { put("expectedOverlayHash", it) }
+                    put("javaContext", buildJsonObject {
+                        put("sdkHome", compiler.getValue("jdkHome")); put("expectedContextHash", context.getValue("contextHash"))
+                        put("contextSchemaVersion", context.getValue("schemaVersion"))
+                    })
+                    put("sourceAuthority", buildJsonObject {
+                        put("kind", "immutable-editor-overlay"); put("documents", JsonArray(documents))
+                    })
+                })
+            }
+            fun check(
+                reply: JsonObject, docs: List<JsonObject>, expected: List<JsonObject>, descriptor: String,
+                textByPath: Map<String, String>, limit: Int = 20,
+            ) {
+                assertEquals(JsonPrimitive("ready"), reply["status"], reply.toString())
+                assertEquals(JsonPrimitive("java-jdt-bindings-v1"), reply["providerId"])
+                assertEquals(JsonPrimitive("partial"), reply["completeness"])
+                assertEquals(JsonPrimitive(false), reply["complete"])
+                assertEquals(JsonPrimitive(true), reply["sameModuleJavaMethodReferencesAnalyzed"])
+                assertEquals(JsonPrimitive("main"), reply["sourceSetKind"])
+                assertEquals(buildJsonObject {
+                    put("kind", "callable"); put("ownerBinaryName", "$pkg.OverloadTarget")
+                    put("memberName", "score"); put("descriptor", descriptor)
+                }, reply["jvmIdentity"])
+                val returned = expected.take(limit)
+                assertEquals(JsonPrimitive(expected.size), reply["total"])
+                assertEquals(JsonPrimitive(returned.size), reply["returned"])
+                assertEquals(JsonPrimitive(returned.size < expected.size), reply["truncated"])
+                assertEquals(JsonArray(returned), reply["references"])
+                assertEquals(buildJsonObject {
+                    for (path in returned.map { it.getValue("path").jsonPrimitive.content }.distinct()) {
+                        put(path, digest(textByPath.getValue(path)))
+                    }
+                }, reply["referenceContentSha256"])
+                val capture = reply.getValue("sourceAuthority").jsonObject
+                assertEquals(snapshot, capture["baseSnapshotHash"])
+                val expectedDocs = docs.map {
+                    buildJsonObject {
+                        put("path", it.getValue("path")); put("version", it.getValue("version"))
+                        put("contentSha256", digest(it.getValue("content").jsonPrimitive.content))
+                    }
+                }.toSet()
+                assertEquals(expectedDocs, capture.getValue("documents").jsonArray.map { it.jsonObject }.toSet())
+            }
+            val javaCall = site(caller, javaSource, "answer()")
+            val intDecl = site(target, moved, "score(int")
+            val stringDecl = site(target, moved, "score(String")
+            val kotlinCall = site(kotlin, kotlinSource, "val intUse")
+            val alias = site(kotlin, kotlinDraft, "val stringUse", "viaScore")
+            val targetDoc = document(target, 10, moved)
+            val javaOnly = listOf(targetDoc)
+            val mixed = listOf(document(caller, 11, javaSource), document(helper, 12, editedInput), document(kotlin, 13, kotlinDraft), targetDoc)
+            val effectiveTexts = mapOf(caller to javaSource, target to moved, kotlin to kotlinDraft)
+            check(query("java-only-declaration", intDecl, javaOnly, enabled = true, declaration = true), javaOnly,
+                listOf(javaCall, intDecl, kotlinCall), "(I)I", effectiveTexts + (kotlin to kotlinSource))
+            val ordinary = query("legacy-ordinary", javaCall, mixed, enabled = false)
+            assertEquals(JsonPrimitive("semantic"), ordinary["completeness"])
+            assertEquals(JsonArray(listOf(javaCall)), ordinary["references"])
+            assertFalse("sameModuleJavaMethodReferencesAnalyzed" in ordinary)
+            val string = "(Ljava/lang/String;)I"
+            check(query("clean-anchor", javaCall, mixed, enabled = true), mixed, listOf(javaCall, alias), string, effectiveTexts)
+            check(query("declaration-limit", stringDecl, mixed, enabled = true, declaration = true, limit = 2), mixed,
+                listOf(javaCall, stringDecl, alias), string, effectiveTexts, limit = 2)
+            val refused = query("stale-overlay", javaCall, mixed, enabled = true, expectedHash = "0".repeat(64))
+            assertEquals(JsonPrimitive("refused"), refused["status"], refused.toString())
+            assertEquals(JsonPrimitive("java.overlay.hashStale"), refused["error"]?.jsonObject?.get("code"))
+            assertFalse("references" in refused)
         }
     }
 

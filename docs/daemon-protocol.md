@@ -274,6 +274,35 @@ source target proven in that image uses the ordinary semantic reply shape.
 Out-of-scope documents, divergent declaration bytes and stale authority
 receive typed refusals.
 
+Discover `javaDraftLocalJavaOverlayReferences` for Find JVM Usages
+from the declaration of an ordinary public static Java method or from
+one of its Java calls. Send `kind: "references"`, `languageId: "java"`,
+`includeSameModuleKotlinCallers: true`, and `kotlinDefinitionToolchain`.
+Use the Java context and immutable overlay authority described above,
+including the selected Java document and its expected version and
+SHA-256. The Java anchor may match its saved bytes. The capture may
+contain only Java documents or both Java and Kotlin documents. The
+qualified sources belong to the same evaluated, non-generated MAIN
+in Maven or Gradle. The request does not need a Kotlin semantic lease.
+
+JDT proves the Java declaration and direct Java call sites. K2 proves
+the direct Kotlin callers in the same effective sources. The result keeps
+`java-jdt-bindings-v1` and the Java provider metadata and adds
+`sameModuleJavaMethodReferencesAnalyzed: true`, `sourceSetKind: "main"`,
+one callable `jvmIdentity`, `completeness: "partial"`, and `complete: false`.
+Each returned path has an effective-byte digest in
+`referenceContentSha256`. A Kotlin use through a proven import alias
+has `sourceName` matching its UTF-16 range. `includeDeclaration` adds
+the Java declaration at its effective range. The result is deduplicated
+and sorted before applying `limit`.
+
+An ordinary Java query with the opt-in absent or false keeps the semantic
+Java response. A target outside the qualified public static method
+shape uses the ordinary Java fallback when JDT can prove it. The existing
+companion route retains its response and takes priority when proven.
+The Java overlay stale and scope refusals still apply. A competing
+binary origin on the opted-in path returns `kotlin.mixedJavaBinaryAmbiguous`.
+
 A separate `javaSavedUpstreamKotlinPropertyDefinition` capability qualifies
 a saved direct Java getter or setter invocation in the evaluated direct MAIN
 consumer of a Kotlin-only Maven or Gradle MAIN library. Send
