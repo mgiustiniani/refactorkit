@@ -69,3 +69,9 @@ Feature: Kotlin script semantics fail closed by host context
     Given a saved standalone Kotlin script with local overloads and a body sentinel
     When the daemon reads standalone Kotlin script diagnostics and definitions
     Then the script reads attest exact saved ranges without evaluating the body
+
+  @cli-script-query @REQ-KOTLIN-MATRIX-001#standalone-script-draft-attests-one-editor-buffer
+  Scenario: Standalone script draft attests one editor buffer
+    Given a saved standalone Kotlin script with local overloads and a body sentinel
+    When the daemon reads one immutable standalone Kotlin script draft
+    Then the draft explains its own ranges and preserves the saved script

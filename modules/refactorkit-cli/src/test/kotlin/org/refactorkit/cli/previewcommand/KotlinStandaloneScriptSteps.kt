@@ -8,11 +8,14 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.refactorkit.daemon.DaemonSession
+import org.refactorkit.core.ImmutableEditorOverlay
+import org.refactorkit.core.ImmutableEditorOverlayDocument
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -30,6 +33,9 @@ class KotlinStandaloneScriptSteps {
     private lateinit var diagnostics: JsonObject
     private lateinit var directive: JsonObject
     private lateinit var stale: JsonObject
+    private lateinit var draftReads: Map<String, JsonObject>
+    private lateinit var draftText: String
+    private lateinit var invalidDraft: String
 
     @Given("a saved standalone Kotlin script with local overloads and a body sentinel")
     fun savedScript() {
@@ -104,6 +110,104 @@ class KotlinStandaloneScriptSteps {
         assertEquals(JsonPrimitive("kotlin.scriptAuthorityStale"), stale["error"]?.jsonObject?.get("code"))
         assertEquals(valid, Files.readString(root.resolve("Demo.kts")))
         assertEquals(broken, Files.readString(root.resolve("Broken.kts")))
+        assertFalse(Files.exists(root.resolve("body-executed")))
+        Files.walk(root).use { paths ->
+            assertFalse(paths.anyMatch { it.fileName.toString().endsWith(".class") || it.fileName.toString() == "transactions" })
+        }
+    }
+
+    @When("the daemon reads one immutable standalone Kotlin script draft")
+    fun readDraft() {
+        draftText = valid.replace("fun answer(value: String)", "\n\nfun answer(value: String)").replace("answer(seed)", "answer(\"x\")")
+        invalidDraft = draftText.replace("answer(\"x\")", "unresolvedDraft(\"x\")")
+        DaemonSession().use { daemon ->
+            val snapshot = daemon.dispatch("project.open", buildJsonObject {
+                put("root", root.toString()); put("resolveDependencies", false)
+            }).jsonObject.getValue("snapshotHash")
+            val path = "Demo.kts"
+            fun query(kind: String, text: String, version: Long, point: JsonObject? = null,
+                overrides: Map<String, JsonPrimitive> = emptyMap()): JsonObject {
+                val request = buildJsonObject {
+                    put("requestId", "$kind-$version"); put("kind", kind); put("path", path); put("host", "standalone")
+                    put("expectedSnapshotHash", snapshot); put("toolchain", toolchain)
+                    put("expectedBaseContentSha256", hash(valid)); put("expectedDocumentVersion", version)
+                    put("expectedDocumentSha256", hash(text))
+                    put("expectedOverlayHash", ImmutableEditorOverlay.computeHash(listOf(
+                        ImmutableEditorOverlayDocument(Path.of(path), version, text),
+                    )))
+                    put("sourceAuthority", buildJsonObject {
+                        put("kind", "immutable-editor-overlay")
+                        put("documents", buildJsonArray { add(buildJsonObject {
+                            put("path", path); put("version", version); put("content", text)
+                        }) })
+                    })
+                    point?.let { put("position", it) }
+                }
+                return daemon.dispatch("kotlin.script.query", JsonObject(request + overrides)).jsonObject
+            }
+            val column = draftText.lineSequence().elementAt(5).indexOf("answer")
+            val original = daemon.dispatch("kotlin.script.query", buildJsonObject {
+                put("requestId", "saved-control"); put("kind", "definition"); put("path", path); put("host", "standalone")
+                put("expectedSnapshotHash", snapshot); put("toolchain", toolchain)
+                put("position", position(3, valid.lineSequence().elementAt(3).indexOf("answer")))
+                put("sourceAuthority", buildJsonObject {
+                    put("kind", "saved-snapshot"); put("path", path); put("contentSha256", hash(valid))
+                })
+            }).jsonObject
+            draftReads = mapOf(
+                "saved" to original,
+                "draft" to query("definition", draftText, 12, position(5, column)),
+                "clean" to query("diagnostics", draftText, 12),
+                "broken" to query("diagnostics", invalidDraft, 13),
+                "base" to query("diagnostics", draftText, 12, overrides = mapOf("expectedBaseContentSha256" to JsonPrimitive("0".repeat(64)))),
+                "version" to query("diagnostics", draftText, 12, overrides = mapOf("expectedDocumentVersion" to JsonPrimitive(13))),
+                "content" to query("diagnostics", draftText, 12, overrides = mapOf("expectedDocumentSha256" to JsonPrimitive(hash(valid)))),
+                "overlay" to query("diagnostics", draftText, 12, overrides = mapOf("expectedOverlayHash" to JsonPrimitive("0".repeat(64)))),
+            )
+        }
+    }
+
+    @Then("the draft explains its own ranges and preserves the saved script")
+    fun attestDraft() {
+        fun ready(key: String): JsonObject = draftReads.getValue(key).also {
+            assertEquals(JsonPrimitive("ready"), it["status"], it.toString())
+        }
+        val saved = ready("saved")
+        val draft = ready("draft")
+        val clean = ready("clean")
+        val broken = ready("broken")
+        fun destination(result: JsonObject) = result.getValue("locations").jsonArray.single().jsonObject["range"]
+        fun nameRange(line: Int) = buildJsonObject { put("start", position(line, 4)); put("end", position(line, 10)) }
+        assertEquals(nameRange(0), destination(saved))
+        assertEquals(nameRange(3), destination(draft))
+        assertEquals(buildJsonObject { put("Demo.kts", hash(draftText)) }, draft["definitionContentSha256"])
+        assertEquals(draft["scriptContextHash"], clean["scriptContextHash"])
+        assertNotEquals(draft["scriptContextHash"], saved["scriptContextHash"])
+        assertNotEquals(draft["scriptContextHash"], broken["scriptContextHash"])
+        val authority = draft.getValue("sourceAuthority").jsonObject
+        assertEquals(JsonPrimitive("immutable-editor-overlay"), authority["kind"])
+        assertEquals(draft["snapshotHash"], authority["baseSnapshotHash"])
+        assertEquals(JsonPrimitive(hash(valid)), authority["baseContentSha256"])
+        assertEquals(JsonPrimitive(ImmutableEditorOverlay.computeHash(listOf(
+            ImmutableEditorOverlayDocument(Path.of("Demo.kts"), 12, draftText),
+        ))), authority["overlayHash"])
+        assertEquals(buildJsonObject { put("path", "Demo.kts"); put("version", 12); put("contentSha256", hash(draftText)) },
+            authority.getValue("documents").jsonArray.single())
+        assertEquals(0, clean.getValue("diagnostics").jsonArray.size)
+        val error = broken.getValue("diagnostics").jsonArray.map { it.jsonObject }
+            .single { it["code"] == JsonPrimitive("UNRESOLVED_REFERENCE") }
+        val column = invalidDraft.lineSequence().elementAt(5).indexOf("unresolvedDraft")
+        assertEquals(buildJsonObject {
+            put("start", position(5, column)); put("end", position(5, column + "unresolvedDraft".length))
+        }, error["range"])
+        for ((key, code) in listOf("base" to "kotlin.scriptAuthorityStale", "version" to "kotlin.scriptOverlayStale",
+            "content" to "kotlin.scriptOverlayStale", "overlay" to "kotlin.scriptOverlayStale")) {
+            val result = draftReads.getValue(key)
+            assertEquals(JsonPrimitive("refused"), result["status"])
+            assertEquals(JsonPrimitive(code), result["error"]?.jsonObject?.get("code"))
+            assertFalse("locations" in result || "diagnostics" in result)
+        }
+        assertEquals(valid, Files.readString(root.resolve("Demo.kts")))
         assertFalse(Files.exists(root.resolve("body-executed")))
         Files.walk(root).use { paths ->
             assertFalse(paths.anyMatch { it.fileName.toString().endsWith(".class") || it.fileName.toString() == "transactions" })

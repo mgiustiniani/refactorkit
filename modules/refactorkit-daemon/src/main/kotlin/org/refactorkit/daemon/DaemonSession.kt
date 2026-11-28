@@ -4806,11 +4806,42 @@ class DaemonSession(
         val kind = KotlinStandaloneScriptQuery.Kind.entries.singleOrNull { it.wire == params.string("kind") } ?: missing("kind")
         val host = params.string("host")?.takeIf { it.isNotBlank() && it.length <= 128 } ?: missing("host")
         val path = protocolRelativePath(params.string("path") ?: missing("path"))
+        fun refuse(code: String, message: String) = buildJsonObject {
+            put("schemaVersion", 1); put("requestId", requestId); put("kind", kind.wire)
+            put("snapshotHash", current.hash); put("host", host); put("status", "refused")
+            put("error", buildJsonObject { put("code", code); put("message", message) })
+        }
         val authority = params["sourceAuthority"] as? JsonObject ?: missing("sourceAuthority")
-        if (authority.keys != setOf("kind", "path", "contentSha256") || authority.string("kind") != "saved-snapshot" ||
-            authority.string("path") != ProtocolPath.serialize(path)
-        ) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Standalone script authority must identify the saved source path")
-        val digest = authority.string("contentSha256") ?: missing("sourceAuthority.contentSha256")
+        var draft: KotlinStandaloneScriptQuery.Draft? = null
+        val digest = when (authority.string("kind")) {
+            "saved-snapshot" -> {
+                if (authority.keys != setOf("kind", "path", "contentSha256") || authority.string("path") != ProtocolPath.serialize(path)) {
+                    throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Standalone script authority must identify the saved source path")
+                }
+                authority.string("contentSha256") ?: missing("sourceAuthority.contentSha256")
+            }
+            "immutable-editor-overlay" -> {
+                val documents = authority["documents"] as? JsonArray ?: missing("sourceAuthority.documents")
+                val document = documents.singleOrNull() as? JsonObject
+                if (document == null || document.string("path") != ProtocolPath.serialize(path)) return refuse(
+                    "kotlin.scriptOverlayScopeUnsupported", "The standalone script overlay must contain only the selected path",
+                )
+                if (authority.keys != setOf("kind", "documents") || document.keys != setOf("path", "version", "content")) {
+                    throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Standalone script overlay fields are invalid")
+                }
+                fun version(json: JsonObject, field: String): Long = (json[field] as? JsonPrimitive)
+                    ?.takeUnless { it.isString }?.longOrNull?.takeIf { it >= 0 } ?: missing(field)
+                val content = document.string("content") ?: missing("sourceAuthority.documents.content")
+                draft = KotlinStandaloneScriptQuery.Draft(
+                    ImmutableEditorOverlayDocument(path, version(document, "version"), content),
+                    version(params, "expectedDocumentVersion"),
+                    params.string("expectedDocumentSha256") ?: missing("expectedDocumentSha256"),
+                    params.string("expectedOverlayHash") ?: missing("expectedOverlayHash"),
+                )
+                params.string("expectedBaseContentSha256") ?: missing("expectedBaseContentSha256")
+            }
+            else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Standalone script source authority kind is invalid")
+        }
         val expected = params.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")
         val position = if (kind == KotlinStandaloneScriptQuery.Kind.DEFINITION) {
             val value = params["position"] as? JsonObject ?: missing("position")
@@ -4832,39 +4863,45 @@ class DaemonSession(
             ?: missing("toolchain.compilerClasspath")
         val request = KotlinStandaloneScriptQuery.Request(kind, host, path, expected, digest, KotlinToolchainRequest(
             current.workspace.root, absolute(toolchain["jdkHome"]), absolute(toolchain["compilerJar"]), classpath.map(::absolute),
-        ), position)
+        ), position, draft)
         val result = KotlinStandaloneScriptQuery.read(current, request, cancellation)
+        if (result is KotlinStandaloneScriptQuery.Result.Refused) return refuse(result.code, result.message)
+        result as KotlinStandaloneScriptQuery.Result.Ready
         return buildJsonObject {
             put("schemaVersion", 1); put("requestId", requestId); put("kind", kind.wire)
-            put("snapshotHash", current.hash); put("host", host)
-            when (result) {
-                is KotlinStandaloneScriptQuery.Result.Refused -> {
-                    put("status", "refused")
-                    put("error", buildJsonObject { put("code", result.code); put("message", result.message) })
+            put("snapshotHash", current.hash); put("host", host); put("status", "ready")
+            put("analysisMode", KotlinStandaloneScriptQuery.ANALYSIS_MODE)
+            put("scriptContextHash", result.scriptContextHash)
+            val buffer = result.draftAuthority
+            put("sourceAuthority", buildJsonObject {
+                if (buffer == null) {
+                    put("kind", "saved-snapshot"); put("path", ProtocolPath.serialize(path)); put("contentSha256", digest)
+                } else {
+                    put("kind", "immutable-editor-overlay")
+                    put("baseSnapshotHash", current.hash); put("baseContentSha256", digest)
+                    put("overlayHash", buffer.overlayHash)
+                    put("documents", buildJsonArray { add(buildJsonObject {
+                        put("path", ProtocolPath.serialize(path)); put("version", buffer.version)
+                        put("contentSha256", buffer.contentSha256)
+                    }) })
                 }
-                is KotlinStandaloneScriptQuery.Result.Ready -> {
-                    put("status", "ready"); put("analysisMode", KotlinStandaloneScriptQuery.ANALYSIS_MODE)
-                    put("scriptContextHash", result.scriptContextHash)
-                    put("sourceAuthority", buildJsonObject {
-                        put("kind", "saved-snapshot"); put("path", ProtocolPath.serialize(path)); put("contentSha256", digest)
-                    })
-                    when (kind) {
-                        KotlinStandaloneScriptQuery.Kind.DIAGNOSTICS -> put("diagnostics", buildJsonArray {
-                            result.diagnostics.forEach { diagnostic ->
-                                add(buildJsonObject {
-                                    put("code", diagnostic.code)
-                                    put("severity", diagnostic.severity.name.lowercase())
-                                    put("message", diagnostic.message)
-                                    diagnostic.range?.let { put("range", rangeToJson(it)) }
-                                })
-                            }
+            })
+            when (kind) {
+                KotlinStandaloneScriptQuery.Kind.DIAGNOSTICS -> put("diagnostics", buildJsonArray {
+                    result.diagnostics.forEach { diagnostic ->
+                        add(buildJsonObject {
+                            put("code", diagnostic.code); put("severity", diagnostic.severity.name.lowercase())
+                            put("message", diagnostic.message)
+                            diagnostic.range?.let { put("range", rangeToJson(it)) }
                         })
-                        KotlinStandaloneScriptQuery.Kind.DEFINITION -> {
-                            val location = checkNotNull(result.definition)
-                            put("locations", buildJsonArray { add(intelligenceLocationToJson(location)) })
-                            put("definitionContentSha256", buildJsonObject { put(ProtocolPath.serialize(location.path), digest) })
-                        }
                     }
+                })
+                KotlinStandaloneScriptQuery.Kind.DEFINITION -> {
+                    val location = checkNotNull(result.definition)
+                    put("locations", buildJsonArray { add(intelligenceLocationToJson(location)) })
+                    put("definitionContentSha256", buildJsonObject {
+                        put(ProtocolPath.serialize(location.path), buffer?.contentSha256 ?: digest)
+                    })
                 }
             }
         }
@@ -6034,7 +6071,8 @@ class DaemonSession(
             ),
             DaemonMethodCapability(
                 KotlinStandaloneScriptQuery.METHOD, "experimental", true, false,
-                mapOf("standaloneSavedDiagnostics" to true, "standaloneSavedDefinition" to true),
+                mapOf("standaloneSavedDiagnostics" to true, "standaloneSavedDefinition" to true,
+                    "standaloneDraftDiagnostics" to true, "standaloneDraftDefinition" to true),
             ),
             DaemonMethodCapability("kotlin.semantic.stop", "experimental", true, false),
             DaemonMethodCapability(

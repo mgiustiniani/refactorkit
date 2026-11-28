@@ -1,6 +1,8 @@
 package org.refactorkit.kotlin
 
 import org.refactorkit.core.Diagnostic
+import org.refactorkit.core.ImmutableEditorOverlay
+import org.refactorkit.core.ImmutableEditorOverlayDocument
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SemanticWorkspaceOverlay
@@ -41,7 +43,17 @@ object KotlinStandaloneScriptQuery {
         val contentSha256: String,
         val toolchain: KotlinToolchainRequest,
         val position: SourcePosition? = null,
+        val draft: Draft? = null,
     )
+
+    data class Draft(
+        val document: ImmutableEditorOverlayDocument,
+        val expectedVersion: Long,
+        val expectedSha256: String,
+        val expectedOverlayHash: String,
+    )
+
+    data class DraftAuthority(val version: Long, val contentSha256: String, val overlayHash: String)
 
     data class ScriptDiagnostic(
         val code: String,
@@ -55,6 +67,7 @@ object KotlinStandaloneScriptQuery {
             val scriptContextHash: String,
             val diagnostics: List<ScriptDiagnostic>,
             val definition: SourceLocation?,
+            val draftAuthority: DraftAuthority? = null,
         ) : Result
         data class Refused(val code: String, val message: String) : Result
     }
@@ -74,10 +87,26 @@ object KotlinStandaloneScriptQuery {
         val source = snapshot.trackedFiles.singleOrNull {
             it.path.normalize() == request.path && it.languageId in setOf("kotlin", "java-safe-delete-text")
         } ?: return stale()
-        val content = source.content
-        val bytes = content.toByteArray(Charsets.UTF_8)
-        if (bytes.size > MAX_SOURCE_BYTES) return evidenceLimit()
-        if (hash(bytes) != request.contentSha256 || !matchesDisk(snapshot, request)) return stale()
+        val saved = source.content.toByteArray(Charsets.UTF_8)
+        if (saved.size > MAX_SOURCE_BYTES) return evidenceLimit()
+        if (hash(saved) != request.contentSha256 || !matchesDisk(snapshot, request)) return stale()
+        val draft = request.draft
+        val content = draft?.document?.content ?: source.content
+        val draftAuthority = draft?.let {
+            val document = it.document
+            if (document.path != request.path || '\u0000' in content) return Result.Refused(
+                "kotlin.scriptOverlayScopeUnsupported", "The standalone script overlay must contain only the selected path",
+            )
+            if (content.length > MAX_SOURCE_BYTES) return evidenceLimit()
+            val bytes = content.toByteArray(Charsets.UTF_8)
+            if (bytes.size > MAX_SOURCE_BYTES) return evidenceLimit()
+            val contentHash = hash(bytes)
+            val overlayHash = ImmutableEditorOverlay.computeHash(listOf(document))
+            if (document.version != it.expectedVersion || contentHash != it.expectedSha256 || overlayHash != it.expectedOverlayHash) {
+                return Result.Refused("kotlin.scriptOverlayStale", "The standalone script buffer authority is stale")
+            }
+            DraftAuthority(document.version, contentHash, overlayHash)
+        }
 
         // Kotlin PSI uses LF offsets. Saved authority continues to bind the original bytes.
         val logicalText = content.replace("\r\n", "\n")
@@ -95,14 +124,16 @@ object KotlinStandaloneScriptQuery {
         val scriptRuntime = compilerJar(toolchain, "kotlin-script-runtime-2.0.21.jar") ?: return toolchainUnavailable()
         val jdkModules = toolchain.jdkHome.resolve("lib/modules")
         val modulesHash = platformHash(jdkModules) ?: return toolchainUnavailable()
-        val contextHash = hash(listOf(
-            "standalone-kotlin-script-v1", ANALYSIS_MODE, request.path.joinToString("/"),
-            request.contentSha256, toolchain.provenance.projectionHash, modulesHash,
-        ).joinToString("\u0000").toByteArray(Charsets.UTF_8))
+        val context = listOf("standalone-kotlin-script-v1", ANALYSIS_MODE, request.path.joinToString("/"),
+            request.contentSha256, toolchain.provenance.projectionHash, modulesHash)
+        val semanticAuthority = draftAuthority?.let {
+            listOf("immutable-editor-overlay", snapshot.hash, it.overlayHash)
+        }.orEmpty()
+        val contextHash = hash((context + semanticAuthority).joinToString("\u0000").toByteArray(Charsets.UTF_8))
         if (cancellation.isCancellationRequested()) return cancelled()
 
         val result = try {
-            SemanticWorkspaceOverlay.create(snapshot.copy(files = listOf(source.copy(languageId = "kotlin")), auxiliaryFiles = emptyList()), 1,
+            SemanticWorkspaceOverlay.create(snapshot.copy(files = listOf(source.copy(content = content, languageId = "kotlin")), auxiliaryFiles = emptyList()), 1,
                 MAX_SOURCE_BYTES.toLong()).use { overlay ->
                 val file = overlay.toOverlayPath(request.path) ?: return unavailable()
                 val compiler = KotlinCompilerDiagnostics(toolchain, KotlinCompilerDiagnostics.REQUEST_TIMEOUT_MILLIS,
@@ -121,7 +152,7 @@ object KotlinStandaloneScriptQuery {
         }
         if (!matchesDisk(snapshot, request)) return stale()
         if (platformHash(jdkModules) != modulesHash) return toolchainUnavailable()
-        return result
+        return if (result is Result.Ready) result.copy(draftAuthority = draftAuthority) else result
     }
 
     private fun parse(
