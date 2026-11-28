@@ -40,10 +40,14 @@ import org.jetbrains.kotlin.diagnostics.impl.PendingDiagnosticsCollectorWithSupp
 import org.jetbrains.kotlin.diagnostics.rendering.RootDiagnosticRendererFactory;
 import org.jetbrains.kotlin.fir.FirElement;
 import org.jetbrains.kotlin.fir.declarations.FirFile;
+import org.jetbrains.kotlin.fir.declarations.FirFunction;
+import org.jetbrains.kotlin.fir.declarations.FirValueParameter;
 import org.jetbrains.kotlin.fir.pipeline.FirResult;
 import org.jetbrains.kotlin.fir.pipeline.ModuleCompilerAnalyzedOutput;
 import org.jetbrains.kotlin.fir.references.FirResolvedNamedReference;
+import org.jetbrains.kotlin.fir.symbols.impl.FirCallableSymbol;
 import org.jetbrains.kotlin.fir.visitors.FirVisitorVoid;
+import org.jetbrains.kotlin.psi.KtDeclaration;
 import org.jetbrains.kotlin.psi.KtFile;
 import org.jetbrains.kotlin.psi.KtNamedDeclaration;
 import org.jetbrains.kotlin.psi.KtNamedFunction;
@@ -54,6 +58,7 @@ import org.jetbrains.kotlin.psi.KtPsiFactory;
 /** One standalone script, with an explicitly constructed environment and a frontend-only entry point. */
 public final class KotlinStandaloneScriptBridgeMain {
     private static final int MAX_DIAGNOSTICS = 500;
+    private static final int MAX_SYMBOLS = 500;
     private static final int MAX_BINDINGS = 2_000;
     private static final int MAX_MESSAGE = 4_096;
     private static final int MAX_SOURCE_BYTES = 256 * 1024;
@@ -83,7 +88,11 @@ public final class KotlinStandaloneScriptBridgeMain {
             throw new IllegalArgumentException("Invalid standalone script name");
         }
         boolean definition = "definition".equals(args[7]);
-        if (!definition && !"diagnostics".equals(args[7])) throw new IllegalArgumentException("Invalid script query kind");
+        boolean hover = "hover".equals(args[7]);
+        boolean outline = "outline".equals(args[7]);
+        if (!definition && !hover && !outline && !"diagnostics".equals(args[7])) {
+            throw new IllegalArgumentException("Invalid script query kind");
+        }
 
         Disposable disposable = Disposer.newDisposable();
         try {
@@ -137,7 +146,10 @@ public final class KotlinStandaloneScriptBridgeMain {
                     diagnostic(response, d.getFactoryName(), d.getSeverity().name(), range, message);
                 }
             }
-            if (definition && result != null && !reporter.getHasErrors()) {
+            if (outline && result != null && !reporter.getHasErrors()) {
+                outline(response, environment.getSourceFiles().get(0));
+            }
+            if ((definition || hover) && result != null && !reporter.getHasErrors()) {
                 Set<String> bindings = new LinkedHashSet<>();
                 FirVisitorVoid visitor = new FirVisitorVoid() {
                     @Override public void visitElement(FirElement element) { element.acceptChildren(this); }
@@ -146,7 +158,7 @@ public final class KotlinStandaloneScriptBridgeMain {
                         return null;
                     }
                     @Override public void visitResolvedNamedReference(FirResolvedNamedReference reference) {
-                        addBinding(reference, bindings);
+                        addBinding(reference, bindings, hover);
                     }
                 };
                 for (ModuleCompilerAnalyzedOutput output : result.getOutputs()) {
@@ -161,7 +173,24 @@ public final class KotlinStandaloneScriptBridgeMain {
         }
     }
 
-    private static void addBinding(FirResolvedNamedReference reference, Set<String> bindings) {
+    private static void outline(StringBuilder response, KtFile file) {
+        int count = 0;
+        for (KtDeclaration declaration : file.getScript().getDeclarations()) {
+            String kind;
+            if (declaration instanceof KtNamedFunction) kind = "function";
+            else if (declaration instanceof KtProperty) kind = "property";
+            else continue;
+            PsiElement name = ((KtNamedDeclaration) declaration).getNameIdentifier();
+            if (name == null) continue;
+            if (count++ == MAX_SYMBOLS) {
+                response.append("T\n");
+                return;
+            }
+            response.append("S\t").append(kind).append('\t').append(offsets(name.getTextRange())).append('\n');
+        }
+    }
+
+    private static void addBinding(FirResolvedNamedReference reference, Set<String> bindings, boolean hover) {
         if (bindings.size() > MAX_BINDINGS ||
             !(reference.getSource() instanceof KtPsiSourceElement) ||
             !(reference.getResolvedSymbol().getSource() instanceof KtPsiSourceElement)) return;
@@ -171,14 +200,53 @@ public final class KotlinStandaloneScriptBridgeMain {
         PsiElement name = ((KtNamedDeclaration) target).getNameIdentifier();
         if (name == null || !use.getContainingFile().equals(target.getContainingFile()) ||
             !use.getText().equals(name.getText())) return;
-        bindings.add("B\t" + offsets(use.getTextRange()) + "\t" + offsets(name.getTextRange()));
+        if (hover) {
+            String signature = signature(reference, (KtNamedDeclaration) target, name.getText());
+            if (signature != null && signature.length() <= MAX_MESSAGE) {
+                bindings.add("H\t" + offsets(use.getTextRange()) + "\t" + offsets(name.getTextRange()) + "\t" + encode(signature));
+            }
+        } else {
+            bindings.add("B\t" + offsets(use.getTextRange()) + "\t" + offsets(name.getTextRange()));
+        }
+    }
+
+    private static String signature(FirResolvedNamedReference reference, KtNamedDeclaration target, String name) {
+        if (!(reference.getResolvedSymbol() instanceof FirCallableSymbol)) return null;
+        FirCallableSymbol<?> callable = (FirCallableSymbol<?>) reference.getResolvedSymbol();
+        StringBuilder result = new StringBuilder();
+        if (target instanceof KtNamedFunction && callable.getFir() instanceof FirFunction) {
+            KtNamedFunction function = (KtNamedFunction) target;
+            if (function.getReceiverTypeReference() != null || !function.getTypeParameters().isEmpty()) return null;
+            result.append("fun ").append(name).append('(');
+            boolean first = true;
+            for (FirValueParameter parameter : ((FirFunction) callable.getFir()).getValueParameters()) {
+                if (parameter.isVararg()) return null;
+                if (!first) result.append(", ");
+                first = false;
+                result.append(parameter.getName().asString()).append(": ").append(parameter.getSymbol().getResolvedReturnType());
+            }
+            result.append(')');
+        } else if (target instanceof KtProperty) {
+            KtProperty property = (KtProperty) target;
+            if (property.getReceiverTypeReference() != null) return null;
+            result.append(property.isVar() ? "var " : "val ").append(name);
+        } else if (target instanceof KtParameter) {
+            result.append(name);
+        } else {
+            return null;
+        }
+        return result.append(": ").append(callable.getResolvedReturnType()).toString().replace('/', '.');
     }
 
     private static void diagnostic(StringBuilder response, String code, String severity, TextRange range, String message) {
         String limited = message.substring(0, Math.min(message.length(), MAX_MESSAGE));
         response.append("D\t").append(code).append('\t').append(severity).append('\t')
             .append(range == null ? "-1\t-1" : offsets(range)).append('\t')
-            .append(Base64.getEncoder().encodeToString(limited.getBytes(StandardCharsets.UTF_8))).append('\n');
+            .append(encode(limited)).append('\n');
+    }
+
+    private static String encode(String text) {
+        return Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8));
     }
 
     private static String offsets(TextRange range) {

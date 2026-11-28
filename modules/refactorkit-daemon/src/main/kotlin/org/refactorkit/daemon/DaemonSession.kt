@@ -4843,7 +4843,7 @@ class DaemonSession(
             else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Standalone script source authority kind is invalid")
         }
         val expected = params.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")
-        val position = if (kind == KotlinStandaloneScriptQuery.Kind.DEFINITION) {
+        val position = if (kind.needsPosition) {
             val value = params["position"] as? JsonObject ?: missing("position")
             fun coordinate(field: String) = (value[field] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
                 ?.takeIf { it >= 0 } ?: missing("position.$field")
@@ -4895,6 +4895,18 @@ class DaemonSession(
                             diagnostic.range?.let { put("range", rangeToJson(it)) }
                         })
                     }
+                })
+                KotlinStandaloneScriptQuery.Kind.OUTLINE -> {
+                    put("symbols", buildJsonArray { result.symbols.forEach { symbol ->
+                        add(buildJsonObject {
+                            put("name", symbol.name); put("kind", symbol.kind); put("range", rangeToJson(symbol.range))
+                        })
+                    } })
+                    put("truncated", result.truncated)
+                }
+                KotlinStandaloneScriptQuery.Kind.HOVER -> put("hover", buildJsonObject {
+                    val hover = checkNotNull(result.hover)
+                    put("text", hover.text); put("range", rangeToJson(hover.range))
                 })
                 KotlinStandaloneScriptQuery.Kind.DEFINITION -> {
                     val location = checkNotNull(result.definition)
@@ -6072,7 +6084,9 @@ class DaemonSession(
             DaemonMethodCapability(
                 KotlinStandaloneScriptQuery.METHOD, "experimental", true, false,
                 mapOf("standaloneSavedDiagnostics" to true, "standaloneSavedDefinition" to true,
-                    "standaloneDraftDiagnostics" to true, "standaloneDraftDefinition" to true),
+                    "standaloneDraftDiagnostics" to true, "standaloneDraftDefinition" to true,
+                    "standaloneSavedOutline" to true, "standaloneDraftOutline" to true,
+                    "standaloneSavedHover" to true, "standaloneDraftHover" to true),
             ),
             DaemonMethodCapability("kotlin.semantic.stop", "experimental", true, false),
             DaemonMethodCapability(

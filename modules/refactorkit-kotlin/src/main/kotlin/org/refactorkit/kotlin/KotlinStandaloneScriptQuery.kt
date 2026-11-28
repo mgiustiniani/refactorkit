@@ -33,7 +33,12 @@ object KotlinStandaloneScriptQuery {
         "trove4j-1.0.20200330.jar", "kotlinx-coroutines-core-jvm-1.6.4.jar", "annotations-13.0.jar",
     )
 
-    enum class Kind(val wire: String) { DIAGNOSTICS("diagnostics"), DEFINITION("definition") }
+    enum class Kind(val wire: String, val needsPosition: Boolean = false) {
+        DIAGNOSTICS("diagnostics"), DEFINITION("definition", true), OUTLINE("outline"), HOVER("hover", true),
+    }
+
+    data class OutlineSymbol(val name: String, val kind: String, val range: SourceRange)
+    data class Hover(val text: String, val range: SourceRange)
 
     data class Request(
         val kind: Kind,
@@ -68,6 +73,9 @@ object KotlinStandaloneScriptQuery {
             val diagnostics: List<ScriptDiagnostic>,
             val definition: SourceLocation?,
             val draftAuthority: DraftAuthority? = null,
+            val symbols: List<OutlineSymbol> = emptyList(),
+            val truncated: Boolean = false,
+            val hover: Hover? = null,
         ) : Result
         data class Refused(val code: String, val message: String) : Result
     }
@@ -111,9 +119,9 @@ object KotlinStandaloneScriptQuery {
         // Kotlin PSI uses LF offsets. Saved authority continues to bind the original bytes.
         val logicalText = content.replace("\r\n", "\n")
         if ('\r' in logicalText || logicalText.startsWith('\uFEFF')) return unavailable()
-        val selected = if (request.kind == Kind.DEFINITION) {
-            val position = request.position ?: return definitionUnavailable()
-            runCatching { TextEdits.offsetOf(logicalText, position) }.getOrNull() ?: return definitionUnavailable()
+        val selected = if (request.kind.needsPosition) {
+            val position = request.position ?: return bindingUnavailable(request.kind)
+            runCatching { TextEdits.offsetOf(logicalText, position) }.getOrNull() ?: return bindingUnavailable(request.kind)
         } else null
 
         val discovery = KotlinToolchainDiscoverer().discover(request.toolchain) as? KotlinToolchainDiscovery.Available
@@ -143,7 +151,7 @@ object KotlinStandaloneScriptQuery {
                     cancellation)
                 if (cancellation.isCancellationRequested()) return cancelled()
                 if (payload == null || overlay.verifySourcesUnchanged().isNotEmpty()) return unavailable()
-                parse(payload, contextHash, logicalText, request.path, selected)
+                parse(payload, contextHash, logicalText, request, selected)
             }
         } catch (_: IOException) {
             return unavailable()
@@ -159,7 +167,7 @@ object KotlinStandaloneScriptQuery {
         payload: String,
         contextHash: String,
         text: String,
-        path: Path,
+        request: Request,
         selected: Int?,
     ): Result {
         val lines = payload.lineSequence().filter(String::isNotEmpty).toList()
@@ -173,6 +181,9 @@ object KotlinStandaloneScriptQuery {
         }
         val diagnostics = mutableListOf<ScriptDiagnostic>()
         val destinations = mutableSetOf<SourceLocation>()
+        val symbols = mutableListOf<OutlineSymbol>()
+        val hovers = mutableSetOf<Pair<SourceRange, Hover>>()
+        var truncated = false
         for (row in lines.drop(1)) {
             val fields = row.split('\t')
             when {
@@ -185,16 +196,48 @@ object KotlinStandaloneScriptQuery {
                         else range(text, fields[3], fields[4]) ?: return unavailable()
                     diagnostics += ScriptDiagnostic(code, severity, message, range)
                 }
-                fields.size == 5 && fields[0] == "B" && selected != null -> {
+                fields.size == 5 && fields[0] == "B" && request.kind == Kind.DEFINITION && selected != null -> {
                     val use = range(text, fields[1], fields[2]) ?: return unavailable()
                     val declaration = range(text, fields[3], fields[4]) ?: return unavailable()
                     val start = TextEdits.offsetOf(text, use.start)
                     val end = TextEdits.offsetOf(text, use.end)
                     if (start == end || declaration.start == declaration.end) return unavailable()
-                    if (selected in start until end) destinations += SourceLocation(path, declaration)
+                    if (selected in start until end) destinations += SourceLocation(request.path, declaration)
                 }
+                fields.size == 6 && fields[0] == "H" && request.kind == Kind.HOVER && selected != null -> {
+                    val use = range(text, fields[1], fields[2]) ?: return unavailable()
+                    val declaration = range(text, fields[3], fields[4]) ?: return unavailable()
+                    val start = fields[1].toInt()
+                    val end = fields[2].toInt()
+                    if (start == end || declaration.start == declaration.end) return unavailable()
+                    if (selected in start until end) {
+                        val signature = runCatching { Base64.getDecoder().decode(fields[5]).toString(Charsets.UTF_8) }
+                            .getOrNull()?.takeIf { it.isNotBlank() && it.length <= KotlinCompilerDiagnostics.MAX_MESSAGE_CHARS }
+                            ?: return unavailable()
+                        hovers += declaration to Hover(signature, use)
+                    }
+                }
+                fields.size == 4 && fields[0] == "S" && request.kind == Kind.OUTLINE && !truncated -> {
+                    val kind = fields[1].takeIf { it == "function" || it == "property" } ?: return unavailable()
+                    val symbolRange = range(text, fields[2], fields[3]) ?: return unavailable()
+                    val name = text.substring(fields[2].toInt(), fields[3].toInt()).takeIf(String::isNotEmpty)
+                        ?: return unavailable()
+                    symbols += OutlineSymbol(name, kind, symbolRange)
+                }
+                row == "T" && request.kind == Kind.OUTLINE && !truncated -> truncated = true
                 else -> return unavailable()
             }
+        }
+        if (request.kind == Kind.OUTLINE) {
+            if (diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return Result.Refused(
+                "kotlin.scriptOutlineUnavailable", "The standalone script has frontend errors",
+            )
+            return Result.Ready(contextHash, emptyList(), null, symbols = symbols, truncated = truncated)
+        }
+        if (request.kind == Kind.HOVER) {
+            if (diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return bindingUnavailable(request.kind)
+            return Result.Ready(contextHash, emptyList(), null, hover = hovers.singleOrNull()?.second
+                ?: return bindingUnavailable(request.kind))
         }
         if (selected == null) return Result.Ready(contextHash, diagnostics.distinct(), null)
         if (diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return definitionUnavailable()
@@ -256,5 +299,8 @@ object KotlinStandaloneScriptQuery {
     private fun unavailable() = Result.Refused("kotlin.scriptAnalysisUnavailable", "Standalone Kotlin script analysis is unavailable")
     private fun evidenceLimit() = Result.Refused("kotlin.scriptEvidenceLimit", "Standalone Kotlin script evidence exceeded its limit")
     private fun toolchainUnavailable() = Result.Refused("kotlin.scriptToolchainUnavailable", "The explicit standalone Kotlin compiler toolchain is unavailable")
+    private fun bindingUnavailable(kind: Kind) = if (kind == Kind.HOVER) {
+        Result.Refused("kotlin.scriptHoverUnavailable", "No unique local binding was proven for this script position")
+    } else definitionUnavailable()
     private fun definitionUnavailable() = Result.Refused("kotlin.scriptDefinitionUnavailable", "No unique local declaration was proven for this script position")
 }

@@ -117,8 +117,14 @@ class KotlinStandaloneScriptSteps {
     }
 
     @When("the daemon reads one immutable standalone Kotlin script draft")
-    fun readDraft() {
+    fun readDraft() = readDraftAndSaved(outlineAndHover = false)
+
+    @When("the daemon outlines and explains standalone Kotlin script bindings")
+    fun readOutlineAndHover() = readDraftAndSaved(outlineAndHover = true)
+
+    private fun readDraftAndSaved(outlineAndHover: Boolean) {
         draftText = valid.replace("fun answer(value: String)", "\n\nfun answer(value: String)").replace("answer(seed)", "answer(\"x\")")
+        if (outlineAndHover) draftText = draftText.replace("val seed", "val onlyInDraft = 0\nval seed")
         invalidDraft = draftText.replace("answer(\"x\")", "unresolvedDraft(\"x\")")
         DaemonSession().use { daemon ->
             val snapshot = daemon.dispatch("project.open", buildJsonObject {
@@ -145,15 +151,30 @@ class KotlinStandaloneScriptSteps {
                 }
                 return daemon.dispatch("kotlin.script.query", JsonObject(request + overrides)).jsonObject
             }
-            val column = draftText.lineSequence().elementAt(5).indexOf("answer")
-            val original = daemon.dispatch("kotlin.script.query", buildJsonObject {
-                put("requestId", "saved-control"); put("kind", "definition"); put("path", path); put("host", "standalone")
+            fun savedQuery(kind: String, point: JsonObject? = null) = daemon.dispatch("kotlin.script.query", buildJsonObject {
+                put("requestId", "saved-$kind"); put("kind", kind); put("path", path); put("host", "standalone")
                 put("expectedSnapshotHash", snapshot); put("toolchain", toolchain)
-                put("position", position(3, valid.lineSequence().elementAt(3).indexOf("answer")))
+                point?.let { put("position", it) }
                 put("sourceAuthority", buildJsonObject {
                     put("kind", "saved-snapshot"); put("path", path); put("contentSha256", hash(valid))
                 })
             }).jsonObject
+            val savedPosition = position(3, valid.lineSequence().elementAt(3).indexOf("answer"))
+            if (outlineAndHover) {
+                val call = position(6, draftText.lineSequence().elementAt(6).indexOf("answer"))
+                draftReads = mapOf(
+                    "saved-outline" to savedQuery("outline"),
+                    "saved-hover" to savedQuery("hover", savedPosition),
+                    "draft-outline" to query("outline", draftText, 12),
+                    "draft-hover" to query("hover", draftText, 12, call),
+                    "broken-hover" to query("hover", invalidDraft, 13, call),
+                    "stale-outline" to query("outline", draftText, 12,
+                        overrides = mapOf("expectedDocumentVersion" to JsonPrimitive(13))),
+                )
+                return
+            }
+            val column = draftText.lineSequence().elementAt(5).indexOf("answer")
+            val original = savedQuery("definition", savedPosition)
             draftReads = mapOf(
                 "saved" to original,
                 "draft" to query("definition", draftText, 12, position(5, column)),
@@ -206,6 +227,42 @@ class KotlinStandaloneScriptSteps {
             assertEquals(JsonPrimitive("refused"), result["status"])
             assertEquals(JsonPrimitive(code), result["error"]?.jsonObject?.get("code"))
             assertFalse("locations" in result || "diagnostics" in result)
+        }
+        assertEquals(valid, Files.readString(root.resolve("Demo.kts")))
+        assertFalse(Files.exists(root.resolve("body-executed")))
+        Files.walk(root).use { paths ->
+            assertFalse(paths.anyMatch { it.fileName.toString().endsWith(".class") || it.fileName.toString() == "transactions" })
+        }
+    }
+
+    @Then("the outline and hover attest the selected script bytes without evaluation")
+    fun attestOutlineAndHover() {
+        fun ready(key: String) = draftReads.getValue(key).also {
+            assertEquals(JsonPrimitive("ready"), it["status"], it.toString())
+        }
+        for ((key, text, version) in listOf(Triple("saved", valid, 0), Triple("draft", draftText, 12))) {
+            val outline = ready("$key-outline")
+            val hover = ready("$key-hover")
+            assertEquals(outline["scriptContextHash"], hover["scriptContextHash"])
+            assertEquals(outline["sourceAuthority"], hover["sourceAuthority"])
+            assertEquals(JsonPrimitive(false), outline["truncated"])
+            val symbols = outline.getValue("symbols").jsonArray.map { it.jsonObject }
+            val expected = if (version == 0) listOf("answer", "answer", "seed", "result")
+                else listOf("answer", "answer", "onlyInDraft", "seed", "result")
+            assertEquals(expected.map(::JsonPrimitive), symbols.map { it.getValue("name") })
+            val line = if (version == 0) 3 else 6
+            val column = text.lineSequence().elementAt(line).indexOf("answer")
+            val type = if (version == 0) "Int" else "String"
+            assertEquals(buildJsonObject {
+                put("text", "fun answer(value: kotlin.$type): kotlin.Int")
+                put("range", buildJsonObject { put("start", position(line, column)); put("end", position(line, column + 6)) })
+            }, hover["hover"])
+        }
+        for ((key, code) in listOf("broken-hover" to "kotlin.scriptHoverUnavailable", "stale-outline" to "kotlin.scriptOverlayStale")) {
+            val result = draftReads.getValue(key)
+            assertEquals(JsonPrimitive("refused"), result["status"])
+            assertEquals(JsonPrimitive(code), result["error"]?.jsonObject?.get("code"))
+            assertFalse("hover" in result || "symbols" in result)
         }
         assertEquals(valid, Files.readString(root.resolve("Demo.kts")))
         assertFalse(Files.exists(root.resolve("body-executed")))

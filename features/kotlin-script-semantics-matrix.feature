@@ -75,3 +75,9 @@ Feature: Kotlin script semantics fail closed by host context
     Given a saved standalone Kotlin script with local overloads and a body sentinel
     When the daemon reads one immutable standalone Kotlin script draft
     Then the draft explains its own ranges and preserves the saved script
+
+  @cli-script-query @REQ-KOTLIN-MATRIX-001#standalone-script-outlines-and-explains-local-bindings
+  Scenario: Standalone script outlines and explains local bindings
+    Given a saved standalone Kotlin script with local overloads and a body sentinel
+    When the daemon outlines and explains standalone Kotlin script bindings
+    Then the outline and hover attest the selected script bytes without evaluation
