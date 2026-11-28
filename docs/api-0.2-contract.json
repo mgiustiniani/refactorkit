@@ -655,7 +655,11 @@
           "standaloneSavedReferences": true,
           "standaloneDraftReferences": true,
           "standaloneSavedCallHierarchy": true,
-          "standaloneDraftCallHierarchy": true
+          "standaloneDraftCallHierarchy": true,
+          "standaloneSavedImplementations": true,
+          "standaloneDraftImplementations": true,
+          "standaloneSavedTypeHierarchy": true,
+          "standaloneDraftTypeHierarchy": true
         }
       },
       {

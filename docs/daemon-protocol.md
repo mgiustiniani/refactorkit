@@ -555,6 +555,34 @@ are outside the scope. A proven function can have zero edges. A compiler
 error or unproved selection returns `kotlin.scriptCallHierarchyUnavailable`
 without items.
 
+Discover `standaloneSavedImplementations` or
+`standaloneDraftImplementations` for `kind: "implementations"`.
+Select a directly declared script interface name or its bound token in
+an explicit supertype entry. The result scope is
+`same-script-kotlin-direct-implementations`, and every item has relation
+`concreteType`. Only directly declared concrete classes with a proven
+direct edge to the interface qualify.
+
+Discover `standaloneSavedTypeHierarchy` or `standaloneDraftTypeHierarchy`
+for `kind: "typeHierarchy"`. Select a directly declared class or
+interface name or its bound token in an explicit supertype entry.
+`direction` accepts `supertypes`, `subtypes`, or `both` (the default).
+The result echoes the direction and has scope
+`same-script-kotlin-type-hierarchy`. K2 follows transitive edges between
+the qualified script classes and interfaces, including abstract classes,
+and labels them `supertype` or `subtype`. Nested types, type aliases,
+external types and other scripts are outside this scope.
+
+Both kinds take the same UTF-16 `position` and source authority. The
+`root` and each `items: [{relation, symbol}]` symbol have the same
+`{id, name, location, contentSha256}` shape as script Call Hierarchy.
+Both return `complete: false`, `scopeComplete: !truncated`, `total`,
+`returned`, and `truncated`, with `limit` from 1 through 500 (default
+100). A proven empty result is ready with zero items. Compiler errors
+and unproved selections refuse with `kotlin.scriptImplementationsUnavailable`
+or `kotlin.scriptTypeHierarchyUnavailable`. Existing host and stale
+authority refusals also apply.
+
 Saved Kotlin/JVM Find Implementations
 
 Discover `intelligence.query.features.kotlinSavedSnapshotImplementations`.

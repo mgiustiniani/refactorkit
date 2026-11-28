@@ -8942,7 +8942,22 @@ verified. LF and CRLF cases checked both directions, root identity,
 UTF-16 and SHA-256 on methods and call sites, and removal of one incoming
 site while preserving its caller. The replay also verified the scope
 limit, verified empty outgoing results, and typed refusals without
-source, output, or body-sentinel changes. Native AppImage replay is pending.
+source, output, or body-sentinel changes. The IDE agent confirmed six
+packaged Rust tests, 21 Rust checks, 113 frontend tests, and the AppImage
+dry run. Native X11 and Wayland replay remains pending due to the automatic
+review usage limit.
+
+`REQ-KOTLIN-MATRIX-001#standalone-script-navigates-local-types`
+qualifies direct concrete implementations and transitive type hierarchy
+for directly declared Kotlin classes and interfaces in a single script.
+The Linux ZIP
+`7b54a5f4bc324dd4d06506a143641fb53660f2f14293340f7f95b56130adc42b`
+passed Story BDD and packaged replay on JDK 21. In LF and CRLF, an
+attested draft moved `Leaf` from `Branch` to `Root`. Both operations
+report exact UTF-16 name ranges and content digests. The replay checked
+transitive abstract-class paths, excluded nested, external, and peer
+types, distinguished empty results from refusals, and preserved sources,
+outputs, and the absolute body sentinel. Native AppImage replay is pending.
 
 
 === IDE native project-context consumer qualification — 2026-10-23
