@@ -1,6 +1,8 @@
 package org.refactorkit.kotlin.bridge;
 
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.Map;
 import org.jetbrains.kotlin.KtPsiSourceElement;
 import org.jetbrains.kotlin.com.intellij.openapi.util.TextRange;
@@ -13,17 +15,22 @@ import org.jetbrains.kotlin.fir.FirSession;
 import org.jetbrains.kotlin.fir.declarations.FirFile;
 import org.jetbrains.kotlin.fir.declarations.FirRegularClass;
 import org.jetbrains.kotlin.fir.pipeline.FirResult;
+import org.jetbrains.kotlin.fir.references.FirResolvedNamedReference;
 import org.jetbrains.kotlin.fir.pipeline.ModuleCompilerAnalyzedOutput;
 import org.jetbrains.kotlin.fir.resolve.LookupTagUtilsKt;
 import org.jetbrains.kotlin.fir.symbols.impl.FirClassLikeSymbol;
+import org.jetbrains.kotlin.fir.symbols.impl.FirConstructorSymbol;
 import org.jetbrains.kotlin.fir.types.AbbreviatedTypeAttributeKt;
 import org.jetbrains.kotlin.fir.types.ConeClassLikeType;
 import org.jetbrains.kotlin.fir.types.ConeKotlinType;
 import org.jetbrains.kotlin.fir.types.FirResolvedTypeRef;
 import org.jetbrains.kotlin.fir.types.FirTypeRef;
 import org.jetbrains.kotlin.fir.visitors.FirVisitorVoid;
+import org.jetbrains.kotlin.psi.KtCallExpression;
 import org.jetbrains.kotlin.psi.KtClass;
 import org.jetbrains.kotlin.psi.KtFile;
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression;
+import org.jetbrains.kotlin.psi.KtQualifiedExpression;
 import org.jetbrains.kotlin.psi.KtSuperTypeListEntry;
 import org.jetbrains.kotlin.psi.KtTypeReference;
 import org.jetbrains.kotlin.psi.KtUserType;
@@ -34,7 +41,7 @@ final class KotlinStandaloneScriptTypeEvidence {
 
     private KotlinStandaloneScriptTypeEvidence() {}
 
-    static String collect(FirResult result, KtFile script) {
+    private static Map<FirClassLikeSymbol<?>, Type> scriptTypes(FirResult result, KtFile script) {
         Map<FirClassLikeSymbol<?>, Type> types = new LinkedHashMap<>();
         for (ModuleCompilerAnalyzedOutput output : result.getOutputs()) {
             FirVisitorVoid visitor = new FirVisitorVoid() {
@@ -60,7 +67,12 @@ final class KotlinStandaloneScriptTypeEvidence {
             };
             for (FirFile file : output.getFir()) file.accept(visitor);
         }
-        if (types.size() > MAX_RECORDS) return null;
+        return types.size() > MAX_RECORDS ? null : types;
+    }
+
+    static String collect(FirResult result, KtFile script) {
+        Map<FirClassLikeSymbol<?>, Type> types = scriptTypes(result, script);
+        if (types == null) return null;
         StringBuilder rows = new StringBuilder();
         int count = types.size();
         for (Type child : types.values()) {
@@ -68,9 +80,7 @@ final class KotlinStandaloneScriptTypeEvidence {
             for (FirTypeRef reference : child.declaration.getSuperTypeRefs()) {
                 if (!(reference instanceof FirResolvedTypeRef)) throw new IllegalStateException("Unresolved script supertype");
                 ConeKotlinType cone = ((FirResolvedTypeRef) reference).getType();
-                if (!(cone instanceof ConeClassLikeType) || AbbreviatedTypeAttributeKt.isTypealiasExpansion(cone)) continue;
-                FirClassLikeSymbol<?> symbol = LookupTagUtilsKt.toSymbol(((ConeClassLikeType) cone).getLookupTag(), child.session);
-                Type parent = types.get(symbol);
+                Type parent = localType(cone, child.session, types);
                 if (parent == null) continue;
                 PsiElement use = referenceName(reference, child.source);
                 if (use == null) throw new IllegalStateException("Missing script supertype token");
@@ -82,6 +92,59 @@ final class KotlinStandaloneScriptTypeEvidence {
         return rows.toString();
     }
 
+    static String definitions(FirResult result, KtFile script) {
+        Map<FirClassLikeSymbol<?>, Type> types = scriptTypes(result, script);
+        if (types == null) return null;
+        if (types.isEmpty()) return "";
+        Set<String> rows = new LinkedHashSet<>();
+        for (ModuleCompilerAnalyzedOutput output : result.getOutputs()) {
+            FirVisitorVoid visitor = new FirVisitorVoid() {
+                @Override public void visitElement(FirElement element) {
+                    if (rows.size() <= MAX_RECORDS) element.acceptChildren(this);
+                }
+                @Override public Object visitElement(FirElement element, Object ignored) {
+                    visitElement(element);
+                    return null;
+                }
+                @Override public void visitResolvedTypeRef(FirResolvedTypeRef reference) {
+                    if (reference.getSource() instanceof KtPsiSourceElement) {
+                        PsiElement source = ((KtPsiSourceElement) reference.getSource()).getPsi();
+                        if (source instanceof KtTypeReference) {
+                            PsiElement name = typeName((KtTypeReference) source);
+                            add(name, localType(reference.getType(), output.getSession(), types));
+                        }
+                    }
+                    visitElement(reference);
+                }
+                @Override public void visitResolvedNamedReference(FirResolvedNamedReference reference) {
+                    if (!(reference.getSource() instanceof KtPsiSourceElement) ||
+                        !(reference.getResolvedSymbol() instanceof FirConstructorSymbol)) return;
+                    PsiElement source = ((KtPsiSourceElement) reference.getSource()).getPsi();
+                    if (!(source instanceof KtNameReferenceExpression) || !(source.getParent() instanceof KtCallExpression)) return;
+                    KtCallExpression call = (KtCallExpression) source.getParent();
+                    if (call.getCalleeExpression() != source || call.getParent() instanceof KtQualifiedExpression &&
+                        ((KtQualifiedExpression) call.getParent()).getSelectorExpression() == call) return;
+                    FirConstructorSymbol constructor = (FirConstructorSymbol) reference.getResolvedSymbol();
+                    Type type = localType(constructor.getResolvedReturnType(), output.getSession(), types);
+                    if (type != null && source.getText().equals(type.source.getNameIdentifier().getText())) add(source, type);
+                }
+                private void add(PsiElement use, Type type) {
+                    if (rows.size() > MAX_RECORDS || use == null || type == null || !script.equals(use.getContainingFile())) return;
+                    String kind = type.shape.equals("interface") ? "interface" : "class";
+                    rows.add("K\t" + offsets(use.getTextRange()) + "\t" + offsets(type.name) + "\t" + kind + "\n");
+                }
+            };
+            for (FirFile file : output.getFir()) file.accept(visitor);
+        }
+        return rows.size() > MAX_RECORDS ? null : String.join("", rows);
+    }
+
+    private static Type localType(ConeKotlinType cone, FirSession session, Map<FirClassLikeSymbol<?>, Type> types) {
+        if (!(cone instanceof ConeClassLikeType) || AbbreviatedTypeAttributeKt.isTypealiasExpansion(cone)) return null;
+        FirClassLikeSymbol<?> symbol = LookupTagUtilsKt.toSymbol(((ConeClassLikeType) cone).getLookupTag(), session);
+        return types.get(symbol);
+    }
+
     private static PsiElement referenceName(FirTypeRef reference, KtClass declaration) {
         if (!(reference.getSource() instanceof KtPsiSourceElement)) return null;
         PsiElement psi = ((KtPsiSourceElement) reference.getSource()).getPsi();
@@ -89,7 +152,10 @@ final class KotlinStandaloneScriptTypeEvidence {
         KtSuperTypeListEntry entry = PsiTreeUtil.getParentOfType(psi, KtSuperTypeListEntry.class);
         if (entry == null || entry.getTypeReference() != psi ||
             PsiTreeUtil.getParentOfType(entry, KtClass.class) != declaration) return null;
-        KtTypeReference type = (KtTypeReference) psi;
+        return typeName((KtTypeReference) psi);
+    }
+
+    private static PsiElement typeName(KtTypeReference type) {
         return type.getTypeElement() instanceof KtUserType ? ((KtUserType) type.getTypeElement()).getReferenceExpression() : null;
     }
 

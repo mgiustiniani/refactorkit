@@ -78,6 +78,7 @@ object KotlinStandaloneScriptQuery {
         val position: SourcePosition? = null,
         val draft: Draft? = null,
         val search: SearchOptions = SearchOptions(),
+        val includeTypes: Boolean = false,
     )
 
     data class Draft(
@@ -110,6 +111,7 @@ object KotlinStandaloneScriptQuery {
             val references: References? = null,
             val callHierarchy: CallHierarchy? = null,
             val typeNavigation: TypeNavigation? = null,
+            val definitionTargetKind: String? = null,
         ) : Result
         data class Refused(val code: String, val message: String) : Result
     }
@@ -180,7 +182,8 @@ object KotlinStandaloneScriptQuery {
                 val file = overlay.toOverlayPath(request.path) ?: return unavailable()
                 val compiler = KotlinCompilerDiagnostics(toolchain, KotlinCompilerDiagnostics.REQUEST_TIMEOUT_MILLIS,
                     KotlinStandaloneScriptBridgeMain::class.java)
-                val arguments = listOf(file, toolchain.jdkHome, stdlib, scriptRuntime).map(Path::toString) + request.kind.wire
+                val workerKind = if (request.kind == Kind.OUTLINE && request.includeTypes) "outlineTypes" else request.kind.wire
+                val arguments = listOf(file, toolchain.jdkHome, stdlib, scriptRuntime).map(Path::toString) + workerKind
                 val payload = compiler.standaloneScriptWorker(contextHash, overlay,
                     if (request.kind.isCallAssist) arguments + requireNotNull(selected).toString() else arguments, cancellation)
                 if (cancellation.isCancellationRequested()) return cancelled()
@@ -221,6 +224,7 @@ object KotlinStandaloneScriptQuery {
         }
         val diagnostics = mutableListOf<ScriptDiagnostic>()
         val destinations = mutableSetOf<SourceLocation>()
+        val typeDestinations = mutableSetOf<Pair<SourceLocation, String>>()
         val declarations = mutableSetOf<SourceRange>()
         val calls = mutableMapOf<SourceRange, MutableSet<SourceRange>>()
         val edges = mutableSetOf<CallEdge>()
@@ -248,6 +252,15 @@ object KotlinStandaloneScriptQuery {
                     val end = TextEdits.offsetOf(text, use.end)
                     if (start == end || declaration.start == declaration.end) return unavailable()
                     if (selected in start until end) destinations += SourceLocation(request.path, declaration)
+                }
+                fields.size == 6 && fields[0] == "K" && request.kind == Kind.DEFINITION && selected != null -> {
+                    val use = range(text, fields[1], fields[2]) ?: return unavailable()
+                    val declaration = range(text, fields[3], fields[4]) ?: return unavailable()
+                    val kind = fields[5].takeIf { it == "class" || it == "interface" } ?: return unavailable()
+                    if (use.start == use.end || declaration.start == declaration.end) return unavailable()
+                    if (selected in fields[1].toInt() until fields[2].toInt()) {
+                        typeDestinations += SourceLocation(request.path, declaration) to kind
+                    }
                 }
                 fields.size == 4 && fields[0] == "Y" && request.kind.isTypeNavigation -> {
                     val name = range(text, fields[1], fields[2]) ?: return unavailable()
@@ -291,7 +304,9 @@ object KotlinStandaloneScriptQuery {
                     }
                 }
                 fields.size == 4 && fields[0] == "S" && request.kind == Kind.OUTLINE && !truncated -> {
-                    val kind = fields[1].takeIf { it == "function" || it == "property" } ?: return unavailable()
+                    val kind = fields[1].takeIf {
+                        it == "function" || it == "property" || request.includeTypes && (it == "class" || it == "interface")
+                    } ?: return unavailable()
                     val symbolRange = range(text, fields[2], fields[3]) ?: return unavailable()
                     val name = text.substring(fields[2].toInt(), fields[3].toInt()).takeIf(String::isNotEmpty)
                         ?: return unavailable()
@@ -333,8 +348,9 @@ object KotlinStandaloneScriptQuery {
         }
         if (selected == null) return Result.Ready(contextHash, diagnostics.distinct(), null)
         if (diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return definitionUnavailable()
-        val definition = destinations.singleOrNull() ?: return definitionUnavailable()
-        return Result.Ready(contextHash, emptyList(), definition)
+        if (destinations.size + typeDestinations.size != 1) return definitionUnavailable()
+        val typed = typeDestinations.singleOrNull()
+        return Result.Ready(contextHash, emptyList(), typed?.first ?: destinations.single(), definitionTargetKind = typed?.second)
     }
 
     private fun buildTypeNavigation(

@@ -594,6 +594,93 @@ class KotlinStandaloneScriptSteps {
         assertFalse(Files.exists(root.resolve("body-executed")))
     }
 
+    @When("the daemon outlines and locates types in saved and draft scripts")
+    fun readScriptTypeDefinition() {
+        val path = "Demo.kts"
+        valid += """
+            interface Root
+            class /* 😀 */ Local(val n: Int) : Root
+            val item: Local = /* 😀 */ Local(7)
+            val external: java.io.Serializable? = null
+        """.trimIndent() + "\n"
+        draftText = valid.replace("class /*", "\n\nclass /*")
+            .replace("n: Int", "n: String").replace("Local(7)", "Local(\"7\")")
+        Files.writeString(root.resolve(path), valid)
+        DaemonSession().use { daemon ->
+            val snapshot = daemon.dispatch("project.open", buildJsonObject {
+                put("root", root.toString()); put("resolveDependencies", false)
+            }).jsonObject.getValue("snapshotHash")
+            fun query(kind: String, point: JsonObject? = null, text: String? = null, includeTypes: Boolean? = null) =
+                daemon.dispatch("kotlin.script.query", buildJsonObject {
+                    put("requestId", "$kind-${text != null}-$includeTypes"); put("kind", kind); put("path", path); put("host", "standalone")
+                    put("expectedSnapshotHash", snapshot); put("toolchain", toolchain)
+                    point?.let { put("position", it) }
+                    includeTypes?.let { put("includeTypes", it) }
+                    if (text == null) {
+                        put("sourceAuthority", buildJsonObject {
+                            put("kind", "saved-snapshot"); put("path", path); put("contentSha256", hash(valid))
+                        })
+                    } else {
+                        val document = ImmutableEditorOverlayDocument(Path.of(path), 12, text)
+                        put("expectedBaseContentSha256", hash(valid)); put("expectedDocumentVersion", 12)
+                        put("expectedDocumentSha256", hash(text)); put("expectedOverlayHash", ImmutableEditorOverlay.computeHash(listOf(document)))
+                        put("sourceAuthority", buildJsonObject {
+                            put("kind", "immutable-editor-overlay")
+                            put("documents", buildJsonArray { add(buildJsonObject {
+                                put("path", path); put("version", 12); put("content", text)
+                            }) })
+                        })
+                    }
+                }).jsonObject
+            fun token(text: String, row: Int, word: String, last: Boolean = false): JsonObject {
+                val line = text.lineSequence().elementAt(row)
+                return position(row, if (last) line.lastIndexOf(word) else line.indexOf(word))
+            }
+            draftReads = mapOf(
+                "without-types" to query("outline"),
+                "saved-outline" to query("outline", includeTypes = true),
+                "draft-outline" to query("outline", text = draftText, includeTypes = true),
+                "supertype" to query("definition", token(valid, 6, "Root")),
+                "type" to query("definition", token(valid, 7, "Local")),
+                "saved-constructor" to query("definition", token(valid, 7, "Local", last = true)),
+                "draft-constructor" to query("definition", token(draftText, 9, "Local", last = true), draftText),
+                "legacy-function" to query("definition", token(valid, 3, "answer")),
+                "external" to query("definition", token(valid, 8, "Serializable")),
+            )
+        }
+    }
+
+    @Then("the script type reads attest exact declaration ranges without evaluation")
+    fun attestScriptTypeDefinition() {
+        fun ready(key: String) = draftReads.getValue(key).also {
+            assertEquals(JsonPrimitive("ready"), it["status"], it.toString())
+        }
+        fun declaration(text: String, row: Int, name: String) = buildJsonObject {
+            val start = text.lineSequence().elementAt(row).indexOf(name)
+            put("start", position(row, start)); put("end", position(row, start + name.length))
+        }
+        for ((mode, text, row) in listOf(Triple("saved", valid, 6), Triple("draft", draftText, 8))) {
+            val symbols = ready("$mode-outline").getValue("symbols").jsonArray.map { it.jsonObject }
+            assertEquals(listOf(JsonPrimitive("Root"), JsonPrimitive("Local")),
+                symbols.filter { it["kind"] in listOf(JsonPrimitive("interface"), JsonPrimitive("class")) }.map { it["name"] })
+            assertEquals(declaration(text, row, "Local"), symbols.single { it["kind"] == JsonPrimitive("class") }["range"])
+            val definition = ready("$mode-constructor")
+            assertEquals(JsonPrimitive("class"), definition["definitionTargetKind"])
+            assertEquals(declaration(text, row, "Local"), definition.getValue("locations").jsonArray.single().jsonObject["range"])
+            assertEquals(buildJsonObject { put("Demo.kts", hash(text)) }, definition["definitionContentSha256"])
+        }
+        assertEquals(JsonPrimitive("interface"), ready("supertype")["definitionTargetKind"])
+        assertEquals(ready("saved-constructor")["locations"], ready("type")["locations"])
+        assertFalse("definitionTargetKind" in ready("legacy-function"))
+        assertFalse(ready("without-types").getValue("symbols").jsonArray.any {
+            it.jsonObject["kind"] in listOf(JsonPrimitive("class"), JsonPrimitive("interface"))
+        })
+        assertEquals(JsonPrimitive("kotlin.scriptDefinitionUnavailable"),
+            draftReads["external"]?.get("error")?.jsonObject?.get("code"))
+        assertEquals(valid, Files.readString(root.resolve("Demo.kts")))
+        assertFalse(Files.exists(root.resolve("body-executed")))
+    }
+
     @After
     fun cleanup() {
         if (::root.isInitialized) root.toFile().deleteRecursively()

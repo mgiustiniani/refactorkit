@@ -49,6 +49,7 @@ import org.jetbrains.kotlin.fir.references.FirResolvedNamedReference;
 import org.jetbrains.kotlin.fir.symbols.impl.FirCallableSymbol;
 import org.jetbrains.kotlin.fir.visitors.FirVisitorVoid;
 import org.jetbrains.kotlin.psi.KtCallExpression;
+import org.jetbrains.kotlin.psi.KtClass;
 import org.jetbrains.kotlin.psi.KtClassOrObject;
 import org.jetbrains.kotlin.psi.KtDeclaration;
 import org.jetbrains.kotlin.psi.KtFile;
@@ -95,7 +96,8 @@ public final class KotlinStandaloneScriptBridgeMain {
         }
         boolean definition = "definition".equals(args[7]);
         boolean hover = "hover".equals(args[7]);
-        boolean outline = "outline".equals(args[7]);
+        boolean includeTypes = "outlineTypes".equals(args[7]);
+        boolean outline = includeTypes || "outline".equals(args[7]);
         boolean hierarchy = "callHierarchy".equals(args[7]);
         boolean typeNavigation = "typeHierarchy".equals(args[7]) || "implementations".equals(args[7]);
         boolean callSearch = hierarchy || "references".equals(args[7]);
@@ -180,7 +182,12 @@ public final class KotlinStandaloneScriptBridgeMain {
                 response.append(evidence);
             }
             if (outline && result != null && !reporter.getHasErrors()) {
-                outline(response, environment.getSourceFiles().get(0));
+                outline(response, environment.getSourceFiles().get(0), includeTypes);
+            }
+            if (definition && result != null && !reporter.getHasErrors()) {
+                String typeDefinitions = KotlinStandaloneScriptTypeEvidence.definitions(result, environment.getSourceFiles().get(0));
+                if (typeDefinitions == null) return "REFUSED\tkotlin.scriptEvidenceLimit\n";
+                response.append(typeDefinitions);
             }
             if ((definition || hover || callSearch) && result != null && !reporter.getHasErrors()) {
                 Set<String> bindings = new LinkedHashSet<>();
@@ -214,13 +221,16 @@ public final class KotlinStandaloneScriptBridgeMain {
         }
     }
 
-    private static void outline(StringBuilder response, KtFile file) {
+    private static void outline(StringBuilder response, KtFile file, boolean includeTypes) {
         int count = 0;
         for (KtDeclaration declaration : file.getScript().getDeclarations()) {
             String kind;
             if (declaration instanceof KtNamedFunction) kind = "function";
             else if (declaration instanceof KtProperty) kind = "property";
-            else continue;
+            else if (includeTypes && declaration instanceof KtClass &&
+                !((KtClass) declaration).isEnum() && !((KtClass) declaration).isAnnotation()) {
+                kind = ((KtClass) declaration).isInterface() ? "interface" : "class";
+            } else continue;
             PsiElement name = ((KtNamedDeclaration) declaration).getNameIdentifier();
             if (name == null) continue;
             if (count++ == MAX_SYMBOLS) {

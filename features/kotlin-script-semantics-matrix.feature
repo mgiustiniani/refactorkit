@@ -105,3 +105,9 @@ Feature: Kotlin script semantics fail closed by host context
     Given a saved standalone Kotlin script with local overloads and a body sentinel
     When the daemon inspects inheritance in saved and draft scripts
     Then type navigation attests scoped inheritance without evaluation
+
+  @cli-script-query @REQ-KOTLIN-MATRIX-001#standalone-script-outlines-and-defines-local-types
+  Scenario: Standalone script outlines and defines local types
+    Given a saved standalone Kotlin script with local overloads and a body sentinel
+    When the daemon outlines and locates types in saved and draft scripts
+    Then the script type reads attest exact declaration ranges without evaluation

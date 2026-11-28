@@ -4878,9 +4878,14 @@ class DaemonSession(
             } else KotlinStandaloneScriptQuery.TypeDirection.BOTH
             KotlinStandaloneScriptQuery.SearchOptions(includeDeclaration, limit, direction, typeDirection)
         } else KotlinStandaloneScriptQuery.SearchOptions()
+        val includeTypes = if (kind == KotlinStandaloneScriptQuery.Kind.OUTLINE) {
+            params["includeTypes"]?.let { value ->
+                (value as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: missing("includeTypes")
+            } ?: false
+        } else false
         val request = KotlinStandaloneScriptQuery.Request(kind, host, path, expected, digest, KotlinToolchainRequest(
             current.workspace.root, absolute(toolchain["jdkHome"]), absolute(toolchain["compilerJar"]), classpath.map(::absolute),
-        ), position, draft, search)
+        ), position, draft, search, includeTypes)
         val result = KotlinStandaloneScriptQuery.read(current, request, cancellation)
         if (result is KotlinStandaloneScriptQuery.Result.Refused) return refuse(result.code, result.message)
         result as KotlinStandaloneScriptQuery.Result.Ready
@@ -4998,6 +5003,7 @@ class DaemonSession(
                 KotlinStandaloneScriptQuery.Kind.DEFINITION -> {
                     val location = checkNotNull(result.definition)
                     put("locations", buildJsonArray { add(intelligenceLocationToJson(location)) })
+                    result.definitionTargetKind?.let { put("definitionTargetKind", it) }
                     put("definitionContentSha256", buildJsonObject {
                         put(ProtocolPath.serialize(location.path), buffer?.contentSha256 ?: digest)
                     })
@@ -6179,7 +6185,9 @@ class DaemonSession(
                     "standaloneSavedReferences" to true, "standaloneDraftReferences" to true,
                     "standaloneSavedCallHierarchy" to true, "standaloneDraftCallHierarchy" to true,
                     "standaloneSavedImplementations" to true, "standaloneDraftImplementations" to true,
-                    "standaloneSavedTypeHierarchy" to true, "standaloneDraftTypeHierarchy" to true),
+                    "standaloneSavedTypeHierarchy" to true, "standaloneDraftTypeHierarchy" to true,
+                    "standaloneSavedTypeDefinition" to true, "standaloneDraftTypeDefinition" to true,
+                    "standaloneSavedTypeOutline" to true, "standaloneDraftTypeOutline" to true),
             ),
             DaemonMethodCapability("kotlin.semantic.stop", "experimental", true, false),
             DaemonMethodCapability(
