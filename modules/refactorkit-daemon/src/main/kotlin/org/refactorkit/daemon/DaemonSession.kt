@@ -87,6 +87,8 @@ import org.refactorkit.java.JavaBoundReadResult
 import org.refactorkit.jvm.KotlinUpstreamDefinition
 import org.refactorkit.jvm.KotlinUpstreamDefinitionOrigin
 import org.refactorkit.jvm.KotlinSavedUpstreamProperty
+import org.refactorkit.jvm.KotlinSavedJavaJvmStaticDefinition
+import org.refactorkit.jvm.KotlinSavedJavaJvmStaticDefinitionService
 import org.refactorkit.jvm.KotlinSavedJavaPropertyDefinition
 import org.refactorkit.jvm.KotlinSavedJavaPropertyDefinitionService
 import org.refactorkit.jvm.MixedKotlinReadResult
@@ -1218,6 +1220,29 @@ class DaemonSession(
                 property.code, property.message).jsonObject
             null -> Unit
         }
+        when (val companion = KotlinSavedJavaJvmStaticDefinitionService.resolve(context, cursor, request, cancellation)) {
+            is KotlinSavedJavaJvmStaticDefinition.Ready -> {
+                val destination = index.sources.singleOrNull { it.path.normalize() == companion.location.path.normalize() }
+                    ?: return intelligenceRefusal(requestId, "definition", index, "java.definitionKotlinJvmStaticUnqualified",
+                        "The Kotlin companion declaration is absent from the attested saved index").jsonObject
+                val definition = javaDefinitionResponse(requestId, index, path,
+                    JavaJdtDefinitionProjection.Available(companion.location, emptyList(), companion.provenanceHash),
+                    context.adapter).jsonObject
+                return buildJsonObject {
+                    definition.forEach { (key, value) -> put(key, value) }
+                    put("definitionOrigin", "local-kotlin-source")
+                    put("functionDeclarationKind", "companion")
+                    put("jvmIdentity", kotlinJvmIdentityJson(companion.identity))
+                    put("jvmStaticBridgeIdentity", kotlinJvmIdentityJson(companion.bridgeIdentity))
+                    put("definitionContentSha256", buildJsonObject {
+                        put(ProtocolPath.serialize(destination.path), destination.contentSha256)
+                    })
+                }
+            }
+            is KotlinSavedJavaJvmStaticDefinition.Refused -> return intelligenceRefusal(requestId, "definition", index,
+                companion.code, companion.message).jsonObject
+            null -> Unit
+        }
         if (!allowLegacyGradle) return null
         return when (val resolved = org.refactorkit.jvm.GradleKotlinDefinitionService.resolve(context, cursor, request, cancellation)) {
             is org.refactorkit.jvm.GradleKotlinDefinition.Available -> javaDefinitionResponse(requestId, index, path,
@@ -1717,9 +1742,9 @@ class DaemonSession(
                     put("truncated", payload.locations.size < payload.total)
                     payload.companionIdentity?.let { identity ->
                         put("functionDeclarationKind", "companion")
-                        put("jvmIdentity", kotlinDraftJvmIdentity(identity))
+                        put("jvmIdentity", kotlinJvmIdentityJson(identity))
                     }
-                    payload.jvmStaticBridgeIdentity?.let { put("jvmStaticBridgeIdentity", kotlinDraftJvmIdentity(it)) }
+                    payload.jvmStaticBridgeIdentity?.let { put("jvmStaticBridgeIdentity", kotlinJvmIdentityJson(it)) }
                     val mutable = payload.mutableProperty
                     if (mutable != null) {
                         put("propertyDeclarationKind", mutablePropertyDeclarationKind(mutable.declarationKind))
@@ -1744,9 +1769,9 @@ class DaemonSession(
                             put(ProtocolPath.serialize(payload.location.path), digest)
                         })
                     }
-                    payload.identity?.let { put("jvmIdentity", kotlinDraftJvmIdentity(it)) }
+                    payload.identity?.let { put("jvmIdentity", kotlinJvmIdentityJson(it)) }
                     if (payload.isCompanionFunction) put("functionDeclarationKind", "companion")
-                    payload.jvmStaticBridgeIdentity?.let { put("jvmStaticBridgeIdentity", kotlinDraftJvmIdentity(it)) }
+                    payload.jvmStaticBridgeIdentity?.let { put("jvmStaticBridgeIdentity", kotlinJvmIdentityJson(it)) }
                     payload.propertyIdentity?.let { property ->
                         when (property.declarationKind) {
                             KotlinPlainPropertyKind.TOP_LEVEL -> Unit
@@ -1782,7 +1807,7 @@ class DaemonSession(
         }
     }
 
-    private fun kotlinDraftJvmIdentity(identity: JdtJavaJvmIdentity): JsonObject = buildJsonObject {
+    private fun kotlinJvmIdentityJson(identity: JdtJavaJvmIdentity): JsonObject = buildJsonObject {
         put("kind", identity.kind.name.lowercase())
         put("ownerBinaryName", identity.ownerBinaryName)
         put("memberName", identity.memberName)
@@ -6023,6 +6048,7 @@ class DaemonSession(
                     "javaSavedSnapshotDefinition" to true,
                     "kotlinDefinitionToolchain" to true,
                     "javaSavedUpstreamKotlinPropertyDefinition" to true,
+                    "javaSavedJvmStaticCompanionFunctionDefinition" to true,
                     "kotlinSavedUpstreamJavaDefinition" to true,
                     "kotlinSavedUpstreamKotlinDefinition" to true,
                     "kotlinSavedUpstreamKotlinTypeDefinition" to true,

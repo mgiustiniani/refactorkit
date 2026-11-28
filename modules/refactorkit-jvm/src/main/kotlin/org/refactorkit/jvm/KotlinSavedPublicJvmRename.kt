@@ -268,7 +268,7 @@ internal object KotlinSavedPublicJvmRename {
         )
     }
 
-    private fun scopedMain(snapshot: ProjectSnapshot, path: Path): ProjectSnapshot? {
+    internal fun scopedMain(snapshot: ProjectSnapshot, path: Path): ProjectSnapshot? {
         val owner = snapshot.owningBuildSourceRoots(path).singleOrNull {
             it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && it.modelStatus == BuildModelStatus.AVAILABLE && !it.generated
         } ?: return null

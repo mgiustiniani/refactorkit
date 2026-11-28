@@ -913,7 +913,7 @@ object KotlinDraftAssist {
     private fun jvmStaticBridgeIdentity(declaration: KotlinCompilerDeclarationEvidence): JdtJavaJvmIdentity? =
         declaration.jvmStaticBridgeOwner?.let { callableIdentity(declaration).copy(ownerBinaryName = it) }
 
-    private fun isOwnedCompanionFunction(
+    internal fun isOwnedCompanionFunction(
         snapshot: ProjectSnapshot,
         compiler: KotlinCompilerDiagnosticsResult.Available,
         function: Symbol,

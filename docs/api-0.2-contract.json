@@ -422,6 +422,7 @@
           "mixedJvmJavaContext": true,
           "kotlinDefinitionToolchain": true,
           "javaSavedUpstreamKotlinPropertyDefinition": true,
+          "javaSavedJvmStaticCompanionFunctionDefinition": true,
           "kotlinSavedUpstreamKotlinDefinition": true,
           "kotlinSavedUpstreamKotlinTypeDefinition": true,
           "kotlinSavedUpstreamKotlinPropertyDefinition": true,
