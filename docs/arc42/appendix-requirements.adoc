@@ -3835,6 +3835,16 @@ The IDE accepted four scenarios and 40 steps on X11 (`run-INdGnt`) and KWin Wayl
 |`@partial`. Linux candidate `4593258e358767c55f1691e0b899305349bd51588838f9e4d693e6b4b1e00570` passed two Cucumber examples and nine packaged checks per provider on JDK 21 before the first build. All 226 runtime files matched.
 |The two-buffer fixture changed the bridge owner and the argument type in separate Java drafts. The replays verified saved destination coordinates and digest, saved Java regression, ordinary Java navigation with a foreign buffer, and refusal of foreign scope, Kotlin buffers and stale authority. Sources and build outputs were preserved. The IDE Rust consumer verified Maven before and after an offline MAIN build. AppImage remains pending.
 
+|[[kotlin-draft-jvmstatic-saved-java-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find usages from a Kotlin draft with saved Java callers of a companion's generated static bridge in the owning MAIN module.
+|Daemon and IDE consumers with evaluated Maven or Gradle MAIN ownership and immutable Kotlin overlay authority.
+|K2 compiles the overlay with saved Java sources. JDT selects the exact outer bridge in that output. The Kotlin declaration file must match its saved bytes and any existing project class pair must match the temporary build.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-jvmstatic-companion-references-include-saved-java`
+|Discover `mixedJvmDraftJvmStaticCompanionFunctionReferences`. The partial mixed response adds `sameModuleSavedJavaCallersAnalyzed: true` and attests the returned ranges with digests for effective Kotlin and saved Java bytes. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `be01ea1e00432f98bc28caff6f3ccbfd1cb60efddf7969d849f80d1459369e97` passed four Cucumber examples and 40 packaged checks on JDK 21 with all 226 files verified. Maven and Gradle passed before and after the build. Editing the Kotlin overload reduced the result from three to two and preserved the Java range and digest.
+|A bridge declared only in the overlay and a drifted project class pair returned Kotlin locations without the Java coverage marker. The replay checked exact UTF-16 ranges, declaration and limit, stale overlay refusal, saved references and F12 regressions, and preserved source and output bytes. AppImage remains pending.
+
 |[[kotlin-draft-type-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Find usages of a top-level Kotlin class with an explicit primary Int constructor in the owning MAIN or TEST source set.
 |Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle source set.
