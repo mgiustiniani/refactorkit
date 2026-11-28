@@ -36,10 +36,11 @@ object KotlinStandaloneScriptQuery {
     enum class Kind(val wire: String, val needsPosition: Boolean = false) {
         DIAGNOSTICS("diagnostics"), DEFINITION("definition", true), OUTLINE("outline"), HOVER("hover", true),
         COMPLETION("completion", true), SIGNATURE_HELP("signatureHelp", true), REFERENCES("references", true),
-        CALL_HIERARCHY("callHierarchy", true);
+        CALL_HIERARCHY("callHierarchy", true), IMPLEMENTATIONS("implementations", true), TYPE_HIERARCHY("typeHierarchy", true);
 
         val isCallAssist: Boolean get() = this == COMPLETION || this == SIGNATURE_HELP
         val isCallSearch: Boolean get() = this == REFERENCES || this == CALL_HIERARCHY
+        val isTypeNavigation: Boolean get() = this == IMPLEMENTATIONS || this == TYPE_HIERARCHY
     }
 
     data class OutlineSymbol(val name: String, val kind: String, val range: SourceRange)
@@ -49,11 +50,21 @@ object KotlinStandaloneScriptQuery {
     data class Signature(val label: String, val parameters: List<ParameterLabel>, val activeParameter: Int?)
 
     enum class Direction(val wire: String) { INCOMING("incoming"), OUTGOING("outgoing") }
-    data class CallSearchOptions(val includeDeclaration: Boolean = true, val limit: Int = 100, val direction: Direction? = null)
+    enum class TypeDirection(val wire: String) { SUPERTYPES("supertypes"), SUBTYPES("subtypes"), BOTH("both") }
+    data class SearchOptions(
+        val includeDeclaration: Boolean = true,
+        val limit: Int = 100,
+        val direction: Direction? = null,
+        val typeDirection: TypeDirection = TypeDirection.BOTH,
+    )
     data class References(val locations: List<SourceLocation>, val total: Int)
-    data class ScriptFunction(val name: String, val location: SourceLocation)
-    data class CallGroup(val method: ScriptFunction, val callSites: List<SourceLocation>)
-    data class CallHierarchy(val root: ScriptFunction, val groups: List<CallGroup>, val total: Int)
+    data class ScriptSymbol(val name: String, val location: SourceLocation)
+    data class CallGroup(val method: ScriptSymbol, val callSites: List<SourceLocation>)
+    data class CallHierarchy(val root: ScriptSymbol, val groups: List<CallGroup>, val total: Int)
+    data class TypeItem(val relation: String, val symbol: ScriptSymbol)
+    data class TypeNavigation(val root: ScriptSymbol, val items: List<TypeItem>, val total: Int)
+    private enum class TypeShape(val wire: String) { INTERFACE("interface"), CONCRETE("concrete"), ABSTRACT("abstract") }
+    private data class TypeEdge(val child: SourceRange, val parent: SourceRange, val use: SourceRange)
     private data class CallEdge(val caller: SourceRange, val callee: SourceRange, val site: SourceRange)
     private val sourceOrder = compareBy<SourceRange>({ it.start.line }, { it.start.character }, { it.end.line }, { it.end.character })
 
@@ -66,7 +77,7 @@ object KotlinStandaloneScriptQuery {
         val toolchain: KotlinToolchainRequest,
         val position: SourcePosition? = null,
         val draft: Draft? = null,
-        val callSearch: CallSearchOptions = CallSearchOptions(),
+        val search: SearchOptions = SearchOptions(),
     )
 
     data class Draft(
@@ -98,6 +109,7 @@ object KotlinStandaloneScriptQuery {
             val signature: Signature? = null,
             val references: References? = null,
             val callHierarchy: CallHierarchy? = null,
+            val typeNavigation: TypeNavigation? = null,
         ) : Result
         data class Refused(val code: String, val message: String) : Result
     }
@@ -198,6 +210,7 @@ object KotlinStandaloneScriptQuery {
                 "kotlin.scriptDirectiveUnsupported", "File-level scripting directives require a qualified script host",
             )
             "REFUSED\tkotlin.scriptEvidenceLimit" -> return evidenceLimit()
+            "REFUSED\tkotlin.scriptTypeEvidenceUnavailable" -> return bindingUnavailable(request.kind)
             "REFUSED\tkotlin.scriptCompletionUnavailable" -> return bindingUnavailable(Kind.COMPLETION)
             "REFUSED\tkotlin.scriptSignatureHelpUnavailable" -> return bindingUnavailable(Kind.SIGNATURE_HELP)
             "READY\t$contextHash" -> Unit
@@ -211,6 +224,8 @@ object KotlinStandaloneScriptQuery {
         val declarations = mutableSetOf<SourceRange>()
         val calls = mutableMapOf<SourceRange, MutableSet<SourceRange>>()
         val edges = mutableSetOf<CallEdge>()
+        val types = mutableMapOf<SourceRange, TypeShape>()
+        val inheritance = mutableSetOf<TypeEdge>()
         val symbols = mutableListOf<OutlineSymbol>()
         val hovers = mutableSetOf<Pair<SourceRange, Hover>>()
         var truncated = false
@@ -233,6 +248,18 @@ object KotlinStandaloneScriptQuery {
                     val end = TextEdits.offsetOf(text, use.end)
                     if (start == end || declaration.start == declaration.end) return unavailable()
                     if (selected in start until end) destinations += SourceLocation(request.path, declaration)
+                }
+                fields.size == 4 && fields[0] == "Y" && request.kind.isTypeNavigation -> {
+                    val name = range(text, fields[1], fields[2]) ?: return unavailable()
+                    val shape = TypeShape.entries.singleOrNull { it.wire == fields[3] } ?: return unavailable()
+                    if (name.start == name.end || types.put(name, shape) != null) return unavailable()
+                }
+                fields.size == 7 && fields[0] == "E" && request.kind.isTypeNavigation -> {
+                    val child = range(text, fields[1], fields[2]) ?: return unavailable()
+                    val parent = range(text, fields[3], fields[4]) ?: return unavailable()
+                    val use = range(text, fields[5], fields[6]) ?: return unavailable()
+                    if (use.start == use.end) return unavailable()
+                    inheritance += TypeEdge(child, parent, use)
                 }
                 fields.size == 3 && fields[0] == "N" && request.kind.isCallSearch -> {
                     val declaration = range(text, fields[1], fields[2]) ?: return unavailable()
@@ -280,6 +307,10 @@ object KotlinStandaloneScriptQuery {
             )
             return Result.Ready(contextHash, emptyList(), null, symbols = symbols, truncated = truncated)
         }
+        if (request.kind.isTypeNavigation) {
+            if (diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return bindingUnavailable(request.kind)
+            return buildTypeNavigation(contextHash, text, request, requireNotNull(selected), types, inheritance)
+        }
         if (request.kind.isCallSearch) {
             if (diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return bindingUnavailable(request.kind)
             if (!declarations.containsAll(calls.keys) || edges.any { it.caller !in declarations }) return unavailable()
@@ -291,8 +322,8 @@ object KotlinStandaloneScriptQuery {
             } ?: return bindingUnavailable(request.kind)
             if (request.kind == Kind.CALL_HIERARCHY) return buildCallHierarchy(contextHash, text, request, declaration, edges)
             val ranges = calls[declaration].orEmpty().toMutableSet()
-            if (request.callSearch.includeDeclaration) ranges += declaration
-            val listed = ranges.sortedWith(sourceOrder).take(request.callSearch.limit).map { SourceLocation(request.path, it) }
+            if (request.search.includeDeclaration) ranges += declaration
+            val listed = ranges.sortedWith(sourceOrder).take(request.search.limit).map { SourceLocation(request.path, it) }
             return Result.Ready(contextHash, emptyList(), null, references = References(listed, ranges.size))
         }
         if (request.kind == Kind.HOVER) {
@@ -306,6 +337,55 @@ object KotlinStandaloneScriptQuery {
         return Result.Ready(contextHash, emptyList(), definition)
     }
 
+    private fun buildTypeNavigation(
+        contextHash: String,
+        text: String,
+        request: Request,
+        cursor: Int,
+        types: Map<SourceRange, TypeShape>,
+        edges: Set<TypeEdge>,
+    ): Result {
+        if (edges.any { it.child !in types || it.parent !in types }) return unavailable()
+        fun SourceRange.containsCursor() = cursor in TextEdits.offsetOf(text, start) until TextEdits.offsetOf(text, end)
+        val candidates = types.keys.filter { it.containsCursor() } + edges.filter { it.use.containsCursor() }.map(TypeEdge::parent)
+        val root = candidates.distinct().singleOrNull() ?: return bindingUnavailable(request.kind)
+        val parents = edges.groupBy(TypeEdge::child)
+        val children = edges.groupBy(TypeEdge::parent)
+
+        fun descendants(next: (SourceRange) -> List<SourceRange>): Set<SourceRange> {
+            val visited = mutableSetOf(root)
+            val pending = ArrayDeque(listOf(root))
+            while (pending.isNotEmpty()) {
+                val adjacent = next(pending.removeFirst())
+                adjacent.filter(visited::add).forEach(pending::addLast)
+            }
+            return visited - root
+        }
+
+        fun items(relation: String, ranges: Collection<SourceRange>) =
+            ranges.sortedWith(sourceOrder).map { TypeItem(relation, scriptSymbol(text, request.path, it)) }
+
+        val related = if (request.kind == Kind.IMPLEMENTATIONS) {
+            if (types[root] != TypeShape.INTERFACE) return bindingUnavailable(request.kind)
+            items("concreteType", children[root].orEmpty().map(TypeEdge::child).distinct().filter { types[it] == TypeShape.CONCRETE })
+        } else buildList {
+            if (request.search.typeDirection != TypeDirection.SUBTYPES) {
+                addAll(items("supertype", descendants { parents[it].orEmpty().map(TypeEdge::parent) }))
+            }
+            if (request.search.typeDirection != TypeDirection.SUPERTYPES) {
+                addAll(items("subtype", descendants { children[it].orEmpty().map(TypeEdge::child) }))
+            }
+        }
+        return Result.Ready(contextHash, emptyList(), null, typeNavigation = TypeNavigation(
+            scriptSymbol(text, request.path, root), related.take(request.search.limit), related.size,
+        ))
+    }
+
+    private fun scriptSymbol(text: String, path: Path, range: SourceRange): ScriptSymbol {
+        val name = text.substring(TextEdits.offsetOf(text, range.start), TextEdits.offsetOf(text, range.end))
+        return ScriptSymbol(name.removeSurrounding("`"), SourceLocation(path, range))
+    }
+
     private fun buildCallHierarchy(
         contextHash: String,
         text: String,
@@ -313,21 +393,17 @@ object KotlinStandaloneScriptQuery {
         declaration: SourceRange,
         edges: Set<CallEdge>,
     ): Result {
-        val direction = request.callSearch.direction ?: return bindingUnavailable(request.kind)
+        val direction = request.search.direction ?: return bindingUnavailable(request.kind)
         val groups = when (direction) {
             Direction.INCOMING -> edges.filter { it.callee == declaration }.groupBy(CallEdge::caller)
             Direction.OUTGOING -> edges.filter { it.caller == declaration }.groupBy(CallEdge::callee)
         }
-        fun function(range: SourceRange): ScriptFunction {
-            val name = text.substring(TextEdits.offsetOf(text, range.start), TextEdits.offsetOf(text, range.end))
-            return ScriptFunction(name.removeSurrounding("`"), SourceLocation(request.path, range))
-        }
-        val items = groups.keys.sortedWith(sourceOrder).take(request.callSearch.limit).map { target ->
+        val items = groups.keys.sortedWith(sourceOrder).take(request.search.limit).map { target ->
             val sites = groups.getValue(target).map(CallEdge::site).distinct().sortedWith(sourceOrder)
                 .map { SourceLocation(request.path, it) }
-            CallGroup(function(target), sites)
+            CallGroup(scriptSymbol(text, request.path, target), sites)
         }
-        return Result.Ready(contextHash, emptyList(), null, callHierarchy = CallHierarchy(function(declaration), items, groups.size))
+        return Result.Ready(contextHash, emptyList(), null, callHierarchy = CallHierarchy(scriptSymbol(text, request.path, declaration), items, groups.size))
     }
 
     private fun parseCallAssist(rows: List<String>, contextHash: String, text: String, kind: Kind, selected: Int): Result {
@@ -425,6 +501,8 @@ object KotlinStandaloneScriptQuery {
         Kind.SIGNATURE_HELP -> Result.Refused("kotlin.scriptSignatureHelpUnavailable", "No unique local positional call was proven at this position")
         Kind.REFERENCES -> Result.Refused("kotlin.scriptReferencesUnavailable", "No unique local script function was proven at this position")
         Kind.CALL_HIERARCHY -> Result.Refused("kotlin.scriptCallHierarchyUnavailable", "No unique local script function was proven at this position")
+        Kind.IMPLEMENTATIONS -> Result.Refused("kotlin.scriptImplementationsUnavailable", "No qualified script interface was proven at this position")
+        Kind.TYPE_HIERARCHY -> Result.Refused("kotlin.scriptTypeHierarchyUnavailable", "No qualified script type was proven at this position")
         else -> definitionUnavailable()
     }
     private fun definitionUnavailable() = Result.Refused("kotlin.scriptDefinitionUnavailable", "No unique local declaration was proven for this script position")

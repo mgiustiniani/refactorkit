@@ -513,6 +513,87 @@ class KotlinStandaloneScriptSteps {
         assertFalse(Files.exists(root.resolve("body-executed")))
     }
 
+    @When("the daemon inspects inheritance in saved and draft scripts")
+    fun readScriptTypes() {
+        val path = "Demo.kts"
+        valid += """
+            interface Root
+            interface Branch : /* 😀 */ Root
+            class Leaf : Branch
+            class Direct : Root
+            abstract class Abstract : Root
+            class Concrete : Abstract()
+            interface Isolated
+        """.trimIndent() + "\n"
+        draftText = valid.replace("class Leaf : Branch", "class Leaf : Root")
+        Files.writeString(root.resolve(path), valid)
+        Files.writeString(root.resolve("Peer.kts"), "interface Root\nclass Peer : Root\n")
+        DaemonSession().use { daemon ->
+            val snapshot = daemon.dispatch("project.open", buildJsonObject {
+                put("root", root.toString()); put("resolveDependencies", false)
+            }).jsonObject.getValue("snapshotHash")
+            fun query(kind: String, line: Int, token: String, text: String? = null, direction: String? = null) =
+                daemon.dispatch("kotlin.script.query", buildJsonObject {
+                    put("requestId", "$kind-$line-${text != null}"); put("kind", kind); put("path", path); put("host", "standalone")
+                    put("expectedSnapshotHash", snapshot); put("toolchain", toolchain)
+                    put("position", position(line, (text ?: valid).lineSequence().elementAt(line).indexOf(token)))
+                    direction?.let { put("direction", it) }
+                    if (text == null) {
+                        put("sourceAuthority", buildJsonObject {
+                            put("kind", "saved-snapshot"); put("path", path); put("contentSha256", hash(valid))
+                        })
+                    } else {
+                        val document = ImmutableEditorOverlayDocument(Path.of(path), 12, text)
+                        put("expectedBaseContentSha256", hash(valid)); put("expectedDocumentVersion", 12)
+                        put("expectedDocumentSha256", hash(text)); put("expectedOverlayHash", ImmutableEditorOverlay.computeHash(listOf(document)))
+                        put("sourceAuthority", buildJsonObject {
+                            put("kind", "immutable-editor-overlay")
+                            put("documents", buildJsonArray { add(buildJsonObject {
+                                put("path", path); put("version", 12); put("content", text)
+                            }) })
+                        })
+                    }
+                }).jsonObject
+            draftReads = mapOf(
+                "implementations-saved" to query("implementations", 6, "Root"),
+                "implementations-draft" to query("implementations", 5, "Root", draftText),
+                "hierarchy-saved" to query("typeHierarchy", 6, "Branch"),
+                "hierarchy-draft" to query("typeHierarchy", 6, "Branch", draftText),
+                "class-supers" to query("typeHierarchy", 10, "Concrete", direction = "supertypes"),
+                "empty" to query("implementations", 11, "Isolated"),
+                "class-refused" to query("implementations", 9, "Abstract"),
+            )
+        }
+    }
+
+    @Then("type navigation attests scoped inheritance without evaluation")
+    fun attestScriptTypes() {
+        fun related(key: String, expected: List<Pair<String, String>>, text: String = valid) {
+            val result = draftReads.getValue(key)
+            assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+            assertEquals(JsonPrimitive(false), result["complete"])
+            assertEquals(JsonPrimitive(true), result["scopeComplete"])
+            assertEquals(JsonPrimitive(hash(text)), result.getValue("root").jsonObject["contentSha256"])
+            assertEquals(expected, result.getValue("items").jsonArray.map {
+                val item = it.jsonObject
+                val symbol = item.getValue("symbol").jsonObject
+                assertEquals(JsonPrimitive(hash(text)), symbol["contentSha256"])
+                assertEquals(JsonPrimitive("Demo.kts"), symbol.getValue("location").jsonObject["path"])
+                item.getValue("relation").toString().trim('"') to symbol.getValue("name").toString().trim('"')
+            })
+        }
+        related("implementations-saved", listOf("concreteType" to "Direct"))
+        related("implementations-draft", listOf("concreteType" to "Leaf", "concreteType" to "Direct"), draftText)
+        related("hierarchy-saved", listOf("supertype" to "Root", "subtype" to "Leaf"))
+        related("hierarchy-draft", listOf("supertype" to "Root"), draftText)
+        related("class-supers", listOf("supertype" to "Root", "supertype" to "Abstract"))
+        related("empty", emptyList())
+        assertEquals(JsonPrimitive("kotlin.scriptImplementationsUnavailable"),
+            draftReads["class-refused"]?.get("error")?.jsonObject?.get("code"))
+        assertEquals(valid, Files.readString(root.resolve("Demo.kts")))
+        assertFalse(Files.exists(root.resolve("body-executed")))
+    }
+
     @After
     fun cleanup() {
         if (::root.isInitialized) root.toFile().deleteRecursively()

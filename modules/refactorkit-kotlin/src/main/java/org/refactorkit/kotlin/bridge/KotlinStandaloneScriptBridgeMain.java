@@ -97,10 +97,11 @@ public final class KotlinStandaloneScriptBridgeMain {
         boolean hover = "hover".equals(args[7]);
         boolean outline = "outline".equals(args[7]);
         boolean hierarchy = "callHierarchy".equals(args[7]);
+        boolean typeNavigation = "typeHierarchy".equals(args[7]) || "implementations".equals(args[7]);
         boolean callSearch = hierarchy || "references".equals(args[7]);
         boolean assist = "completion".equals(args[7]) || "signatureHelp".equals(args[7]);
         if ((assist ? args.length != 9 : args.length != 8) ||
-            (!definition && !hover && !outline && !assist && !callSearch && !"diagnostics".equals(args[7]))) {
+            (!definition && !hover && !outline && !assist && !callSearch && !typeNavigation && !"diagnostics".equals(args[7]))) {
             throw new IllegalArgumentException("Invalid script query kind");
         }
 
@@ -167,6 +168,16 @@ public final class KotlinStandaloneScriptBridgeMain {
                 for (TextRange range : d.getTextRanges()) {
                     diagnostic(response, d.getFactoryName(), d.getSeverity().name(), range, message);
                 }
+            }
+            if (typeNavigation && result != null && !reporter.getHasErrors()) {
+                String evidence;
+                try {
+                    evidence = KotlinStandaloneScriptTypeEvidence.collect(result, environment.getSourceFiles().get(0));
+                } catch (IllegalStateException unavailable) {
+                    return "REFUSED\tkotlin.scriptTypeEvidenceUnavailable\n";
+                }
+                if (evidence == null) return "REFUSED\tkotlin.scriptEvidenceLimit\n";
+                response.append(evidence);
             }
             if (outline && result != null && !reporter.getHasErrors()) {
                 outline(response, environment.getSourceFiles().get(0));
