@@ -62,6 +62,7 @@ public final class KotlinCompilerBridgeMain {
                         KotlinCompilerSymbolExtractor.extract(inputs.sources, inputs.outputDirectory, signatures);
                     symbolPayload = renderSymbols(
                         symbols,
+                        KotlinCompilerSymbolExtractor.verifiedJvmStaticBridgeOwners(symbols, inputs.outputDirectory),
                         KotlinCompilerUsageExtractor.extract(
                             inputs.sources, inputs.jdkHome, inputs.classpath, inputs.jvmTarget, symbols
                         )
@@ -161,6 +162,7 @@ public final class KotlinCompilerBridgeMain {
 
     private static String renderSymbols(
         java.util.List<KotlinCompilerSymbolExtractor.ExtractedSymbol> symbols,
+        java.util.Map<String, String> jvmStaticBridgeOwners,
         KotlinCompilerUsageExtractor.UsageProof proof
     ) {
         StringBuilder json = new StringBuilder("\"symbolsComplete\":true,\"symbols\":[");
@@ -199,7 +201,10 @@ public final class KotlinCompilerBridgeMain {
                 .append(",\"jvmNameEffect\":").append(symbol.hasJvmNameEffect())
                 .append(",\"externalHierarchyBoundary\":").append(symbol.hasExternalHierarchyBoundary())
                 .append(",\"startOffset\":").append(symbol.startOffset())
-                .append(",\"endOffset\":").append(symbol.endOffset()).append('}');
+                .append(",\"endOffset\":").append(symbol.endOffset());
+            String bridgeOwner = jvmStaticBridgeOwners.get(symbol.identity());
+            if (bridgeOwner != null) json.append(",\"jvmStaticBridgeOwner\":\"").append(escape(bridgeOwner)).append('"');
+            json.append('}');
         }
         json.append("],\"usagesComplete\":true,\"usages\":");
         renderUsages(json, proof.usages);

@@ -125,6 +125,7 @@ data class KotlinCompilerDeclarationEvidence(
     val plainPropertyKind: KotlinPlainPropertyKind? = null,
     val hasJvmNameEffect: Boolean = false,
     val hasExternalHierarchyBoundary: Boolean = false,
+    val jvmStaticBridgeOwner: String? = null,
 )
 
 private class CompiledOutputConsumerException(cause: Throwable) : RuntimeException(cause)
@@ -769,7 +770,9 @@ class KotlinCompilerDiagnostics private constructor(
         val declarations = linkedMapOf<SymbolId, KotlinCompilerDeclarationEvidence>()
         val symbols = encoded.map { item ->
             val value = item as? JsonObject ?: error("Kotlin compiler symbol is not an object")
-            check(value.keys == SYMBOL_FIELDS) { "Kotlin compiler symbol fields are invalid" }
+            check(value.keys == SYMBOL_FIELDS || value.keys - "jvmStaticBridgeOwner" == SYMBOL_FIELDS) {
+                "Kotlin compiler symbol fields are invalid"
+            }
             val identity = value.string("identity")?.takeIf { it.length in 1..MAX_SYMBOL_IDENTITY_CHARS }
                 ?: error("Kotlin compiler symbol identity is invalid")
             val name = value.string("name")?.takeIf {
@@ -835,6 +838,15 @@ class KotlinCompilerDiagnostics private constructor(
             val visibility = value.string("visibility")?.let {
                 runCatching { KotlinDeclarationVisibility.valueOf(it) }.getOrNull()
             } ?: error("Kotlin compiler symbol visibility is invalid")
+            val jvmStaticBridgeOwner = value["jvmStaticBridgeOwner"]?.let { evidence ->
+                val bridgeOwner = (evidence as? JsonPrimitive)?.takeIf { it.isString }?.content
+                check(bridgeOwner != null && kind == Symbol.Kind.FUNCTION && descriptor == "(I)I" &&
+                    visibility == KotlinDeclarationVisibility.PUBLIC && jvmName == name &&
+                    SYMBOL_IDENTITY.matches(bridgeOwner) && owner == bridgeOwner + "\$Companion") {
+                    "Kotlin compiler static companion bridge evidence is invalid"
+                }
+                bridgeOwner
+            }
             val isCompanion = value.boolean("companion")
                 ?: error("Kotlin compiler companion evidence is missing")
             check(!isCompanion || (kind == Symbol.Kind.OBJECT && '$' in identity)) {
@@ -990,6 +1002,7 @@ class KotlinCompilerDiagnostics private constructor(
                     plainPropertyKind = plainPropertyKind,
                     hasJvmNameEffect = hasJvmNameEffect,
                     hasExternalHierarchyBoundary = hasExternalHierarchyBoundary,
+                    jvmStaticBridgeOwner = jvmStaticBridgeOwner,
                 )) == null) {
                 "Kotlin compiler symbol identity is duplicated"
             }

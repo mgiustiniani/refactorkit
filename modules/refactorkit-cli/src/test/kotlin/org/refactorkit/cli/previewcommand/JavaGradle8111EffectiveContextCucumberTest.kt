@@ -123,6 +123,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-use-the-effective-main-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-use-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-companion-overloads or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-navigation-proves-a-jvmstatic-companion-bridge or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-companion-navigation-uses-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-member-overloads or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-type-and-its-constructions or " +
@@ -1061,6 +1062,7 @@ class KotlinDraftAssistSteps {
         FUNCTION(""),
         MEMBER("Member"),
         COMPANION("CompanionFunction"),
+        JVM_STATIC_COMPANION("JvmStaticCompanionFunction"),
         PROPERTY("Property"),
         MEMBER_PROPERTY("MemberProperty"),
         MUTABLE_PROPERTY("MutableProperty"),
@@ -1089,7 +1091,8 @@ class KotlinDraftAssistSteps {
         testProbe: String = "",
     ): (DaemonSession, JsonObject) -> Unit {
         val member = target == DraftReferenceTarget.MEMBER
-        val companion = target == DraftReferenceTarget.COMPANION
+        val staticCompanion = target == DraftReferenceTarget.JVM_STATIC_COMPANION
+        val companion = target == DraftReferenceTarget.COMPANION || staticCompanion
         val readWriteConstructor = target == DraftReferenceTarget.READ_WRITE_CONSTRUCTOR_PROPERTY
         val mutableConstructor = target == DraftReferenceTarget.MUTABLE_CONSTRUCTOR_PROPERTY || readWriteConstructor
         val constructorProperty = target == DraftReferenceTarget.CONSTRUCTOR_PROPERTY || mutableConstructor
@@ -1111,7 +1114,9 @@ class KotlinDraftAssistSteps {
         val declaration = when (target) {
             DraftReferenceTarget.FUNCTION -> "fun $name(value: Int): Int = $body"
             DraftReferenceTarget.MEMBER -> "class $owner { fun $name(value: Int): Int = $body"
-            DraftReferenceTarget.COMPANION -> "class $owner { companion object { fun /* 😀 */ $name(value: Int): Int = $body"
+            DraftReferenceTarget.COMPANION, DraftReferenceTarget.JVM_STATIC_COMPANION ->
+                "class $owner { companion object { " + (if (staticCompanion) "@JvmStatic " else "") +
+                    "fun /* 😀 */ $name(value: Int): Int = $body"
             DraftReferenceTarget.PROPERTY -> "val /* 😀 */ $name: Int = 7"
             DraftReferenceTarget.MUTABLE_TOP_LEVEL_PROPERTY -> "var /* 😀 */ $name: Int = 7"
             DraftReferenceTarget.MEMBER_PROPERTY -> "class $owner { val /* 😀 */ $name: Int = 7 }"
@@ -1130,12 +1135,20 @@ class KotlinDraftAssistSteps {
         val saved = source.resolveSibling("ReferenceSaved.kt")
         val activeSaved = "$pkg\n$declaration\n$overload\n" + when {
             member -> "}\n"
-            companion -> "}\nfun $name(instance: Int): Int = instance\n}\n" +
-                "class OtherUsageTarget { companion object { fun $name(other: Int): Int = other } }\n"
+            companion -> (if (staticCompanion) "}\nfun $name(instance: Long): Int = instance.toInt()\n}\n"
+                else "}\nfun $name(instance: Int): Int = instance\n}\n") +
+                "class OtherUsageTarget { companion object { " + (if (staticCompanion) "@JvmStatic " else "") +
+                "fun $name(other: Int): Int = other } }\n"
             else -> ""
         }
         val activeRow = activeSaved.lineSequence().count() - 1
         Files.writeString(active, activeSaved)
+        if (staticCompanion) {
+            val javaRoot = root.resolve(root.relativize(source.parent).toString().replace("/src/main/kotlin", "/src/main/java"))
+            Files.createDirectories(javaRoot)
+            Files.writeString(javaRoot.resolve("JavaCompanionCaller.java"),
+                "$pkg;\npublic class JavaCompanionCaller { public static int bridge() { return $owner.$name(1); } }\n")
+        }
         val oldCall = "val oldPeer = ${access(8)}"
         Files.writeString(peer, "$pkg\n$oldCall\n")
         val savedCall = "val savedCaller = /* 😀 */ ${access(3)}"
@@ -1147,7 +1160,8 @@ class KotlinDraftAssistSteps {
             DraftReferenceTarget.MUTABLE_PROPERTY, DraftReferenceTarget.READ_WRITE_PROPERTY,
             DraftReferenceTarget.MUTABLE_CONSTRUCTOR_PROPERTY, DraftReferenceTarget.READ_WRITE_CONSTRUCTOR_PROPERTY -> "Shadow().$name + $name"
             DraftReferenceTarget.PROPERTY, DraftReferenceTarget.MUTABLE_TOP_LEVEL_PROPERTY -> "Shadow().$name"
-            DraftReferenceTarget.COMPANION -> "$callee(\"string\") + $owner().$name(9) + OtherUsageTarget.$name(4)"
+            DraftReferenceTarget.COMPANION, DraftReferenceTarget.JVM_STATIC_COMPANION ->
+                "$callee(\"string\") + $owner().$name(${if (staticCompanion) "9L" else "9"}) + OtherUsageTarget.$name(4)"
             else -> "$callee(\"string\")"
         }
         val topLevelHomonym = if (classProperty) "val $name = 17\n" else ""
@@ -1166,7 +1180,8 @@ class KotlinDraftAssistSteps {
         val peerCall = when {
             readWriteProperty -> "fun change($targetParameter) { /* 😀 */ $targetProperty += 2 }"
             mutableProperty -> "fun change(target: $owner) { /* 😀 */ target.$name = 9 }"
-            else -> "val draftPeer = /* 😀 */ ${access(2)}"
+            else -> if (staticCompanion) "val draftPeer = /* 😀 */ $owner.Companion.$name(2)"
+                else "val draftPeer = /* 😀 */ ${access(2)}"
         }
         val peerOther = "val draftOther = /* 😀 */ $callee(\"other\")"
         val retainedOverload = if (member || companion) "$peerOther\n" else ""
@@ -1186,7 +1201,7 @@ class KotlinDraftAssistSteps {
             val scope = if (testEvidence == null) "kotlinDraft" else "kotlinTestDraft"
             val feature = scope + "SameSourceSet" + target.capabilitySuffix + "References"
             assertEquals(JsonPrimitive(true), features[feature])
-            if (companion) assertEquals(JsonPrimitive(true), features[scope + "SameSourceSetCompanionFunctionDefinition"])
+            if (companion) assertEquals(JsonPrimitive(true), features[scope + "SameSourceSet" + target.capabilitySuffix + "Definition"])
             if (mutableTopLevel) assertEquals(JsonPrimitive(true), features[scope + "SameSourceSetReadWriteTopLevelPropertyReferences"])
             fun request(
                 content: String, version: Int, declarationCursor: Boolean = false, includeDeclaration: Boolean = false, limit: Int = 20,
@@ -1203,8 +1218,9 @@ class KotlinDraftAssistSteps {
                     })
                 })
             })
-            fun companionIdentity(descriptor: String) = buildJsonObject {
-                put("kind", "callable"); put("ownerBinaryName", "${pkg.removePrefix("package ")}.$owner\$Companion")
+            fun companionIdentity(descriptor: String, bridge: Boolean = false) = buildJsonObject {
+                val binaryName = if (bridge) owner else "$owner\$Companion"
+                put("kind", "callable"); put("ownerBinaryName", "${pkg.removePrefix("package ")}.$binaryName")
                 put("memberName", name); put("descriptor", descriptor)
             }
             fun verify(
@@ -1219,6 +1235,8 @@ class KotlinDraftAssistSteps {
                 assertEquals(JsonPrimitive(false), result["complete"])
                 assertEquals(if (companion) JsonPrimitive("companion") else null, result["functionDeclarationKind"])
                 assertEquals(if (companion) companionIdentity(descriptor) else null, result["jvmIdentity"])
+                assertEquals(if (staticCompanion && descriptor == "(I)I") companionIdentity(descriptor, bridge = true) else null,
+                    result["jvmStaticBridgeIdentity"])
                 val declarationKind = when {
                     mutableTopLevel -> "top-level"
                     mutableConstructor -> "constructor"
@@ -1266,17 +1284,30 @@ class KotlinDraftAssistSteps {
             if (companion) {
                 val fromCall = request(peerDraft, 17)
                 verify(fromCall, expectedBeforeRemoval, capturedContents, expectedBeforeRemoval.size)
-                val definition = daemon.dispatch("intelligence.query", JsonObject(
-                    fromCall - setOf("includeDeclaration", "limit") + ("kind" to JsonPrimitive("definition")),
-                )).jsonObject
-                assertEquals(JsonPrimitive("ready"), definition["status"], definition.toString())
-                assertEquals(JsonPrimitive("companion"), definition["functionDeclarationKind"])
-                assertEquals(companionIdentity("(I)I"), definition["jvmIdentity"])
-                assertEquals(testEvidence?.let { JsonPrimitive("test") }, definition["sourceSetKind"])
-                assertEquals(testEvidence?.let(::JsonPrimitive), definition["javaEvidence"])
-                assertEquals(JsonPrimitive("same-source-set-kotlin-draft"), definition["definitionOrigin"])
-                assertEquals(JsonArray(listOf(location(active, 1, declaration))), definition["locations"])
-                assertEquals(beforeRemoval, definition["sourceAuthority"])
+                fun verifyDefinition(call: JsonObject) {
+                    val definition = daemon.dispatch("intelligence.query", JsonObject(
+                        call - setOf("includeDeclaration", "limit") + ("kind" to JsonPrimitive("definition")),
+                    )).jsonObject
+                    assertEquals(JsonPrimitive("ready"), definition["status"], definition.toString())
+                    assertEquals(JsonPrimitive("companion"), definition["functionDeclarationKind"])
+                    assertEquals(companionIdentity("(I)I"), definition["jvmIdentity"])
+                    assertEquals(if (staticCompanion) companionIdentity("(I)I", bridge = true) else null,
+                        definition["jvmStaticBridgeIdentity"])
+                    assertEquals(testEvidence?.let { JsonPrimitive("test") }, definition["sourceSetKind"])
+                    assertEquals(testEvidence?.let(::JsonPrimitive), definition["javaEvidence"])
+                    assertEquals(JsonPrimitive("same-source-set-kotlin-draft"), definition["definitionOrigin"])
+                    assertEquals(JsonArray(listOf(location(active, 1, declaration))), definition["locations"])
+                    assertEquals(beforeRemoval, definition["sourceAuthority"])
+                }
+                verifyDefinition(fromCall)
+                if (staticCompanion) {
+                    val explicit = JsonObject(fromCall + buildJsonObject {
+                        put("path", relative(peer)); put("position", position(peerCall.indexOf(name), 2))
+                        put("expectedDocumentVersion", 17); put("expectedDocumentSha256", digest(peerDraft))
+                    })
+                    verify(explicit, expectedBeforeRemoval, capturedContents, expectedBeforeRemoval.size)
+                    verifyDefinition(explicit)
+                }
                 val referenceLine = callableReference.trimEnd()
                 val referenceRow = activeDraft.lineSequence().indexOfFirst { it == referenceLine }
                 val reference = JsonObject(fromCall + ("position" to position(referenceLine.indexOf(name), referenceRow)))
@@ -3763,6 +3794,7 @@ class KotlinDraftAssistSteps {
         when (case) {
             "main-draft-member-references" -> return verifyMainDraftReferences(DraftReferenceTarget.MEMBER)
             "main-draft-companion-references" -> return verifyMainDraftReferences(DraftReferenceTarget.COMPANION)
+            "main-draft-jvm-static-companion-references" -> return verifyMainDraftReferences(DraftReferenceTarget.JVM_STATIC_COMPANION)
         }
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
         val testReferences = case.startsWith("test-references-")

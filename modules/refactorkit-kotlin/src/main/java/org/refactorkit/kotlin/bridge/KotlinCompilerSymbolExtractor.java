@@ -32,11 +32,18 @@ import org.jetbrains.org.objectweb.asm.ClassReader;
 import org.jetbrains.org.objectweb.asm.ClassVisitor;
 import org.jetbrains.org.objectweb.asm.MethodVisitor;
 import org.jetbrains.org.objectweb.asm.Opcodes;
+import org.jetbrains.org.objectweb.asm.tree.AbstractInsnNode;
+import org.jetbrains.org.objectweb.asm.tree.ClassNode;
+import org.jetbrains.org.objectweb.asm.tree.FieldInsnNode;
+import org.jetbrains.org.objectweb.asm.tree.MethodInsnNode;
+import org.jetbrains.org.objectweb.asm.tree.MethodNode;
+import org.jetbrains.org.objectweb.asm.tree.VarInsnNode;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -475,6 +482,83 @@ final class KotlinCompilerSymbolExtractor {
         if (!(owner instanceof KtClass) || !isTopLevelDeclaration((KtClass) owner) ||
             property.hasModifier(KtTokens.OVERRIDE_KEYWORD)) return PlainPropertyKind.NONE;
         return property.isVar() ? PlainPropertyKind.MUTABLE_MEMBER : PlainPropertyKind.MEMBER;
+    }
+
+    static Map<String, String> verifiedJvmStaticBridgeOwners(List<ExtractedSymbol> symbols, Path outputDirectory) {
+        Map<String, ExtractedSymbol> companions = new HashMap<>();
+        for (ExtractedSymbol symbol : symbols) {
+            if (symbol.isCompanion()) companions.put(symbol.owner(), symbol);
+        }
+        Map<String, ClassNode> classes = new HashMap<>();
+        Map<String, String> owners = new HashMap<>();
+        String suffix = "$Companion";
+        for (ExtractedSymbol function : symbols) {
+            String owner = function.owner();
+            ExtractedSymbol companion = companions.get(owner);
+            if (!"FUNCTION".equals(function.kind()) || !"(I)I".equals(function.descriptor()) ||
+                !"PUBLIC".equals(function.visibility()) || !function.name().equals(function.jvmName()) ||
+                !owner.endsWith(suffix) || companion == null || !companion.path().equals(function.path())) continue;
+            String outer = owner.substring(0, owner.length() - suffix.length());
+            ClassNode targetClass = classes.computeIfAbsent(owner, key -> readBridgeClass(outputDirectory, key));
+            MethodNode target = uniqueMethod(targetClass, function);
+            if (target == null || (target.access & Opcodes.ACC_PUBLIC) == 0 ||
+                (target.access & Opcodes.ACC_STATIC) != 0 || target.visibleAnnotations == null ||
+                target.visibleAnnotations.stream().noneMatch(annotation -> "Lkotlin/jvm/JvmStatic;".equals(annotation.desc))) continue;
+            ClassNode outerClass = classes.computeIfAbsent(outer, key -> readBridgeClass(outputDirectory, key));
+            MethodNode bridge = uniqueMethod(outerClass, function);
+            if (bridge != null && forwardsToCompanion(bridge, outerClass.name, targetClass.name, function)) {
+                owners.put(function.identity(), outer);
+            }
+        }
+        return owners;
+    }
+
+    private static ClassNode readBridgeClass(Path outputDirectory, String owner) {
+        String internalName = owner.replace('.', '/');
+        Path file = outputDirectory.resolve(internalName + ".class").normalize();
+        try {
+            if (!file.startsWith(outputDirectory) || Files.isSymbolicLink(file) ||
+                !Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
+                Files.size(file) > MAX_CLASS_FILE_BYTES) return null;
+            ClassReader reader = new ClassReader(Files.readAllBytes(file));
+            if (!internalName.equals(reader.getClassName())) return null;
+            ClassNode node = new ClassNode(Opcodes.ASM9);
+            reader.accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            return node.methods.size() <= MAX_METHODS_PER_OWNER ? node : null;
+        } catch (java.io.IOException | IllegalArgumentException failure) {
+            return null;
+        }
+    }
+
+    private static MethodNode uniqueMethod(ClassNode owner, ExtractedSymbol function) {
+        if (owner == null) return null;
+        MethodNode found = null;
+        for (MethodNode method : owner.methods) {
+            if (!function.jvmName().equals(method.name) || !function.descriptor().equals(method.desc)) continue;
+            if (found != null) return null;
+            found = method;
+        }
+        return found;
+    }
+
+    private static boolean forwardsToCompanion(
+        MethodNode bridge, String outer, String companion, ExtractedSymbol function
+    ) {
+        int required = Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC;
+        if ((bridge.access & required) != required ||
+            (bridge.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE | Opcodes.ACC_SYNTHETIC | Opcodes.ACC_BRIDGE)) != 0 ||
+            !bridge.tryCatchBlocks.isEmpty()) return false;
+        AbstractInsnNode[] code = Arrays.stream(bridge.instructions.toArray()).filter(it -> it.getOpcode() >= 0)
+            .toArray(AbstractInsnNode[]::new);
+        if (code.length != 4 || !(code[0] instanceof FieldInsnNode) || code[0].getOpcode() != Opcodes.GETSTATIC ||
+            !(code[1] instanceof VarInsnNode) || code[1].getOpcode() != Opcodes.ILOAD ||
+            !(code[2] instanceof MethodInsnNode) || code[2].getOpcode() != Opcodes.INVOKEVIRTUAL ||
+            code[3].getOpcode() != Opcodes.IRETURN) return false;
+        FieldInsnNode receiver = (FieldInsnNode) code[0];
+        MethodInsnNode invocation = (MethodInsnNode) code[2];
+        return outer.equals(receiver.owner) && "Companion".equals(receiver.name) && ("L" + companion + ";").equals(receiver.desc) &&
+            ((VarInsnNode) code[1]).var == 0 && !invocation.itf && companion.equals(invocation.owner) &&
+            function.jvmName().equals(invocation.name) && function.descriptor().equals(invocation.desc);
     }
 
     private static List<JvmField> readFields(Path outputDirectory, String owner) {

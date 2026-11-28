@@ -1719,6 +1719,7 @@ class DaemonSession(
                         put("functionDeclarationKind", "companion")
                         put("jvmIdentity", kotlinDraftJvmIdentity(identity))
                     }
+                    payload.jvmStaticBridgeIdentity?.let { put("jvmStaticBridgeIdentity", kotlinDraftJvmIdentity(it)) }
                     val mutable = payload.mutableProperty
                     if (mutable != null) {
                         put("propertyDeclarationKind", mutablePropertyDeclarationKind(mutable.declarationKind))
@@ -1745,6 +1746,7 @@ class DaemonSession(
                     }
                     payload.identity?.let { put("jvmIdentity", kotlinDraftJvmIdentity(it)) }
                     if (payload.isCompanionFunction) put("functionDeclarationKind", "companion")
+                    payload.jvmStaticBridgeIdentity?.let { put("jvmStaticBridgeIdentity", kotlinDraftJvmIdentity(it)) }
                     payload.propertyIdentity?.let { property ->
                         when (property.declarationKind) {
                             KotlinPlainPropertyKind.TOP_LEVEL -> Unit
@@ -6050,6 +6052,7 @@ class DaemonSession(
                     "kotlinTestDraftSameSourceSetReferences" to true,
                     "kotlinDraftSameSourceSetMemberReferences" to true,
                     "kotlinDraftSameSourceSetCompanionFunctionReferences" to true,
+                    "kotlinDraftSameSourceSetJvmStaticCompanionFunctionReferences" to true,
                     "kotlinTestDraftSameSourceSetMemberReferences" to true,
                     "kotlinTestDraftSameSourceSetCompanionFunctionReferences" to true,
                     "kotlinDraftSameSourceSetTypeReferences" to true,
@@ -6078,6 +6081,7 @@ class DaemonSession(
                     "kotlinTestDraftSameSourceSetSavedDefinition" to true,
                     "kotlinDraftSameSourceSetMemberDefinition" to true,
                     "kotlinDraftSameSourceSetCompanionFunctionDefinition" to true,
+                    "kotlinDraftSameSourceSetJvmStaticCompanionFunctionDefinition" to true,
                     "kotlinTestDraftSameSourceSetMemberDefinition" to true,
                     "kotlinTestDraftSameSourceSetCompanionFunctionDefinition" to true,
                     "kotlinDraftSameSourceSetTypeDefinition" to true,

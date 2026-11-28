@@ -68,6 +68,7 @@ sealed interface KotlinDraftAssistPayload {
         val total: Int,
         val mutableProperty: KotlinDraftMutablePropertyReferences? = null,
         val companionIdentity: JdtJavaJvmIdentity? = null,
+        val jvmStaticBridgeIdentity: JdtJavaJvmIdentity? = null,
     ) : KotlinDraftAssistPayload
     data class Definition(
         val location: SourceLocation,
@@ -77,6 +78,7 @@ sealed interface KotlinDraftAssistPayload {
         val propertyIdentity: KotlinDraftPropertyIdentity? = null,
         val isReadWritePropertyAccess: Boolean = false,
         val isCompanionFunction: Boolean = false,
+        val jvmStaticBridgeIdentity: JdtJavaJvmIdentity? = null,
     ) : KotlinDraftAssistPayload {
         init {
             require((identity == null) != (propertyIdentity == null)) { "A definition requires exactly one semantic identity" }
@@ -284,7 +286,7 @@ object KotlinDraftAssist {
                     ?: return if (cancellation.isCancellationRequested()) cancelled() else compilationUnavailable()
                 val testScope = MixedKotlinReadService.isOwnedTestSource(project, path)
                 if (testScope && testJavaEvidence == null) return draftReferencesUnavailable()
-                sameSourceSetReferences(overlay, path, point, compiler, includeDeclaration, limit)
+                sameSourceSetReferences(overlay, path, point, compiler, includeDeclaration, limit, allowJvmStatic = !testScope)
                     ?: return draftReferencesUnavailable()
             }
             KotlinDraftAssistKind.DEFINITION -> {
@@ -293,7 +295,7 @@ object KotlinDraftAssist {
                 val testScope = MixedKotlinReadService.isOwnedTestSource(project, path)
                 if (cancellation.isCancellationRequested()) return cancelled()
                 val local = if (mixed != null && compiler != null && (!testScope || testJavaEvidence != null)) {
-                    localDefinition(overlay, path, point, compiler)
+                    localDefinition(overlay, path, point, compiler, allowJvmStatic = !testScope)
                         ?: localJavaDefinition(boundContext, overlay, path, point, mixed, compiler)
                 } else null
                 if (local == null) {
@@ -626,6 +628,7 @@ object KotlinDraftAssist {
         compiler: KotlinCompilerDiagnosticsResult.Available,
         includeDeclaration: Boolean,
         limit: Int,
+        allowJvmStatic: Boolean,
     ): KotlinDraftAssistPayload.References? {
         val snapshot = overlay.providerSnapshot
         val selectedUsages = compiler.usages.filter { contains(it.location, path, point) }
@@ -643,7 +646,7 @@ object KotlinDraftAssist {
         val declaration = compiler.declarations[target.id] ?: return null
         val mutableKind = declaration.plainPropertyKind?.takeIf { it.isMutable }
         val companionIdentity = if (target.kind == Symbol.Kind.FUNCTION &&
-            !declaration.isTopLevelFunction && isOwnedCompanionFunction(snapshot, compiler, target, declaration)
+            !declaration.isTopLevelFunction && isOwnedCompanionFunction(snapshot, compiler, target, declaration, allowJvmStatic)
         ) callableIdentity(declaration) else null
         val ids = when (target.kind) {
             Symbol.Kind.FUNCTION -> {
@@ -712,6 +715,7 @@ object KotlinDraftAssist {
         if (MixedKotlinReadService.draftScopeRefusal(snapshot, path, paths) != null) return null
         return referencePayload(snapshot, locations, limit)?.copy(
             mutableProperty = mutableProperty, companionIdentity = companionIdentity,
+            jvmStaticBridgeIdentity = companionIdentity?.let { jvmStaticBridgeIdentity(declaration) },
         )
     }
 
@@ -760,6 +764,7 @@ object KotlinDraftAssist {
         path: Path,
         point: SourcePosition,
         compiler: KotlinCompilerDiagnosticsResult.Available,
+        allowJvmStatic: Boolean,
     ): KotlinDraftAssistPayload.Definition? {
         val usages = compiler.usages.filter { contains(it.location, path, point) }.distinct()
         val ids = usages.map { it.targetId }.toSet()
@@ -770,7 +775,7 @@ object KotlinDraftAssist {
         val declaration = compiler.declarations[target.id]?.takeIf { it.jvmOwner.isNotBlank() } ?: return null
         val owner = declaration.jvmOwner
         val isCompanionFunction = target.kind == Symbol.Kind.FUNCTION && !declaration.isTopLevelFunction &&
-            isOwnedCompanionFunction(overlay.providerSnapshot, compiler, target, declaration)
+            isOwnedCompanionFunction(overlay.providerSnapshot, compiler, target, declaration, allowJvmStatic)
         val (location, identity) = when (target.kind) {
             Symbol.Kind.CLASS -> {
                 if (!declaration.isTopLevelDeclaration || draftCallAt(overlay, usage.location) ||
@@ -822,7 +827,8 @@ object KotlinDraftAssist {
         ) else null
         return KotlinDraftAssistPayload.Definition(location, identity, savedDigest, origin, property,
             isReadWritePropertyAccess = usage.propertyAccess == KotlinCompilerPropertyAccess.READ_WRITE,
-            isCompanionFunction = isCompanionFunction)
+            isCompanionFunction = isCompanionFunction,
+            jvmStaticBridgeIdentity = if (isCompanionFunction) jvmStaticBridgeIdentity(declaration) else null)
     }
 
     private fun upstreamJavaDefinition(
@@ -904,11 +910,15 @@ object KotlinDraftAssist {
     private fun callableIdentity(declaration: KotlinCompilerDeclarationEvidence): JdtJavaJvmIdentity =
         JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, declaration.jvmOwner, declaration.jvmName, declaration.jvmDescriptor)
 
+    private fun jvmStaticBridgeIdentity(declaration: KotlinCompilerDeclarationEvidence): JdtJavaJvmIdentity? =
+        declaration.jvmStaticBridgeOwner?.let { callableIdentity(declaration).copy(ownerBinaryName = it) }
+
     private fun isOwnedCompanionFunction(
         snapshot: ProjectSnapshot,
         compiler: KotlinCompilerDiagnosticsResult.Available,
         function: Symbol,
         declaration: KotlinCompilerDeclarationEvidence,
+        allowJvmStatic: Boolean,
     ): Boolean {
         val ownerName = declaration.jvmOwner
         val suffix = "\$Companion"
@@ -933,6 +943,7 @@ object KotlinDraftAssist {
             companionRange.start >= functionRange.start || functionRange.end >= companionRange.end
         ) return false
 
+        declaration.jvmStaticBridgeOwner?.let { return allowJvmStatic && it == outerDeclaration.jvmOwner }
         val content = snapshot.files.singleOrNull { it.path == targetPath }?.content ?: return false
         val start = TextEdits.offsetOf(content, functionRange.start)
         val name = TextEdits.offsetOf(content, function.location.range.start)

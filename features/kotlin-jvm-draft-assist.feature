@@ -717,3 +717,14 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-draft-references-companion-cold |
       | Maven        | test-draft-references-companion-warm |
       | Gradle multi | test-draft-references-companion-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-navigation-proves-a-jvmstatic-companion-bridge
+  Scenario Outline: Kotlin draft navigation proves a JvmStatic companion bridge
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "main-draft-jvm-static-companion-references" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |
