@@ -214,6 +214,25 @@ document. A mismatched selected document returns
 request validation. A Kotlin fallback with a Java document outside the
 owning MAIN returns `java.overlay.jvmStaticScopeUnavailable`.
 
+Discover `javaDraftJvmStaticCompanionFunctionReferences` for Find Usages
+from a Java buffer with saved Kotlin callers in the same evaluated MAIN
+module. Send `kind: "references"`, `languageId: "java"`,
+`kotlinDefinitionToolchain`, and the same Java overlay authority and
+selected-document version and SHA-256 used by F12. An optional
+`expectedOverlayHash` pins the entire capture. The qualified bridge
+descriptors are `(I)I`, `(J)I`, and `(Ljava/lang/String;)I`.
+
+The daemon compiles the saved Kotlin sources against the captured Java
+signatures, then binds those Java buffers with JDT against the resulting
+Kotlin class pair. The mixed response keeps the Java provider metadata and
+adds `sourceSetKind: "main"`, `functionDeclarationKind: "companion"` and
+both JVM identities. It reports partial coverage and a digest for each
+returned path, based on the captured Java bytes or saved source bytes.
+`includeDeclaration` and `limit` use the saved Find Usages semantics.
+A stale document or overlay receives the existing Java overlay refusal.
+When the mixed proof is unavailable, the response uses the ordinary
+Java references contract.
+
 A separate `javaSavedUpstreamKotlinPropertyDefinition` capability qualifies
 a saved direct Java getter or setter invocation in the evaluated direct MAIN
 consumer of a Kotlin-only Maven or Gradle MAIN library. Send

@@ -3835,6 +3835,16 @@ The IDE accepted four scenarios and 40 steps on X11 (`run-INdGnt`) and KWin Wayl
 |`@partial`. Linux candidate `4593258e358767c55f1691e0b899305349bd51588838f9e4d693e6b4b1e00570` passed two Cucumber examples and nine packaged checks per provider on JDK 21 before the first build. All 226 runtime files matched.
 |The two-buffer fixture changed the bridge owner and the argument type in separate Java drafts. The replays verified saved destination coordinates and digest, saved Java regression, ordinary Java navigation with a foreign buffer, and refusal of foreign scope, Kotlin buffers and stale authority. Sources and build outputs were preserved. The IDE Rust consumer verified Maven before and after an offline MAIN build. AppImage remains pending.
 
+|[[java-draft-jvmstatic-saved-kotlin-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find usages from a captured Java bridge invocation with saved Kotlin callers in the same evaluated MAIN module.
+|Daemon and IDE consumers with Java editor overlay authority, evaluated Maven or Gradle MAIN ownership and a Kotlin toolchain.
+|K2 verifies the saved Kotlin sources against the captured Java signatures. JDT binds the selected Java call and Java consumers against that Kotlin image. The emitted bridge and companion descriptors establish the exact overload.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-draft-jvmstatic-companion-references-include-saved-kotlin`
+|Discover `javaDraftJvmStaticCompanionFunctionReferences`. The partial mixed reply keeps Java provider metadata and attests both identities, the entire Java overlay and effective digests for returned paths. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `e2bbd66042660af29a44f3229b89764af700801c7e7737fc0c0dbdef40f84141` passed four Cucumber examples, 40 packaged checks and 16 Kotlin draft regression checks on JDK 21. All 226 runtime files matched. Maven and Gradle passed before and after the build. With the active Java buffer unchanged, the second buffer selected the Long, Int and String overloads and the matching four call sites.
+|The bridge bytecode, stale overlay refusal and ordinary Java fallback after a reciprocal binding failure were verified. Source and output bytes were preserved. The IDE Rust consumer passed the Int-to-String replay before and after the Maven build. AppImage remains pending.
+
 |[[kotlin-draft-jvmstatic-saved-java-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Find usages from a Kotlin draft with saved Java callers of a companion's generated static bridge in the owning MAIN module.
 |Daemon and IDE consumers with evaluated Maven or Gradle MAIN ownership and immutable Kotlin overlay authority.

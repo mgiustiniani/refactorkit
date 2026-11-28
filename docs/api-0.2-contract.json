@@ -425,6 +425,7 @@
           "javaSavedJvmStaticCompanionFunctionDefinition": true,
           "mixedJvmSavedJvmStaticCompanionFunctionReferences": true,
           "javaDraftJvmStaticCompanionFunctionDefinition": true,
+          "javaDraftJvmStaticCompanionFunctionReferences": true,
           "kotlinSavedUpstreamKotlinDefinition": true,
           "kotlinSavedUpstreamKotlinTypeDefinition": true,
           "kotlinSavedUpstreamKotlinPropertyDefinition": true,
