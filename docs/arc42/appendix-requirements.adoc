@@ -3865,6 +3865,16 @@ The IDE accepted four scenarios and 40 steps on X11 (`run-INdGnt`) and KWin Wayl
 |`@partial`. Linux candidate `38306df80169fc3da73065d0c97e7edcff8b98ab29a52f6aa90edfaaa1dd9667` passed four Cucumber examples and 36 packaged checks on JDK 21. All 226 files matched the archive. Maven and Gradle covered both cursors before and after the build, the change from three to two usages, both JVM identities, the optional declaration, and truncation.
 |The packaged checks refused divergent Kotlin, a Java TEST document, stale overlay authority and stale index generation. Source and output bytes were preserved across the read. AppImage remains pending.
 
+|[[kotlin-jvmstatic-kotlin-and-java-draft-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find uses from a Kotlin cursor when Kotlin and Java callers are captured in the same MAIN source set.
+|IDE and daemon consumers with evaluated Maven or Gradle MAIN ownership, a Kotlin semantic lease, and immutable Kotlin and Java document authority.
+|K2 and JDT resolve the same captured source image. The selected Kotlin callable retains a declaration file identical to the saved bytes, and the emitted companion and static bridge prove the overload.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-companion-references-include-kotlin-and-java-drafts`
+|Discover `mixedJvmKotlinJavaDraftJvmStaticCompanionFunctionReferences`. Partial results use `kotlin-k2-draft-assist-v1`, the requested generation and `sameModuleMixedDraftCallersAnalyzed: true`. Kotlin captures that match their saved bytes use the existing Java-draft marker. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `88fa0be1978b121e6615610afea992cdc67cbc03858fb23d3fe44c075d9b3751` passed four Cucumber examples and 48 packaged checks on JDK 21. All 226 runtime files matched. Maven and Gradle ran cold and warm, from the dirty Kotlin call and saved declaration, with three usages initially, two after either edit, and one after both.
+|The replays verified exact UTF-16 ranges and source digests, optional declaration, truncation, and typed refusal for a changed declaration, stale authority, stale index, or a Java TEST capture. Source and output bytes were preserved. The IDE Rust consumer passed the Maven cold and warm replay. AppImage remains pending.
+
 |[[kotlin-draft-type-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Find usages of a top-level Kotlin class with an explicit primary Int constructor in the owning MAIN or TEST source set.
 |Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle source set.

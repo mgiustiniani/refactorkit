@@ -89,24 +89,17 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         resolve(context, cursor, it, cancellation, overlay, references = true)
     }
 
-    internal fun savedKotlinJavaDraftReferences(
+    internal fun kotlinJavaDraftReferences(
         context: JavaBoundContext,
         overlay: ImmutableEditorOverlay,
         cursor: SourceLocation,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
     ): KotlinSavedJavaJvmStaticDefinition? {
-        val saved = context.snapshot.files.associateBy { it.path }
-        val selected = saved[cursor.path]?.takeIf { it.languageId == "kotlin" } ?: return overlayScopeUnavailable()
-        val captured = overlay.document(cursor.path) ?: return overlayScopeUnavailable()
-        val javaDocuments = overlay.documents.filter { it.path != cursor.path }
-        if (javaDocuments.isEmpty() || javaDocuments.any { saved[it.path]?.languageId != "java" }) {
+        if (context.snapshot.files.none { it.path == cursor.path && it.languageId == "kotlin" }) {
             return overlayScopeUnavailable()
         }
-        if (captured.content != selected.content) return KotlinSavedJavaJvmStaticDefinition.Refused(
-            "kotlin.draftSavedKotlinDivergent", "The selected Kotlin document must match the saved source bytes",
-        )
-        return resolve(context, cursor, toolchain, cancellation, overlay, references = true, savedKotlinCursor = true)
+        return resolve(context, cursor, toolchain, cancellation, overlay, references = true, kotlinJavaDraft = true)
     }
 
     internal data class DraftJavaCallers(val locations: List<SourceLocation>, val provenanceHash: String)
@@ -179,7 +172,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         overlay: ImmutableEditorOverlay?,
         references: Boolean,
         kotlinDraft: ImmutableEditorOverlay? = null,
-        savedKotlinCursor: Boolean = false,
+        kotlinJavaDraft: Boolean = false,
     ): KotlinSavedJavaJvmStaticDefinition? {
         if (overlay != null && (overlay.baseSnapshotHash != context.snapshot.hash || overlay.document(cursor.path) == null)) {
             return overlayScopeUnavailable()
@@ -191,7 +184,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         val snapshot = KotlinJvmBuildModelIntegration.attach(kotlinDraft?.providerSnapshot ?: context.snapshot, toolchain)
         val kotlinPath = if (kotlinSelection) cursor.path else javaSelectionScope(context, snapshot, cursor.path) ?: return null
         val scoped = KotlinSavedPublicJvmRename.scopedMain(snapshot, kotlinPath)
-            ?: return if (savedKotlinCursor) overlayScopeUnavailable() else null
+            ?: return if (kotlinJavaDraft) overlayScopeUnavailable() else null
         if (scoped.files.none { it.path == cursor.path }) return null
         if (kotlinDraft != null) {
             val scopedKotlin = scoped.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet()
@@ -200,14 +193,14 @@ object KotlinSavedJavaJvmStaticDefinitionService {
 
         val moduleName = if (references) evaluatedKotlinModuleName(scoped, kotlinPath) else null
         val scopedJava = scoped.files.filter { it.languageId == "java" }.map { it.path }.toSet()
-        if (overlay != null && overlay.documents.any { it.path !in scopedJava && !(savedKotlinCursor && it.path == cursor.path) }) {
-            return overlayScopeUnavailable()
-        }
-        val javaSnapshot = if (overlay == null) scoped else scoped.copy(files = scoped.files.map { source ->
+        val overlayPaths = if (kotlinJavaDraft) scopedJava + scoped.files.filter { it.languageId == "kotlin" }.map { it.path }
+            else scopedJava
+        if (overlay != null && overlay.documents.any { it.path !in overlayPaths }) return overlayScopeUnavailable()
+        val overlaySnapshot = if (overlay == null) scoped else scoped.copy(files = scoped.files.map { source ->
             overlay.document(source.path)?.let { source.copy(content = it.content) } ?: source
         })
         val javaDraftReferences = references && overlay != null
-        val compilerSnapshot = if (javaDraftReferences) javaSnapshot else scoped
+        val compilerSnapshot = if (javaDraftReferences) overlaySnapshot else scoped
         var javaAnalysis: JdtJavaSemanticAnalysisResult? = null
         var stagedClasses = emptyMap<String, String>()
         val evaluation = try {
@@ -215,7 +208,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
                 val analyzeJava: (Path) -> Unit = { output ->
                     val analyzer = JdtJavaSemanticAnalyzer()
                     javaAnalysis = if (overlay == null) analyzer.analyze(scoped, cancellation, listOf(output))
-                    else JavaLanguageAdapter().withDiagnosticsOverlay(javaSnapshot) { staged ->
+                    else JavaLanguageAdapter().withDiagnosticsOverlay(overlaySnapshot) { staged ->
                         analyzer.analyze(staged, cancellation, listOf(output))
                     }
                     if (references) stagedClasses = MixedKotlinReferences.fingerprints(output)
@@ -254,7 +247,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
             val owner = evidence.jvmStaticBridgeOwner ?: return@mapNotNull null
             if (!supportedBridgeDescriptor(evidence.jvmDescriptor, javaDraftReferences) ||
                 !KotlinDraftAssist.isOwnedCompanionFunction(
-                    scoped, compiler, symbol, evidence, allowJvmStatic = true, allowJavaDraftBridgeOverloads = javaDraftReferences,
+                    compilerSnapshot, compiler, symbol, evidence, allowJvmStatic = true, allowJavaDraftBridgeOverloads = javaDraftReferences,
                 )
             ) return@mapNotNull null
             val bridge = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, owner, evidence.jvmName, evidence.jvmDescriptor)
@@ -264,6 +257,14 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         }
         if (declarations.isEmpty()) return null
         val (symbol, identity, bridge) = declarations.singleOrNull() ?: return ambiguous()
+        if (kotlinJavaDraft) {
+            val captured = overlay?.document(symbol.location.path)
+            val saved = scoped.files.singleOrNull { it.path == symbol.location.path && it.languageId == "kotlin" }
+                ?: return overlayScopeUnavailable()
+            if (captured != null && captured.content != saved.content) return KotlinSavedJavaJvmStaticDefinition.Refused(
+                "kotlin.draftSavedKotlinDivergent", "The Kotlin declaration file must match the saved source bytes",
+            )
+        }
         try {
             if (listOf(identity, bridge).any { KotlinJavaPublicTypeRenamePlanner.hasCompetingClass(scoped, it.ownerBinaryName) }) {
                 return ambiguous()

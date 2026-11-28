@@ -71,6 +71,7 @@ sealed interface KotlinDraftAssistPayload {
         val jvmStaticBridgeIdentity: JdtJavaJvmIdentity? = null,
         val sameModuleSavedJavaCallersAnalyzed: Boolean = false,
         val sameModuleJavaDraftCallersAnalyzed: Boolean = false,
+        val sameModuleMixedDraftCallersAnalyzed: Boolean = false,
     ) : KotlinDraftAssistPayload
     data class Definition(
         val location: SourceLocation,
@@ -240,7 +241,7 @@ object KotlinDraftAssist {
     private fun memberNameRange(line: Int, name: MatchGroup) =
         SourceRange(SourcePosition(line, name.range.first), SourcePosition(line, name.range.last + 1))
 
-    fun savedKotlinJavaDraftReferences(
+    fun kotlinJavaDraftReferences(
         context: JavaBoundContext,
         overlay: ImmutableEditorOverlay,
         cursor: SourceLocation,
@@ -249,7 +250,7 @@ object KotlinDraftAssist {
         includeDeclaration: Boolean,
         limit: Int,
     ): KotlinDraftAssistResult {
-        val proof = when (val result = KotlinSavedJavaJvmStaticDefinitionService.savedKotlinJavaDraftReferences(
+        val proof = when (val result = KotlinSavedJavaJvmStaticDefinitionService.kotlinJavaDraftReferences(
             context, overlay, cursor, toolchain, cancellation,
         )) {
             is KotlinSavedJavaJvmStaticDefinition.Ready -> result
@@ -260,10 +261,14 @@ object KotlinDraftAssist {
         val javaPaths = snapshot.files.filter { it.languageId == "java" }.map { it.path }.toSet()
         val locations = proof.references + listOfNotNull(proof.location.takeIf { includeDeclaration })
         val references = referencePayload(snapshot, locations, limit, javaPaths) ?: return draftReferencesUnavailable()
+        val hasKotlinDrafts = context.snapshot.files.any { source ->
+            source.languageId == "kotlin" && overlay.document(source.path)?.let { it.content != source.content } == true
+        }
         return KotlinDraftAssistResult.Ready(references.copy(
             companionIdentity = proof.identity,
             jvmStaticBridgeIdentity = proof.bridgeIdentity,
-            sameModuleJavaDraftCallersAnalyzed = true,
+            sameModuleJavaDraftCallersAnalyzed = !hasKotlinDrafts,
+            sameModuleMixedDraftCallersAnalyzed = hasKotlinDrafts,
         ), proof.provenanceHash, null)
     }
 

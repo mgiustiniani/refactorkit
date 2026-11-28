@@ -1796,7 +1796,7 @@ class DaemonSession(
                 mixedReferences -> {
                     if (generation == null) missing("expectedIndexGeneration")
                     val cursor = checkNotNull(point)
-                    KotlinDraftAssist.savedKotlinJavaDraftReferences(context, overlay, SourceLocation(path, SourceRange(cursor, cursor)),
+                    KotlinDraftAssist.kotlinJavaDraftReferences(context, overlay, SourceLocation(path, SourceRange(cursor, cursor)),
                         toolchain, cancellation, includeDeclaration, limit)
                 }
                 operation == null -> KotlinDraftAssist.diagnostics(overlay, path, limit, context.view.contextHash, cancellation) { snapshot ->
@@ -1821,7 +1821,9 @@ class DaemonSession(
         val (overlay, assist) = bound.value
         if (assist is KotlinDraftAssistResult.Refused) return refuse(assist.code, assist.message)
         assist as KotlinDraftAssistResult.Ready
-        val mixedReferences = (assist.payload as? KotlinDraftAssistPayload.References)?.sameModuleJavaDraftCallersAnalyzed == true
+        val mixedReferences = (assist.payload as? KotlinDraftAssistPayload.References)?.let {
+            it.sameModuleJavaDraftCallersAnalyzed || it.sameModuleMixedDraftCallersAnalyzed
+        } == true
         if (mixedReferences) {
             val current = workspaceIndex.snapshot()
             if (current?.snapshotHash != expected) return refuse("intelligence.snapshotStale", "Expected Kotlin snapshot is stale")
@@ -1891,6 +1893,7 @@ class DaemonSession(
                     payload.jvmStaticBridgeIdentity?.let { put("jvmStaticBridgeIdentity", kotlinJvmIdentityJson(it)) }
                     if (payload.sameModuleSavedJavaCallersAnalyzed) put("sameModuleSavedJavaCallersAnalyzed", true)
                     if (payload.sameModuleJavaDraftCallersAnalyzed) put("sameModuleJavaDraftCallersAnalyzed", true)
+                    if (payload.sameModuleMixedDraftCallersAnalyzed) put("sameModuleMixedDraftCallersAnalyzed", true)
                     val mutable = payload.mutableProperty
                     if (mutable != null) {
                         put("propertyDeclarationKind", mutablePropertyDeclarationKind(mutable.declarationKind))
@@ -6232,6 +6235,7 @@ class DaemonSession(
                     "javaDraftJvmStaticCompanionFunctionDefinition" to true,
                     "javaDraftJvmStaticCompanionFunctionReferences" to true,
                     "mixedJvmSavedKotlinJavaDraftJvmStaticCompanionFunctionReferences" to true,
+                    "mixedJvmKotlinJavaDraftJvmStaticCompanionFunctionReferences" to true,
                     "kotlinSavedUpstreamJavaDefinition" to true,
                     "kotlinSavedUpstreamKotlinDefinition" to true,
                     "kotlinSavedUpstreamKotlinTypeDefinition" to true,

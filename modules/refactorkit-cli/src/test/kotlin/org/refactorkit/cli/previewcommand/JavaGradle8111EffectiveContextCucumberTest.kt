@@ -130,6 +130,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-jvmstatic-companion-references-include-saved-java or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-draft-jvmstatic-companion-references-include-saved-kotlin or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-companion-references-include-java-drafts or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-companion-references-include-kotlin-and-java-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-draft-definition-resolves-a-saved-jvmstatic-companion or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-companion-navigation-uses-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-member-overloads or " +
@@ -3818,6 +3819,11 @@ class KotlinDraftAssistSteps {
                     referenceMode = case.removePrefix("kotlin-saved-java-draft-refs-"),
                     javaDraftReferences = true, savedKotlinCursor = true,
                 )
+            "kotlin-java-draft-refs-cold", "kotlin-java-draft-refs-warm" ->
+                return verifySavedJavaJvmStaticDefinition(
+                    referenceMode = case.removePrefix("kotlin-java-draft-refs-"),
+                    javaDraftReferences = true, savedKotlinCursor = true, mixedKotlinJavaDraft = true,
+                )
             "main-java-draft-jvmstatic-definition" -> return verifySavedJavaJvmStaticDefinition(draftMode = true)
         }
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
@@ -6340,6 +6346,7 @@ class KotlinDraftAssistSteps {
         draftReferences: Boolean = false,
         javaDraftReferences: Boolean = false,
         savedKotlinCursor: Boolean = false,
+        mixedKotlinJavaDraft: Boolean = false,
     ) {
         prepareSavedKotlinCycle()
         val kotlinRoot = root.resolve(path).parent
@@ -6470,6 +6477,9 @@ class KotlinDraftAssistSteps {
             }
             if (savedKotlinCursor) {
                 assertEquals(JsonPrimitive(true), features["mixedJvmSavedKotlinJavaDraftJvmStaticCompanionFunctionReferences"])
+                if (mixedKotlinJavaDraft) assertEquals(
+                    JsonPrimitive(true), features["mixedJvmKotlinJavaDraftJvmStaticCompanionFunctionReferences"],
+                )
                 fun digest(text: String) = sha(text.toByteArray(Charsets.UTF_8))
                 fun capture(file: Path, version: Int, content: String) = buildJsonObject {
                     put("path", relative(file)); put("version", version); put("content", content)
@@ -6492,15 +6502,16 @@ class KotlinDraftAssistSteps {
                     limit: Int = 20,
                     extra: JsonObject? = null,
                     overlayHash: String? = null,
+                    selectedVersion: Int = 10,
                 ): JsonObject {
                     val selected = if (cursor["path"] == JsonPrimitive(relative(kotlin))) kotlin else callers
-                    val documents = listOf(capture(selected, 10, selectedText), capture(java, 55, draft),
+                    val documents = listOf(capture(selected, selectedVersion, selectedText), capture(java, 55, draft),
                         capture(argument, peerVersion, peer)) + listOfNotNull(extra)
                     return call("intelligence.query", JsonObject(kotlinAuthority + buildJsonObject {
                         put("requestId", "saved-kotlin-java-draft-$peerVersion"); put("kind", "references"); put("languageId", "kotlin")
                         put("path", relative(selected)); put("position", cursor.getValue("range").jsonObject.getValue("start"))
                         put("expectedIndexGeneration", generation)
-                        put("expectedDocumentVersion", 10); put("expectedDocumentSha256", digest(selectedText))
+                        put("expectedDocumentVersion", selectedVersion); put("expectedDocumentSha256", digest(selectedText))
                         put("includeDeclaration", include); put("limit", limit)
                         overlayHash?.let { put("expectedOverlayHash", it) }
                         put("sourceAuthority", buildJsonObject {
@@ -6508,11 +6519,23 @@ class KotlinDraftAssistSteps {
                         })
                     }))
                 }
-                fun verify(reply: JsonObject, all: List<JsonObject>, limit: Int, selected: Path, peerVersion: Int, peer: String) {
+                fun verify(
+                    reply: JsonObject,
+                    all: List<JsonObject>,
+                    limit: Int,
+                    selected: Path,
+                    peerVersion: Int,
+                    peer: String,
+                    kotlinDraft: JsonObject? = null,
+                    selectedVersion: Int = 10,
+                ) {
                     assertEquals(JsonPrimitive("ready"), reply["status"], reply.toString())
                     assertEquals(JsonPrimitive("kotlin-k2-draft-assist-v1"), reply["providerId"])
                     assertEquals(generation, reply["indexGeneration"])
-                    assertEquals(JsonPrimitive(true), reply["sameModuleJavaDraftCallersAnalyzed"])
+                    val marker = if (kotlinDraft == null) "sameModuleJavaDraftCallersAnalyzed" else "sameModuleMixedDraftCallersAnalyzed"
+                    val other = if (kotlinDraft == null) "sameModuleMixedDraftCallersAnalyzed" else "sameModuleJavaDraftCallersAnalyzed"
+                    assertEquals(JsonPrimitive(true), reply[marker])
+                    assertFalse(other in reply)
                     assertEquals(JsonPrimitive(false), reply["complete"])
                     assertEquals(identity("OtherAnswer\$Companion"), reply["jvmIdentity"])
                     assertEquals(identity("OtherAnswer"), reply["jvmStaticBridgeIdentity"])
@@ -6521,15 +6544,23 @@ class KotlinDraftAssistSteps {
                     assertEquals(JsonArray(returned), reply["references"])
                     assertEquals(JsonPrimitive(returned.size), reply["returned"])
                     assertEquals(JsonPrimitive(returned.size != all.size), reply["truncated"])
-                    val digests = mapOf(relative(kotlin) to digest(declarations), relative(callers) to digest(savedKotlinCalls), relative(java) to digest(draft))
+                    val digests = mutableMapOf(relative(kotlin) to digest(declarations),
+                        relative(callers) to digest(savedKotlinCalls), relative(java) to digest(draft))
+                    kotlinDraft?.let {
+                        digests[it.getValue("path").jsonPrimitive.content] = digest(it.getValue("content").jsonPrimitive.content)
+                    }
                     assertEquals(JsonObject(returned.associate {
                         val path = it.getValue("path").jsonPrimitive.content
                         path to JsonPrimitive(digests.getValue(path))
                     }), reply["referenceContentSha256"])
                     val captured = reply.getValue("sourceAuthority").jsonObject.getValue("documents").jsonArray
-                    assertEquals(mapOf(relative(selected) to (10 to digests.getValue(relative(selected))),
-                        relative(java) to (55 to digest(draft)), relative(argument) to (peerVersion to digest(peer))),
-                        captured.associate {
+                    val authority = mutableMapOf(relative(selected) to (selectedVersion to digests.getValue(relative(selected))),
+                        relative(java) to (55 to digest(draft)), relative(argument) to (peerVersion to digest(peer)))
+                    kotlinDraft?.let {
+                        val name = it.getValue("path").jsonPrimitive.content
+                        authority[name] = it.getValue("version").jsonPrimitive.int to digests.getValue(name)
+                    }
+                    assertEquals(authority, captured.associate {
                             val doc = it.jsonObject
                             doc.getValue("path").jsonPrimitive.content to
                                 (doc.getValue("version").jsonPrimitive.int to doc.getValue("contentSha256").jsonPrimitive.content)
@@ -6537,6 +6568,33 @@ class KotlinDraftAssistSteps {
                 }
                 val first = query(declaration, intArgument, 1, declarations)
                 verify(first, listOf(javaUse) + savedCalls, 20, kotlin, 1, intArgument)
+                if (mixedKotlinJavaDraft) {
+                    val edited = savedKotlinCalls.replace("OtherAnswer.Companion.score(40)", "OtherAnswer.Companion.score(\"changed\")")
+                    assertNotEquals(savedKotlinCalls, edited)
+                    val stable = savedCalls.first()
+                    val kotlinDraft = capture(callers, 11, edited)
+                    verify(query(stable, intArgument, 1, edited, selectedVersion = 11), listOf(javaUse, stable),
+                        20, callers, 1, intArgument, kotlinDraft, selectedVersion = 11)
+                    verify(query(declaration, stringArgument, 2, declarations), savedCalls, 20, kotlin, 2, stringArgument)
+                    val both = query(declaration, stringArgument, 2, declarations, extra = kotlinDraft)
+                    verify(both, listOf(stable), 20, kotlin, 2, stringArgument, kotlinDraft)
+                    verify(query(declaration, stringArgument, 2, declarations, include = true, extra = kotlinDraft),
+                        listOf(declaration, stable), 20, kotlin, 2, stringArgument, kotlinDraft)
+                    verify(query(declaration, stringArgument, 2, declarations, include = true, limit = 1, extra = kotlinDraft),
+                        listOf(declaration, stable), 1, kotlin, 2, stringArgument, kotlinDraft)
+                    val firstHash = first.getValue("sourceAuthority").jsonObject.getValue("overlayHash").jsonPrimitive.content
+                    val refusals = listOf(
+                        query(stable, stringArgument, 2, edited, selectedVersion = 11, overlayHash = firstHash) to
+                            "kotlin.draftAuthorityStale",
+                        query(stable, stringArgument, 2, edited, selectedVersion = 11,
+                            extra = capture(kotlin, 12, declarations + "\n")) to "kotlin.draftSavedKotlinDivergent",
+                    )
+                    for ((reply, code) in refusals) {
+                        assertEquals(JsonPrimitive(code), reply["error"]?.jsonObject?.get("code"), reply.toString())
+                        assertFalse("references" in reply)
+                    }
+                    return@withSavedRefactoringDaemon
+                }
                 verify(query(savedCalls[0], stringArgument, 2, savedKotlinCalls), savedCalls, 20, callers, 2, stringArgument)
                 verify(query(savedCalls[0], stringArgument, 2, savedKotlinCalls, include = true, limit = 1),
                     listOf(declaration) + savedCalls, 1, callers, 2, stringArgument)

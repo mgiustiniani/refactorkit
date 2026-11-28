@@ -1401,6 +1401,23 @@ A Java document outside the owning MAIN module returns
 `java.overlay.jvmStaticScopeUnavailable`. Stale authority and an unproven
 mixed binding return typed refusals.
 
+Discover `mixedJvmKotlinJavaDraftJvmStaticCompanionFunctionReferences`
+for the same query when one or more captured Kotlin caller files also
+contain edits. Include the selected Kotlin document and the captured
+Kotlin and Java buffers from the same evaluated MAIN. The cursor may
+be on the saved declaration or on a Kotlin call in the capture. The
+file that declares the selected function must retain its saved bytes.
+The daemon resolves the overload using K2 and JDT on the same captured
+source image.
+
+The partial result uses the same provider, generation checks, JVM
+identities, reference ranges and digests. A capture containing Kotlin
+edits reports `sameModuleMixedDraftCallersAnalyzed: true`. A capture
+whose Kotlin files all match their saved bytes reports
+`sameModuleJavaDraftCallersAnalyzed: true`. The declaration option
+reports the saved declaration. Divergent declaration bytes and stale or
+out-of-scope authority are refused.
+
 Discover `kotlinDraftSameSourceSetTypeDefinition` in MAIN or
 `kotlinTestDraftSameSourceSetTypeDefinition` in TEST for references to a
 top-level Kotlin class, including its explicit primary constructor.
