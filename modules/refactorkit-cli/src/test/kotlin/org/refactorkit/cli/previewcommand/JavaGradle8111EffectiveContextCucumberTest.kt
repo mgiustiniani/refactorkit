@@ -136,6 +136,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-java-definition-includes-editor-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-java-references-include-editor-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-local-method-references-include-kotlin-callers or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-java-local-method-references-include-kotlin-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-draft-definition-resolves-a-saved-jvmstatic-companion or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-companion-navigation-uses-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-member-overloads or " +
@@ -3851,6 +3852,8 @@ class KotlinDraftAssistSteps {
                 return verifyKotlinJavaOverlayDefinition(warm = case.endsWith("-warm"), findUsages = true)
             "java-local-method-references-cold", "java-local-method-references-warm" ->
                 return verifyJavaLocalMethodReferences(warm = case.endsWith("-warm"))
+            "saved-java-local-method-references-cold", "saved-java-local-method-references-warm" ->
+                return verifyJavaLocalMethodReferences(warm = case.endsWith("-warm"), savedSources = true)
         }
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
         val testReferences = case.startsWith("test-references-")
@@ -6541,7 +6544,7 @@ class KotlinDraftAssistSteps {
         }
     }
 
-    private fun verifyJavaLocalMethodReferences(warm: Boolean) {
+    private fun verifyJavaLocalMethodReferences(warm: Boolean, savedSources: Boolean = false) {
         prepareSavedKotlinCycle()
         val module = if (maven) "app" else "lib"
         val pkg = if (maven) "pkg" else "fixture"
@@ -6573,7 +6576,9 @@ class KotlinDraftAssistSteps {
             val stringUse = /* 😀 */ viaScore("kotlin")
         """.trimIndent() + "\n"
         val kotlinDraft = "\n$kotlinSource"
-        for ((path, text) in mapOf(target to declaration, helper to input, caller to javaSource, kotlin to kotlinSource)) {
+        val targetOnDisk = if (savedSources) moved else declaration
+        val helperOnDisk = if (savedSources) editedInput else input
+        for ((path, text) in mapOf(target to targetOnDisk, helper to helperOnDisk, caller to javaSource, kotlin to kotlinSource)) {
             val file = root.resolve(path)
             Files.createDirectories(file.parent)
             Files.writeString(file, text)
@@ -6601,35 +6606,41 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive("available"), context["status"], context.toString())
             val features = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
                 .single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
-            assertEquals(JsonPrimitive(true), features["javaDraftLocalJavaOverlayReferences"])
+            val capability = if (savedSources) "javaSavedLocalJavaMethodReferences" else "javaDraftLocalJavaOverlayReferences"
+            assertEquals(JsonPrimitive(true), features[capability])
             fun query(
                 id: String, selection: JsonObject, documents: List<JsonObject>, enabled: Boolean,
                 declaration: Boolean = false, limit: Int = 20, expectedHash: String? = null,
             ): JsonObject {
                 val current = call("index.status")
                 val path = selection.getValue("path")
-                val anchor = documents.single { it["path"] == path }
+                val anchor = if (savedSources) null else documents.single { it["path"] == path }
                 return call("intelligence.query", buildJsonObject {
                     put("requestId", id); put("languageId", "java"); put("kind", "references"); put("path", path)
                     put("position", selection.getValue("range").jsonObject.getValue("start"))
-                    put("expectedSnapshotHash", snapshot); put("expectedIndexGeneration", current.getValue("generation"))
+                    put("expectedSnapshotHash", if (savedSources && expectedHash != null) JsonPrimitive(expectedHash) else snapshot)
+                    put("expectedIndexGeneration", current.getValue("generation"))
                     put("kotlinDefinitionToolchain", compiler); put("includeDeclaration", declaration); put("limit", limit)
-                    put("expectedDocumentVersion", anchor.getValue("version"))
-                    put("expectedDocumentSha256", digest(anchor.getValue("content").jsonPrimitive.content))
+                    if (anchor != null) {
+                        put("expectedDocumentVersion", anchor.getValue("version"))
+                        put("expectedDocumentSha256", digest(anchor.getValue("content").jsonPrimitive.content))
+                        expectedHash?.let { put("expectedOverlayHash", it) }
+                    }
                     if (enabled) put("includeSameModuleKotlinCallers", true)
-                    expectedHash?.let { put("expectedOverlayHash", it) }
                     put("javaContext", buildJsonObject {
                         put("sdkHome", compiler.getValue("jdkHome")); put("expectedContextHash", context.getValue("contextHash"))
                         put("contextSchemaVersion", context.getValue("schemaVersion"))
                     })
                     put("sourceAuthority", buildJsonObject {
-                        put("kind", "immutable-editor-overlay"); put("documents", JsonArray(documents))
+                        if (savedSources) put("kind", "saved-snapshot") else {
+                            put("kind", "immutable-editor-overlay"); put("documents", JsonArray(documents))
+                        }
                     })
                 })
             }
             fun check(
                 reply: JsonObject, docs: List<JsonObject>, expected: List<JsonObject>, descriptor: String,
-                textByPath: Map<String, String>, limit: Int = 20,
+                textByPath: Map<String, String>, limit: Int = 20, savedPath: String? = null,
             ) {
                 assertEquals(JsonPrimitive("ready"), reply["status"], reply.toString())
                 assertEquals(JsonPrimitive("java-jdt-bindings-v1"), reply["providerId"])
@@ -6652,6 +6663,12 @@ class KotlinDraftAssistSteps {
                     }
                 }, reply["referenceContentSha256"])
                 val capture = reply.getValue("sourceAuthority").jsonObject
+                if (savedPath != null) {
+                    assertEquals(buildJsonObject {
+                        put("kind", "saved-snapshot"); put("path", savedPath); put("contentSha256", digest(textByPath.getValue(savedPath)))
+                    }, capture)
+                    return
+                }
                 assertEquals(snapshot, capture["baseSnapshotHash"])
                 val expectedDocs = docs.map {
                     buildJsonObject {
@@ -6664,6 +6681,26 @@ class KotlinDraftAssistSteps {
             val javaCall = site(caller, javaSource, "answer()")
             val intDecl = site(target, moved, "score(int")
             val stringDecl = site(target, moved, "score(String")
+            if (savedSources) {
+                val savedAlias = site(kotlin, kotlinSource, "val stringUse", "viaScore")
+                val texts = mapOf(caller to javaSource, target to moved, kotlin to kotlinSource)
+                val ordinary = query("saved-ordinary", javaCall, emptyList(), enabled = false)
+                assertEquals(JsonPrimitive("semantic"), ordinary["completeness"])
+                assertEquals(JsonArray(listOf(javaCall)), ordinary["references"])
+                assertFalse("sameModuleJavaMethodReferencesAnalyzed" in ordinary)
+                val string = "(Ljava/lang/String;)I"
+                check(query("saved-call", javaCall, emptyList(), enabled = true), emptyList(),
+                    listOf(javaCall, savedAlias), string, texts, savedPath = caller)
+                check(query("saved-declaration", stringDecl, emptyList(), enabled = true, declaration = true), emptyList(),
+                    listOf(javaCall, stringDecl, savedAlias), string, texts, savedPath = target)
+                check(query("saved-limit", stringDecl, emptyList(), enabled = true, declaration = true, limit = 1), emptyList(),
+                    listOf(javaCall, stringDecl, savedAlias), string, texts, limit = 1, savedPath = target)
+                val refused = query("stale-saved", javaCall, emptyList(), enabled = true, expectedHash = "0".repeat(64))
+                assertEquals(JsonPrimitive("refused"), refused["status"], refused.toString())
+                assertEquals(JsonPrimitive("java.context.snapshotStale"), refused["error"]?.jsonObject?.get("code"))
+                assertFalse("references" in refused)
+                return@withSavedRefactoringDaemon
+            }
             val kotlinCall = site(kotlin, kotlinSource, "val intUse")
             val alias = site(kotlin, kotlinDraft, "val stringUse", "viaScore")
             val targetDoc = document(target, 10, moved)

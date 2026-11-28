@@ -292,7 +292,7 @@ object KotlinDraftAssist {
 
     internal fun localJavaMethodReferences(
         context: JavaBoundContext,
-        overlay: ImmutableEditorOverlay,
+        overlay: ImmutableEditorOverlay?,
         cursor: SourceLocation,
         snapshot: ProjectSnapshot,
         compiler: KotlinCompilerDiagnosticsResult.Available,
@@ -316,7 +316,7 @@ object KotlinDraftAssist {
                 .mapNotNull { it.methodJvmIdentity }
         } else compiler.externalCallableUsages.asSequence().filter { use ->
             use.propertyAccess == null && use.jvmDescriptor.startsWith("(") && use.callableName != "<init>" &&
-                selected(use.location) && draftCallAt(overlay, use.location)
+                selected(use.location) && overlay?.let { draftCallAt(it, use.location) } == true
         }.map { use ->
             JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, use.jvmOwner, use.callableName, use.jvmDescriptor)
         }
@@ -375,8 +375,8 @@ object KotlinDraftAssist {
         if (!selectedUse) return null
         val locations = kotlinUses + javaUses + listOfNotNull(declaration.takeIf { includeDeclaration })
         val references = referencePayload(snapshot, locations, limit, javaPaths) ?: return null
-        val provenance = hash(listOf(context.view.contextHash, overlay.overlayHash, compiler.attestation.snapshotHash,
-            compiler.attestation.buildProjectionHash, compiler.attestation.toolchainProjectionHash, javaOutputHash,
+        val provenance = hash(listOf(context.view.contextHash, overlay?.overlayHash ?: context.snapshot.hash,
+            compiler.attestation.snapshotHash, compiler.attestation.buildProjectionHash, compiler.attestation.toolchainProjectionHash, javaOutputHash,
             identity.toString(), declaration.toString()) + locations.map { it.toString() })
         return KotlinDraftAssistResult.Ready(
             references.copy(javaMethodIdentity = identity, javaMethodSourceNames = sourceNames), provenance, null,

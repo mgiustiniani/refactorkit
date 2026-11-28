@@ -82,6 +82,30 @@ object KotlinSavedJavaJvmStaticDefinitionService {
     ): KotlinSavedJavaJvmStaticDefinition? =
         resolve(context, cursor, toolchain, cancellation, overlay = null, references = true)
 
+    data class JavaSavedReferences(
+        val companion: KotlinSavedJavaJvmStaticDefinition?,
+        val localJavaMethod: KotlinDraftAssistResult.Ready?,
+    )
+
+    fun javaSavedReferences(
+        context: JavaBoundContext,
+        cursor: SourceLocation,
+        request: KotlinToolchainRequest,
+        cancellation: SemanticCancellationToken,
+        includeDeclaration: Boolean,
+        limit: Int,
+    ): JavaSavedReferences {
+        val toolchain = discover(request) ?: return JavaSavedReferences(null, null)
+        var localJavaMethod: KotlinDraftAssistResult.Ready? = null
+        val companion = resolve(context, cursor, toolchain, cancellation, overlay = null, references = true,
+            reportJavaBinaryCollision = true,
+        ) { snapshot, analysis, compiler, javaOutputHash ->
+            localJavaMethod = KotlinDraftAssist.localJavaMethodReferences(context, null, cursor, snapshot,
+                compiler, analysis, javaOutputHash, includeDeclaration, limit, javaCursor = true)
+        }
+        return JavaSavedReferences(companion, localJavaMethod)
+    }
+
     fun javaDraftReferences(
         context: JavaBoundContext,
         overlay: ImmutableEditorOverlay,

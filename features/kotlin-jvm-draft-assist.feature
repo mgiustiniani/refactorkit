@@ -880,3 +880,16 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Maven        | java-local-method-references-warm  |
       | Gradle multi | java-local-method-references-cold  |
       | Gradle multi | java-local-method-references-warm  |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-java-local-method-references-include-kotlin-callers
+  Scenario Outline: Saved Java local method references include Kotlin callers
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                     |
+      | Maven        | saved-java-local-method-references-cold  |
+      | Maven        | saved-java-local-method-references-warm  |
+      | Gradle multi | saved-java-local-method-references-cold  |
+      | Gradle multi | saved-java-local-method-references-warm  |
