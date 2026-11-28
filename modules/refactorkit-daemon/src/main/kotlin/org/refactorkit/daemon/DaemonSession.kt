@@ -4896,6 +4896,26 @@ class DaemonSession(
                         })
                     }
                 })
+                KotlinStandaloneScriptQuery.Kind.COMPLETION -> {
+                    put("incomplete", true)
+                    put("items", buildJsonArray { result.completions.forEach { item -> add(buildJsonObject {
+                        put("label", item.label); put("detail", item.detail); put("symbolKind", "function")
+                        put("insertText", item.insertText); put("insertTextFormat", "plain-text")
+                        put("replacementRange", rangeToJson(item.replacementRange))
+                        put("additionalTextEdits", JsonArray(emptyList())); put("commitCharacters", JsonArray(emptyList()))
+                    }) } })
+                }
+                KotlinStandaloneScriptQuery.Kind.SIGNATURE_HELP -> {
+                    val signature = checkNotNull(result.signature)
+                    put("activeSignature", 0)
+                    put("activeParameter", signature.activeParameter?.let(::JsonPrimitive) ?: JsonNull)
+                    put("signatures", buildJsonArray { add(buildJsonObject {
+                        put("label", signature.label)
+                        put("parameters", buildJsonArray { signature.parameters.forEach { parameter -> add(buildJsonObject {
+                            put("labelStart", parameter.start); put("labelEnd", parameter.end)
+                        }) } })
+                    }) })
+                }
                 KotlinStandaloneScriptQuery.Kind.OUTLINE -> {
                     put("symbols", buildJsonArray { result.symbols.forEach { symbol ->
                         add(buildJsonObject {
@@ -6086,7 +6106,9 @@ class DaemonSession(
                 mapOf("standaloneSavedDiagnostics" to true, "standaloneSavedDefinition" to true,
                     "standaloneDraftDiagnostics" to true, "standaloneDraftDefinition" to true,
                     "standaloneSavedOutline" to true, "standaloneDraftOutline" to true,
-                    "standaloneSavedHover" to true, "standaloneDraftHover" to true),
+                    "standaloneSavedHover" to true, "standaloneDraftHover" to true,
+                    "standaloneSavedCompletion" to true, "standaloneDraftCompletion" to true,
+                    "standaloneSavedSignatureHelp" to true, "standaloneDraftSignatureHelp" to true),
             ),
             DaemonMethodCapability("kotlin.semantic.stop", "experimental", true, false),
             DaemonMethodCapability(

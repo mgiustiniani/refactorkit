@@ -81,3 +81,9 @@ Feature: Kotlin script semantics fail closed by host context
     Given a saved standalone Kotlin script with local overloads and a body sentinel
     When the daemon outlines and explains standalone Kotlin script bindings
     Then the outline and hover attest the selected script bytes without evaluation
+
+  @cli-script-query @REQ-KOTLIN-MATRIX-001#standalone-script-completes-and-describes-local-calls
+  Scenario: Standalone script completes and describes local calls
+    Given a saved standalone Kotlin script with local overloads and a body sentinel
+    When the daemon completes and describes local standalone script calls
+    Then script assist attests the selected overload and buffer without evaluation

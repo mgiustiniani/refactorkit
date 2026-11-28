@@ -271,6 +271,86 @@ class KotlinStandaloneScriptSteps {
         }
     }
 
+    @When("the daemon completes and describes local standalone script calls")
+    fun readCallAssist() {
+        val completed = valid.replace("val seed: Int = 41", """
+            fun render(value: Int, add: Int): Int = value + add
+            fun render(text: String, count: Int): Int = text.length * count
+            val seed: Int = 41
+        """.trimIndent()).replace("answer(seed)", "render(seed, 1)")
+        valid = completed
+        val prefixScript = completed.replace("render(seed, 1)", "ren(seed, 1)")
+        Files.writeString(root.resolve("Demo.kts"), completed)
+        Files.writeString(root.resolve("Completion.kts"), prefixScript)
+        DaemonSession().use { daemon ->
+            val snapshot = daemon.dispatch("project.open", buildJsonObject {
+                put("root", root.toString()); put("resolveDependencies", false)
+            }).jsonObject.getValue("snapshotHash")
+            fun assist(kind: String, path: String, base: String, draft: String? = null, stale: Boolean = false): JsonObject {
+                val line = (draft ?: base).lineSequence().elementAt(5)
+                val column = if (kind == "completion") line.indexOf("ren") + 3 else line.lastIndexOf('1')
+                return daemon.dispatch("kotlin.script.query", buildJsonObject {
+                    put("requestId", "$kind-${draft != null}-$stale"); put("kind", kind); put("host", "standalone"); put("path", path)
+                    put("expectedSnapshotHash", snapshot); put("toolchain", toolchain); put("position", position(5, column))
+                    if (draft != null) {
+                        val buffer = ImmutableEditorOverlayDocument(Path.of(path), 12, draft)
+                        put("expectedBaseContentSha256", hash(base)); put("expectedDocumentSha256", hash(draft))
+                        put("expectedDocumentVersion", if (stale) 13 else 12)
+                        put("expectedOverlayHash", ImmutableEditorOverlay.computeHash(listOf(buffer)))
+                        put("sourceAuthority", buildJsonObject {
+                            put("kind", "immutable-editor-overlay")
+                            put("documents", buildJsonArray { add(buildJsonObject {
+                                put("path", path); put("version", 12); put("content", draft)
+                            }) })
+                        })
+                    } else {
+                        put("sourceAuthority", buildJsonObject {
+                            put("kind", "saved-snapshot"); put("path", path); put("contentSha256", hash(base))
+                        })
+                    }
+                }).jsonObject
+            }
+            val prefixDraft = prefixScript.replace("ren(seed, 1)", "ren(\"x\", 1)")
+            val completedDraft = completed.replace("render(seed, 1)", "render(\"x\", 1)")
+            draftReads = mapOf(
+                "completion-saved" to assist("completion", "Completion.kts", prefixScript),
+                "completion-draft" to assist("completion", "Completion.kts", prefixScript, prefixDraft),
+                "stale" to assist("completion", "Completion.kts", prefixScript, prefixDraft, stale = true),
+                "signature-saved" to assist("signatureHelp", "Demo.kts", completed),
+                "signature-draft" to assist("signatureHelp", "Demo.kts", completed, completedDraft),
+            )
+        }
+    }
+
+    @Then("script assist attests the selected overload and buffer without evaluation")
+    fun attestCallAssist() {
+        fun ready(key: String) = draftReads.getValue(key).also {
+            assertEquals(JsonPrimitive("ready"), it["status"], it.toString())
+        }
+        for ((mode, params) in listOf(
+            "saved" to listOf("value: kotlin.Int", "add: kotlin.Int"),
+            "draft" to listOf("text: kotlin.String", "count: kotlin.Int"),
+        )) {
+            val expected = "fun render(${params.joinToString(", ")}): kotlin.Int"
+            val completion = ready("completion-$mode")
+            val item = completion.getValue("items").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive(true), completion["incomplete"])
+            assertEquals(JsonPrimitive("render"), item["insertText"])
+            assertEquals(JsonPrimitive(expected), item["detail"])
+            val signature = ready("signature-$mode")
+            assertEquals(JsonPrimitive(1), signature["activeParameter"])
+            val selected = signature.getValue("signatures").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive(expected), selected["label"])
+            assertEquals(params, selected.getValue("parameters").jsonArray.map { parameter ->
+                val bounds = parameter.jsonObject
+                expected.substring(bounds.getValue("labelStart").toString().toInt(), bounds.getValue("labelEnd").toString().toInt())
+            })
+        }
+        assertEquals(JsonPrimitive("kotlin.scriptOverlayStale"), draftReads["stale"]?.get("error")?.jsonObject?.get("code"))
+        assertEquals(valid, Files.readString(root.resolve("Demo.kts")))
+        assertFalse(Files.exists(root.resolve("body-executed")))
+    }
+
     @After
     fun cleanup() {
         if (::root.isInitialized) root.toFile().deleteRecursively()

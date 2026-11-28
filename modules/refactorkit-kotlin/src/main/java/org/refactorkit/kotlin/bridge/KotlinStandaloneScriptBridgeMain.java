@@ -74,7 +74,7 @@ public final class KotlinStandaloneScriptBridgeMain {
     }
 
     private static String inspect(String[] args) throws IOException {
-        if (args.length != 8 || !args[0].matches("[0-9a-f]{64}") || !"--".equals(args[2])) {
+        if ((args.length != 8 && args.length != 9) || !args[0].matches("[0-9a-f]{64}") || !"--".equals(args[2])) {
             throw new IllegalArgumentException("Invalid script worker request");
         }
         Path root = Paths.get(args[1]).toRealPath();
@@ -90,7 +90,9 @@ public final class KotlinStandaloneScriptBridgeMain {
         boolean definition = "definition".equals(args[7]);
         boolean hover = "hover".equals(args[7]);
         boolean outline = "outline".equals(args[7]);
-        if (!definition && !hover && !outline && !"diagnostics".equals(args[7])) {
+        boolean assist = "completion".equals(args[7]) || "signatureHelp".equals(args[7]);
+        if ((assist ? args.length != 9 : args.length != 8) ||
+            (!definition && !hover && !outline && !assist && !"diagnostics".equals(args[7]))) {
             throw new IllegalArgumentException("Invalid script query kind");
         }
 
@@ -116,6 +118,8 @@ public final class KotlinStandaloneScriptBridgeMain {
             StringBuilder response = new StringBuilder("READY\t").append(args[0]).append('\n');
             Collection<PsiErrorElement> syntax = PsiTreeUtil.collectElementsOfType(parsed, PsiErrorElement.class);
             if (!syntax.isEmpty()) {
+                if (assist) return "REFUSED\t" + ("completion".equals(args[7]) ?
+                    "kotlin.scriptCompletionUnavailable" : "kotlin.scriptSignatureHelpUnavailable") + "\n";
                 if (syntax.size() > MAX_DIAGNOSTICS) return "REFUSED\tkotlin.scriptEvidenceLimit\n";
                 syntax.forEach(error -> diagnostic(response, "SYNTAX", "ERROR", error.getTextRange(), error.getErrorDescription()));
                 return response.toString();
@@ -132,6 +136,16 @@ public final class KotlinStandaloneScriptBridgeMain {
             FirKotlinToJvmBytecodeCompiler.FrontendContextForMultiChunkMode context = new FirKotlinToJvmBytecodeCompiler.FrontendContextForMultiChunkMode(
                 project, environment, configuration, environment.getProject());
             FirKotlinToJvmBytecodeCompiler frontend = FirKotlinToJvmBytecodeCompiler.INSTANCE;
+            if (assist) {
+                int cursor = Integer.parseInt(args[8]);
+                return KotlinStandaloneScriptAssist.inspect(args[0], environment.getSourceFiles().get(0), args[7], cursor, input -> {
+                    PendingDiagnosticsCollectorWithSuppress trialReporter =
+                        frontend.createPendingReporter(MessageCollector.Companion.getNONE());
+                    FirResult trial = frontend.runFrontend(context, Collections.singletonList(input), trialReporter,
+                        "refactorkit-script", Collections.emptyList());
+                    return trialReporter.getHasErrors() ? null : trial;
+                });
+            }
             PendingDiagnosticsCollectorWithSuppress reporter = frontend.createPendingReporter(MessageCollector.Companion.getNONE());
             FirResult result = frontend.runFrontend(context, environment.getSourceFiles(), reporter, "refactorkit-script",
                 Collections.emptyList());

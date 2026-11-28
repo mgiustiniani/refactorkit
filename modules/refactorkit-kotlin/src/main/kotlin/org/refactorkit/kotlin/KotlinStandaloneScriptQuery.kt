@@ -35,10 +35,16 @@ object KotlinStandaloneScriptQuery {
 
     enum class Kind(val wire: String, val needsPosition: Boolean = false) {
         DIAGNOSTICS("diagnostics"), DEFINITION("definition", true), OUTLINE("outline"), HOVER("hover", true),
+        COMPLETION("completion", true), SIGNATURE_HELP("signatureHelp", true);
+
+        val isCallAssist: Boolean get() = this == COMPLETION || this == SIGNATURE_HELP
     }
 
     data class OutlineSymbol(val name: String, val kind: String, val range: SourceRange)
     data class Hover(val text: String, val range: SourceRange)
+    data class Completion(val label: String, val detail: String, val insertText: String, val replacementRange: SourceRange)
+    data class ParameterLabel(val start: Int, val end: Int)
+    data class Signature(val label: String, val parameters: List<ParameterLabel>, val activeParameter: Int?)
 
     data class Request(
         val kind: Kind,
@@ -76,6 +82,8 @@ object KotlinStandaloneScriptQuery {
             val symbols: List<OutlineSymbol> = emptyList(),
             val truncated: Boolean = false,
             val hover: Hover? = null,
+            val completions: List<Completion> = emptyList(),
+            val signature: Signature? = null,
         ) : Result
         data class Refused(val code: String, val message: String) : Result
     }
@@ -146,9 +154,9 @@ object KotlinStandaloneScriptQuery {
                 val file = overlay.toOverlayPath(request.path) ?: return unavailable()
                 val compiler = KotlinCompilerDiagnostics(toolchain, KotlinCompilerDiagnostics.REQUEST_TIMEOUT_MILLIS,
                     KotlinStandaloneScriptBridgeMain::class.java)
+                val arguments = listOf(file, toolchain.jdkHome, stdlib, scriptRuntime).map(Path::toString) + request.kind.wire
                 val payload = compiler.standaloneScriptWorker(contextHash, overlay,
-                    listOf(file, toolchain.jdkHome, stdlib, scriptRuntime).map(Path::toString) + request.kind.wire,
-                    cancellation)
+                    if (request.kind.isCallAssist) arguments + requireNotNull(selected).toString() else arguments, cancellation)
                 if (cancellation.isCancellationRequested()) return cancelled()
                 if (payload == null || overlay.verifySourcesUnchanged().isNotEmpty()) return unavailable()
                 parse(payload, contextHash, logicalText, request, selected)
@@ -176,8 +184,13 @@ object KotlinStandaloneScriptQuery {
                 "kotlin.scriptDirectiveUnsupported", "File-level scripting directives require a qualified script host",
             )
             "REFUSED\tkotlin.scriptEvidenceLimit" -> return evidenceLimit()
+            "REFUSED\tkotlin.scriptCompletionUnavailable" -> return bindingUnavailable(Kind.COMPLETION)
+            "REFUSED\tkotlin.scriptSignatureHelpUnavailable" -> return bindingUnavailable(Kind.SIGNATURE_HELP)
             "READY\t$contextHash" -> Unit
             else -> return unavailable()
+        }
+        if (request.kind.isCallAssist) {
+            return parseCallAssist(lines.drop(1), contextHash, text, request.kind, requireNotNull(selected))
         }
         val diagnostics = mutableListOf<ScriptDiagnostic>()
         val destinations = mutableSetOf<SourceLocation>()
@@ -245,6 +258,41 @@ object KotlinStandaloneScriptQuery {
         return Result.Ready(contextHash, emptyList(), definition)
     }
 
+    private fun parseCallAssist(rows: List<String>, contextHash: String, text: String, kind: Kind, selected: Int): Result {
+        if (kind == Kind.COMPLETION) {
+            if (rows.size > 8) return unavailable()
+            val items = rows.map { row ->
+                val fields = row.split('\t')
+                if (fields.size != 6 || fields[0] != "C" || fields[2].toIntOrNull() != selected) return unavailable()
+                val replacement = range(text, fields[1], fields[2]) ?: return unavailable()
+                val prefix = text.substring(fields[1].toInt(), selected)
+                val name = fields[3]
+                val insertion = fields[5]
+                if (prefix.isEmpty() || !name.startsWith(prefix) || insertion != name && insertion != "$name()") return unavailable()
+                val detail = decodeLabel(fields[4]) ?: return unavailable()
+                Completion(name, detail, insertion, replacement)
+            }
+            if (items.distinctBy(Completion::label).size != items.size) return unavailable()
+            return Result.Ready(contextHash, emptyList(), null, completions = items)
+        }
+        val fields = rows.singleOrNull()?.split('\t') ?: return unavailable()
+        if (fields.size !in 3..131 || fields[0] != "P" || fields.size % 2 != 1) return unavailable()
+        val active = fields[1].toIntOrNull() ?: return unavailable()
+        val label = decodeLabel(fields[2]) ?: return unavailable()
+        val parameters = fields.drop(3).chunked(2).map { (first, second) ->
+            val start = first.toIntOrNull()?.takeIf { it in 0 until label.length } ?: return unavailable()
+            val end = second.toIntOrNull()?.takeIf { it in (start + 1)..label.length } ?: return unavailable()
+            ParameterLabel(start, end)
+        }
+        if (parameters.zipWithNext().any { (left, right) -> left.end >= right.start } ||
+            (if (parameters.isEmpty()) active != -1 else active !in parameters.indices)
+        ) return unavailable()
+        return Result.Ready(contextHash, emptyList(), null, signature = Signature(label, parameters, active.takeIf { it >= 0 }))
+    }
+
+    private fun decodeLabel(value: String): String? = runCatching { Base64.getDecoder().decode(value).toString(Charsets.UTF_8) }
+        .getOrNull()?.takeIf { it.isNotBlank() && it.length <= KotlinCompilerDiagnostics.MAX_MESSAGE_CHARS }
+
     private fun range(text: String, start: String, end: String): SourceRange? {
         val from = start.toIntOrNull()?.takeIf { it in 0..text.length } ?: return null
         val to = end.toIntOrNull()?.takeIf { it in from..text.length } ?: return null
@@ -299,8 +347,11 @@ object KotlinStandaloneScriptQuery {
     private fun unavailable() = Result.Refused("kotlin.scriptAnalysisUnavailable", "Standalone Kotlin script analysis is unavailable")
     private fun evidenceLimit() = Result.Refused("kotlin.scriptEvidenceLimit", "Standalone Kotlin script evidence exceeded its limit")
     private fun toolchainUnavailable() = Result.Refused("kotlin.scriptToolchainUnavailable", "The explicit standalone Kotlin compiler toolchain is unavailable")
-    private fun bindingUnavailable(kind: Kind) = if (kind == Kind.HOVER) {
-        Result.Refused("kotlin.scriptHoverUnavailable", "No unique local binding was proven for this script position")
-    } else definitionUnavailable()
+    private fun bindingUnavailable(kind: Kind) = when (kind) {
+        Kind.HOVER -> Result.Refused("kotlin.scriptHoverUnavailable", "No unique local binding was proven for this script position")
+        Kind.COMPLETION -> Result.Refused("kotlin.scriptCompletionUnavailable", "No qualified local function prefix was found at this position")
+        Kind.SIGNATURE_HELP -> Result.Refused("kotlin.scriptSignatureHelpUnavailable", "No unique local positional call was proven at this position")
+        else -> definitionUnavailable()
+    }
     private fun definitionUnavailable() = Result.Refused("kotlin.scriptDefinitionUnavailable", "No unique local declaration was proven for this script position")
 }
