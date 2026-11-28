@@ -81,6 +81,7 @@ import org.refactorkit.core.SourceRange
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolId
 import org.refactorkit.core.TransactionLog
+import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JavaBoundReadResult
 import org.refactorkit.jvm.KotlinUpstreamDefinition
@@ -3142,7 +3143,18 @@ class DaemonSession(
             },
         )) + (if (result.memberFunction) mapOf(
             "renameTargetKind" to JsonPrimitive("function"), "functionDeclarationKind" to JsonPrimitive("member"),
-        ) else emptyMap()) + (result.privatePropertyKind?.let {
+        ) else emptyMap()) + (result.extensionBindings?.let { bindings ->
+            fun identity(value: JdtJavaJvmIdentity) = buildJsonObject {
+                put("kind", "callable")
+                put("ownerBinaryName", value.ownerBinaryName); put("memberName", value.memberName); put("descriptor", value.descriptor)
+            }
+            mapOf(
+                "renameTargetKind" to JsonPrimitive("function"), "functionDeclarationKind" to JsonPrimitive("top-level-extension"),
+                "jvmCallableBindings" to buildJsonObject {
+                    put("before", identity(bindings.before)); put("after", identity(bindings.after))
+                },
+            )
+        } ?: emptyMap()) + (result.privatePropertyKind?.let {
             mapOf(
                 "renameTargetKind" to JsonPrimitive("property"),
                 "propertyDeclarationKind" to JsonPrimitive(when {
@@ -6238,6 +6250,7 @@ class DaemonSession(
                 KotlinSavedPrivateRename.READ_WRITE_PROPERTY_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_READ_WRITE_PROPERTY_CAPABILITY to true,
                 KotlinSavedPrivateRename.MEMBER_FUNCTION_CAPABILITY to true,
+                KotlinSavedPrivateRename.EXTENSION_FUNCTION_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_MEMBER_FUNCTION_CAPABILITY to true,
                 KotlinSavedPrivateRename.MEMBER_PROPERTY_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_MEMBER_PROPERTY_CAPABILITY to true,
@@ -6305,6 +6318,7 @@ class DaemonSession(
                 KotlinSavedPrivateRename.READ_WRITE_PROPERTY_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_READ_WRITE_PROPERTY_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.MEMBER_FUNCTION_APPLY_CAPABILITY to true,
+                KotlinSavedPrivateRename.EXTENSION_FUNCTION_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_MEMBER_FUNCTION_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.MEMBER_PROPERTY_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_MEMBER_PROPERTY_APPLY_CAPABILITY to true,

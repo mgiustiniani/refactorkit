@@ -23,6 +23,8 @@ import org.refactorkit.core.WorkspaceEditIdentity
 import org.refactorkit.core.WorkspaceEditSimulator
 import org.refactorkit.core.owningBuildSourceRoots
 import org.refactorkit.java.JavaBoundContext
+import org.refactorkit.java.JdtJavaJvmIdentity
+import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.kotlin.KotlinCompilerDeclarationEvidence
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinCompilerPropertyAccess
@@ -33,6 +35,8 @@ import java.nio.file.Path
 import java.security.MessageDigest
 
 enum class KotlinSavedPublicJvmTargetKind(val protocolId: String) { FUNCTION("function"), TYPE("type"), PROPERTY("property") }
+
+data class KotlinExtensionRenameBindings(val before: JdtJavaJvmIdentity, val after: JdtJavaJvmIdentity)
 
 sealed interface KotlinSavedPrivateRenameResult {
     data class Ready(
@@ -46,6 +50,7 @@ sealed interface KotlinSavedPrivateRenameResult {
         val provenNamedArgumentTokenCount: Int? = null,
         val jvmAccessorBindings: List<KotlinPublicJvmAccessorBinding> = emptyList(),
         val memberFunction: Boolean = false,
+        val extensionBindings: KotlinExtensionRenameBindings? = null,
     ) : KotlinSavedPrivateRenameResult
     data class Refused(val code: String, val message: String) : KotlinSavedPrivateRenameResult
 }
@@ -93,12 +98,16 @@ object KotlinSavedPrivateRename {
     const val MEMBER_FUNCTION_APPLY_CAPABILITY = "kotlinSavedPrivateMemberFunctionRenameVerifiedApply"
     const val TEST_MEMBER_FUNCTION_CAPABILITY = "kotlinSavedTestPrivateMemberFunctionCursorRename"
     const val TEST_MEMBER_FUNCTION_APPLY_CAPABILITY = "kotlinSavedTestPrivateMemberFunctionRenameVerifiedApply"
+    const val EXTENSION_FUNCTION_CAPABILITY = "kotlinSavedPrivateExtensionFunctionCursorRename"
+    const val EXTENSION_FUNCTION_APPLY_CAPABILITY = "kotlinSavedPrivateExtensionFunctionRenameVerifiedApply"
     const val REBIND_CAPABILITY = "kotlinSavedPrivateRenameLeaseRebind"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedPrivateRenameToolchain"
     private const val GATE = "kotlin-saved-private-function-rename-v1"
     private const val OPERATION = "renameSymbol"
     private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]{0,127}")
     private val plainPrivateHeader = Regex("""private\s+fun\s+""")
+    private val privateExtensionHeader = Regex("""private\s+fun\s+(?:kotlin\.)?(String|Int)\s*\.\s*""")
+    private val extensionParameters = Regex("""\s*\(\s*(?:([A-Za-z_][A-Za-z_0-9]*)\s*:\s*(?:kotlin\.)?Int\s*)?\)""")
     private val plainPrivateMemberHeader = Regex("""private\s+fun\s+(?:/\*(?:[^*]|\*(?!/))*\*/\s*)*""")
     private val plainClassHeader = Regex("""(?:(?:public|internal|private)\s+)?class\s+""")
     private val fileAnnotation = Regex("""@\s*file\s*:""")
@@ -170,13 +179,18 @@ object KotlinSavedPrivateRename {
             )
         } else null
         val memberFunction = selection.kind == Symbol.Kind.FUNCTION && !evidence.isTopLevelFunction
+        val extensionFunction = selection.kind == Symbol.Kind.FUNCTION && evidence.isTopLevelFunction && evidence.hasExtensionReceiver
+        val scopedFunction = memberFunction || extensionFunction
         if (selection.kind != Symbol.Kind.VARIABLE && propertyKind == null) {
             val function = if (selection.kind == Symbol.Kind.FUNCTION) selection else {
                 declaringFunction(compiler, selection, evidence) ?: return unsupported()
             }
             val functionEvidence = compiler.declarations[function.id] ?: return unavailable()
-            val plain = if (memberFunction) plainMemberFunction(compiler, function, functionEvidence, text)
-                else plainFunction(function, functionEvidence, text)
+            val plain = when {
+                memberFunction -> plainMemberFunction(compiler, function, functionEvidence, text)
+                extensionFunction -> testScope == null && plainExtensionFunction(function, functionEvidence, text)
+                else -> plainFunction(function, functionEvidence, text)
+            }
             if (!plain) return unsupported()
             if (selection.kind == Symbol.Kind.PARAMETER) {
                 val callableReference = Regex("::\\s*${Regex.escape(function.name)}\\b")
@@ -187,13 +201,13 @@ object KotlinSavedPrivateRename {
                 }) return incomplete()
             }
         }
-        val bindingPath = path.takeIf { testScope != null || propertyKind != null || memberFunction }
+        val bindingPath = path.takeIf { testScope != null || propertyKind != null || scopedFunction }
         fun collectBindings(
             snapshot: ProjectSnapshot,
             analysis: KotlinCompilerDiagnosticsResult.Available,
             name: String,
             parameter: Pair<SymbolId, SymbolId>?,
-        ) = bindings(snapshot, analysis, name, bindingPath, parameter, includeCallableReferences = memberFunction)
+        ) = bindings(snapshot, analysis, name, bindingPath, parameter, includeCallableReferences = scopedFunction)
         val oldName = selection.name
         if (oldName == newName) return refused("kotlin.renameNoChange", "Kotlin rename target is unchanged")
         val newToken = token(newName)
@@ -215,20 +229,22 @@ object KotlinSavedPrivateRename {
             (selection.kind == Symbol.Kind.FUNCTION && usages.any { !isDirectCall(it, path, text) })
         ) return incomplete()
 
-        fun memberEvidenceMatches(
+        fun scopedFunctionEvidenceMatches(
             analysis: KotlinCompilerDiagnosticsResult.Available,
             target: Symbol,
             source: String,
             expectedUses: Set<SourceLocation>,
         ): Boolean {
-            if (!memberFunction) return true
+            if (!scopedFunction) return true
             val declaration = analysis.declarations[target.id] ?: return false
-            if (!plainMemberFunction(analysis, target, declaration, source)) return false
+            val shapeMatches = if (extensionFunction) plainExtensionFunction(target, declaration, source)
+                else plainMemberFunction(analysis, target, declaration, source)
+            if (!shapeMatches) return false
             val references = analysis.callableReferences ?: return false
             if (references.any { it.targetId == target.id || (it.targetId == null && it.location.path == path) }) return false
             return analysis.usages.filter { it.targetId == target.id }.map { it.location }.toSet() == expectedUses
         }
-        if (!memberEvidenceMatches(compiler, selection, text, usages)) return incomplete()
+        if (!scopedFunctionEvidenceMatches(compiler, selection, text, usages)) return incomplete()
 
         val propertyAccesses = propertyKind?.let { kind ->
             propertyAccessesForRename(compiler, selection.id, kind)
@@ -280,10 +296,10 @@ object KotlinSavedPrivateRename {
         ): Boolean = propertyKind == null ||
             (propertyAccessesForRename(compiler, target.id, propertyKind) == accesses &&
                 (constructorProof == null || constructorProperty(compiler, target, source) == constructorProof))
-        val stagedMemberUses = if (memberFunction) usages.map { moved(it, newName.length) }.toSet() else emptySet()
+        val stagedScopedUses = if (scopedFunction) usages.map { moved(it, newName.length) }.toSet() else emptySet()
         if (collectBindings(staged, after, oldName, stagedPair) != expectedOld ||
             collectBindings(staged, after, newName, stagedPair) != expectedNew ||
-            !memberEvidenceMatches(after, renamed, stagedText, stagedMemberUses) ||
+            !scopedFunctionEvidenceMatches(after, renamed, stagedText, stagedScopedUses) ||
             !propertyEvidenceMatches(after, renamed, stagedText, stagedAccesses, stagedConstructorProperty)
         ) return incomplete()
 
@@ -298,7 +314,7 @@ object KotlinSavedPrivateRename {
                 "javaContextHash" to context.view.contextHash,
                 "javaContextSchemaVersion" to context.contextSchemaVersion,
                 TOOLCHAIN_ATTRIBUTE to toolchain.provenance.projectionHash,
-            ) + (if (testScope != null || propertyKind != null || memberFunction) KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(before) else emptyMap()),
+            ) + (if (testScope != null || propertyKind != null || scopedFunction) KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(before) else emptyMap()),
         )
         val gate = DiagnosticsGate.authoritative(GATE, AuthoritativeDiagnosticsProvider { candidate ->
             context.authority.requireCurrent()
@@ -307,11 +323,11 @@ object KotlinSavedPrivateRename {
             val proven = replay != null && when (candidate.hash) {
                 before.hash -> collectBindings(candidate, replay, oldName, originalPair) == oldBindings &&
                     collectBindings(candidate, replay, newName, originalPair) == emptyMap<SourceLocation, SymbolId>() &&
-                    memberEvidenceMatches(replay, selection, text, usages) &&
+                    scopedFunctionEvidenceMatches(replay, selection, text, usages) &&
                     propertyEvidenceMatches(replay, selection, text, propertyAccesses, constructorProperty)
                 staged.hash -> collectBindings(candidate, replay, oldName, stagedPair) == expectedOld &&
                     collectBindings(candidate, replay, newName, stagedPair) == expectedNew &&
-                    memberEvidenceMatches(replay, renamed, stagedText, stagedMemberUses) &&
+                    scopedFunctionEvidenceMatches(replay, renamed, stagedText, stagedScopedUses) &&
                     propertyEvidenceMatches(replay, renamed, stagedText, stagedAccesses, stagedConstructorProperty)
                 else -> false
             }
@@ -321,6 +337,10 @@ object KotlinSavedPrivateRename {
             check(proven) { "kotlin.renameEvidenceChanged: Kotlin rename bindings no longer match the preview" }
             AuthoritativeDiagnosticsEvaluation(candidate, emptyList())
         })
+        val extensionBindings = if (extensionFunction) KotlinExtensionRenameBindings(
+            JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, evidence.jvmOwner, evidence.jvmName, evidence.jvmDescriptor),
+            JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, renamedEvidence.jvmOwner, renamedEvidence.jvmName, renamedEvidence.jvmDescriptor),
+        ) else null
         return KotlinSavedPrivateRenameResult.Ready(PatchPlan(
             operation = OPERATION, status = PatchStatus.PREVIEW, snapshotHash = before.hash, confidence = 1.0,
             requiresUserApproval = true, summary = "Rename private Kotlin ${selection.kind.name.lowercase()} '$oldName' to '$newName' across ${sorted.size} proven tokens.",
@@ -330,6 +350,7 @@ object KotlinSavedPrivateRename {
             provenReadWriteTokenCount = propertyAccesses?.values?.count { it == KotlinCompilerPropertyAccess.READ_WRITE } ?: 0,
             provenNamedArgumentTokenCount = constructorProperty?.namedArguments?.size,
             memberFunction = memberFunction,
+            extensionBindings = extensionBindings,
         )
     }
 
@@ -492,6 +513,25 @@ object KotlinSavedPrivateRename {
         val start = TextEdits.offsetOf(text, declaration.start)
         val name = TextEdits.offsetOf(text, symbol.location.range.start)
         return start <= name && plainPrivateHeader.matches(text.substring(start, name))
+    }
+
+    private fun plainExtensionFunction(
+        function: Symbol, evidence: KotlinCompilerDeclarationEvidence, text: String,
+    ): Boolean {
+        if (!identifier.matches(function.name) || evidence.visibility != KotlinDeclarationVisibility.PRIVATE ||
+            !evidence.isTopLevelFunction || !evidence.hasExtensionReceiver || evidence.isSuspendFunction ||
+            evidence.hasJvmNameEffect || evidence.jvmName != function.name || evidence.jvmOwner.isBlank() ||
+            evidence.bodyRange == null || fileAnnotation.containsMatchIn(text)
+        ) return false
+        val declaration = evidence.declarationRange ?: return false
+        val start = TextEdits.offsetOf(text, declaration.start)
+        val name = TextEdits.offsetOf(text, function.location.range.start)
+        if (start > name) return false
+        val header = privateExtensionHeader.matchEntire(text.substring(start, name)) ?: return false
+        val signature = extensionParameters.matchAt(text, TextEdits.offsetOf(text, function.location.range.end)) ?: return false
+        val receiver = if (header.groupValues[1] == "String") "Ljava/lang/String;" else "I"
+        val argument = if (signature.groups[1] == null) "" else "I"
+        return evidence.jvmDescriptor == "($receiver$argument)I"
     }
 
     private fun plainMemberFunction(

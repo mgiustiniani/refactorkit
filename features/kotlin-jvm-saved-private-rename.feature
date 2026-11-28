@@ -319,3 +319,14 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | build  |
       | Maven  |
       | Gradle |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-extension
+  Scenario Outline: Saved Kotlin cursor renames a private extension
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When a saved Kotlin function rename is requested with "private extension function"
+    Then only the compiler-closed rename can apply and roll back exactly
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |
