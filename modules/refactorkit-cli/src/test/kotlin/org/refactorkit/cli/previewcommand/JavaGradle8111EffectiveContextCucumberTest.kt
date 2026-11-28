@@ -133,6 +133,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-companion-references-include-kotlin-and-java-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-companion-references-include-kotlin-and-java-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-companion-definition-includes-kotlin-and-java-drafts or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-java-definition-includes-editor-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-draft-definition-resolves-a-saved-jvmstatic-companion or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-companion-navigation-uses-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-member-overloads or " +
@@ -1907,10 +1908,10 @@ class KotlinDraftAssistSteps {
                 })
             })
         }
-        fun ready(args: JsonObject, marker: String, descriptor: String) {
+        fun ready(args: JsonObject, marker: String, descriptor: String, target: String = java, captured: Boolean = false) {
             val response = call("intelligence.query", args)
             assertEquals(JsonPrimitive("ready"), response["status"], response.toString())
-            assertEquals(JsonPrimitive("local-java-saved"), response["definitionOrigin"])
+            assertEquals(JsonPrimitive(if (captured) "local-java-draft" else "local-java-saved"), response["definitionOrigin"])
             assertFalse("draftMainDependencyScope" in response)
             assertEquals(expectedTestEvidence?.let { JsonPrimitive("test") }, response["sourceSetKind"])
             assertEquals(expectedTestEvidence?.let(::JsonPrimitive), response["javaEvidence"])
@@ -1918,17 +1919,17 @@ class KotlinDraftAssistSteps {
                 put("kind", "callable"); put("ownerBinaryName", "$pkg.$owner"); put("memberName", "fromJava")
                 put("descriptor", descriptor)
             }, response["jvmIdentity"])
-            assertEquals(buildJsonObject { put(javaPath, sha(java.toByteArray(Charsets.UTF_8))) },
+            assertEquals(buildJsonObject { put(javaPath, sha(target.toByteArray(Charsets.UTF_8))) },
                 response["definitionContentSha256"])
             val location = response.getValue("locations").jsonArray.single().jsonObject
             assertEquals(JsonPrimitive(javaPath), location["path"])
-            val lines = java.lines()
+            val lines = target.lines()
             val row = lines.indexOfFirst { marker in it }
             val column = lines[row].indexOf("fromJava")
             assertEquals(buildJsonObject {
                 put("start", position(column, row)); put("end", position(column + "fromJava".length, row))
             }, location["range"])
-            val document = response.getValue("sourceAuthority").jsonObject.getValue("documents").jsonArray.single().jsonObject
+            val document = response.getValue("sourceAuthority").jsonObject.getValue("documents").jsonArray.single { it.jsonObject["path"] == JsonPrimitive(kotlinPath) }.jsonObject
             assertEquals(JsonPrimitive(kotlinPath), document["path"])
             assertEquals(args["expectedDocumentVersion"], document["version"])
             assertEquals(args["expectedDocumentSha256"], document["contentSha256"])
@@ -1945,8 +1946,13 @@ class KotlinDraftAssistSteps {
             assertFalse("locations" in refusal)
         }
         val dirty = request("$owner.fromJava()", "fromJava", 10, dirtyJava = true)
-        val rejected = runCatching { call("intelligence.query", dirty) }.exceptionOrNull() as? JsonRpcException
-        assertEquals(JsonRpcErrorCodes.INVALID_PARAMS, rejected?.code)
+        if (expectedTestEvidence == null) {
+            ready(dirty, "String fromJava()", "()Ljava/lang/String;", "// dirty\n$java", captured = true)
+        } else {
+            val rejected = call("intelligence.query", dirty)
+            assertEquals(JsonPrimitive("refused"), rejected["status"], rejected.toString())
+            assertEquals(JsonPrimitive("kotlin.draftSourceSetScopeUnavailable"), rejected["error"]?.jsonObject?.get("code"))
+        }
         ready(initial, "String fromJava()", "()Ljava/lang/String;")
     }
 
@@ -3837,6 +3843,8 @@ class KotlinDraftAssistSteps {
                     javaDraftReferences = true, javaMixedCursor = true, javaMixedDefinition = true,
                 )
             "main-java-draft-jvmstatic-definition" -> return verifySavedJavaJvmStaticDefinition(draftMode = true)
+            "kotlin-java-overlay-definition-cold", "kotlin-java-overlay-definition-warm" ->
+                return verifyKotlinJavaOverlayDefinition(warm = case.endsWith("-warm"))
         }
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
         val testReferences = case.startsWith("test-references-")
@@ -6352,6 +6360,120 @@ class KotlinDraftAssistSteps {
     @When("the daemon resolves saved Java accessors to their upstream Kotlin property")
     fun defineUpstreamKotlinPropertyFromJava() = renamePublicJvmProperties(downstream = true, javaNavigation = true)
 
+    private fun verifyKotlinJavaOverlayDefinition(warm: Boolean) {
+        prepareSavedKotlinCycle()
+        val module = if (maven) "app" else "lib"
+        val pkg = if (maven) "pkg" else "fixture"
+        val javaRoot = "$module/src/main/java/$pkg"
+        val kotlin = "$module/src/main/kotlin/$pkg/OverlayUse.kt"
+        val helper = "$javaRoot/DraftInput.java"
+        val target = "$javaRoot/OverloadTarget.java"
+        val foreign = "$module/src/test/java/$pkg/Outside.java"
+        val caller = "package $pkg\nval answer = /* 😀 */ OverloadTarget.score(DraftInput.input())\n"
+        val callerDraft = caller + "val draftOnly = 0\n"
+        val input = "package $pkg; public class DraftInput { public static int input() { return 41; } }\n"
+        val editedInput = input.replace("int input() { return 41;", "String input() { return \"four\";")
+        val declaration = """
+            package $pkg;
+            public class OverloadTarget {
+                public static int score(int value) { return value + 1; }
+                public static int score(String value) { return value.length(); }
+            }
+        """.trimIndent() + "\n"
+        val moved = declaration.replace("public static int score(String", "\n\n    public static int /* 😀 */ score(String")
+        val outside = "package $pkg; class Outside {}\n"
+        for ((path, contents) in mapOf(kotlin to caller, helper to input, target to declaration, foreign to outside)) {
+            val file = root.resolve(path)
+            Files.createDirectories(file.parent)
+            Files.writeString(file, contents)
+        }
+        if (warm) compileJvmStaticMain("OverloadTarget.class")
+        before = images()
+        fun digest(text: String) = sha(text.toByteArray(Charsets.UTF_8))
+        fun document(path: String, version: Int, text: String) = buildJsonObject {
+            put("path", path); put("version", version); put("content", text)
+        }
+        val helperDoc = document(helper, 21, editedInput)
+        val movedDoc = document(target, 31, moved)
+        withSavedRefactoringDaemon { daemon, start ->
+            val authority = start()
+            fun call(method: String, args: JsonObject = buildJsonObject {}) = daemon.dispatch(method, args).jsonObject
+            val features = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+                .single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
+            assertEquals(JsonPrimitive(true), features["kotlinDraftLocalJavaOverlayDefinition"])
+            fun query(id: String, kotlinDoc: JsonObject, companions: List<JsonObject>, expectedHash: String? = null) =
+                call("intelligence.query", JsonObject(authority + buildJsonObject {
+                    put("requestId", id); put("languageId", "kotlin"); put("kind", "definition"); put("path", kotlin)
+                    put("position", position(caller.lines()[1].indexOf("score"), 1))
+                    put("expectedDocumentVersion", kotlinDoc.getValue("version"))
+                    put("expectedDocumentSha256", digest(kotlinDoc.getValue("content").jsonPrimitive.content))
+                    expectedHash?.let { put("expectedOverlayHash", it) }
+                    put("sourceAuthority", buildJsonObject {
+                        put("kind", "immutable-editor-overlay"); put("documents", JsonArray(listOf(kotlinDoc) + companions))
+                    })
+                }))
+            fun verify(
+                id: String, kotlinDoc: JsonObject, companions: List<JsonObject>, source: String, argument: String, descriptor: String,
+            ) {
+                val reply = query(id, kotlinDoc, companions)
+                assertEquals(JsonPrimitive("ready"), reply["status"], reply.toString())
+                assertEquals(JsonPrimitive("kotlin-k2-draft-assist-v1"), reply["providerId"])
+                assertEquals(authority["expectedIndexGeneration"], reply["indexGeneration"])
+                val origin = if (companions.any { it["path"] == JsonPrimitive(target) }) "local-java-draft" else "local-java-saved"
+                assertEquals(JsonPrimitive(origin), reply["definitionOrigin"])
+                assertEquals(buildJsonObject {
+                    put("kind", "callable"); put("ownerBinaryName", "$pkg.OverloadTarget"); put("memberName", "score")
+                    put("descriptor", descriptor)
+                }, reply["jvmIdentity"])
+                val location = reply.getValue("locations").jsonArray.single().jsonObject
+                val row = source.lines().indexOfFirst { "score($argument" in it }
+                val col = source.lines()[row].indexOf("score")
+                assertEquals(JsonPrimitive(target), location["path"])
+                assertEquals(buildJsonObject { put("start", position(col, row)); put("end", position(col + 5, row)) }, location["range"])
+                assertEquals(buildJsonObject { put(target, digest(source)) }, reply["definitionContentSha256"])
+                val capture = reply.getValue("sourceAuthority").jsonObject
+                assertEquals(authority["expectedSnapshotHash"], capture["baseSnapshotHash"])
+                val expected = (listOf(kotlinDoc) + companions).map { doc ->
+                    buildJsonObject {
+                        put("path", doc.getValue("path")); put("version", doc.getValue("version"))
+                        put("contentSha256", digest(doc.getValue("content").jsonPrimitive.content))
+                    }
+                }.toSet()
+                assertEquals(expected, capture.getValue("documents").jsonArray.map { it.jsonObject }.toSet())
+            }
+            val clean = document(kotlin, 10, caller)
+            val dirty = document(kotlin, 11, callerDraft)
+            val string = "(Ljava/lang/String;)I"
+            verify("kotlin-only", clean, emptyList(), declaration, "int", "(I)I")
+            verify("helper-draft", clean, listOf(helperDoc), declaration, "String", string)
+            verify("moved-draft", dirty, listOf(helperDoc, movedDoc), moved, "String", string)
+            verify("saved-again", dirty, listOf(helperDoc), declaration, "String", string)
+            val failures = listOf(
+                query("stale-overlay", dirty, listOf(helperDoc), "0".repeat(64)) to "kotlin.draftAuthorityStale",
+                query("outside", dirty, listOf(helperDoc, document(foreign, 41, outside))) to "kotlin.draftSourceSetScopeUnavailable",
+            )
+            for ((refusal, code) in failures) {
+                assertEquals(JsonPrimitive("refused"), refusal["status"], refusal.toString())
+                assertEquals(JsonPrimitive(code), refusal["error"]?.jsonObject?.get("code"))
+                assertFalse("locations" in refusal)
+            }
+        }
+    }
+
+    private fun compileJvmStaticMain(expectedClass: String) {
+        val executable = if (maven) requireNotNull(System.getenv("REFACTORKIT_KOTLIN_DRAFT_MAVEN")) else setting("GRADLE")
+        val command = if (maven) listOf(executable, "-o", "-Dmaven.repo.local=${setting("MAVEN_REPOSITORY")}", "compile")
+            else listOf(executable, "--offline", "--no-daemon", "--max-workers=2",
+                "-Pkotlin.compiler.execution.strategy=in-process", ":lib:classes")
+        val output = Files.createTempFile(root.parent, "mixed-main-build-", ".log")
+        val build = ProcessBuilder(command).directory(root.toFile()).redirectErrorStream(true)
+            .redirectOutput(output.toFile()).start()
+        val built = build.waitFor(180, TimeUnit.SECONDS)
+        if (!built) build.destroyForcibly()
+        assertTrue(built && build.exitValue() == 0, Files.readString(output))
+        assertTrue(Files.walk(root).use { paths -> paths.anyMatch { it.fileName.toString() == expectedClass } })
+    }
+
     private fun verifySavedJavaJvmStaticDefinition(
         draftMode: Boolean = false,
         referenceMode: String? = null,
@@ -6452,20 +6574,7 @@ class KotlinDraftAssistSteps {
             val otherStringExplicit = OtherAnswer.Companion.score("text")
         """.trimIndent() + "\n" else ""
         if (referenceMode != null) Files.writeString(callers, savedKotlinCalls)
-        if (referenceMode == "warm") {
-            val executable = if (maven) requireNotNull(System.getenv("REFACTORKIT_KOTLIN_DRAFT_MAVEN"))
-                else setting("GRADLE")
-            val command = if (maven) listOf(executable, "-o", "-Dmaven.repo.local=${setting("MAVEN_REPOSITORY")}", "compile")
-                else listOf(executable, "--offline", "--no-daemon", "--max-workers=2",
-                    "-Pkotlin.compiler.execution.strategy=in-process", ":lib:classes")
-            val output = Files.createTempFile(root.parent, "jvmstatic-build-", ".log")
-            val build = ProcessBuilder(command).directory(root.toFile()).redirectErrorStream(true)
-                .redirectOutput(output.toFile()).start()
-            val built = build.waitFor(180, TimeUnit.SECONDS)
-            if (!built) build.destroyForcibly()
-            assertTrue(built && build.exitValue() == 0, Files.readString(output))
-            assertTrue(Files.walk(root).use { paths -> paths.anyMatch { it.fileName.toString() == "Answer.class" } })
-        }
+        if (referenceMode == "warm") compileJvmStaticMain("Answer.class")
         before = images()
         val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
         fun relative(file: Path) = root.relativize(file).joinToString("/")

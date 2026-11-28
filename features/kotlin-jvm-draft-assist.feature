@@ -841,3 +841,16 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Maven        | java-kotlin-mixed-definition-warm          |
       | Gradle multi | java-kotlin-mixed-definition-cold          |
       | Gradle multi | java-kotlin-mixed-definition-warm          |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-java-definition-includes-editor-drafts
+  Scenario Outline: Kotlin Java definition includes editor drafts
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                |
+      | Maven        | kotlin-java-overlay-definition-cold |
+      | Maven        | kotlin-java-overlay-definition-warm |
+      | Gradle multi | kotlin-java-overlay-definition-cold |
+      | Gradle multi | kotlin-java-overlay-definition-warm |

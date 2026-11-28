@@ -1813,9 +1813,10 @@ class DaemonSession(
         val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
             val captured = intelligenceOverlayDocuments(params.getValue("sourceAuthority").jsonObject)
             val documents = captured.mapTo(mutableSetOf()) { it.path }
-            val mixedReferences = operation == KotlinDraftAssistKind.REFERENCES &&
+            val admitsJavaCapture = operation == KotlinDraftAssistKind.REFERENCES || operation == KotlinDraftAssistKind.DEFINITION
+            val mixedCapture = admitsJavaCapture &&
                 context.snapshot.files.any { source -> source.languageId == "java" && source.path in documents }
-            val overlay = createIntelligenceOverlay(context.snapshot, captured, if (mixedReferences) null else "kotlin")
+            val overlay = createIntelligenceOverlay(context.snapshot, captured, if (mixedCapture) null else "kotlin")
             val quickFix = operation == KotlinDraftAssistKind.ADD_MISSING_IMPORT
             val verifyDocument = diagnostics || quickFix || operation == KotlinDraftAssistKind.DEFINITION ||
                 operation == KotlinDraftAssistKind.REFERENCES ||
@@ -1829,7 +1830,11 @@ class DaemonSession(
                 expectedOverlayHash != null && expectedOverlayHash != overlay.overlayHash ->
                     KotlinDraftAssistResult.Refused("kotlin.draftAuthorityStale", "The Kotlin overlay does not match the expected documents")
                 stale -> KotlinDraftAssistResult.Refused("kotlin.draftAuthorityStale", "The selected Kotlin document version or hash is stale")
-                mixedReferences -> {
+                mixedCapture && operation == KotlinDraftAssistKind.DEFINITION -> {
+                    if (generation == null) missing("expectedIndexGeneration")
+                    KotlinDraftAssist.localJavaOverlayDefinition(context, overlay, path, checkNotNull(point), toolchain, cancellation)
+                }
+                mixedCapture -> {
                     if (generation == null) missing("expectedIndexGeneration")
                     val cursor = checkNotNull(point)
                     KotlinDraftAssist.kotlinJavaDraftReferences(context, overlay, SourceLocation(path, SourceRange(cursor, cursor)),
@@ -1860,7 +1865,9 @@ class DaemonSession(
         val mixedReferences = (assist.payload as? KotlinDraftAssistPayload.References)?.let {
             it.sameModuleJavaDraftCallersAnalyzed || it.sameModuleMixedDraftCallersAnalyzed
         } == true
-        if (mixedReferences) {
+        val mixedDefinition = operation == KotlinDraftAssistKind.DEFINITION &&
+            overlay.documents.any { document -> overlay.providerSnapshot.files.any { it.path == document.path && it.languageId == "java" } }
+        if (mixedReferences || mixedDefinition) {
             val current = workspaceIndex.snapshot()
             if (current?.snapshotHash != expected) return refuse("intelligence.snapshotStale", "Expected Kotlin snapshot is stale")
             if (current.generation != generation) return refuse("intelligence.indexStale", "Expected index generation is stale")
@@ -6357,6 +6364,7 @@ class DaemonSession(
                     "kotlinTestDraftSameSourceSetMutableConstructorPropertyDefinition" to true,
                     "kotlinTestDraftSameSourceSetReadWriteConstructorPropertyDefinition" to true,
                     "kotlinDraftLocalJavaDefinition" to true,
+                    "kotlinDraftLocalJavaOverlayDefinition" to true,
                     "kotlinTestDraftMainJavaDefinition" to true,
                     "kotlinDraftSameSourceSetOverlaySignatureHelp" to true,
                     "kotlinDraftSameSourceSetOverlayAddMissingImport" to true,

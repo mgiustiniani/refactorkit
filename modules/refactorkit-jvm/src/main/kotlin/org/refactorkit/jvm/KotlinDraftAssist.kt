@@ -14,14 +14,21 @@ import org.refactorkit.core.Symbol
 import org.refactorkit.core.TextEdit
 import org.refactorkit.core.TextEdits
 import org.refactorkit.java.JavaBoundContext
+import org.refactorkit.java.JavaContextAuthorityException
+import org.refactorkit.java.JavaLanguageAdapter
+import org.refactorkit.java.JdtJavaAnalysisCancelledException
+import org.refactorkit.java.JdtJavaSemanticAnalysisResult
+import org.refactorkit.java.JdtJavaSemanticAnalyzer
 import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.kotlin.KotlinCompilerDeclarationEvidence
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinCompilerPropertyAccess
 import org.refactorkit.kotlin.KotlinDeclarationVisibility
+import org.refactorkit.kotlin.KotlinJvmBuildModelIntegration
 import org.refactorkit.kotlin.KotlinPlainPropertyKind
 import org.refactorkit.kotlin.KotlinSemanticToolchain
+import java.io.IOException
 import java.nio.file.Path
 import java.security.MessageDigest
 
@@ -34,6 +41,7 @@ enum class KotlinDraftDefinitionOrigin(val protocolId: String) {
     UPSTREAM_KOTLIN_SAVED("upstream-kotlin-saved"),
     UPSTREAM_JAVA_SAVED("upstream-java-saved"),
     LOCAL_JAVA_SAVED("local-java-saved"),
+    LOCAL_JAVA_DRAFT("local-java-draft"),
 }
 
 data class KotlinDraftPropertyIdentity(
@@ -270,6 +278,63 @@ object KotlinDraftAssist {
             sameModuleJavaDraftCallersAnalyzed = !hasKotlinDrafts,
             sameModuleMixedDraftCallersAnalyzed = hasKotlinDrafts,
         ), proof.provenanceHash, null)
+    }
+
+    fun localJavaOverlayDefinition(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        path: Path,
+        point: SourcePosition,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): KotlinDraftAssistResult {
+        val scopeRefusal = refused("kotlin.draftSourceSetScopeUnavailable",
+            "Every captured document must belong to the selected evaluated Kotlin and Java MAIN")
+        val snapshot = KotlinJvmBuildModelIntegration.attach(overlay.providerSnapshot, toolchain)
+        val scoped = KotlinSavedPublicJvmRename.scopedMain(snapshot, path) ?: return scopeRefusal
+        val scopedPaths = scoped.files.mapTo(mutableSetOf()) { it.path }
+        val javaPaths = scoped.files.filter { it.languageId == "java" }.mapTo(mutableSetOf()) { it.path }
+        if (path !in scopedPaths || path in javaPaths || overlay.documents.any { it.path !in scopedPaths }) return scopeRefusal
+
+        var javaAnalysis: JdtJavaSemanticAnalysisResult? = null
+        val evaluation = try {
+            KotlinSavedJvmCompiler.evaluate(context, scoped, path, toolchain, cancellation) { kotlin ->
+                kotlin.compilerDiagnosticsWithOutput(scoped) { kotlinOutput ->
+                    javaAnalysis = JavaLanguageAdapter().withDiagnosticsOverlay(scoped) { staged ->
+                        JdtJavaSemanticAnalyzer().analyze(staged, cancellation, listOf(kotlinOutput))
+                    }
+                }
+            }
+        } catch (failure: JavaContextAuthorityException) {
+            if (failure.code == "intelligence.cancelled" || failure.code == "kotlin.mixedJavaBinaryAmbiguous") {
+                return refused(failure.code, failure.message.orEmpty())
+            }
+            context.authority.requireCurrent()
+            return draftDefinitionUnavailable()
+        } catch (_: JdtJavaAnalysisCancelledException) {
+            return cancelled()
+        } catch (_: IOException) {
+            return draftDefinitionUnavailable()
+        } catch (_: IllegalArgumentException) {
+            return draftDefinitionUnavailable()
+        }
+        if (cancellation.isCancellationRequested()) return cancelled()
+        val compiler = evaluation.value as? KotlinCompilerDiagnosticsResult.Available ?: return draftDefinitionUnavailable()
+        val attested = compiler.attestation
+        val javaOutputHash = evaluation.javaOutputHash ?: return draftDefinitionUnavailable()
+        if (compiler.symbolFailure != null || attested.process == null || attested.snapshotHash != scoped.hash ||
+            compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }
+        ) return draftDefinitionUnavailable()
+        val identity = externalJavaCall(overlay, path, point, compiler) ?: return draftDefinitionUnavailable()
+        val target = javaAnalysis?.let { MixedKotlinReadService.localJavaStaticMethod(it, javaPaths, identity) }
+            ?: return draftDefinitionUnavailable()
+        val source = scoped.files.singleOrNull { it.path == target.path } ?: return draftDefinitionUnavailable()
+        val captured = overlay.authority(target.path)
+        val digest = captured?.contentSha256 ?: hash(listOf(source.content))
+        val origin = if (captured == null) KotlinDraftDefinitionOrigin.LOCAL_JAVA_SAVED else KotlinDraftDefinitionOrigin.LOCAL_JAVA_DRAFT
+        val provenance = hash(listOf(context.view.contextHash, overlay.overlayHash, attested.snapshotHash,
+            attested.toolchainProjectionHash, attested.buildProjectionHash, javaOutputHash, identity.toString(), target.toString(), digest))
+        return KotlinDraftAssistResult.Ready(KotlinDraftAssistPayload.Definition(target, identity, digest, origin), provenance, null)
     }
 
     fun query(
@@ -922,17 +987,26 @@ object KotlinDraftAssist {
         mixed: MixedKotlinReadResult.Available,
         compiler: KotlinCompilerDiagnosticsResult.Available,
     ): KotlinDraftAssistPayload.Definition? {
+        val identity = externalJavaCall(overlay, path, point, compiler) ?: return null
+        val target = MixedKotlinReadService.localDraftJavaStaticMethod(context, mixed, identity) ?: return null
+        val source = context.snapshot.files.singleOrNull { it.path == target.path && it.languageId == "java" } ?: return null
+        return KotlinDraftAssistPayload.Definition(target, identity, hash(listOf(source.content)),
+            KotlinDraftDefinitionOrigin.LOCAL_JAVA_SAVED)
+    }
+
+    private fun externalJavaCall(
+        overlay: ImmutableEditorOverlay,
+        path: Path,
+        point: SourcePosition,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+    ): JdtJavaJvmIdentity? {
         if (compiler.usages.any { contains(it.location, path, point) }) return null
         val usage = compiler.externalCallableUsages.filter { contains(it.location, path, point) }.distinct().singleOrNull()
             ?: return null
         if (!usage.jvmDescriptor.startsWith("(") || usage.callableName == "<init>" ||
             !draftCallAt(overlay, usage.location, receiverRequired = true)
         ) return null
-        val identity = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, usage.jvmOwner, usage.callableName, usage.jvmDescriptor)
-        val target = MixedKotlinReadService.localDraftJavaStaticMethod(context, mixed, identity) ?: return null
-        val source = context.snapshot.files.singleOrNull { it.path == target.path && it.languageId == "java" } ?: return null
-        return KotlinDraftAssistPayload.Definition(target, identity, hash(listOf(source.content)),
-            KotlinDraftDefinitionOrigin.LOCAL_JAVA_SAVED)
+        return JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, usage.jvmOwner, usage.callableName, usage.jvmDescriptor)
     }
 
     private fun selectLocalDefinitionTarget(

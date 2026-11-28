@@ -3711,6 +3711,16 @@ The constructor signature change also passed eight scenarios and 80 steps with A
 |`@partial`. Linux candidate `aa12235673321ee69feeee1eb385d07d767191c6006a891ff462ff273c1ca3b2` passed two Cucumber examples and four packaged Maven and Gradle replays on JDK 21. It proved two overloads and refused competing bytecode, an incompatible argument, non-public or instance methods, a Java overlay and stale authority. The Kotlin type and direct-dependency regressions passed.
 |The IDE accepted four scenarios and 40 steps on X11 (`run-YX43bR`) and KWin Wayland (`run-MtiPhr`) in AppImage `058a0db4`. It preserved the dirty Java buffer and sent no RPC for that attempt. After restoring it the same digest and range were valid. Both backends verified 226 runtime files.
 
+|[[kotlin-draft-local-java-overlay-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Navigate from a Kotlin cursor to an explicit public static Java method in a common immutable MAIN capture.
+|IDE and daemon consumers with evaluated Maven or Gradle MAIN ownership, a Kotlin lease, bound Java context and the captured Kotlin anchor. The selected Kotlin document may match the saved bytes.
+|K2 resolves the call against temporary Java classes built from the effective sources. JDT supplies the exact declaration and modifiers from the same view. The target digest and UTF-16 location follow the effective destination.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-java-definition-includes-editor-drafts`
+|Discover `kotlinDraftLocalJavaOverlayDefinition`. The Kotlin draft provider attests the entire capture. The target origin is `local-java-draft` for a captured path, otherwise `local-java-saved`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `ee09e80732c7e3a4f71b20e75ee325757279c5071337036b86aa1d7d56eb7b90` passed four Cucumber examples and 46 packaged checks on JDK 21, on Maven and Gradle before and after the MAIN build. All 226 runtime files matched. Changing only a Java helper selected the String overload at the unchanged Kotlin call. Moving the Java target in its buffer updated its range and digest, and removing the target from the capture restored the saved location.
+|The direct replays preserved source and output bytes and verified typed refusals for stale authority, a foreign TEST document, a removed overload and competing binary origins. The two saved Java F12 regression replays and 52 packaged Java-cursor regression checks passed on the same ZIP. The IDE Rust consumer passed Maven cold and warm. The native profile passed dry-run and AppImage execution remains pending.
+
 |[[kotlin-test-draft-main-java-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Navigate from an owning Kotlin TEST draft to a public static Java MAIN declaration in the same module.
 |IDE and daemon consumers with an immutable Kotlin TEST overlay and an evaluated Maven or Gradle context.

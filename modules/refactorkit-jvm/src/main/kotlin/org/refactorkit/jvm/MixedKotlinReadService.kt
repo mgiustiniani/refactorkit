@@ -15,6 +15,7 @@ import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JavaEffectiveProjectContextProvider
 import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
+import org.refactorkit.java.JdtJavaSemanticAnalysisResult
 import org.refactorkit.java.JdtJavaSemanticEvidence
 import org.refactorkit.java.JdtJavaSemanticSymbolKind
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
@@ -678,8 +679,16 @@ object MixedKotlinReadService {
             )
         ) return null
         val analysis = context.view.analysis?.analysis ?: return null
+        return localJavaStaticMethod(analysis, evidence.javaPaths, identity)
+    }
+
+    internal fun localJavaStaticMethod(
+        analysis: JdtJavaSemanticAnalysisResult,
+        javaPaths: Set<Path>,
+        identity: JdtJavaJvmIdentity,
+    ): SourceLocation? {
         val declaration = analysis.symbols.singleOrNull {
-            it.path in evidence.javaPaths && it.kind == JdtJavaSemanticSymbolKind.METHOD &&
+            it.path in javaPaths && it.kind == JdtJavaSemanticSymbolKind.METHOD &&
                 !it.recovered && it.evidence == JdtJavaSemanticEvidence.JDT_BINDING && it.jvmIdentity == identity
         } ?: return null
         val key = declaration.bindingKey ?: return null

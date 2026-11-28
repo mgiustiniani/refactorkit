@@ -1477,6 +1477,35 @@ the callable identity and `definitionContentSha256` keyed by the Java
 path. The existing overlay attests the Kotlin buffers. The editor
 verifies the saved Java digest and declines navigation to a dirty Java buffer.
 
+Discover `kotlinDraftLocalJavaOverlayDefinition` for navigation from
+Kotlin to a public static Java method when the immutable editor overlay
+contains both languages in the same evaluated Maven or Gradle MAIN.
+The qualified path uses a bounded, non-generated source scope with no
+workspace module dependencies or extra workspace classpath inputs.
+Send `kind: "definition"`, `languageId: "kotlin"`, the Kotlin semantic
+lease, saved snapshot and index generation, and the bound Java context.
+Include the selected Kotlin buffer in `sourceAuthority.documents`,
+even when its bytes match the saved file. Pin the selected buffer with
+`expectedDocumentVersion` and `expectedDocumentSha256`. An optional
+`expectedOverlayHash` pins the entire capture.
+
+K2 binds the explicit call against Java classes compiled from the effective
+sources in temporary storage, and JDT proves the corresponding declaration
+and modifiers from that same view. The reply uses `kotlin-k2-draft-assist-v1`
+and attests every captured document. It includes one UTF-16 location,
+a callable `jvmIdentity` and `definitionContentSha256` keyed by the
+destination. A captured Java target uses origin `local-java-draft` and its
+captured bytes, even if they match the saved file. Other qualified Java
+targets use `local-java-saved` and the saved digest. Editing an argument
+supplier in a Java buffer can select a different overload without changing
+the Kotlin buffer.
+
+Stale buffer authority returns `kotlin.draftAuthorityStale`. Captures
+outside the owning MAIN return `kotlin.draftSourceSetScopeUnavailable`.
+Competing binary origins return `kotlin.mixedJavaBinaryAmbiguous`. A missing
+or unproven declaration returns `kotlin.draftDefinitionUnavailable`.
+Refusals carry no definition location.
+
 Discover `kotlinTestDraftMainJavaDefinition` for the same call from an
 owning Kotlin TEST buffer to saved Java MAIN in the same module. K2 uses
 the isolated TEST classpath and the attested MAIN image. The result keeps
