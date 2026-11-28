@@ -956,6 +956,16 @@ buffer versions and digests before using the ranges. The coverage is
 partial and limited to the owning Kotlin MAIN source set. An unproven
 target or scope refuses without reference data.
 
+The existing saved and draft definition and references routes also cover
+direct calls to top-level Kotlin extension overloads in a mixed MAIN source
+set. The selected receiver participates in the K2 binding. In the qualified
+Maven and Gradle cases, `score` on `String` and on `Int` stays distinct from
+a regular `score(Boolean)`. Draft definition returns the existing callable
+`jvmIdentity` with the receiver as the leading JVM parameter. References
+retain partial coverage and attest the effective content of every returned
+path. Use the existing mixed saved navigation and same-source-set draft
+discovery flags for these reads.
+
 Discover `kotlinTestDraftSameSourceSetReferences` for the equivalent read in
 the owning Kotlin TEST source set. The response reports `sourceSetKind: "test"`
 and `javaEvidence` as `saved-main-source-classes` before a build or

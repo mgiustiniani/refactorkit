@@ -19,6 +19,18 @@ Value-class primary constructors are not fabricated as ordinary JVM constructors
 
 Delegated properties are detected by compiler PSI and return stable `kotlin.symbolDelegatedPropertyUnsupported` instead of disappearing from an apparently complete catalogue. No delegated-property mutation is authorized.
 
+### Top-level extension navigation
+
+The existing mixed Kotlin/JVM definition and Find Usages routes are
+qualified for top-level extension functions with `String` and `Int`
+receivers and an unrelated regular overload of the same name. The Kotlin
+MAIN fixture includes reciprocal Java/Kotlin sources and runs before the
+first Maven or Gradle build. Both source authorities preserve exact
+receiver binding and UTF-16 ranges. A two-document overlay moves the
+extension declaration and changes one call from the Int to the String
+overload. The reference result binds the effective draft and saved
+destination bytes. See [ARC42 extension navigation evidence](../arc42/appendix-requirements.adoc#kotlin-top-level-extension-navigation).
+
 ## REQ-KOTLIN-MATRIX-001 — Separate fail-closed capability cases
 
 The descriptor and build projection publish distinct cases for:

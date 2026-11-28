@@ -8842,6 +8842,30 @@ missing` status in the dated Maven delivery below; it does not close M2. The sou
 build/package evidence does not imply a global install, provider replacement or
 release publication.
 
+[[kotlin-top-level-extension-navigation]]
+=== Kotlin/JVM top-level extension navigation
+
+The `REQ-KOTLIN-SHAPES-001` extension-receiver evidence also qualifies
+saved and draft F12 and Find Usages through the existing
+`intelligence.query` routes. The Linux ZIP
+`456a03a7ac688c9d3663139a57e68cdd21bf6e93eae86c41abb3dc70c4d2b52f`
+was replayed against mixed Maven and Gradle MAIN source sets on JDK 21
+before compilation. Both include reciprocal Java and Kotlin calls.
+The replay selects `String.score()`, `Int.score()`, and
+`score(Boolean)` independently and verifies exact references,
+UTF-16 ranges after an emoji, draft authority, and effective content
+digests. In the overlay the declaration moves by two lines and one
+call changes receiver. Reference counts change from 2 to 3 for String
+and from 2 to 1 for Int. The regular overload stays at one. The draft
+definition records the exact JVM descriptors `(Ljava/lang/String;)I`,
+`(I)I`, and `(Z)I`. Source and build-output inventories are unchanged.
+
+The IDE verified the Maven cycle separately over the extracted ZIP.
+The consumer uses the existing contract and reattests saved definition
+targets before opening them. AppImage X11 and Wayland remain pending
+after the focused two-scenario dry run. See
+link:../requirements/kotlin-advanced-shapes-and-platform-matrices.md#top-level-extension-navigation[the extension navigation boundary].
+
 [[IDENativeProjectContextCompositeFailsafe]]
 [[kotlin-standalone-script-query]]
 === Standalone Kotlin script diagnostics and definition
