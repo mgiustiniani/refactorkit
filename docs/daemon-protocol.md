@@ -214,6 +214,31 @@ document. A mismatched selected document returns
 request validation. A Kotlin fallback with a Java document outside the
 owning MAIN returns `java.overlay.jvmStaticScopeUnavailable`.
 
+Discover `javaMixedDraftJvmStaticCompanionFunctionDefinition` for F12
+from a Java cursor in an overlay with Java and Kotlin documents from the
+same evaluated Maven or Gradle MAIN. Send the selected Java document even
+when it matches the saved bytes. Use the same overlay pins, `javaContext`
+and `kotlinDefinitionToolchain` as Java-only F12. The route uses Java's
+index generation and works without a Kotlin semantic lease.
+
+K2 compiles the effective Kotlin sources against the captured Java signatures
+in temporary storage. JDT binds the selected Java call against that image,
+and the generated static bridge must delegate to the exact companion
+overload. The qualified bridge descriptors are `(I)I`, `(J)I`, and
+`(Ljava/lang/String;)I`. The ready reply includes one UTF-16 location,
+`jvmIdentity`,
+`jvmStaticBridgeIdentity`, and `functionDeclarationKind: "companion"`.
+The `sourceAuthority` attests the saved snapshot and every captured
+document. If the Kotlin target is captured, `definitionOrigin` is
+`local-kotlin-draft` and `definitionContentSha256` attests its captured
+bytes. Otherwise the origin is `local-kotlin-source` and the digest attests
+the saved bytes. JDT-proven Java source targets use the ordinary semantic
+reply. Existing Java overlay stale refusals apply. An ambiguous binary
+origin returns `java.definitionKotlinBinaryAmbiguous`. A document outside
+the selected MAIN returns `java.overlay.jvmStaticScopeUnavailable`.
+An unproven target returns `java.overlay.jvmStaticDefinitionUnavailable`
+without a location.
+
 Discover `javaDraftJvmStaticCompanionFunctionReferences` for Find Usages
 from a Java buffer with saved Kotlin callers in the same evaluated MAIN
 module. Send `kind: "references"`, `languageId: "java"`,

@@ -3885,6 +3885,16 @@ The IDE accepted four scenarios and 40 steps on X11 (`run-INdGnt`) and KWin Wayl
 |`@partial`. Linux candidate `e1063054080d3243e61e1f168a170711a8ed90904262319f9944141aa99d5b88` passed four Cucumber examples, 56 packaged checks before and after the Maven and Gradle builds, and 24 Kotlin cursor regression checks on JDK 21. All 226 runtime files matched. Independent Kotlin and Java edits each reduced references from four to three, and both edits reduced them to two. A Kotlin helper edit selected the String overload with byte-identical Java captures and exact UTF-16 ranges and digests.
 |The replays checked the optional declaration, truncation, Java-only and ordinary Java controls, and typed refusals for stale authority, out-of-scope captures, divergent declaration or absent anchor. Source and output bytes were preserved. The IDE Rust consumer passed Maven cold and warm. AppImage remains pending.
 
+|[[java-jvmstatic-kotlin-and-java-draft-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Open the exact Kotlin companion declaration from a Java static bridge call using captured Java and Kotlin documents.
+|IDE and daemon consumers with evaluated Maven or Gradle MAIN ownership, Java context, Kotlin toolchain and immutable editor authority. The selected Java document may match its saved bytes.
+|K2 and JDT use the same capture. The compiler image supplies the companion and bridge identities, and the effective Kotlin source supplies the UTF-16 declaration range and digest.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-companion-definition-includes-kotlin-and-java-drafts`
+|Discover `javaMixedDraftJvmStaticCompanionFunctionDefinition`. The Java provider attests every captured document and reports the target origin as `local-kotlin-draft` or `local-kotlin-source`. JDT-proven Java source targets use the ordinary semantic reply. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `1ce5be40ab08fb55bcf5db1ee291120fd41c970a7f1dc86c5495e88c28a0af7a` passed four Cucumber examples and 54 packaged checks on JDK 21, before and after builds with Maven and Gradle. All 226 runtime files matched. A Kotlin-only helper edit changes the overload at the unchanged Java cursor. Moving the target in its buffer changes its range and digest, and removing the target from the capture restores the saved location.
+|The replays preserved source and output bytes and verified typed refusals for stale authority, a foreign TEST document, a missing bridge and competing binary origins. The IDE Rust consumer verified Maven cold and warm, Java-only F12 and mixed Find Usages. The native profile passed dry-run. AppImage execution remains pending.
+
 |[[kotlin-draft-type-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Find usages of a top-level Kotlin class with an explicit primary Int constructor in the owning MAIN or TEST source set.
 |Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle source set.

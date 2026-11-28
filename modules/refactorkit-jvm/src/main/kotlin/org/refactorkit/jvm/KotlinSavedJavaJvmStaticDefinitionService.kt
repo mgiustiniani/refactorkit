@@ -92,6 +92,28 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         resolve(context, cursor, it, cancellation, overlay, references = true)
     }
 
+    data class JavaMixedDraftDefinition(
+        val companion: KotlinSavedJavaJvmStaticDefinition?,
+        val ordinary: JavaJdtDefinitionProjection.Available?,
+    )
+
+    fun javaMixedDraftDefinition(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        cursor: SourceLocation,
+        request: KotlinToolchainRequest,
+        cancellation: SemanticCancellationToken,
+    ): JavaMixedDraftDefinition {
+        val toolchain = discover(request) ?: return JavaMixedDraftDefinition(null, null)
+        var ordinary: JavaJdtDefinitionProjection.Available? = null
+        val proof = resolve(context, cursor, toolchain, cancellation, overlay, references = false, kotlinJavaDraft = true) {
+            snapshot, analysis ->
+            ordinary = (capturedJavaAdapter(analysis).semanticDefinition(snapshot, cursor, cancellation)
+                as? JavaJdtDefinitionProjection.Available)?.takeIf { it.location != null }
+        }
+        return JavaMixedDraftDefinition(proof, ordinary)
+    }
+
     data class JavaMixedDraftReferences(
         val companion: KotlinSavedJavaJvmStaticDefinition?,
         val ordinary: JavaJdtReferencesProjection.Available?,
@@ -110,9 +132,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         var ordinary: JavaJdtReferencesProjection.Available? = null
         val proof = resolve(context, cursor, toolchain, cancellation, overlay, references = true, kotlinJavaDraft = true) {
             snapshot, analysis ->
-            val adapter = JavaLanguageAdapter(JdtJavaAnalysisCache(analyze = { candidate, _ ->
-                analysis.copy(snapshotHash = candidate.hash)
-            }))
+            val adapter = capturedJavaAdapter(analysis)
             val target = adapter.semanticDefinition(snapshot, cursor, cancellation)
             if (target is JavaJdtDefinitionProjection.Available && target.location != null) {
                 ordinary = adapter.semanticReferences(snapshot, cursor, includeDeclaration, limit, cancellation)
@@ -121,6 +141,9 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         }
         return JavaMixedDraftReferences(proof, ordinary)
     }
+
+    private fun capturedJavaAdapter(analysis: JdtJavaSemanticAnalysisResult) =
+        JavaLanguageAdapter(JdtJavaAnalysisCache(analyze = { candidate, _ -> analysis.copy(snapshotHash = candidate.hash) }))
 
     internal fun kotlinJavaDraftReferences(
         context: JavaBoundContext,
@@ -206,7 +229,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         references: Boolean,
         kotlinDraft: ImmutableEditorOverlay? = null,
         kotlinJavaDraft: Boolean = false,
-        onOrdinaryReferences: ((ProjectSnapshot, JdtJavaSemanticAnalysisResult) -> Unit)? = null,
+        onOrdinaryJavaTarget: ((ProjectSnapshot, JdtJavaSemanticAnalysisResult) -> Unit)? = null,
     ): KotlinSavedJavaJvmStaticDefinition? {
         if (overlay != null && (overlay.baseSnapshotHash != context.snapshot.hash || overlay.document(cursor.path) == null)) {
             return overlayScopeUnavailable()
@@ -234,8 +257,8 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         val overlaySnapshot = if (overlay == null) scoped else scoped.copy(files = scoped.files.map { source ->
             overlay.document(source.path)?.let { source.copy(content = it.content) } ?: source
         })
-        val javaDraftReferences = references && overlay != null
-        val compilerSnapshot = if (javaDraftReferences) overlaySnapshot else scoped
+        val usesClosedCapture = overlay != null && (references || kotlinJavaDraft)
+        val compilerSnapshot = if (usesClosedCapture) overlaySnapshot else scoped
         var javaAnalysis: JdtJavaSemanticAnalysisResult? = null
         var stagedClasses = emptyMap<String, String>()
         val evaluation = try {
@@ -246,7 +269,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
                     else JavaLanguageAdapter().withDiagnosticsOverlay(overlaySnapshot) { staged ->
                         analyzer.analyze(staged, cancellation, listOf(output))
                     }
-                    if (references) stagedClasses = MixedKotlinReferences.fingerprints(output)
+                    if (references || kotlinJavaDraft) stagedClasses = MixedKotlinReferences.fingerprints(output)
                 }
                 if (moduleName == null) kotlin.compilerDiagnosticsWithOutput(compilerSnapshot, analyzeJava)
                 else kotlin.compilerDiagnosticsWithNamedModuleOutput(compilerSnapshot, moduleName, analyzeJava)
@@ -266,8 +289,8 @@ object KotlinSavedJavaJvmStaticDefinitionService {
             compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }
         ) return null
         val analysis = javaAnalysis ?: return null
-        fun ordinaryReferences(): KotlinSavedJavaJvmStaticDefinition? {
-            onOrdinaryReferences?.invoke(compilerSnapshot, analysis)
+        fun ordinaryJavaTarget(): KotlinSavedJavaJvmStaticDefinition? {
+            onOrdinaryJavaTarget?.invoke(compilerSnapshot, analysis)
             return null
         }
         val point = cursor.range.start
@@ -275,8 +298,8 @@ object KotlinSavedJavaJvmStaticDefinitionService {
             location.path == cursor.path && point >= location.range.start && point < location.range.end
         val binding = if (kotlinSelection) null else {
             val selectedCall = analysis.invocations.singleOrNull { selected(SourceLocation(it.path, it.nameRange)) }
-                ?: return ordinaryReferences()
-            javaBridgeBinding(analysis, selectedCall, javaDraftReferences) ?: return ordinaryReferences()
+                ?: return ordinaryJavaTarget()
+            javaBridgeBinding(analysis, selectedCall, usesClosedCapture) ?: return ordinaryJavaTarget()
         }
         val selectedIds = if (kotlinSelection) compiler.usages.filter { selected(it.location) }.map { it.targetId }.toSet()
             else emptySet()
@@ -284,9 +307,9 @@ object KotlinSavedJavaJvmStaticDefinitionService {
             if (symbol.kind != Symbol.Kind.FUNCTION) return@mapNotNull null
             val evidence = compiler.declarations[symbol.id] ?: return@mapNotNull null
             val owner = evidence.jvmStaticBridgeOwner ?: return@mapNotNull null
-            if (!supportedBridgeDescriptor(evidence.jvmDescriptor, javaDraftReferences) ||
+            if (!supportedBridgeDescriptor(evidence.jvmDescriptor, usesClosedCapture) ||
                 !KotlinDraftAssist.isOwnedCompanionFunction(
-                    compilerSnapshot, compiler, symbol, evidence, allowJvmStatic = true, allowJavaDraftBridgeOverloads = javaDraftReferences,
+                    compilerSnapshot, compiler, symbol, evidence, allowJvmStatic = true, allowJavaDraftBridgeOverloads = usesClosedCapture,
                 )
             ) return@mapNotNull null
             val bridge = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, owner, evidence.jvmName, evidence.jvmDescriptor)
@@ -294,9 +317,9 @@ object KotlinSavedJavaJvmStaticDefinitionService {
             if (!kotlinSelection && bridge != binding?.bridge) return@mapNotNull null
             Triple(symbol, bridge.copy(ownerBinaryName = evidence.jvmOwner), bridge)
         }
-        if (declarations.isEmpty()) return ordinaryReferences()
+        if (declarations.isEmpty()) return ordinaryJavaTarget()
         val (symbol, identity, bridge) = declarations.singleOrNull() ?: return ambiguous()
-        if (kotlinJavaDraft) {
+        if (kotlinJavaDraft && references) {
             val captured = overlay?.document(symbol.location.path)
             val saved = scoped.files.singleOrNull { it.path == symbol.location.path && it.languageId == "kotlin" }
                 ?: return overlayScopeUnavailable()
@@ -311,16 +334,18 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         } catch (_: IOException) {
             return ambiguous()
         }
-        if (binding?.kotlinBinary == false) return if (references) ambiguous() else null
+        if (binding?.kotlinBinary == false) return if (references || kotlinJavaDraft) ambiguous() else null
         val location = symbol.location
         val classEntries = listOf(identity, bridge).map { it.ownerBinaryName.replace('.', '/') + ".class" }
-        val binaryDigests = if (references) classEntries.associateWith { stagedClasses[it] ?: return stale() } else emptyMap()
+        val binaryDigests = if (references || kotlinJavaDraft)
+            classEntries.associateWith { stagedClasses[it] ?: return stale() } else emptyMap()
+        if (binaryDigests.isNotEmpty()) {
+            verifyBridgeOutputs(scoped, binaryDigests, requireMatch = references)?.let { return it }
+        }
         val uses = if (references) {
-            val binaryFailure = verifyBridgeOutputs(scoped, binaryDigests)
-            if (binaryFailure != null) return binaryFailure
             val kotlinUses = compiler.usages.filter { it.targetId == symbol.id }.map { it.location }
             val javaUses = analysis.invocations.filter { it.methodJvmIdentity == bridge }.mapNotNull { use ->
-                val bound = javaBridgeBinding(analysis, use, javaDraftReferences) ?: return@mapNotNull null
+                val bound = javaBridgeBinding(analysis, use, usesClosedCapture) ?: return@mapNotNull null
                 if (!bound.kotlinBinary) return ambiguous()
                 SourceLocation(use.path, use.nameRange)
             }
@@ -354,6 +379,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
     private fun verifyBridgeOutputs(
         scoped: ProjectSnapshot,
         stagedClasses: Map<String, String>,
+        requireMatch: Boolean,
     ): KotlinSavedJavaJvmStaticDefinition.Refused? {
         val root = scoped.workspace.root
         val outputs = scoped.buildModels.flatMap { model ->
@@ -363,7 +389,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
             stagedClasses.keys.associateWith { name -> outputs.mapNotNull { MixedKotlinReferences.classHash(it, name) } }
         }.getOrElse { return stale() }
         if (observed.values.any { it.size > 1 }) return ambiguous()
-        if (observed.values.all { it.isEmpty() }) return null
+        if (!requireMatch || observed.values.all { it.isEmpty() }) return null
         if (stagedClasses.any { (name, sha) -> observed.getValue(name).singleOrNull() != sha }) return stale()
         return null
     }

@@ -1313,16 +1313,18 @@ class DaemonSession(
     private fun javaJvmStaticDefinitionMetadata(
         companion: KotlinSavedJavaJvmStaticDefinition.Ready,
         index: WorkspaceIndex,
+        overlay: ImmutableEditorOverlay? = null,
     ): JsonObject? {
         val destination = index.sources.singleOrNull { it.path.normalize() == companion.location.path.normalize() }
             ?: return null
+        val captured = overlay?.authority(destination.path)
         return buildJsonObject {
-            put("definitionOrigin", "local-kotlin-source")
+            put("definitionOrigin", if (captured == null) "local-kotlin-source" else "local-kotlin-draft")
             put("functionDeclarationKind", "companion")
             put("jvmIdentity", kotlinJvmIdentityJson(companion.identity))
             put("jvmStaticBridgeIdentity", kotlinJvmIdentityJson(companion.bridgeIdentity))
             put("definitionContentSha256", buildJsonObject {
-                put(ProtocolPath.serialize(destination.path), destination.contentSha256)
+                put(ProtocolPath.serialize(destination.path), captured?.contentSha256 ?: destination.contentSha256)
             })
         }
     }
@@ -1398,7 +1400,7 @@ class DaemonSession(
             javaKotlinDefinitionToolchain(params, root)
         } else null
         val expectedOverlayHash = if (kotlinToolchain != null) expectedKotlinOverlayHash(params) else null
-        var mixedReferences = false
+        var mixedCapture = false
         var ordinaryReferences: JavaJdtReferencesProjection.Available? = null
         var companionMetadata: JsonObject? = null
         var companionReferences: KotlinSavedJavaJvmStaticDefinition.Ready? = null
@@ -1407,17 +1409,17 @@ class DaemonSession(
             { scanWorkspace(root) }, { saved ->
                 val captured = intelligenceOverlayDocuments(params.getValue("sourceAuthority").jsonObject)
                 val paths = captured.mapTo(mutableSetOf()) { it.path }
-                mixedReferences = kind == "references" && kotlinToolchain != null &&
+                mixedCapture = kotlinToolchain != null &&
                     saved.files.any { it.languageId == "kotlin" && it.path in paths }
-                createIntelligenceOverlay(saved, captured, if (mixedReferences) null else "java")
+                createIntelligenceOverlay(saved, captured, if (mixedCapture) null else "java")
             },
             cancellation,
             checkOverlay = kotlinToolchain?.let {
                 { overlay ->
                     when {
-                        mixedReferences && overlay.providerSnapshot.files.none { it.path == path && it.languageId == "java" } ->
+                        mixedCapture && overlay.providerSnapshot.files.none { it.path == path && it.languageId == "java" } ->
                             org.refactorkit.java.JavaEditorQueryResult.Refused(
-                                "java.overlay.jvmStaticScopeUnavailable", "Mixed references require a Java anchor in the owning MAIN",
+                                "java.overlay.jvmStaticScopeUnavailable", "Mixed queries require a Java anchor in the owning MAIN",
                             )
                         !matchesDraftDocument(params, overlay, path) -> org.refactorkit.java.JavaEditorQueryResult.Refused(
                             "java.overlay.documentStale", "Selected Java document differs from the requested version or digest",
@@ -1431,10 +1433,16 @@ class DaemonSession(
                 }
             },
             definitionFallback = kotlinToolchain?.takeIf { kind == "definition" }?.let { toolchain ->
-                { context, overlay, cursor ->
-                    when (val companion = KotlinSavedJavaJvmStaticDefinitionService.resolve(context, cursor, toolchain, cancellation, overlay)) {
+                letDefinition@{ context, overlay, cursor ->
+                    val companion = if (mixedCapture) {
+                        val proof = KotlinSavedJavaJvmStaticDefinitionService.javaMixedDraftDefinition(
+                            context, overlay, cursor, toolchain, cancellation,
+                        )
+                        proof.companion ?: return@letDefinition proof.ordinary
+                    } else KotlinSavedJavaJvmStaticDefinitionService.resolve(context, cursor, toolchain, cancellation, overlay)
+                    when (companion) {
                         is KotlinSavedJavaJvmStaticDefinition.Ready -> {
-                            companionMetadata = javaJvmStaticDefinitionMetadata(companion, index)
+                            companionMetadata = javaJvmStaticDefinitionMetadata(companion, index, overlay.takeIf { mixedCapture })
                                 ?: throw org.refactorkit.java.JavaContextAuthorityException(
                                     "java.definitionKotlinJvmStaticUnqualified", "The Kotlin declaration is absent from the saved index",
                                 )
@@ -1449,7 +1457,7 @@ class DaemonSession(
             },
             attestReferences = kotlinToolchain?.takeIf { kind == "references" }?.let { toolchain ->
                 { context, overlay, cursor ->
-                    val proof = if (mixedReferences) {
+                    val proof = if (mixedCapture) {
                         val attested = KotlinSavedJavaJvmStaticDefinitionService.javaMixedDraftReferences(
                             context, overlay, cursor, toolchain, cancellation, includeDeclaration, limit,
                         )
@@ -1463,12 +1471,13 @@ class DaemonSession(
                     } else KotlinSavedJavaJvmStaticDefinitionService.javaDraftReferences(
                         context, overlay, cursor, toolchain, cancellation,
                     )
-                    if (proof is KotlinSavedJavaJvmStaticDefinition.Refused && (mixedReferences || proof.code == "intelligence.cancelled")) {
+                    if (proof is KotlinSavedJavaJvmStaticDefinition.Refused && (mixedCapture || proof.code == "intelligence.cancelled")) {
                         throw org.refactorkit.java.JavaContextAuthorityException(proof.code, proof.message)
                     }
                     companionReferences = proof as? KotlinSavedJavaJvmStaticDefinition.Ready
                 }
             },
+            requiresDefinitionAttestation = { mixedCapture },
         )) {
             is org.refactorkit.java.JavaEditorQueryResult.Refused -> intelligenceRefusal(requestId, kind, index, result.code, result.message)
             is org.refactorkit.java.JavaEditorQueryResult.Available -> {
@@ -1507,7 +1516,7 @@ class DaemonSession(
                     }
                 }
                 val qualified = companionReferences?.let { proof ->
-                    val metadata = if (mixedReferences) JsonObject(response + ("sameModuleMixedDraftCallersAnalyzed" to JsonPrimitive(true)))
+                    val metadata = if (mixedCapture) JsonObject(response + ("sameModuleMixedDraftCallersAnalyzed" to JsonPrimitive(true)))
                         else response
                     savedJvmStaticReferencesResponse(requestId, index, metadata, proof, includeDeclaration, limit, result.overlay)
                 } ?: response
@@ -6260,6 +6269,7 @@ class DaemonSession(
                     "javaSavedJvmStaticCompanionFunctionDefinition" to true,
                     "mixedJvmSavedJvmStaticCompanionFunctionReferences" to true,
                     "javaDraftJvmStaticCompanionFunctionDefinition" to true,
+                    "javaMixedDraftJvmStaticCompanionFunctionDefinition" to true,
                     "javaDraftJvmStaticCompanionFunctionReferences" to true,
                     "javaMixedDraftJvmStaticCompanionFunctionReferences" to true,
                     "mixedJvmSavedKotlinJavaDraftJvmStaticCompanionFunctionReferences" to true,

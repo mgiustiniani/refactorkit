@@ -828,3 +828,16 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Maven        | java-kotlin-mixed-refs-warm            |
       | Gradle multi | java-kotlin-mixed-refs-cold            |
       | Gradle multi | java-kotlin-mixed-refs-warm            |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-companion-definition-includes-kotlin-and-java-drafts
+  Scenario Outline: Java companion definition includes Kotlin and Java drafts
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                      |
+      | Maven        | java-kotlin-mixed-definition-cold          |
+      | Maven        | java-kotlin-mixed-definition-warm          |
+      | Gradle multi | java-kotlin-mixed-definition-cold          |
+      | Gradle multi | java-kotlin-mixed-definition-warm          |

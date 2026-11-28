@@ -132,6 +132,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-companion-references-include-java-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-companion-references-include-kotlin-and-java-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-companion-references-include-kotlin-and-java-drafts or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-companion-definition-includes-kotlin-and-java-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-draft-definition-resolves-a-saved-jvmstatic-companion or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-companion-navigation-uses-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-member-overloads or " +
@@ -3830,6 +3831,11 @@ class KotlinDraftAssistSteps {
                     referenceMode = case.removePrefix("java-kotlin-mixed-refs-"),
                     javaDraftReferences = true, javaMixedCursor = true,
                 )
+            "java-kotlin-mixed-definition-cold", "java-kotlin-mixed-definition-warm" ->
+                return verifySavedJavaJvmStaticDefinition(
+                    referenceMode = case.removePrefix("java-kotlin-mixed-definition-"),
+                    javaDraftReferences = true, javaMixedCursor = true, javaMixedDefinition = true,
+                )
             "main-java-draft-jvmstatic-definition" -> return verifySavedJavaJvmStaticDefinition(draftMode = true)
         }
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
@@ -6354,6 +6360,7 @@ class KotlinDraftAssistSteps {
         savedKotlinCursor: Boolean = false,
         mixedKotlinJavaDraft: Boolean = false,
         javaMixedCursor: Boolean = false,
+        javaMixedDefinition: Boolean = false,
     ) {
         prepareSavedKotlinCycle()
         val kotlinRoot = root.resolve(path).parent
@@ -6513,10 +6520,11 @@ class KotlinDraftAssistSteps {
                     limit: Int = 20,
                     marker: String = "int bridge()",
                     expectedOverlayHash: String? = null,
+                    kind: String = "references",
                 ): JsonObject {
                     val at = location(java, javaSource, marker)
                     return call("intelligence.query", JsonObject(authority + buildJsonObject {
-                        put("requestId", label); put("kind", "references"); put("languageId", "java")
+                        put("requestId", label); put("kind", kind); put("languageId", "java")
                         put("path", relative(java)); put("position", at.getValue("range").jsonObject.getValue("start"))
                         put("expectedIndexGeneration", generation)
                         put("expectedDocumentVersion", 10); put("expectedDocumentSha256", digest(javaSource))
@@ -6556,6 +6564,70 @@ class KotlinDraftAssistSteps {
                             doc.getValue("contentSha256").jsonPrimitive.content)
                     }
                     assertEquals(captured, observed)
+                }
+                if (javaMixedDefinition) {
+                    assertEquals(JsonPrimitive(true), features["javaMixedDraftJvmStaticCompanionFunctionDefinition"])
+                    val intTarget = location(kotlin, declarations, "value + 200")
+                    val stringMarker = "@JvmStatic fun score(value: String)"
+                    val stringTarget = location(kotlin, declarations, stringMarker)
+                    val movedMarker = "@JvmStatic fun /* 😀 */ score(value: String)"
+                    val moved = declarations.replaceFirst(stringMarker, "\n\n        $movedMarker")
+                    assertNotEquals(declarations, moved)
+                    val helperOnly = listOf(javaAnchor, intPeer, cleanKotlin, editedHelper)
+                    val movedCapture = helperOnly + document(kotlin, 51, moved)
+                    fun definition(label: String, captured: List<JsonObject>, marker: String = "int bridge()", hash: String? = null) =
+                        refs(label, captured, marker = marker, expectedOverlayHash = hash, kind = "definition")
+                    fun verifyDefinition(
+                        reply: JsonObject,
+                        captured: List<JsonObject>,
+                        target: JsonObject,
+                        descriptor: String,
+                        declarationText: String,
+                        origin: String,
+                    ) {
+                        assertEquals(JsonPrimitive("ready"), reply["status"], reply.toString())
+                        assertEquals(generation, reply["indexGeneration"])
+                        assertEquals(JsonPrimitive("java-jdt-bindings-v1"), reply["providerId"])
+                        assertEquals(JsonPrimitive(origin), reply["definitionOrigin"])
+                        assertEquals(identity("OtherAnswer\$Companion", descriptor), reply["jvmIdentity"])
+                        assertEquals(identity("OtherAnswer", descriptor), reply["jvmStaticBridgeIdentity"])
+                        assertEquals(JsonArray(listOf(target)), reply["locations"])
+                        assertEquals(buildJsonObject { put(relative(kotlin), digest(declarationText)) }, reply["definitionContentSha256"])
+                        val expected = captured.associate { doc ->
+                            doc.getValue("path").jsonPrimitive.content to (doc.getValue("version").jsonPrimitive.int to
+                                digest(doc.getValue("content").jsonPrimitive.content))
+                        }
+                        val actual = reply.getValue("sourceAuthority").jsonObject.getValue("documents").jsonArray.associate {
+                            val doc = it.jsonObject
+                            doc.getValue("path").jsonPrimitive.content to (doc.getValue("version").jsonPrimitive.int to
+                                doc.getValue("contentSha256").jsonPrimitive.content)
+                        }
+                        assertEquals(expected, actual)
+                    }
+                    val javaOnly = listOf(javaAnchor, intPeer)
+                    verifyDefinition(definition("java-only-int", javaOnly), javaOnly, intTarget, "(I)I", declarations, "local-kotlin-source")
+                    verifyDefinition(definition("helper-only", helperOnly), helperOnly, stringTarget,
+                        "(Ljava/lang/String;)I", declarations, "local-kotlin-source")
+                    verifyDefinition(definition("moved", movedCapture), movedCapture, location(kotlin, moved, movedMarker),
+                        "(Ljava/lang/String;)I", moved, "local-kotlin-draft")
+                    verifyDefinition(definition("back-to-saved", helperOnly), helperOnly, stringTarget,
+                        "(Ljava/lang/String;)I", declarations, "local-kotlin-source")
+                    val ordinary = definition("ordinary-java", helperOnly, "int peer()")
+                    assertEquals(JsonArray(listOf(location(java, javaSource, "class JavaPeer"))), ordinary["locations"])
+                    assertFalse("jvmStaticBridgeIdentity" in ordinary)
+                    val usage = refs("mixed-refs-regression", helperOnly, include = true)
+                    assertEquals(JsonPrimitive(true), usage["sameModuleMixedDraftCallersAnalyzed"])
+                    assertTrue(stringTarget in usage.getValue("references").jsonArray)
+                    val failures = listOf(
+                        definition("stale", movedCapture, hash = "0".repeat(64)) to "java.overlay.hashStale",
+                        definition("outside", helperOnly + document(foreign, 52, foreignSource)) to
+                            "java.overlay.jvmStaticScopeUnavailable",
+                    )
+                    for ((reply, code) in failures) {
+                        assertEquals(JsonPrimitive(code), reply["error"]?.jsonObject?.get("code"), reply.toString())
+                        assertFalse("locations" in reply)
+                    }
+                    return@withSavedRefactoringDaemon
                 }
                 val main = location(java, javaSource, "int bridge()")
                 val secondary = location(java, javaSource, "int secondary()")

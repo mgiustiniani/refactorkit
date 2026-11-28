@@ -425,6 +425,7 @@
           "javaSavedJvmStaticCompanionFunctionDefinition": true,
           "mixedJvmSavedJvmStaticCompanionFunctionReferences": true,
           "javaDraftJvmStaticCompanionFunctionDefinition": true,
+          "javaMixedDraftJvmStaticCompanionFunctionDefinition": true,
           "javaDraftJvmStaticCompanionFunctionReferences": true,
           "javaMixedDraftJvmStaticCompanionFunctionReferences": true,
           "mixedJvmSavedKotlinJavaDraftJvmStaticCompanionFunctionReferences": true,

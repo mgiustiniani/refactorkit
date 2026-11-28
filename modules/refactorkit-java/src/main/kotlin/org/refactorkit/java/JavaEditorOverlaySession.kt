@@ -98,6 +98,7 @@ class JavaEditorOverlaySession {
               checkOverlay: ((ImmutableEditorOverlay) -> JavaEditorQueryResult.Refused?)?,
               definitionFallback: ((JavaBoundContext, ImmutableEditorOverlay, SourceLocation) -> JavaJdtDefinitionProjection.Available?)?,
               attestReferences: ((JavaBoundContext, ImmutableEditorOverlay, SourceLocation) -> Unit)? = null,
+              requiresDefinitionAttestation: (() -> Boolean)? = null,
     ): JavaEditorQueryResult {
         val acquired = JavaBoundContext.acquire(contextRequest, scan, cancellation)
         if (acquired is JavaBoundContextResolution.Refused) return refused(acquired.code, acquired.message)
@@ -169,6 +170,15 @@ class JavaEditorOverlaySession {
                         is JavaJdtHoverProjection.Refused -> return@withDiagnosticsOverlay refused(value.diagnostic.code ?: "java.overlay.unavailable", value.diagnostic.message)
                     }
                     JavaEditorQueryKind.DEFINITION -> {
+                        if (requiresDefinitionAttestation?.invoke() == true) {
+                            val proven = definitionFallback?.invoke(context, overlay, location)
+                                ?: return@withDiagnosticsOverlay refused(
+                                    "java.overlay.jvmStaticDefinitionUnavailable", "The mixed capture does not prove the Java definition target",
+                                )
+                            return@withDiagnosticsOverlay JavaEditorQueryResult.Available(
+                                context, overlay, adapter, JavaEditorQueryPayload.Definition(proven),
+                            )
+                        }
                         val primary = adapter.semanticDefinition(providerSnapshot, location, cancellation)
                         val needsFallback = when (primary) {
                             is JavaJdtDefinitionProjection.Available -> primary.location == null
