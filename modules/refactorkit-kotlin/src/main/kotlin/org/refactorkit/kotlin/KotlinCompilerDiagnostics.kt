@@ -840,8 +840,8 @@ class KotlinCompilerDiagnostics private constructor(
             } ?: error("Kotlin compiler symbol visibility is invalid")
             val jvmStaticBridgeOwner = value["jvmStaticBridgeOwner"]?.let { evidence ->
                 val bridgeOwner = (evidence as? JsonPrimitive)?.takeIf { it.isString }?.content
-                check(bridgeOwner != null && kind == Symbol.Kind.FUNCTION && descriptor == "(I)I" &&
-                    visibility == KotlinDeclarationVisibility.PUBLIC && jvmName == name &&
+                check(bridgeOwner != null && kind == Symbol.Kind.FUNCTION &&
+                    descriptor in setOf("(I)I", "(J)I", "(Ljava/lang/String;)I") && visibility == KotlinDeclarationVisibility.PUBLIC && jvmName == name &&
                     SYMBOL_IDENTITY.matches(bridgeOwner) && owner == bridgeOwner + "\$Companion") {
                     "Kotlin compiler static companion bridge evidence is invalid"
                 }

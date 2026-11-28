@@ -925,7 +925,8 @@ object KotlinDraftAssist {
         JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, declaration.jvmOwner, declaration.jvmName, declaration.jvmDescriptor)
 
     private fun jvmStaticBridgeIdentity(declaration: KotlinCompilerDeclarationEvidence): JdtJavaJvmIdentity? =
-        declaration.jvmStaticBridgeOwner?.let { callableIdentity(declaration).copy(ownerBinaryName = it) }
+        declaration.jvmStaticBridgeOwner?.takeIf { declaration.jvmDescriptor == "(I)I" }
+            ?.let { callableIdentity(declaration).copy(ownerBinaryName = it) }
 
     internal fun isOwnedCompanionFunction(
         snapshot: ProjectSnapshot,
@@ -933,13 +934,15 @@ object KotlinDraftAssist {
         function: Symbol,
         declaration: KotlinCompilerDeclarationEvidence,
         allowJvmStatic: Boolean,
+        allowJavaDraftBridgeOverloads: Boolean = false,
     ): Boolean {
         val ownerName = declaration.jvmOwner
         val suffix = "\$Companion"
+        val supportedDescriptor = declaration.jvmDescriptor in setOf("(I)I", "(Ljava/lang/String;)I") ||
+            (allowJvmStatic && allowJavaDraftBridgeOverloads && declaration.jvmStaticBridgeOwner != null && declaration.jvmDescriptor == "(J)I")
         if (!ownerName.endsWith(suffix) || declaration.jvmName != function.name || declaration.hasJvmNameEffect ||
             declaration.hasExtensionReceiver || declaration.isSuspendFunction ||
-            declaration.visibility != KotlinDeclarationVisibility.PUBLIC ||
-            (declaration.jvmDescriptor != "(I)I" && declaration.jvmDescriptor != "(Ljava/lang/String;)I")
+            declaration.visibility != KotlinDeclarationVisibility.PUBLIC || !supportedDescriptor
         ) return false
 
         val targetPath = function.location.path
@@ -957,7 +960,10 @@ object KotlinDraftAssist {
             companionRange.start >= functionRange.start || functionRange.end >= companionRange.end
         ) return false
 
-        declaration.jvmStaticBridgeOwner?.let { return allowJvmStatic && it == outerDeclaration.jvmOwner }
+        val bridgeOwner = declaration.jvmStaticBridgeOwner?.takeIf {
+            declaration.jvmDescriptor == "(I)I" || allowJavaDraftBridgeOverloads
+        }
+        if (bridgeOwner != null) return allowJvmStatic && bridgeOwner == outerDeclaration.jvmOwner
         val content = snapshot.files.singleOrNull { it.path == targetPath }?.content ?: return false
         val start = TextEdits.offsetOf(content, functionRange.start)
         val name = TextEdits.offsetOf(content, function.location.range.start)

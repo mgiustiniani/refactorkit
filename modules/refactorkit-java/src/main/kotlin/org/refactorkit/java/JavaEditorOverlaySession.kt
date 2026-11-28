@@ -97,6 +97,7 @@ class JavaEditorOverlaySession {
               cancellation: SemanticCancellationToken,
               checkOverlay: ((ImmutableEditorOverlay) -> JavaEditorQueryResult.Refused?)?,
               definitionFallback: ((JavaBoundContext, ImmutableEditorOverlay, SourceLocation) -> JavaJdtDefinitionProjection.Available?)?,
+              attestReferences: ((JavaBoundContext, ImmutableEditorOverlay, SourceLocation) -> Unit)? = null,
     ): JavaEditorQueryResult {
         val acquired = JavaBoundContext.acquire(contextRequest, scan, cancellation)
         if (acquired is JavaBoundContextResolution.Refused) return refused(acquired.code, acquired.message)
@@ -181,7 +182,10 @@ class JavaEditorOverlaySession {
                         }
                     }
                     JavaEditorQueryKind.REFERENCES -> when (val value = adapter.semanticReferences(providerSnapshot, location, request.includeDeclaration, request.limit, cancellation)) {
-                        is JavaJdtReferencesProjection.Available -> JavaEditorQueryPayload.References(value)
+                        is JavaJdtReferencesProjection.Available -> {
+                            attestReferences?.invoke(context, overlay, location)
+                            JavaEditorQueryPayload.References(value)
+                        }
                         is JavaJdtReferencesProjection.Refused -> return@withDiagnosticsOverlay refused(value.diagnostic.code ?: "java.overlay.unavailable", value.diagnostic.message)
                     }
                     JavaEditorQueryKind.DOCUMENT_SYMBOLS, JavaEditorQueryKind.WORKSPACE_SYMBOLS -> {

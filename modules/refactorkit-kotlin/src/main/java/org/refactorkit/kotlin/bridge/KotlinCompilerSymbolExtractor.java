@@ -495,7 +495,9 @@ final class KotlinCompilerSymbolExtractor {
         for (ExtractedSymbol function : symbols) {
             String owner = function.owner();
             ExtractedSymbol companion = companions.get(owner);
-            if (!"FUNCTION".equals(function.kind()) || !"(I)I".equals(function.descriptor()) ||
+            if (!"FUNCTION".equals(function.kind()) ||
+                !("(I)I".equals(function.descriptor()) || "(J)I".equals(function.descriptor()) ||
+                    "(Ljava/lang/String;)I".equals(function.descriptor())) ||
                 !"PUBLIC".equals(function.visibility()) || !function.name().equals(function.jvmName()) ||
                 !owner.endsWith(suffix) || companion == null || !companion.path().equals(function.path())) continue;
             String outer = owner.substring(0, owner.length() - suffix.length());
@@ -550,8 +552,19 @@ final class KotlinCompilerSymbolExtractor {
             !bridge.tryCatchBlocks.isEmpty()) return false;
         AbstractInsnNode[] code = Arrays.stream(bridge.instructions.toArray()).filter(it -> it.getOpcode() >= 0)
             .toArray(AbstractInsnNode[]::new);
+        final int argumentLoad;
+        switch (function.descriptor()) {
+            case "(J)I":
+                argumentLoad = Opcodes.LLOAD;
+                break;
+            case "(Ljava/lang/String;)I":
+                argumentLoad = Opcodes.ALOAD;
+                break;
+            default:
+                argumentLoad = Opcodes.ILOAD;
+        }
         if (code.length != 4 || !(code[0] instanceof FieldInsnNode) || code[0].getOpcode() != Opcodes.GETSTATIC ||
-            !(code[1] instanceof VarInsnNode) || code[1].getOpcode() != Opcodes.ILOAD ||
+            !(code[1] instanceof VarInsnNode) || code[1].getOpcode() != argumentLoad ||
             !(code[2] instanceof MethodInsnNode) || code[2].getOpcode() != Opcodes.INVOKEVIRTUAL ||
             code[3].getOpcode() != Opcodes.IRETURN) return false;
         FieldInsnNode receiver = (FieldInsnNode) code[0];

@@ -1192,6 +1192,7 @@ class DaemonSession(
         proof: KotlinSavedJavaJvmStaticDefinition,
         includeDeclaration: Boolean,
         limit: Int,
+        overlay: ImmutableEditorOverlay? = null,
     ): JsonObject {
         if (proof is KotlinSavedJavaJvmStaticDefinition.Refused) {
             return intelligenceRefusal(requestId, "references", index, proof.code, proof.message).jsonObject
@@ -1206,7 +1207,7 @@ class DaemonSession(
                 requestId, "references", index, "kotlin.mixedReferenceSourceUnavailable",
                 "A reference destination is absent from the attested saved snapshot",
             ).jsonObject
-            ProtocolPath.serialize(path) to JsonPrimitive(source.contentSha256)
+            ProtocolPath.serialize(path) to JsonPrimitive(overlay?.authority(path)?.contentSha256 ?: source.contentSha256)
         }
         return JsonObject(metadata + buildJsonObject {
             put("provenanceHash", proof.provenanceHash)
@@ -1393,11 +1394,12 @@ class DaemonSession(
         if (kind == "diagnostics" && "expectedIndexGeneration" in params && (expectedGeneration == null || expectedGeneration < 1)) throw JsonRpcException(
             JsonRpcErrorCodes.INVALID_PARAMS, "Expected index generation must be a positive integer")
         if (expectedGeneration != null && expectedGeneration != index.generation) return intelligenceRefusal(requestId, kind, index, "intelligence.indexStale", "Expected index generation is stale")
-        val kotlinToolchain = if (kind == "definition" && "kotlinDefinitionToolchain" in params) {
+        val kotlinToolchain = if (kind in setOf("definition", "references") && "kotlinDefinitionToolchain" in params) {
             javaKotlinDefinitionToolchain(params, root)
         } else null
         val expectedOverlayHash = if (kotlinToolchain != null) expectedKotlinOverlayHash(params) else null
         var companionMetadata: JsonObject? = null
+        var companionReferences: KotlinSavedJavaJvmStaticDefinition.Ready? = null
         return when (val result = javaEditorOverlaySession.query(javaContextRequest(params),
             org.refactorkit.java.JavaEditorQueryRequest(queryKind, path, position, limit, includeDeclaration, query),
             { scanWorkspace(root) }, { saved -> parseIntelligenceOverlay(params.getValue("sourceAuthority").jsonObject, saved, "java") },
@@ -1416,7 +1418,7 @@ class DaemonSession(
                     }
                 }
             },
-            definitionFallback = kotlinToolchain?.let { toolchain ->
+            definitionFallback = kotlinToolchain?.takeIf { kind == "definition" }?.let { toolchain ->
                 { context, overlay, cursor ->
                     when (val companion = KotlinSavedJavaJvmStaticDefinitionService.resolve(context, cursor, toolchain, cancellation, overlay)) {
                         is KotlinSavedJavaJvmStaticDefinition.Ready -> {
@@ -1431,6 +1433,17 @@ class DaemonSession(
                         )
                         null -> null
                     }
+                }
+            },
+            attestReferences = kotlinToolchain?.takeIf { kind == "references" }?.let { toolchain ->
+                { context, overlay, cursor ->
+                    val proof = KotlinSavedJavaJvmStaticDefinitionService.javaDraftReferences(
+                        context, overlay, cursor, toolchain, cancellation,
+                    )
+                    if (proof is KotlinSavedJavaJvmStaticDefinition.Refused && proof.code == "intelligence.cancelled") {
+                        throw org.refactorkit.java.JavaContextAuthorityException(proof.code, proof.message)
+                    }
+                    companionReferences = proof as? KotlinSavedJavaJvmStaticDefinition.Ready
                 }
             },
         )) {
@@ -1468,7 +1481,10 @@ class DaemonSession(
                         put("selection",org.refactorkit.java.JavaEditorMutationSelectionWire.render(payload.value))
                     }
                 }
-                JsonObject(response + companionMetadata.orEmpty() + mapOf(
+                val qualified = companionReferences?.let { proof ->
+                    savedJvmStaticReferencesResponse(requestId, index, response, proof, includeDeclaration, limit, result.overlay)
+                } ?: response
+                JsonObject(qualified + companionMetadata.orEmpty() + mapOf(
                     "contextHash" to JsonPrimitive(result.context.view.contextHash),
                     "contextSchemaVersion" to JsonPrimitive(result.context.contextSchemaVersion),
                     "platformIdentities" to JsonArray(result.context.view.sdk.map { JsonPrimitive(it.identitySha256) }),
@@ -6189,6 +6205,7 @@ class DaemonSession(
                     "javaSavedJvmStaticCompanionFunctionDefinition" to true,
                     "mixedJvmSavedJvmStaticCompanionFunctionReferences" to true,
                     "javaDraftJvmStaticCompanionFunctionDefinition" to true,
+                    "javaDraftJvmStaticCompanionFunctionReferences" to true,
                     "kotlinSavedUpstreamJavaDefinition" to true,
                     "kotlinSavedUpstreamKotlinDefinition" to true,
                     "kotlinSavedUpstreamKotlinTypeDefinition" to true,
