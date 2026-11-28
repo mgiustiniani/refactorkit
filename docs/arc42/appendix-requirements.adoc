@@ -8912,7 +8912,24 @@ verified. LF and CRLF runs select Int on saved text and String on the draft.
 The checks cover prefix replacement after a non-BMP character, second
 parameter selection in a nested expression, completion of a zero-argument
 call, ambiguity and stale authority. Saved files, outputs, and the body
-sentinel were preserved. AppImage acceptance is pending.
+sentinel were preserved. The IDE agent confirmed four packaged Rust tests
+on JDK 21, a separate Maven `.kt` assistance regression, 20 Rust checks,
+113 frontend tests, a desktop build, and the AppImage dry run.
+Native X11 and Wayland replay remains pending due to the automatic review
+usage limit.
+
+`REQ-KOTLIN-MATRIX-001#standalone-script-finds-local-overload-usages`
+qualifies Find Usages for direct calls bound to one K2 script function
+from its declaration or a use. The coverage is partial and stays within
+the selected script. The Linux ZIP
+`553fce3ac2829e4faf462fbe07e37976357f0f15d63cb082bcd4de741725f95c`
+passed Story BDD and direct daemon replay on JDK 21. All 226 runtime files
+were verified. LF and CRLF runs moved one of two Int usages to the String
+overload in an attested draft, excluded callable references and homonyms
+in a nested function and another script, and verified UTF-16 ranges and
+source digests. The replay checked empty and truncated results, declaration
+inclusion, typed refusals, and preservation of files, outputs, and the
+absolute body sentinel. Native AppImage acceptance is pending.
 
 
 === IDE native project-context consumer qualification — 2026-10-23

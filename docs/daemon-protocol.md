@@ -515,6 +515,24 @@ same zero-based UTF-16 `position` and use the existing saved or
 single-buffer authority. The script body is never evaluated or compiled
 to bytecode.
 
+Discover `standaloneSavedReferences` or `standaloneDraftReferences` for
+`kind: "references"` with the same source authority and a zero-based
+UTF-16 `position`. Select the name in a direct script function declaration
+or its name in an unqualified direct call. The response covers only calls
+bound by K2 to that exact overload in the selected script. Callable
+references, unrelated overloads and other scripts are outside the scope.
+Set `includeDeclaration: false` for uses alone. The default includes the
+declaration once. `limit` defaults to 100 and accepts 1 through 500.
+
+A ready result gives `coverage: "same-script-kotlin-direct-calls"`,
+`complete: false`, `total`, `returned`, `truncated`, and `references`
+in source order as `[{path, range}]`. `referenceContentSha256` maps only
+returned paths to the digest of the saved file or the attested overlay.
+A proven function with no matching uses yields a ready empty list and
+empty digest map. Compiler errors or an unproved selection refuse with
+`kotlin.scriptReferencesUnavailable`. Existing host and stale-authority
+refusals also apply.
+
 Saved Kotlin/JVM Find Implementations
 
 Discover `intelligence.query.features.kotlinSavedSnapshotImplementations`.

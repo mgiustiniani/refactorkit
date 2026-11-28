@@ -651,7 +651,9 @@
           "standaloneSavedCompletion": true,
           "standaloneDraftCompletion": true,
           "standaloneSavedSignatureHelp": true,
-          "standaloneDraftSignatureHelp": true
+          "standaloneDraftSignatureHelp": true,
+          "standaloneSavedReferences": true,
+          "standaloneDraftReferences": true
         }
       },
       {
