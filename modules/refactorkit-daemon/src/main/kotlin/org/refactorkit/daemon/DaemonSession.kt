@@ -1715,6 +1715,10 @@ class DaemonSession(
                     if (assist.testJavaEvidence == null) put("sourceSetKind", "main")
                     put("total", payload.total); put("returned", payload.locations.size)
                     put("truncated", payload.locations.size < payload.total)
+                    payload.companionIdentity?.let { identity ->
+                        put("functionDeclarationKind", "companion")
+                        put("jvmIdentity", kotlinDraftJvmIdentity(identity))
+                    }
                     val mutable = payload.mutableProperty
                     if (mutable != null) {
                         put("propertyDeclarationKind", mutablePropertyDeclarationKind(mutable.declarationKind))
@@ -1739,14 +1743,7 @@ class DaemonSession(
                             put(ProtocolPath.serialize(payload.location.path), digest)
                         })
                     }
-                    payload.identity?.let { identity ->
-                        put("jvmIdentity", buildJsonObject {
-                            put("kind", identity.kind.name.lowercase())
-                            put("ownerBinaryName", identity.ownerBinaryName)
-                            put("memberName", identity.memberName)
-                            put("descriptor", identity.descriptor)
-                        })
-                    }
+                    payload.identity?.let { put("jvmIdentity", kotlinDraftJvmIdentity(it)) }
                     if (payload.isCompanionFunction) put("functionDeclarationKind", "companion")
                     payload.propertyIdentity?.let { property ->
                         when (property.declarationKind) {
@@ -1781,6 +1778,13 @@ class DaemonSession(
                 }
             }
         }
+    }
+
+    private fun kotlinDraftJvmIdentity(identity: JdtJavaJvmIdentity): JsonObject = buildJsonObject {
+        put("kind", identity.kind.name.lowercase())
+        put("ownerBinaryName", identity.ownerBinaryName)
+        put("memberName", identity.memberName)
+        put("descriptor", identity.descriptor)
     }
 
     private fun expectedKotlinOverlayHash(params: JsonObject): String? = if ("expectedOverlayHash" in params) {
@@ -6045,6 +6049,7 @@ class DaemonSession(
                     "kotlinDraftSameSourceSetReferences" to true,
                     "kotlinTestDraftSameSourceSetReferences" to true,
                     "kotlinDraftSameSourceSetMemberReferences" to true,
+                    "kotlinDraftSameSourceSetCompanionFunctionReferences" to true,
                     "kotlinTestDraftSameSourceSetMemberReferences" to true,
                     "kotlinDraftSameSourceSetTypeReferences" to true,
                     "kotlinTestDraftSameSourceSetTypeReferences" to true,

@@ -67,6 +67,7 @@ sealed interface KotlinDraftAssistPayload {
         val contentSha256: Map<Path, String>,
         val total: Int,
         val mutableProperty: KotlinDraftMutablePropertyReferences? = null,
+        val companionIdentity: JdtJavaJvmIdentity? = null,
     ) : KotlinDraftAssistPayload
     data class Definition(
         val location: SourceLocation,
@@ -281,10 +282,9 @@ object KotlinDraftAssist {
             KotlinDraftAssistKind.REFERENCES -> {
                 val compiler = compile(project)
                     ?: return if (cancellation.isCancellationRequested()) cancelled() else compilationUnavailable()
-                if (MixedKotlinReadService.isOwnedTestSource(project, path) && testJavaEvidence == null) {
-                    return draftReferencesUnavailable()
-                }
-                sameSourceSetReferences(overlay, path, point, compiler, includeDeclaration, limit)
+                val testScope = MixedKotlinReadService.isOwnedTestSource(project, path)
+                if (testScope && testJavaEvidence == null) return draftReferencesUnavailable()
+                sameSourceSetReferences(overlay, path, point, compiler, includeDeclaration, limit, allowCompanion = !testScope)
                     ?: return draftReferencesUnavailable()
             }
             KotlinDraftAssistKind.DEFINITION -> {
@@ -626,6 +626,7 @@ object KotlinDraftAssist {
         compiler: KotlinCompilerDiagnosticsResult.Available,
         includeDeclaration: Boolean,
         limit: Int,
+        allowCompanion: Boolean,
     ): KotlinDraftAssistPayload.References? {
         val snapshot = overlay.providerSnapshot
         val selectedUsages = compiler.usages.filter { contains(it.location, path, point) }
@@ -642,9 +643,17 @@ object KotlinDraftAssist {
         }.distinctBy { it.id }.singleOrNull() ?: return null
         val declaration = compiler.declarations[target.id] ?: return null
         val mutableKind = declaration.plainPropertyKind?.takeIf { it.isMutable }
+        val companionIdentity = if (allowCompanion && target.kind == Symbol.Kind.FUNCTION &&
+            !declaration.isTopLevelFunction && isOwnedCompanionFunction(snapshot, compiler, target, declaration)
+        ) callableIdentity(declaration) else null
         val ids = when (target.kind) {
             Symbol.Kind.FUNCTION -> {
-                if (!declaration.isTopLevelFunction &&
+                if (companionIdentity != null) {
+                    if (!contains(target.location, path, point) && selectedUsages.none {
+                            it.targetId == target.id && draftCallAt(overlay, it.location, receiverRequired = true)
+                        }
+                    ) return null
+                } else if (!declaration.isTopLevelFunction &&
                     (!declaration.jvmDescriptor.startsWith("(") || !isOwnedClassMember(compiler, target))
                 ) return null
                 setOf(target.id)
@@ -677,7 +686,18 @@ object KotlinDraftAssist {
             else -> return null
         }
 
-        val uses = compiler.usages.filter { it.targetId in ids }
+        val uses = compiler.usages.filter { it.targetId in ids }.let { targetUses ->
+            if (companionIdentity == null) targetUses else {
+                val sources = snapshot.files.associateBy { it.path }
+                val lines = mutableMapOf<Path, List<String>>()
+                targetUses.filter { use ->
+                    val pathLines = lines.getOrPut(use.location.path) { sources[use.location.path]?.content?.lines().orEmpty() }
+                    val range = use.location.range
+                    val line = pathLines.getOrNull(range.start.line) ?: return@filter false
+                    callAt(line, range, receiverRequired = true)
+                }
+            }
+        }
         val declarationLocation = target.location.takeIf { includeDeclaration }
         val mutableProperty = mutableKind?.let { kind ->
             val accesses = buildMap<SourceLocation, KotlinDraftPropertyReferenceAccess> {
@@ -691,7 +711,9 @@ object KotlinDraftAssist {
         val locations = mutableProperty?.accesses?.keys?.toList() ?: uses.map { it.location } + listOfNotNull(declarationLocation)
         val paths = locations.mapTo(mutableSetOf(path, target.location.path)) { it.path }
         if (MixedKotlinReadService.draftScopeRefusal(snapshot, path, paths) != null) return null
-        return referencePayload(snapshot, locations, limit)?.copy(mutableProperty = mutableProperty)
+        return referencePayload(snapshot, locations, limit)?.copy(
+            mutableProperty = mutableProperty, companionIdentity = companionIdentity,
+        )
     }
 
     private fun KotlinCompilerPropertyAccess?.toDraftAccess(): KotlinDraftPropertyReferenceAccess? = when (this) {
@@ -774,9 +796,7 @@ object KotlinDraftAssist {
                     (!(isCompanionFunction || isOwnedClassMember(compiler, target)) ||
                         !draftCallAt(overlay, usage.location, receiverRequired = true))
                 ) return null
-                target.location to JdtJavaJvmIdentity(
-                    JdtJavaJvmIdentityKind.CALLABLE, owner, declaration.jvmName, declaration.jvmDescriptor,
-                )
+                target.location to callableIdentity(declaration)
             }
             Symbol.Kind.PROPERTY -> {
                 val kind = declaration.plainPropertyKind ?: return null
@@ -883,6 +903,9 @@ object KotlinDraftAssist {
         return target.location.range.start >= ownerRange.start && target.location.range.end <= ownerRange.end
     }
 
+    private fun callableIdentity(declaration: KotlinCompilerDeclarationEvidence): JdtJavaJvmIdentity =
+        JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, declaration.jvmOwner, declaration.jvmName, declaration.jvmDescriptor)
+
     private fun isOwnedCompanionFunction(
         snapshot: ProjectSnapshot,
         compiler: KotlinCompilerDiagnosticsResult.Available,
@@ -943,11 +966,13 @@ object KotlinDraftAssist {
     }
 
     private fun draftCallAt(overlay: ImmutableEditorOverlay, usage: SourceLocation, receiverRequired: Boolean = false): Boolean {
-        val range = usage.range
-        if (range.start.line != range.end.line) return false
         val source = overlay.document(usage.path)?.content ?: return false
-        val line = source.lineSequence().drop(range.start.line).firstOrNull() ?: return false
-        if (range.end.character > line.length) return false
+        val line = source.lineSequence().drop(usage.range.start.line).firstOrNull() ?: return false
+        return callAt(line, usage.range, receiverRequired)
+    }
+
+    private fun callAt(line: String, range: SourceRange, receiverRequired: Boolean): Boolean {
+        if (range.start.line != range.end.line || range.end.character > line.length) return false
         return (!receiverRequired || line.substring(0, range.start.character).trimEnd().endsWith('.')) &&
             line.substring(range.end.character).trimStart().startsWith('(')
     }

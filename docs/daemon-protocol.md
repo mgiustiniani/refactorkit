@@ -981,6 +981,21 @@ uses the same wire fields and partial coverage as the top-level function
 route. K2 selects a single overload and only returns occurrences bound
 to that declaration, including when a companion draft removes a call.
 
+Discover `kotlinDraftSameSourceSetCompanionFunctionReferences` for calls
+to an ordinary Kotlin companion overload in the owning MAIN source set.
+Send `kind: "references"` with the immutable overlay and put the UTF-16
+cursor on the declared name or on an explicit receiver call, such as
+`Answer.score(41)`. The qualified signatures take one `Int` or `String`
+and return `Int`. A ready result adds `functionDeclarationKind: "companion"`
+and the exact callable `jvmIdentity`. It also reports `sourceSetKind: "main"`,
+`complete: false`, `references`, `referenceContentSha256`, `total`, `returned`,
+and `truncated` with the regular overlay attestation. A captured buffer
+supersedes its saved copy. `includeDeclaration` can add the declaration once.
+Overloads, instance methods and other companion owners are distinct. The
+qualified scope covers explicit Kotlin calls in MAIN. Selecting a callable
+reference or an unqualified target returns `kotlin.draftReferencesUnavailable`.
+Stale overlay authority returns `kotlin.draftAuthorityStale`.
+
 Discover `kotlinDraftSameSourceSetTypeReferences` in MAIN or
 `kotlinTestDraftSameSourceSetTypeReferences` in TEST for a top-level Kotlin
 class with a single explicit primary `Int` constructor in the owning

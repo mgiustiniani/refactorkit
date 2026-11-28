@@ -443,6 +443,7 @@
           "kotlinDraftSameSourceSetReferences": true,
           "kotlinTestDraftSameSourceSetReferences": true,
           "kotlinDraftSameSourceSetMemberReferences": true,
+          "kotlinDraftSameSourceSetCompanionFunctionReferences": true,
           "kotlinTestDraftSameSourceSetMemberReferences": true,
           "kotlinDraftSameSourceSetTypeReferences": true,
           "kotlinTestDraftSameSourceSetTypeReferences": true,
