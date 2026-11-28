@@ -488,6 +488,33 @@ unqualified callable shapes, compiler errors, and positions without a
 unique binding return `kotlin.scriptHoverUnavailable`. Both kinds use
 the same source authority, context hash, and standalone host limits.
 
+Use `standaloneSavedCompletion` or `standaloneDraftCompletion` for
+`kind: "completion"` at the end of a same-script function prefix.
+The first scope covers unqualified callees in complete positional call
+syntax and a bare initializer prefix for a zero-argument function.
+K2 checks up to eight distinct matching names in source order using
+temporary in-memory substitutions. Only proven local function bindings
+are returned. A ready response has `incomplete: true` and `items`,
+which may be empty. Each item has `label`, `detail`, `symbolKind:
+"function"`, `insertText`, `insertTextFormat: "plain-text"`,
+`replacementRange`, and empty `additionalTextEdits` and
+`commitCharacters`. The range covers only the prefix. A bare prefix
+inserts the proven zero-argument call. An unsupported position or syntax
+returns `kotlin.scriptCompletionUnavailable`.
+
+Use `standaloneSavedSignatureHelp` or `standaloneDraftSignatureHelp` for
+`kind: "signatureHelp"` inside a complete, unqualified positional call
+to a local script function. The ready result has one entry in
+`signatures`, `activeSignature: 0`, and the zero-based
+`activeParameter` (null for no parameters). Each signature has a
+plain-text `label` and `parameters: [{labelStart, labelEnd}]` with
+UTF-16 offsets in the label. Open or ambiguous calls, named or spread
+arguments, and external bindings return
+`kotlin.scriptSignatureHelpUnavailable`. Both operations take the
+same zero-based UTF-16 `position` and use the existing saved or
+single-buffer authority. The script body is never evaluated or compiled
+to bytecode.
+
 Saved Kotlin/JVM Find Implementations
 
 Discover `intelligence.query.features.kotlinSavedSnapshotImplementations`.

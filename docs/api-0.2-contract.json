@@ -647,7 +647,11 @@
           "standaloneSavedOutline": true,
           "standaloneDraftOutline": true,
           "standaloneSavedHover": true,
-          "standaloneDraftHover": true
+          "standaloneDraftHover": true,
+          "standaloneSavedCompletion": true,
+          "standaloneDraftCompletion": true,
+          "standaloneSavedSignatureHelp": true,
+          "standaloneDraftSignatureHelp": true
         }
       },
       {

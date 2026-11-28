@@ -8896,7 +8896,23 @@ binding. The Linux ZIP
 passed Story BDD and daemon replay on JDK 21. The replay checked 226
 runtime files, the Int saved and String draft overloads in LF and CRLF,
 property/parameter hover, typed refusals, and preservation of the saved
-files, outputs, and body sentinel. Native AppImage acceptance is pending.
+files, outputs, and body sentinel. The IDE agent subsequently confirmed
+three packaged Rust tests, 111 frontend tests, and one AppImage dry run.
+Native X11 and Wayland acceptance remains pending due to the automatic
+review usage limit.
+
+`REQ-KOTLIN-MATRIX-001#standalone-script-completes-and-describes-local-calls`
+qualifies completion and signature help on saved scripts and single-buffer
+overlays. Kotlin PSI identifies the exact prefix or argument-list position.
+K2 proves each returned local binding by analyzing the complete call or an
+in-memory completion trial. The Linux ZIP
+`d80ebb09697f7869e3232915c29caff302e84686b162029d874047bf60796d35`
+passed Story BDD and packaged replay on JDK 21 with 226 runtime files
+verified. LF and CRLF runs select Int on saved text and String on the draft.
+The checks cover prefix replacement after a non-BMP character, second
+parameter selection in a nested expression, completion of a zero-argument
+call, ambiguity and stale authority. Saved files, outputs, and the body
+sentinel were preserved. AppImage acceptance is pending.
 
 
 === IDE native project-context consumer qualification — 2026-10-23
