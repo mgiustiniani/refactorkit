@@ -56,11 +56,14 @@ internal object KotlinSavedPublicJvmRename {
         cancellation: SemanticCancellationToken,
     ): KotlinSavedPrivateRenameResult {
         val memberFunction = target.kind == Symbol.Kind.FUNCTION && !declaration.isTopLevelFunction
+        val extensionFunction = target.kind == Symbol.Kind.FUNCTION && declaration.isTopLevelFunction && declaration.hasExtensionReceiver
+        val scopedOverloads = memberFunction || extensionFunction
         val targetKind = when (target.kind) {
             Symbol.Kind.CLASS -> if (declaration.isTopLevelDeclaration && '$' !in declaration.jvmOwner &&
                 declaration.jvmIdentity == declaration.jvmOwner && declaration.jvmDescriptor.isEmpty()
             ) KotlinSavedPublicJvmTargetKind.TYPE else return incomplete()
-            Symbol.Kind.FUNCTION -> if (!declaration.hasExtensionReceiver &&
+            Symbol.Kind.FUNCTION -> if ((!declaration.hasExtensionReceiver ||
+                extensionFunction && declaration.jvmDescriptor == KotlinJavaPublicTypeRenamePlanner.STRING_INT_EXTENSION_DESCRIPTOR) &&
                 !declaration.isSuspendFunction && !declaration.hasJvmNameEffect && declaration.jvmName == target.name &&
                 declaration.jvmDescriptor.startsWith("(")
             ) KotlinSavedPublicJvmTargetKind.FUNCTION else return incomplete()
@@ -98,19 +101,21 @@ internal object KotlinSavedPublicJvmRename {
             KotlinJavaPublicTypeRenamePlanner.SavedBindings? {
             val scoped = scopedMain(snapshot, path)
             if (scoped == null) {
-                if (memberFunction) return null
+                if (scopedOverloads) return null
                 return KotlinDownstreamPublicTypeRename.prove(context, snapshot, path, member, toolchain, token)
                     ?.bindings?.takeIf { it.closes(snapshot, member.ownerBinaryName.substringAfterLast('.')) }
             }
             // K2 can bootstrap Java from source, but the rename catalogue needs stable binary JVM bindings.
             return KotlinSavedJvmCompiler.evaluate(context, scoped, path, toolchain, token) { adapter ->
                 val planner = KotlinJavaPublicTypeRenamePlanner(adapter)
-                if (memberFunction) planner.savedMemberFunctionBindings(snapshot, scoped, member, setOf(target.name, newName))
+                if (scopedOverloads) planner.savedFunctionOverloadBindings(
+                    snapshot, scoped, member, setOf(target.name, newName), extensionFunction,
+                )
                 else planner.savedBindings(snapshot, scoped, member)
             }.value
         }
 
-        if (memberFunction && KotlinJavaPublicTypeRenamePlanner.containsSavedName(saved, newName)) {
+        if (scopedOverloads && KotlinJavaPublicTypeRenamePlanner.containsSavedName(saved, newName)) {
             return KotlinSavedPrivateRenameResult.Refused(
                 "jvm.renameConflict", "The new name already occurs in a saved input of the public JVM rename",
             )
@@ -127,7 +132,9 @@ internal object KotlinSavedPublicJvmRename {
         val expected = before.relocate(saved, staged, target.name, newName)
         if (prove(staged, renamedIdentity, cancellation) != expected) return incomplete()
         val prepared = PreparedRename(targetKind, staged, edit, before.locations.size, identity.toString(),
-            memberFunction = memberFunction)
+            memberFunction = memberFunction,
+            extensionBindings = if (extensionFunction) KotlinExtensionRenameBindings(identity, renamedIdentity) else null,
+        )
         return verifiedPlan(context, target, newName, prepared, toolchain, cancellation) { snapshot ->
             when (snapshot.hash) {
                 saved.hash -> prove(snapshot, identity, SemanticCancellationToken.NONE) == before
@@ -203,6 +210,7 @@ internal object KotlinSavedPublicJvmRename {
         val accessors: List<KotlinPublicJvmAccessorBinding> = emptyList(),
         val downstreamScope: KotlinDownstreamMainReferenceScope? = null,
         val memberFunction: Boolean = false,
+        val extensionBindings: KotlinExtensionRenameBindings? = null,
     )
 
     private fun verifiedPlan(
@@ -256,6 +264,7 @@ internal object KotlinSavedPublicJvmRename {
         ), gate, prepared.tokenCount, null, publicJvmTargetKind = prepared.targetKind,
             privatePropertyKind = prepared.propertyKind, jvmAccessorBindings = prepared.accessors,
             memberFunction = prepared.memberFunction,
+            extensionBindings = prepared.extensionBindings,
         )
     }
 

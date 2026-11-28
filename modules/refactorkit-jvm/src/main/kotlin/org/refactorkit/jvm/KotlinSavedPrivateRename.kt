@@ -65,6 +65,8 @@ object KotlinSavedPrivateRename {
     const val PUBLIC_JVM_APPLY_CAPABILITY = "kotlinSavedPublicJvmFunctionRenameVerifiedApply"
     const val PUBLIC_JVM_MEMBER_FUNCTION_CAPABILITY = "kotlinSavedPublicJvmMemberFunctionCursorRename"
     const val PUBLIC_JVM_MEMBER_FUNCTION_APPLY_CAPABILITY = "kotlinSavedPublicJvmMemberFunctionRenameVerifiedApply"
+    const val PUBLIC_JVM_EXTENSION_FUNCTION_CAPABILITY = "kotlinSavedPublicJvmExtensionFunctionCursorRename"
+    const val PUBLIC_JVM_EXTENSION_FUNCTION_APPLY_CAPABILITY = "kotlinSavedPublicJvmExtensionFunctionRenameVerifiedApply"
     const val CAPABILITY = "kotlinSavedPrivateCursorRename"
     const val TEST_CAPABILITY = "kotlinSavedTestPrivateCursorRename"
     const val TEST_APPLY_CAPABILITY = "kotlinSavedTestPrivateRenameVerifiedApply"

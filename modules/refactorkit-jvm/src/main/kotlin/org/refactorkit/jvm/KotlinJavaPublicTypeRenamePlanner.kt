@@ -319,11 +319,12 @@ class KotlinJavaPublicTypeRenamePlanner(
         return bindings
     }
 
-    internal fun savedMemberFunctionBindings(
+    internal fun savedFunctionOverloadBindings(
         snapshot: ProjectSnapshot,
         scoped: ProjectSnapshot,
         identity: JdtJavaJvmIdentity,
         names: Set<String>,
+        extensionFunction: Boolean,
     ): SavedBindings? {
         val evidence = freshMixed(scoped, identity.ownerBinaryName) ?: return null
         val compiler = evidence.kotlin
@@ -334,13 +335,16 @@ class KotlinJavaPublicTypeRenamePlanner(
                 declaration.jvmName == identity.memberName && declaration.jvmDescriptor == identity.descriptor
         } ?: return null
         val declaration = compiler.declarations.getValue(target.id)
-        val owner = symbols.singleOrNull {
-            it.kind == Symbol.Kind.CLASS && it.location.path == target.location.path &&
-                compiler.declarations[it.id]?.jvmIdentity == identity.ownerBinaryName
-        } ?: return null
-        val ownerDeclaration = compiler.declarations.getValue(owner.id)
         val source = scoped.files.singleOrNull { it.path == target.location.path }?.content ?: return null
-        if (!isOrdinaryPublicMember(source, owner, ownerDeclaration, target, declaration)) return null
+        if (extensionFunction) {
+            if (!isOrdinaryPublicExtension(source, target, declaration)) return null
+        } else {
+            val owner = symbols.singleOrNull {
+                it.kind == Symbol.Kind.CLASS && it.location.path == target.location.path &&
+                    compiler.declarations[it.id]?.jvmIdentity == identity.ownerBinaryName
+            } ?: return null
+            if (!isOrdinaryPublicMember(source, owner, compiler.declarations.getValue(owner.id), target, declaration)) return null
+        }
 
         val references = compiler.callableReferences ?: return null
         if (references.any { it.targetId == target.id }) return null
@@ -388,6 +392,24 @@ class KotlinJavaPublicTypeRenamePlanner(
         }
         return SavedBindings(target.location, kotlinUses, javaUses, null, kotlinHomonyms = kotlinHomonyms,
             javaHomonyms = javaHomonyms)
+    }
+
+    private fun isOrdinaryPublicExtension(
+        source: String,
+        target: Symbol,
+        declaration: KotlinCompilerDeclarationEvidence,
+    ): Boolean {
+        if (declaration.visibility != KotlinDeclarationVisibility.PUBLIC || !declaration.isTopLevelFunction ||
+            !declaration.hasExtensionReceiver || declaration.isSuspendFunction || declaration.hasJvmNameEffect ||
+            declaration.jvmName != target.name || declaration.jvmDescriptor != STRING_INT_EXTENSION_DESCRIPTOR ||
+            declaration.bodyRange == null || fileAnnotation.containsMatchIn(source)
+        ) return false
+        val range = declaration.declarationRange ?: return false
+        val start = TextEdits.offsetOf(source, range.start)
+        val nameStart = TextEdits.offsetOf(source, target.location.range.start)
+        val nameEnd = TextEdits.offsetOf(source, target.location.range.end)
+        return start <= nameStart && publicExtensionHeader.matches(source.substring(start, nameStart)) &&
+            publicExtensionParameter.matchesAt(source, nameEnd)
     }
 
     private fun isOrdinaryPublicMember(
@@ -748,6 +770,9 @@ class KotlinJavaPublicTypeRenamePlanner(
         private val plainPublicValHeader = Regex("""(?:public\s+)?val\s+""")
         private val plainPublicVarHeader = Regex("""(?:public\s+)?var\s+""")
         private val plainClassHeader = Regex("""(?:public\s+)?class\s+""")
+        internal const val STRING_INT_EXTENSION_DESCRIPTOR = "(Ljava/lang/String;I)I"
+        private val publicExtensionHeader = Regex("""(?:public\s+)?fun\s+(?:kotlin\.)?String\s*\.\s*""")
+        private val publicExtensionParameter = Regex("""\s*\(\s*[A-Za-z_][A-Za-z_0-9]*\s*:\s*(?:kotlin\.)?Int\s*\)""")
         private val fileAnnotation = Regex("""@\s*file\s*:""")
         private val noArgumentCall = Regex("""\s*\(\s*\)""")
         private val directCall = Regex("""\s*\(""")

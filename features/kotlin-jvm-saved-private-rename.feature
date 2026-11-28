@@ -343,3 +343,14 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | Gradle multi | test-rename-extension-cold      |
       | Maven        | test-rename-extension-warm      |
       | Gradle multi | test-rename-extension-warm      |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-public-jvm-extension
+  Scenario Outline: Saved Kotlin cursor renames a public JVM extension
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When a saved Kotlin function rename is requested with "public JVM extension function"
+    Then only the compiler-closed rename can apply and roll back exactly
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle       |

@@ -179,6 +179,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-extension or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-a-private-extension or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-member-function-rename-preserves-overloads or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-public-jvm-extension or " +
         "@REQ-KOTLIN-MATRIX-001#standalone-script-compiles-local-editor-evidence or " +
         "@REQ-KOTLIN-MATRIX-001#standalone-script-draft-attests-one-editor-buffer or " +
         "@REQ-KOTLIN-MATRIX-001#standalone-script-outlines-and-explains-local-bindings or " +
@@ -5742,7 +5743,8 @@ class KotlinDraftAssistSteps {
             "public JVM property" -> return renamePublicJvmProperties()
             "public JVM property with downstream callers" -> return renamePublicJvmProperties(downstream = true)
             "public JVM function" -> return publicJvmRename(type = false)
-            "public JVM member function" -> return renamePublicJvmMemberFunction()
+            "public JVM member function" -> return renamePublicJvmOverload(extension = false)
+            "public JVM extension function" -> return renamePublicJvmOverload(extension = true)
             "public JVM type" -> return publicJvmRename(type = true)
             "public JVM type with Int constructor" -> return publicJvmRename(type = true, intConstructor = true)
             "public JVM type with explicit imports" -> return publicJvmRename(type = true, intConstructor = true, explicitImports = true)
@@ -6498,7 +6500,7 @@ class KotlinDraftAssistSteps {
         }
     }
 
-    private fun renamePublicJvmMemberFunction() {
+    private fun renamePublicJvmOverload(extension: Boolean) {
         removeFixtureOutputs()
         val kotlinDir = root.resolve(path).parent
         val packageLine = Files.readAllLines(root.resolve(path)).first()
@@ -6514,10 +6516,36 @@ class KotlinDraftAssistSteps {
         """.trimIndent() + "\n")
         Files.writeString(root.resolve(path), "$packageLine\nobject Greeter { @JvmStatic fun message() = $javaName.fromJava() }\n")
 
-        val declaration = kotlinDir.resolve("NumberBox.kt")
+        val declaration = kotlinDir.resolve(if (extension) "PublicAnswers.kt" else "NumberBox.kt")
         val caller = kotlinDir.resolve("KotlinMemberCaller.kt")
         val java = root.resolve("${module}src/main/java/$namespace/JavaMemberCaller.java")
-        val originals = mapOf(
+        val originals = if (extension) mapOf(
+            declaration to """
+                $packageLine
+                fun String.renderScore(value: Int): Int = length + value
+                fun Int.renderScore(value: Int): Int = this + value
+                fun renderScore(flag: Boolean): Int = if (flag) 1 else 0
+                fun String.blocked(value: Int): Int = length + value
+                fun occupied() = 0
+            """.trimIndent() + "\n",
+            caller to """
+                $packageLine
+                fun callExtension(): Int =
+                    /* 😀 */ "abc".renderScore(31) + 6.renderScore(1) + renderScore(true)
+                fun usesBlocked(): Int = "abc".blocked(42)
+                fun reference(): (String, Int) -> Int = String::blocked
+            """.trimIndent() + "\n",
+            java to """
+                $packageLine;
+                public class JavaMemberCaller {
+                    public static int answer() {
+                        return /* 😀 */ PublicAnswersKt.renderScore("abc", 31) +
+                            PublicAnswersKt.renderScore(6, 1) + PublicAnswersKt.renderScore(true);
+                    }
+                    public static int usesBlocked() { return PublicAnswersKt.blocked("abc", 42); }
+                }
+            """.trimIndent() + "\n",
+        ) else mapOf(
             declaration to """
                 $packageLine
                 class NumberBox {
@@ -6550,9 +6578,10 @@ class KotlinDraftAssistSteps {
         withSavedRefactoringDaemon { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val advertised = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+            val feature = if (extension) "Extension" else "Member"
             for ((method, flag) in listOf(
-                "refactor.preview" to "kotlinSavedPublicJvmMemberFunctionCursorRename",
-                "refactor.apply" to "kotlinSavedPublicJvmMemberFunctionRenameVerifiedApply",
+                "refactor.preview" to "kotlinSavedPublicJvm${feature}FunctionCursorRename",
+                "refactor.apply" to "kotlinSavedPublicJvm${feature}FunctionRenameVerifiedApply",
             )) {
                 val features = advertised.single { it["name"] == JsonPrimitive(method) }.getValue("features").jsonObject
                 assertEquals(JsonPrimitive(true), features[flag])
@@ -6574,23 +6603,35 @@ class KotlinDraftAssistSteps {
                 })
             }
             val source = if (maven) declaration else caller
-            val marker = if (maven) "fun calculate(value: Int)" else "box.calculate(41)"
+            val marker = if (extension) {
+                if (maven) "fun String.renderScore" else "\"abc\".renderScore(31)"
+            } else if (maven) "fun calculate(value: Int)" else "box.calculate(41)"
+            val token = if (extension) "renderScore" else "calculate"
+            val blocked = if (extension) "fun String.blocked" else "fun blocked"
             val journal = root.resolve(".refactorkit/transactions")
             for ((params, code) in listOf(
-                request(source, marker, "calculate", "renamed", false) to "jvm.renameExternalConsumerApprovalRequired",
-                request(source, marker, "calculate", "occupied", true) to "jvm.renameConflict",
-                request(declaration, "fun blocked", "blocked", "unblocked", true) to "jvm.renameReferenceCompletenessUnavailable",
+                request(source, marker, token, "renamed", false) to "jvm.renameExternalConsumerApprovalRequired",
+                request(source, marker, token, "occupied", true) to "jvm.renameConflict",
+                request(declaration, blocked, "blocked", "unblocked", true) to "jvm.renameReferenceCompletenessUnavailable",
             )) {
                 val error = runCatching { call("refactor.preview", params) }.exceptionOrNull() as? JsonRpcException
                 assertEquals(JsonPrimitive(code), error?.data?.jsonObject?.get("refusalCode"), error.toString())
                 assertFalse(Files.exists(journal))
                 assertEquals(before, images())
             }
-            val preview = call("refactor.preview", request(source, marker, "calculate", "renamed", true))
+            val preview = call("refactor.preview", request(source, marker, token, "renamed", true))
             assertEquals(JsonPrimitive("PREVIEW"), preview["status"])
             assertEquals(JsonPrimitive("public-jvm"), preview["renameScope"])
             assertEquals(JsonPrimitive("function"), preview["renameTargetKind"])
-            assertEquals(JsonPrimitive("member"), preview["functionDeclarationKind"])
+            assertEquals(JsonPrimitive(if (extension) "top-level-extension" else "member"), preview["functionDeclarationKind"])
+            if (extension) {
+                assertEquals(buildJsonObject {
+                    for ((key, name) in listOf("before" to token, "after" to "renamed")) put(key, buildJsonObject {
+                        put("kind", "callable"); put("ownerBinaryName", "$namespace.PublicAnswersKt")
+                        put("memberName", name); put("descriptor", "(Ljava/lang/String;I)I")
+                    })
+                }, preview["jvmCallableBindings"])
+            }
             assertEquals(JsonPrimitive(3), preview["provenRenameTokenCount"])
             val paths = originals.keys.map { root.relativize(it).toString() }.toSet()
             assertEquals(paths, preview.getValue("affectedFiles").jsonArray.map { it.jsonPrimitive.content }.toSet())
@@ -6605,7 +6646,10 @@ class KotlinDraftAssistSteps {
             assertEquals(preview["planId"], applied["planId"])
             assertEquals(buildJsonArray {}, applied["diagnostics"])
             for ((file, original) in originals) {
-                val expected = original.replace("fun calculate(value: Int): Int = value + 1", "fun renamed(value: Int): Int = value + 1")
+                val expected = if (extension) original.replace("fun String.renderScore(", "fun String.renamed(")
+                    .replace("\"abc\".renderScore(31)", "\"abc\".renamed(31)")
+                    .replace("PublicAnswersKt.renderScore(\"abc\", 31)", "PublicAnswersKt.renamed(\"abc\", 31)")
+                else original.replace("fun calculate(value: Int): Int = value + 1", "fun renamed(value: Int): Int = value + 1")
                     .replace("box.calculate(41)", "box.renamed(41)")
                 assertEquals(expected, Files.readString(file), file.toString())
             }
