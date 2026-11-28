@@ -429,6 +429,15 @@ runtime classpath, and the JDK image. Diagnostics include `code`,
 Definition gives one exact same-script function, property, or parameter
 location with a `definitionContentSha256` map.
 
+With `standaloneSavedTypeDefinition` or `standaloneDraftTypeDefinition`,
+the same `kind: "definition"` also resolves a bound nominal type token,
+a supertype token, or a direct constructor call to the exact name range
+of a class or interface declared directly in the same script. The ready
+response adds `definitionTargetKind: "class" | "interface"` for those
+destinations. Function, property, and parameter definitions retain their
+existing shape. Nested types, type aliases, and external types are
+outside the qualified scope.
+
 The worker stops after Kotlin FIR analysis. The sole semantic classpath
 consists of qualified Kotlin stdlib and script runtime plus the selected
 JDK. Script bodies stay unevaluated and the worker emits zero classes.
@@ -477,6 +486,12 @@ direct script functions and properties in source order, use `function`
 or `property` as the kind, and give the exact UTF-16 name range.
 Up to 500 records are returned. An empty scope yields an empty list.
 Frontend errors return `kotlin.scriptOutlineUnavailable`.
+
+Discover `standaloneSavedTypeOutline` or `standaloneDraftTypeOutline`
+before sending `includeTypes: true` with an outline request. This opt-in
+adds directly declared classes and interfaces with kinds `class` and
+`interface`, in the same source order and under the same limit. Omitting
+`includeTypes` or passing false preserves the function/property outline.
 
 For hover, discover `standaloneSavedHover` or `standaloneDraftHover`
 and send `kind: "hover"` with a zero-based UTF-16 position. A ready

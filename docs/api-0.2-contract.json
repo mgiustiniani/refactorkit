@@ -659,7 +659,11 @@
           "standaloneSavedImplementations": true,
           "standaloneDraftImplementations": true,
           "standaloneSavedTypeHierarchy": true,
-          "standaloneDraftTypeHierarchy": true
+          "standaloneDraftTypeHierarchy": true,
+          "standaloneSavedTypeDefinition": true,
+          "standaloneDraftTypeDefinition": true,
+          "standaloneSavedTypeOutline": true,
+          "standaloneDraftTypeOutline": true
         }
       },
       {

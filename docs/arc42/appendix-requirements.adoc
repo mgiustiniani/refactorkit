@@ -8957,7 +8957,22 @@ attested draft moved `Leaf` from `Branch` to `Root`. Both operations
 report exact UTF-16 name ranges and content digests. The replay checked
 transitive abstract-class paths, excluded nested, external, and peer
 types, distinguished empty results from refusals, and preserved sources,
-outputs, and the absolute body sentinel. Native AppImage replay is pending.
+outputs, and the absolute body sentinel. The IDE agent verified the
+packaged navigation cases and confirmed 21 Rust tests, 113 frontend
+tests, a desktop build, and a dry run. Native AppImage replay is pending.
+
+`REQ-KOTLIN-MATRIX-001#standalone-script-outlines-and-defines-local-types`
+qualifies the opt-in class/interface outline and F12 from explicit
+type references, supertype entries, and constructor calls. Both reads
+use the exact name range in the saved script or selected draft. The
+Linux ZIP `456a03a7ac688c9d3663139a57e68cdd21bf6e93eae86c41abb3dc70c4d2b52f`
+passed Story BDD and direct replay on JDK 21 with 226 runtime files
+verified. LF and CRLF cases distinguish a class constructor from a
+same-name function, follow a moved declaration in the draft, and
+preserve the legacy outline when the opt-in is omitted or false.
+The tests also cover nested, external, invalid constructor, and stale
+authority refusals. Source bytes, output inventory, and absolute body
+sentinel are preserved. Native AppImage replay is pending.
 
 
 === IDE native project-context consumer qualification — 2026-10-23
