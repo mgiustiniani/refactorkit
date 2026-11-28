@@ -513,6 +513,7 @@
           "kotlinTestDraftSameSourceSetReadWriteConstructorPropertyDefinition": true,
           "kotlinDraftLocalJavaDefinition": true,
           "kotlinDraftLocalJavaOverlayDefinition": true,
+          "kotlinDraftLocalJavaOverlayReferences": true,
           "kotlinTestDraftMainJavaDefinition": true,
           "kotlinImmutableEditorOverlaySignatureHelp": true,
           "kotlinDraftOpenCallSignatureHelp": true,

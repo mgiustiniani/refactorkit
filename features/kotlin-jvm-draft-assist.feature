@@ -854,3 +854,16 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Maven        | kotlin-java-overlay-definition-warm |
       | Gradle multi | kotlin-java-overlay-definition-cold |
       | Gradle multi | kotlin-java-overlay-definition-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-java-references-include-editor-drafts
+  Scenario Outline: Kotlin Java references include editor drafts
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                |
+      | Maven        | kotlin-java-overlay-references-cold |
+      | Maven        | kotlin-java-overlay-references-warm |
+      | Gradle multi | kotlin-java-overlay-references-cold |
+      | Gradle multi | kotlin-java-overlay-references-warm |

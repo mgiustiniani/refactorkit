@@ -134,6 +134,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-companion-references-include-kotlin-and-java-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-companion-definition-includes-kotlin-and-java-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-java-definition-includes-editor-drafts or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-java-references-include-editor-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-draft-definition-resolves-a-saved-jvmstatic-companion or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-companion-navigation-uses-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-member-overloads or " +
@@ -3845,6 +3846,8 @@ class KotlinDraftAssistSteps {
             "main-java-draft-jvmstatic-definition" -> return verifySavedJavaJvmStaticDefinition(draftMode = true)
             "kotlin-java-overlay-definition-cold", "kotlin-java-overlay-definition-warm" ->
                 return verifyKotlinJavaOverlayDefinition(warm = case.endsWith("-warm"))
+            "kotlin-java-overlay-references-cold", "kotlin-java-overlay-references-warm" ->
+                return verifyKotlinJavaOverlayDefinition(warm = case.endsWith("-warm"), findUsages = true)
         }
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
         val testReferences = case.startsWith("test-references-")
@@ -6360,7 +6363,7 @@ class KotlinDraftAssistSteps {
     @When("the daemon resolves saved Java accessors to their upstream Kotlin property")
     fun defineUpstreamKotlinPropertyFromJava() = renamePublicJvmProperties(downstream = true, javaNavigation = true)
 
-    private fun verifyKotlinJavaOverlayDefinition(warm: Boolean) {
+    private fun verifyKotlinJavaOverlayDefinition(warm: Boolean, findUsages: Boolean = false) {
         prepareSavedKotlinCycle()
         val module = if (maven) "app" else "lib"
         val pkg = if (maven) "pkg" else "fixture"
@@ -6382,7 +6385,25 @@ class KotlinDraftAssistSteps {
         """.trimIndent() + "\n"
         val moved = declaration.replace("public static int score(String", "\n\n    public static int /* 😀 */ score(String")
         val outside = "package $pkg; class Outside {}\n"
-        for ((path, contents) in mapOf(kotlin to caller, helper to input, target to declaration, foreign to outside)) {
+        val peer = "$javaRoot/JavaPeer.java"
+        val originalPeer = """
+            package $pkg;
+            class JavaPeer {
+                static int draftSite() { return OverloadTarget.score(7); }
+                static int savedSite() { return OverloadTarget.score("saved"); }
+            }
+        """.trimIndent() + "\n"
+        val peerDraft = originalPeer.replace("OverloadTarget.score(7)", "/* 😀 */ OverloadTarget.score(\"draft\")")
+        val savedUse = "$module/src/main/kotlin/$pkg/SavedUse.kt"
+        val savedUseText = """
+            package $pkg
+            import $pkg.OverloadTarget.score as aliasedScore
+            val savedUse = /* 😀 */ OverloadTarget.score("saved")
+            val aliasedUse = /* 😀 */ aliasedScore("alias")
+        """.trimIndent() + "\n"
+        val fixture = mapOf(kotlin to caller, helper to input, target to declaration, foreign to outside)
+        val callers = if (findUsages) mapOf(peer to originalPeer, savedUse to savedUseText) else emptyMap()
+        for ((path, contents) in fixture + callers) {
             val file = root.resolve(path)
             Files.createDirectories(file.parent)
             Files.writeString(file, contents)
@@ -6401,10 +6422,14 @@ class KotlinDraftAssistSteps {
             val features = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
                 .single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
             assertEquals(JsonPrimitive(true), features["kotlinDraftLocalJavaOverlayDefinition"])
-            fun query(id: String, kotlinDoc: JsonObject, companions: List<JsonObject>, expectedHash: String? = null) =
-                call("intelligence.query", JsonObject(authority + buildJsonObject {
-                    put("requestId", id); put("languageId", "kotlin"); put("kind", "definition"); put("path", kotlin)
-                    put("position", position(caller.lines()[1].indexOf("score"), 1))
+            fun query(
+                id: String, kotlinDoc: JsonObject, companions: List<JsonObject>, expectedHash: String? = null,
+                kind: String = "definition", includeDeclaration: Boolean = false, limit: Int = 20,
+                cursor: JsonElement = position(caller.lines()[1].indexOf("score"), 1),
+            ) = call("intelligence.query", JsonObject(authority + buildJsonObject {
+                    put("requestId", id); put("languageId", "kotlin"); put("kind", kind); put("path", kotlinDoc.getValue("path"))
+                    if (kind == "references") { put("includeDeclaration", includeDeclaration); put("limit", limit) }
+                    put("position", cursor)
                     put("expectedDocumentVersion", kotlinDoc.getValue("version"))
                     put("expectedDocumentSha256", digest(kotlinDoc.getValue("content").jsonPrimitive.content))
                     expectedHash?.let { put("expectedOverlayHash", it) }
@@ -6444,6 +6469,59 @@ class KotlinDraftAssistSteps {
             val clean = document(kotlin, 10, caller)
             val dirty = document(kotlin, 11, callerDraft)
             val string = "(Ljava/lang/String;)I"
+            if (findUsages) {
+                assertEquals(JsonPrimitive(true), features["kotlinDraftLocalJavaOverlayReferences"])
+                fun site(path: String, text: String, marker: String, token: String = "score") = buildJsonObject {
+                    val row = text.lines().indexOfFirst { marker in it }
+                    val col = text.lines()[row].indexOf(token)
+                    put("path", path)
+                    put("range", buildJsonObject { put("start", position(col, row)); put("end", position(col + token.length, row)) })
+                    if (token != "score") put("sourceName", token)
+                }
+                val anchor = site(kotlin, caller, "val answer")
+                val saved = site(savedUse, savedUseText, "val savedUse")
+                val editedPeer = document(peer, 32, peerDraft)
+                val companions = listOf(helperDoc, movedDoc, editedPeer)
+                val alias = site(savedUse, savedUseText, "val aliasedUse", "aliasedScore")
+                val expected = listOf(site(peer, peerDraft, "draftSite"), site(peer, peerDraft, "savedSite"), anchor, saved, alias)
+                fun check(reply: JsonObject, expectedSites: List<JsonObject>, total: Int, bytesByPath: Map<String, String>) {
+                    assertEquals(JsonPrimitive("ready"), reply["status"], reply.toString())
+                    assertEquals(JsonPrimitive("partial"), reply["completeness"])
+                    assertEquals(JsonPrimitive(false), reply["complete"])
+                    assertEquals(JsonPrimitive("main"), reply["sourceSetKind"])
+                    assertEquals(JsonPrimitive(true), reply["sameModuleJavaMethodReferencesAnalyzed"])
+                    assertFalse("jvmStaticBridgeIdentity" in reply || "sameModuleMixedDraftCallersAnalyzed" in reply)
+                    assertEquals(buildJsonObject {
+                        put("kind", "callable"); put("ownerBinaryName", "$pkg.OverloadTarget"); put("memberName", "score")
+                        put("descriptor", string)
+                    }, reply["jvmIdentity"])
+                    assertEquals(JsonPrimitive(total), reply["total"])
+                    assertEquals(JsonPrimitive(expectedSites.size), reply["returned"])
+                    assertEquals(JsonPrimitive(expectedSites.size < total), reply["truncated"])
+                    assertEquals(JsonArray(expectedSites), reply["references"])
+                    assertEquals(buildJsonObject {
+                        for (path in expectedSites.map { it.getValue("path").jsonPrimitive.content }.distinct()) {
+                            put(path, digest(bytesByPath.getValue(path)))
+                        }
+                    }, reply["referenceContentSha256"])
+                }
+                val bytes = mapOf(kotlin to caller, peer to peerDraft, savedUse to savedUseText, target to moved)
+                check(query("both", clean, companions, kind = "references"), expected, 5, bytes)
+                check(query("anchor-alias", document(savedUse, 33, savedUseText), companions + clean,
+                    kind = "references", cursor = alias.getValue("range").jsonObject.getValue("start")), expected, 5, bytes)
+                val decl = site(target, moved, "score(String")
+                val withDeclaration = expected.take(2) + decl + expected.drop(2)
+                check(query("include-declaration", clean, companions, kind = "references", includeDeclaration = true),
+                    withDeclaration, 6, bytes)
+                check(query("limit", clean, companions, kind = "references", includeDeclaration = true, limit = 1),
+                    withDeclaration.take(1), 6, bytes)
+                verify("mixed-f12", dirty, companions, moved, "String", string)
+                val refused = query("stale", clean, companions, "0".repeat(64), kind = "references")
+                assertEquals(JsonPrimitive("refused"), refused["status"], refused.toString())
+                assertEquals(JsonPrimitive("kotlin.draftAuthorityStale"), refused["error"]?.jsonObject?.get("code"))
+                assertFalse("references" in refused)
+                return@withSavedRefactoringDaemon
+            }
             verify("kotlin-only", clean, emptyList(), declaration, "int", "(I)I")
             verify("helper-draft", clean, listOf(helperDoc), declaration, "String", string)
             verify("moved-draft", dirty, listOf(helperDoc, movedDoc), moved, "String", string)

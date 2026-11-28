@@ -151,11 +151,13 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         cursor: SourceLocation,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
+        onJavaMethod: (ProjectSnapshot, KotlinCompilerDiagnosticsResult.Available, JdtJavaSemanticAnalysisResult, String) -> Unit,
     ): KotlinSavedJavaJvmStaticDefinition? {
         if (context.snapshot.files.none { it.path == cursor.path && it.languageId == "kotlin" }) {
             return overlayScopeUnavailable()
         }
-        return resolve(context, cursor, toolchain, cancellation, overlay, references = true, kotlinJavaDraft = true)
+        return resolve(context, cursor, toolchain, cancellation, overlay, references = true, kotlinJavaDraft = true,
+            onKotlinJavaMethod = onJavaMethod)
     }
 
     internal data class DraftJavaCallers(val locations: List<SourceLocation>, val provenanceHash: String)
@@ -229,6 +231,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         references: Boolean,
         kotlinDraft: ImmutableEditorOverlay? = null,
         kotlinJavaDraft: Boolean = false,
+        onKotlinJavaMethod: ((ProjectSnapshot, KotlinCompilerDiagnosticsResult.Available, JdtJavaSemanticAnalysisResult, String) -> Unit)? = null,
         onOrdinaryJavaTarget: ((ProjectSnapshot, JdtJavaSemanticAnalysisResult) -> Unit)? = null,
     ): KotlinSavedJavaJvmStaticDefinition? {
         if (overlay != null && (overlay.baseSnapshotHash != context.snapshot.hash || overlay.document(cursor.path) == null)) {
@@ -276,6 +279,9 @@ object KotlinSavedJavaJvmStaticDefinitionService {
             }
         } catch (failure: JavaContextAuthorityException) {
             if (failure.code == "intelligence.cancelled") return cancelled()
+            if (onKotlinJavaMethod != null && failure.code == "kotlin.mixedJavaBinaryAmbiguous") {
+                return KotlinSavedJavaJvmStaticDefinition.Refused(failure.code, failure.message.orEmpty())
+            }
             return null
         } catch (_: IOException) {
             return null
@@ -284,8 +290,9 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         }
         if (cancellation.isCancellationRequested()) return cancelled()
         val compiler = evaluation.value as? KotlinCompilerDiagnosticsResult.Available ?: return null
+        val javaOutputHash = evaluation.javaOutputHash ?: return null
         if (compiler.symbolFailure != null || compiler.attestation.process == null ||
-            compiler.attestation.snapshotHash != compilerSnapshot.hash || evaluation.javaOutputHash == null ||
+            compiler.attestation.snapshotHash != compilerSnapshot.hash ||
             compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }
         ) return null
         val analysis = javaAnalysis ?: return null
@@ -317,7 +324,10 @@ object KotlinSavedJavaJvmStaticDefinitionService {
             if (!kotlinSelection && bridge != binding?.bridge) return@mapNotNull null
             Triple(symbol, bridge.copy(ownerBinaryName = evidence.jvmOwner), bridge)
         }
-        if (declarations.isEmpty()) return ordinaryJavaTarget()
+        if (declarations.isEmpty()) {
+            if (kotlinSelection) onKotlinJavaMethod?.invoke(compilerSnapshot, compiler, analysis, javaOutputHash)
+            return ordinaryJavaTarget()
+        }
         val (symbol, identity, bridge) = declarations.singleOrNull() ?: return ambiguous()
         if (kotlinJavaDraft && references) {
             val captured = overlay?.document(symbol.location.path)

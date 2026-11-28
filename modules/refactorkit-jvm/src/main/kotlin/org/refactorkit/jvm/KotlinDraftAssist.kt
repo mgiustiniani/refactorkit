@@ -19,6 +19,7 @@ import org.refactorkit.java.JavaLanguageAdapter
 import org.refactorkit.java.JdtJavaAnalysisCancelledException
 import org.refactorkit.java.JdtJavaSemanticAnalysisResult
 import org.refactorkit.java.JdtJavaSemanticAnalyzer
+import org.refactorkit.java.JdtJavaSemanticEvidence
 import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.kotlin.KotlinCompilerDeclarationEvidence
@@ -80,6 +81,8 @@ sealed interface KotlinDraftAssistPayload {
         val sameModuleSavedJavaCallersAnalyzed: Boolean = false,
         val sameModuleJavaDraftCallersAnalyzed: Boolean = false,
         val sameModuleMixedDraftCallersAnalyzed: Boolean = false,
+        val javaMethodIdentity: JdtJavaJvmIdentity? = null,
+        val javaMethodSourceNames: Map<SourceLocation, String> = emptyMap(),
     ) : KotlinDraftAssistPayload
     data class Definition(
         val location: SourceLocation,
@@ -258,12 +261,18 @@ object KotlinDraftAssist {
         includeDeclaration: Boolean,
         limit: Int,
     ): KotlinDraftAssistResult {
-        val proof = when (val result = KotlinSavedJavaJvmStaticDefinitionService.kotlinJavaDraftReferences(
+        var javaMethod: KotlinDraftAssistResult.Ready? = null
+        val result = KotlinSavedJavaJvmStaticDefinitionService.kotlinJavaDraftReferences(
             context, overlay, cursor, toolchain, cancellation,
-        )) {
+        ) { snapshot, compiler, analysis, javaOutputHash ->
+            javaMethod = localJavaMethodReferences(context, overlay, cursor, snapshot, compiler, analysis, javaOutputHash,
+                includeDeclaration, limit)
+        }
+        if (cancellation.isCancellationRequested()) return cancelled()
+        val proof = when (result) {
             is KotlinSavedJavaJvmStaticDefinition.Ready -> result
             is KotlinSavedJavaJvmStaticDefinition.Refused -> return refused(result.code, result.message)
-            null -> return draftReferencesUnavailable()
+            null -> return javaMethod ?: draftReferencesUnavailable()
         }
         val snapshot = overlay.providerSnapshot
         val javaPaths = snapshot.files.filter { it.languageId == "java" }.map { it.path }.toSet()
@@ -278,6 +287,87 @@ object KotlinDraftAssist {
             sameModuleJavaDraftCallersAnalyzed = !hasKotlinDrafts,
             sameModuleMixedDraftCallersAnalyzed = hasKotlinDrafts,
         ), proof.provenanceHash, null)
+    }
+
+    private fun localJavaMethodReferences(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        cursor: SourceLocation,
+        snapshot: ProjectSnapshot,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        analysis: JdtJavaSemanticAnalysisResult,
+        javaOutputHash: String,
+        includeDeclaration: Boolean,
+        limit: Int,
+    ): KotlinDraftAssistResult.Ready? {
+        val javaPaths = snapshot.files.filter { it.languageId == "java" }.mapTo(mutableSetOf()) { it.path }
+        val candidates = compiler.externalCallableUsages.asSequence().filter { use ->
+            use.propertyAccess == null && use.jvmDescriptor.startsWith("(") && use.callableName != "<init>" &&
+                contains(use.location, cursor.path, cursor.range.start) && draftCallAt(overlay, use.location)
+        }.map { use ->
+            JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, use.jvmOwner, use.callableName, use.jvmDescriptor)
+        }.distinct().mapNotNull { identity ->
+            MixedKotlinReadService.localJavaStaticMethod(analysis, javaPaths, identity)?.let { identity to it }
+        }.toList()
+        val (identity, declaration) = candidates.singleOrNull() ?: return null
+        val sources = snapshot.files.associateBy { it.path }
+        fun sourceLine(location: SourceLocation): String? =
+            sources[location.path]?.content?.lineSequence()?.drop(location.range.start.line)?.firstOrNull()
+        fun sourceToken(line: String, range: SourceRange): String? =
+            if (range.start.line == range.end.line && range.end.character <= line.length) {
+                line.substring(range.start.character, range.end.character)
+            } else null
+        fun exactMember(location: SourceLocation): Boolean =
+            sourceLine(location)?.let { sourceToken(it, location.range) } == identity.memberName
+        if (!exactMember(declaration)) return null
+
+        val qualifiedOwner = identity.ownerBinaryName.replace('$', '.')
+        val qualifiedMember = "$qualifiedOwner.${identity.memberName}"
+        val importIdentities = setOf(qualifiedMember, "${identity.ownerBinaryName}\$${identity.memberName}")
+        val importPrefix = Regex("""[ 	]*import[ 	]+${Regex.escape(qualifiedOwner)}\.""")
+        val importAlias = Regex("""[ \t]+as[ \t]+($IDENTIFIER)[ \t]*(?://.*)?""")
+        val aliases = compiler.externalTypeUsages.filter { it.jvmBinaryName in importIdentities }.mapNotNull { use ->
+            val line = sourceLine(use.location) ?: return@mapNotNull null
+            val range = use.location.range
+            if (sourceToken(line, range) != identity.memberName ||
+                !importPrefix.matches(line.substring(0, range.start.character))
+            ) return@mapNotNull null
+            val alias = importAlias.matchEntire(line.substring(range.end.character))?.groupValues?.get(1)
+                ?: return@mapNotNull null
+            use.location.path to alias
+        }.groupBy({ it.first }, { it.second })
+
+        val sourceNames = linkedMapOf<SourceLocation, String>()
+        val kotlinUses = compiler.externalCallableUsages.filter { use ->
+            use.jvmOwner == identity.ownerBinaryName && use.callableName == identity.memberName &&
+                use.jvmDescriptor == identity.descriptor && use.propertyAccess == null
+        }.mapNotNull { use ->
+            if (sources[use.location.path]?.languageId != "kotlin") return@mapNotNull null
+            val range = use.location.range
+            val line = sourceLine(use.location) ?: return@mapNotNull null
+            val spelling = sourceToken(line, range) ?: return@mapNotNull null
+            if (!callAt(line, range, receiverRequired = false)) return@mapNotNull null
+            if (spelling != identity.memberName) {
+                if (spelling !in aliases[use.location.path].orEmpty() ||
+                    line.substring(0, range.start.character).trimEnd().endsWith('.')
+                ) return@mapNotNull null
+                sourceNames[use.location] = spelling
+            }
+            use.location
+        }
+        if (kotlinUses.none { contains(it, cursor.path, cursor.range.start) }) return null
+        val javaUses = analysis.invocations.filter {
+            it.path in javaPaths && !it.methodBindingRecovered && it.evidence == JdtJavaSemanticEvidence.JDT_BINDING &&
+                it.methodJvmIdentity == identity
+        }.mapNotNull { use -> SourceLocation(use.path, use.nameRange).takeIf(::exactMember) }
+        val locations = kotlinUses + javaUses + listOfNotNull(declaration.takeIf { includeDeclaration })
+        val references = referencePayload(snapshot, locations, limit, javaPaths) ?: return null
+        val provenance = hash(listOf(context.view.contextHash, overlay.overlayHash, compiler.attestation.snapshotHash,
+            compiler.attestation.buildProjectionHash, compiler.attestation.toolchainProjectionHash, javaOutputHash,
+            identity.toString(), declaration.toString()) + locations.map { it.toString() })
+        return KotlinDraftAssistResult.Ready(
+            references.copy(javaMethodIdentity = identity, javaMethodSourceNames = sourceNames), provenance, null,
+        )
     }
 
     fun localJavaOverlayDefinition(

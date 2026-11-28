@@ -1863,7 +1863,7 @@ class DaemonSession(
         if (assist is KotlinDraftAssistResult.Refused) return refuse(assist.code, assist.message)
         assist as KotlinDraftAssistResult.Ready
         val mixedReferences = (assist.payload as? KotlinDraftAssistPayload.References)?.let {
-            it.sameModuleJavaDraftCallersAnalyzed || it.sameModuleMixedDraftCallersAnalyzed
+            it.sameModuleJavaDraftCallersAnalyzed || it.sameModuleMixedDraftCallersAnalyzed || it.javaMethodIdentity != null
         } == true
         val mixedDefinition = operation == KotlinDraftAssistKind.DEFINITION &&
             overlay.documents.any { document -> overlay.providerSnapshot.files.any { it.path == document.path && it.languageId == "java" } }
@@ -1934,6 +1934,10 @@ class DaemonSession(
                         put("jvmIdentity", kotlinJvmIdentityJson(identity))
                     }
                     payload.jvmStaticBridgeIdentity?.let { put("jvmStaticBridgeIdentity", kotlinJvmIdentityJson(it)) }
+                    payload.javaMethodIdentity?.let { identity ->
+                        put("jvmIdentity", kotlinJvmIdentityJson(identity))
+                        put("sameModuleJavaMethodReferencesAnalyzed", true)
+                    }
                     if (payload.sameModuleSavedJavaCallersAnalyzed) put("sameModuleSavedJavaCallersAnalyzed", true)
                     if (payload.sameModuleJavaDraftCallersAnalyzed) put("sameModuleJavaDraftCallersAnalyzed", true)
                     if (payload.sameModuleMixedDraftCallersAnalyzed) put("sameModuleMixedDraftCallersAnalyzed", true)
@@ -1945,7 +1949,9 @@ class DaemonSession(
                     val access = mutable?.accesses
                     put("references", JsonArray(payload.locations.map { location ->
                         val encoded = intelligenceLocationToJson(location)
-                        if (access == null) encoded
+                        val sourceName = payload.javaMethodSourceNames[location]
+                        if (sourceName != null) JsonObject(encoded + ("sourceName" to JsonPrimitive(sourceName)))
+                        else if (access == null) encoded
                         else JsonObject(encoded + ("accessKind" to JsonPrimitive(access.getValue(location).protocolId)))
                     }))
                     put("referenceContentSha256", buildJsonObject {
@@ -6365,6 +6371,7 @@ class DaemonSession(
                     "kotlinTestDraftSameSourceSetReadWriteConstructorPropertyDefinition" to true,
                     "kotlinDraftLocalJavaDefinition" to true,
                     "kotlinDraftLocalJavaOverlayDefinition" to true,
+                    "kotlinDraftLocalJavaOverlayReferences" to true,
                     "kotlinTestDraftMainJavaDefinition" to true,
                     "kotlinDraftSameSourceSetOverlaySignatureHelp" to true,
                     "kotlinDraftSameSourceSetOverlayAddMissingImport" to true,

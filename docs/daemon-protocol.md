@@ -1506,6 +1506,35 @@ Competing binary origins return `kotlin.mixedJavaBinaryAmbiguous`. A missing
 or unproven declaration returns `kotlin.draftDefinitionUnavailable`.
 Refusals carry no definition location.
 
+Discover `kotlinDraftLocalJavaOverlayReferences` for Find Usages from a
+Kotlin call to an ordinary public static Java method in the same mixed
+MAIN capture. Use `kind: "references"` with the Kotlin lease, context,
+generation and overlay pins described above. Supply the Kotlin anchor
+even when it matches the saved file, and include at least one Java
+document in the capture. Methods with zero parameters are supported.
+
+K2 resolves the selected overload and the direct Kotlin callers. JDT
+proves the Java declaration and its direct callers in the same effective
+sources. The ready Kotlin draft reply reports `sourceSetKind: "main"`,
+`sameModuleJavaMethodReferencesAnalyzed: true`, one callable `jvmIdentity`,
+`completeness: "partial"` and `complete: false`. The `references` array
+holds exact UTF-16 locations from saved and captured sources. Covered
+ranges normally contain the JVM member name. A Kotlin call through a proven
+import alias carries `sourceName` with the spelling at its range. Queries
+can start on an explicit call or on an alias call proved by the resolved
+Kotlin callable and import. Both select the Java JVM identity.
+`referenceContentSha256` attests the effective bytes of each returned
+path. `includeDeclaration` adds the Java declaration once, at its
+captured range whenever the target is in the overlay. Sorting and
+deduplication precede `limit`, and `total`, `returned` and `truncated`
+describe the result.
+
+The mixed references scope refusal is `java.overlay.jvmStaticScopeUnavailable`.
+Other refusals include `kotlin.draftAuthorityStale` for mismatched pins,
+`kotlin.mixedJavaBinaryAmbiguous` for a competing binary origin, and
+`kotlin.draftReferencesUnavailable` for an unproven target. Companion
+references retain their own markers and pair of JVM identities.
+
 Discover `kotlinTestDraftMainJavaDefinition` for the same call from an
 owning Kotlin TEST buffer to saved Java MAIN in the same module. K2 uses
 the isolated TEST classpath and the attested MAIN image. The result keeps
