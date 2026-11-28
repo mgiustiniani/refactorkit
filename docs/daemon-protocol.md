@@ -150,6 +150,25 @@ The response keeps the Java binding provider and includes the producer, compiler
 and binary evidence in `provenanceHash`. The opt-in applies to this read-only
 query.
 
+Discover `javaSavedJvmStaticCompanionFunctionDefinition` for a direct
+invocation of a Kotlin companion's `@JvmStatic` bridge from Java in the
+same evaluated Maven or Gradle MAIN module. Send `kind: "definition"`,
+`languageId: "java"`, `sourceAuthority.kind: "saved-snapshot"`, the Java
+cursor, `javaContext`, and `kotlinDefinitionToolchain`. The daemon
+compiles the saved mixed sources in temporary storage and requires JDT to
+bind the invocation to the exact Kotlin-emitted static method. The
+qualified descriptor is `(I)I`.
+
+A ready result uses the Java JDT provider and adds
+`definitionOrigin: "local-kotlin-source"`, `functionDeclarationKind: "companion"`,
+`jvmIdentity` for the Kotlin companion method, and
+`jvmStaticBridgeIdentity` for the outer static callable. The one UTF-16
+location selects the saved Kotlin name. `definitionContentSha256` attests
+that destination, and the regular Java `sourceAuthority` attests the saved
+caller. Proven Java declarations continue to use their ordinary Java
+locations. Ambiguous binary origins and stale context retain their typed
+refusals.
+
 A separate `javaSavedUpstreamKotlinPropertyDefinition` capability qualifies
 a saved direct Java getter or setter invocation in the evaluated direct MAIN
 consumer of a Kotlin-only Maven or Gradle MAIN library. Send
