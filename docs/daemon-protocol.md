@@ -986,14 +986,20 @@ to an ordinary Kotlin companion overload in the owning MAIN source set.
 Send `kind: "references"` with the immutable overlay and put the UTF-16
 cursor on the declared name or on an explicit receiver call, such as
 `Answer.score(41)`. The qualified signatures take one `Int` or `String`
-and return `Int`. A ready result adds `functionDeclarationKind: "companion"`
+and return `Int`. Discover `kotlinTestDraftSameSourceSetCompanionFunctionReferences`
+for the same read in the owning TEST source set. A ready result adds `functionDeclarationKind: "companion"`
 and the exact callable `jvmIdentity`. It also reports `sourceSetKind: "main"`,
 `complete: false`, `references`, `referenceContentSha256`, `total`, `returned`,
-and `truncated` with the regular overlay attestation. A captured buffer
-supersedes its saved copy. `includeDeclaration` can add the declaration once.
+and `truncated` with the regular overlay attestation. A TEST response uses
+`sourceSetKind: "test"` and reports `javaEvidence: "saved-main-source-classes"`
+before the first build or `"attested-main-output"` with current MAIN outputs.
+Its overlay may only contain buffers owned by the same TEST source set.
+A MAIN or peer buffer returns `kotlin.testDraftScopeUnavailable`.
+A captured buffer supersedes its saved copy. `includeDeclaration` can add the declaration once.
 Overloads, instance methods and other companion owners are distinct. The
-qualified scope covers explicit Kotlin calls in MAIN. Selecting a callable
-reference or an unqualified target returns `kotlin.draftReferencesUnavailable`.
+qualified scope covers explicit Kotlin calls in the selected source set.
+Selecting a callable reference or an unqualified call returns
+`kotlin.draftReferencesUnavailable`.
 Stale overlay authority returns `kotlin.draftAuthorityStale`.
 
 Discover `kotlinDraftSameSourceSetTypeReferences` in MAIN or
@@ -1238,7 +1244,8 @@ the corresponding origin and authority from the contracts above.
 
 Discover `kotlinDraftSameSourceSetCompanionFunctionDefinition` for
 explicit draft calls such as `Answer.score(41)` in the owning MAIN
-source set. Send `kind: "definition"` with the same
+source set. Discover `kotlinTestDraftSameSourceSetCompanionFunctionDefinition`
+for the same read in the owning TEST source set. Send `kind: "definition"` with the same
 `immutable-editor-overlay` authority. The qualified signatures take one
 `Int` or `String` and return `Int` from an ordinary companion of a top-level
 class. A ready companion response adds `functionDeclarationKind: "companion"`
@@ -1250,9 +1257,10 @@ A saved destination uses `same-source-set-kotlin-saved` and supplies
 `same-source-set-kotlin-draft` and its version and digest come from
 `sourceAuthority.documents`. A missing binding, a callable reference or an
 `@JvmStatic` declaration returns `kotlin.draftDefinitionUnavailable`.
-A stale overlay returns `kotlin.draftAuthorityStale`. The discovery flag
-covers draft definitions in MAIN only. Saved definitions and saved references
-retain their existing contract.
+A stale overlay returns `kotlin.draftAuthorityStale`. The TEST variant also
+reports `sourceSetKind: "test"` and the current `javaEvidence`, and refuses
+MAIN or peer overlay documents with `kotlin.testDraftScopeUnavailable`.
+Saved definitions and saved references retain their existing contract.
 
 Discover `kotlinDraftSameSourceSetTypeDefinition` in MAIN or
 `kotlinTestDraftSameSourceSetTypeDefinition` in TEST for references to a

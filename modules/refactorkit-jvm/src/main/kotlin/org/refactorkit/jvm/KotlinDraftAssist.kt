@@ -284,7 +284,7 @@ object KotlinDraftAssist {
                     ?: return if (cancellation.isCancellationRequested()) cancelled() else compilationUnavailable()
                 val testScope = MixedKotlinReadService.isOwnedTestSource(project, path)
                 if (testScope && testJavaEvidence == null) return draftReferencesUnavailable()
-                sameSourceSetReferences(overlay, path, point, compiler, includeDeclaration, limit, allowCompanion = !testScope)
+                sameSourceSetReferences(overlay, path, point, compiler, includeDeclaration, limit)
                     ?: return draftReferencesUnavailable()
             }
             KotlinDraftAssistKind.DEFINITION -> {
@@ -293,7 +293,7 @@ object KotlinDraftAssist {
                 val testScope = MixedKotlinReadService.isOwnedTestSource(project, path)
                 if (cancellation.isCancellationRequested()) return cancelled()
                 val local = if (mixed != null && compiler != null && (!testScope || testJavaEvidence != null)) {
-                    localDefinition(overlay, path, point, compiler, allowCompanion = !testScope)
+                    localDefinition(overlay, path, point, compiler)
                         ?: localJavaDefinition(boundContext, overlay, path, point, mixed, compiler)
                 } else null
                 if (local == null) {
@@ -626,7 +626,6 @@ object KotlinDraftAssist {
         compiler: KotlinCompilerDiagnosticsResult.Available,
         includeDeclaration: Boolean,
         limit: Int,
-        allowCompanion: Boolean,
     ): KotlinDraftAssistPayload.References? {
         val snapshot = overlay.providerSnapshot
         val selectedUsages = compiler.usages.filter { contains(it.location, path, point) }
@@ -643,7 +642,7 @@ object KotlinDraftAssist {
         }.distinctBy { it.id }.singleOrNull() ?: return null
         val declaration = compiler.declarations[target.id] ?: return null
         val mutableKind = declaration.plainPropertyKind?.takeIf { it.isMutable }
-        val companionIdentity = if (allowCompanion && target.kind == Symbol.Kind.FUNCTION &&
+        val companionIdentity = if (target.kind == Symbol.Kind.FUNCTION &&
             !declaration.isTopLevelFunction && isOwnedCompanionFunction(snapshot, compiler, target, declaration)
         ) callableIdentity(declaration) else null
         val ids = when (target.kind) {
@@ -761,7 +760,6 @@ object KotlinDraftAssist {
         path: Path,
         point: SourcePosition,
         compiler: KotlinCompilerDiagnosticsResult.Available,
-        allowCompanion: Boolean,
     ): KotlinDraftAssistPayload.Definition? {
         val usages = compiler.usages.filter { contains(it.location, path, point) }.distinct()
         val ids = usages.map { it.targetId }.toSet()
@@ -771,7 +769,7 @@ object KotlinDraftAssist {
         val usage = usages.singleOrNull { it.targetId == target.id } ?: return null
         val declaration = compiler.declarations[target.id]?.takeIf { it.jvmOwner.isNotBlank() } ?: return null
         val owner = declaration.jvmOwner
-        val isCompanionFunction = allowCompanion && target.kind == Symbol.Kind.FUNCTION && !declaration.isTopLevelFunction &&
+        val isCompanionFunction = target.kind == Symbol.Kind.FUNCTION && !declaration.isTopLevelFunction &&
             isOwnedCompanionFunction(overlay.providerSnapshot, compiler, target, declaration)
         val (location, identity) = when (target.kind) {
             Symbol.Kind.CLASS -> {

@@ -123,6 +123,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-use-the-effective-main-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-use-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-companion-overloads or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-companion-navigation-uses-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-member-overloads or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-type-and-its-constructions or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-follow-the-direct-main-consumer or " +
@@ -1185,6 +1186,7 @@ class KotlinDraftAssistSteps {
             val scope = if (testEvidence == null) "kotlinDraft" else "kotlinTestDraft"
             val feature = scope + "SameSourceSet" + target.capabilitySuffix + "References"
             assertEquals(JsonPrimitive(true), features[feature])
+            if (companion) assertEquals(JsonPrimitive(true), features[scope + "SameSourceSetCompanionFunctionDefinition"])
             if (mutableTopLevel) assertEquals(JsonPrimitive(true), features[scope + "SameSourceSetReadWriteTopLevelPropertyReferences"])
             fun request(
                 content: String, version: Int, declarationCursor: Boolean = false, includeDeclaration: Boolean = false, limit: Int = 20,
@@ -1270,6 +1272,8 @@ class KotlinDraftAssistSteps {
                 assertEquals(JsonPrimitive("ready"), definition["status"], definition.toString())
                 assertEquals(JsonPrimitive("companion"), definition["functionDeclarationKind"])
                 assertEquals(companionIdentity("(I)I"), definition["jvmIdentity"])
+                assertEquals(testEvidence?.let { JsonPrimitive("test") }, definition["sourceSetKind"])
+                assertEquals(testEvidence?.let(::JsonPrimitive), definition["javaEvidence"])
                 assertEquals(JsonPrimitive("same-source-set-kotlin-draft"), definition["definitionOrigin"])
                 assertEquals(JsonArray(listOf(location(active, 1, declaration))), definition["locations"])
                 assertEquals(beforeRemoval, definition["sourceAuthority"])
@@ -1333,10 +1337,19 @@ class KotlinDraftAssistSteps {
                     put("path", relative(outsideScope)); put("version", 3); put("content", Files.readString(outsideScope))
                 }
                 val mixed = JsonObject(captured + ("documents" to JsonArray(captured.getValue("documents").jsonArray + outside)))
-                val denied = daemon.dispatch("intelligence.query", JsonObject(first + ("sourceAuthority" to mixed))).jsonObject
+                val foreign = JsonObject(first + ("sourceAuthority" to mixed))
+                val denied = daemon.dispatch("intelligence.query", foreign).jsonObject
                 assertEquals(JsonPrimitive("refused"), denied["status"], denied.toString())
                 assertEquals(JsonPrimitive("kotlin.testDraftScopeUnavailable"), denied.getValue("error").jsonObject["code"])
                 assertFalse("references" in denied)
+                if (companion) {
+                    val definition = daemon.dispatch("intelligence.query", JsonObject(
+                        foreign - setOf("includeDeclaration", "limit") + ("kind" to JsonPrimitive("definition")),
+                    )).jsonObject
+                    assertEquals(JsonPrimitive("refused"), definition["status"], definition.toString())
+                    assertEquals(JsonPrimitive("kotlin.testDraftScopeUnavailable"), definition.getValue("error").jsonObject["code"])
+                    assertFalse("locations" in definition)
+                }
             }
         }
     }
@@ -4106,6 +4119,7 @@ class KotlinDraftAssistSteps {
             outsideScope = root.resolve("$mainPath/Greeter.kt"),
             target = when {
                 testDraftPropertyReferences != null -> testDraftPropertyReferences
+                case.startsWith("test-draft-references-companion-") -> DraftReferenceTarget.COMPANION
                 case.startsWith("test-draft-references-member-") -> DraftReferenceTarget.MEMBER
                 else -> DraftReferenceTarget.FUNCTION
             },

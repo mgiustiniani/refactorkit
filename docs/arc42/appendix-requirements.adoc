@@ -3785,6 +3785,16 @@ The IDE accepted four scenarios and 40 steps on X11 (`run-INdGnt`) and KWin Wayl
 |`@partial`. Linux candidate `c02b861f5dc2e37d2a149be01836418b4b93a0d9a47450fd6f1f16e2de550a4f` passed two Cucumber examples and ten packaged queries per build tool on JDK 21 before the first build. All 226 files matched the archive.
 |The replays covered three to two exact usages after a companion buffer edit, the separate overload and owners, optional declaration, truncation, stale overlay and callable reference refusals, and saved and draft F12 on the same archive. Source and output bytes were preserved. The IDE Rust consumer repeated the edit and F12 checks. AppImage replay remains pending.
 
+|[[kotlin-draft-test-companion-navigation]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Navigate to and find usages of a Kotlin companion overload from an immutable buffer in the owning TEST source set.
+|IDE and daemon consumers with an evaluated TEST source set, including the Maven Kotlin CUSTOM test projection, and isolated TEST inputs.
+|F12 and Find Usages use the same K2 callable proof as MAIN. The result attests temporary MAIN classes before the build or current MAIN output. Every overlay document must belong to the owning TEST source set.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-companion-navigation-uses-the-owning-test-source-set`
+|Discover `kotlinTestDraftSameSourceSetCompanionFunctionDefinition` and `kotlinTestDraftSameSourceSetCompanionFunctionReferences`. Responses add `sourceSetKind=test` and the existing `javaEvidence` to the companion wire. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `353446aa0e310e429422150dd81c1f91db526e658f07a8ae767d5f43db2336b7` passed four Cucumber examples and four packaged Maven and Gradle replays on JDK 21, covering both temporary and attested MAIN classes with a TEST-only JAR. The separate MAIN replays passed on the same ZIP. All 226 runtime files matched.
+|Both providers resolved a saved F12 target and a declaration moved in a captured buffer. References dropped from three to two after a companion buffer edit, preserved exact ranges and digests and could include the declaration once. Both operations refused overlays containing a MAIN document or a document in a qualified peer TEST module. Sources and outputs were preserved. The IDE Rust consumer verified Maven before and after the MAIN build. AppImage replay remains pending.
+
 |[[kotlin-draft-type-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Find usages of a top-level Kotlin class with an explicit primary Int constructor in the owning MAIN or TEST source set.
 |Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle source set.
