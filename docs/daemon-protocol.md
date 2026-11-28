@@ -470,6 +470,24 @@ and an overlay of the wrong path or size returns
 `kotlin.scriptOverlayScopeUnsupported`. Clients compare the attested
 version and digest against the current buffer before consuming the result.
 
+For outline, discover `standaloneSavedOutline` or `standaloneDraftOutline`
+and send `kind: "outline"` without a position. A ready response gives
+`symbols: [{name, kind, range}]` and `truncated`. The records identify
+direct script functions and properties in source order, use `function`
+or `property` as the kind, and give the exact UTF-16 name range.
+Up to 500 records are returned. An empty scope yields an empty list.
+Frontend errors return `kotlin.scriptOutlineUnavailable`.
+
+For hover, discover `standaloneSavedHover` or `standaloneDraftHover`
+and send `kind: "hover"` with a zero-based UTF-16 position. A ready
+response gives `hover: {text, range}`, with plain text derived from
+resolved Kotlin types and an exact range on the reference under the
+cursor. The first scope covers ordinary function, property, and
+parameter references bound within the same script. External symbols,
+unqualified callable shapes, compiler errors, and positions without a
+unique binding return `kotlin.scriptHoverUnavailable`. Both kinds use
+the same source authority, context hash, and standalone host limits.
+
 Saved Kotlin/JVM Find Implementations
 
 Discover `intelligence.query.features.kotlinSavedSnapshotImplementations`.

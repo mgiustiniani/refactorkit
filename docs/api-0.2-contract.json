@@ -643,7 +643,11 @@
           "standaloneSavedDiagnostics": true,
           "standaloneSavedDefinition": true,
           "standaloneDraftDiagnostics": true,
-          "standaloneDraftDefinition": true
+          "standaloneDraftDefinition": true,
+          "standaloneSavedOutline": true,
+          "standaloneDraftOutline": true,
+          "standaloneSavedHover": true,
+          "standaloneDraftHover": true
         }
       },
       {
