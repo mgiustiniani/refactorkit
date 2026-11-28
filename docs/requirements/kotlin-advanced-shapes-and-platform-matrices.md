@@ -187,6 +187,7 @@ qualify recognition and fail-closed refusal only.
 
 | Matrix case | Context evidence required | Acceptance when support is proposed | Current evidence/status |
 |---|---|---|---|
+| Standard standalone `.kts`, saved and read-only | Exact file digest and path, selected Kotlin 2.0.21 and JDK 21 toolchain, standard host | Frontend-only diagnostics and exact same-script definitions with UTF-16 ranges; preserve files, outputs, and the body sentinel | `#standalone-script-compiles-local-editor-evidence` qualifies the dedicated `kotlin.script.query` route. See [ARC42 runtime evidence](../arc42/appendix-requirements.adoc#kotlin-standalone-script-query). |
 | Standalone `.kts` with `@file:DependsOn` | Script kind, exact host/template, path and content hash, compiler/toolchain identity, and each resolved script dependency artifact | Bind against only the recorded host and dependency set; missing, conflicting, unavailable, or stale artifacts produce a typed refusal without inventing a classpath | `#standalone-script-refusal` proves refusal before compiler launch and no semantic/edit authority; dependency binding is unavailable |
 | Host-provided implicit receivers | Exact receiver set and order for the recorded host/template | Prove receiver precedence, nested receivers, DSL-marker restrictions, shadowing, overloads, unresolved names, and ambiguity; refuse any result that cannot bind uniquely | `#standalone-implicit-receiver-refusal` verifies refusal before compiler launch with no receiver binding or semantic output; the family remains refused |
 | Script or environment change | Prior script hash, host/template identity, compiler/toolchain identity, and dependency evidence | Script, host, toolchain, or dependency changes invalidate prior results with a typed stale/refusal code; no lexical fallback is returned | `#standalone-script-change-refusal` changes the declared dependency version, verifies a different snapshot hash, and repeats typed refusal; semantic-result cache invalidation remains unqualified because no semantic result exists |
@@ -206,12 +207,10 @@ must remain typed refusals. Gradle model discovery for these cases must not run
 script bodies, plugin resolution, or build tasks; an explicitly authorized
 `project.sync` remains a separate build-tool contract.
 
-The generic-script and Gradle-DSL capabilities remain `unavailable`/`refused` until
-their respective required matrix cases have qualified evidence. Any later partial
-support must be advertised only for its exact qualified script/host/toolchain/plugin
-context; generic script evidence must not imply Gradle DSL support, Gradle DSL evidence
-must not imply arbitrary script support, and neither may imply support for arbitrary
-Gradle builds.
+The dedicated standalone saved-read route publishes only its qualified standard
+host and toolchain scope. The generic JVM script route and Gradle Kotlin DSL
+semantic capabilities retain their refusal outcomes. Qualifying other hosts,
+dependency resolution or Gradle DSL requires separate evidence in the matrix above.
 
 Script analysis is read-only and must not execute the script body or build tasks.
 Any authorized Gradle model synchronization remains the separate build-tool

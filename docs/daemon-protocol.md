@@ -404,6 +404,44 @@ origins refuse with `kotlin.upstreamKotlinDefinitionAmbiguous`. A local
 references response with no downstream proof omits the scope and property
 markers. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-downstream-public-jvm-property-navigation).
 
+Saved standalone Kotlin scripts
+
+Discover `kotlin.script.query` with `standaloneSavedDiagnostics` or
+`standaloneSavedDefinition`. Open the workspace with
+`project.open.resolveDependencies: false`. The standalone query binds one
+saved `.kts` file from the captured workspace inputs.
+
+The request takes `requestId`, `kind: "diagnostics" | "definition"`,
+workspace-relative `path`, `host: "standalone"`, `expectedSnapshotHash`,
+and `sourceAuthority` with `kind: "saved-snapshot"`, the same `path`, and the
+saved `contentSha256`. Set `toolchain` to the configured absolute
+`jdkHome`, `compilerJar`, and `compilerClasspath`. Definition also takes
+zero-based UTF-16 `position`. The route uses its own explicit toolchain
+and saved authority, independent of Kotlin/JVM build context and semantic
+leases.
+
+A ready response echoes `schemaVersion: 1`, `requestId`, `kind`,
+`snapshotHash`, `host`, and `sourceAuthority`. It reports
+`analysisMode: "k2-psi-frontend-only"` and a `scriptContextHash` that binds
+the script path and bytes, the standard host, the Kotlin compiler and
+runtime classpath, and the JDK image. Diagnostics include `code`,
+`severity`, `message`, and the compiler's `range` when available.
+Definition gives one exact same-script function, property, or parameter
+location with a `definitionContentSha256` map.
+
+The worker stops after Kotlin FIR analysis. The sole semantic classpath
+consists of qualified Kotlin stdlib and script runtime plus the selected
+JDK. Script bodies stay unevaluated and the worker emits zero classes.
+Gradle DSL, file-level script directives including `@file:DependsOn`,
+and alternate hosts or receiver configurations return `status: "refused"`
+with `error.code` and `error.message`. Common codes are
+`kotlin.scriptGradleDslUnsupported`, `kotlin.scriptDirectiveUnsupported`,
+`kotlin.scriptHostUnsupported`, `kotlin.scriptAuthorityStale`,
+`kotlin.scriptToolchainUnavailable`, and `kotlin.scriptDefinitionUnavailable`.
+A stale response can report the daemon's current snapshot hash, while a
+ready response attests the requested snapshot. File edits remain outside
+this read contract. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-standalone-script-query).
+
 Saved Kotlin/JVM Find Implementations
 
 Discover `intelligence.query.features.kotlinSavedSnapshotImplementations`.

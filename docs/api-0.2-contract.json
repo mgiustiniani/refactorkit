@@ -635,6 +635,16 @@
         }
       },
       {
+        "name": "kotlin.script.query",
+        "stability": "experimental",
+        "requiresProject": true,
+        "writesWorkspace": false,
+        "features": {
+          "standaloneSavedDiagnostics": true,
+          "standaloneSavedDefinition": true
+        }
+      },
+      {
         "name": "kotlin.testSource",
         "stability": "experimental",
         "requiresProject": true,

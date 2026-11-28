@@ -8843,6 +8843,36 @@ build/package evidence does not imply a global install, provider replacement or
 release publication.
 
 [[IDENativeProjectContextCompositeFailsafe]]
+[[kotlin-standalone-script-query]]
+=== Saved standalone Kotlin script diagnostics and definition
+
+`REQ-KOTLIN-MATRIX-001#standalone-script-compiles-local-editor-evidence`
+qualifies the standard standalone saved-read cell. The dedicated
+`kotlin.script.query` route binds the script path and digest, snapshot,
+toolchain, and JDK image. K2 in PSI mode returns compiler diagnostics
+and exact same-script function, property, and parameter declaration
+locations. The frontend ends before code generation or evaluation.
+The qualified semantic classpath is the selected JDK, Kotlin stdlib,
+and script runtime.
+
+Gradle Kotlin DSL remains a separate host family. File-level directives,
+external hosts and receiver configurations, stale authority, and
+unproved destinations have typed refusals. Existing generic-script
+refusal coverage remains in force. See
+link:../requirements/kotlin-advanced-shapes-and-platform-matrices.md[the script qualification matrix]
+and link:../daemon-protocol.md[the daemon contract].
+
+Linux runtime `1af6ff1f1abcaed0aeb03ec676ec45f3250daafecea3c052c1dfa0036d596fbc`
+passed the standalone Story BDD and the legacy directive refusal in their
+respective runners on JDK 21. The packaged replay verified 226 files,
+LF and CRLF binding ranges, an exact unresolved-reference diagnostic after
+an emoji, syntax diagnostics, and ten typed refusal controls. After a saved
+edit, reopening the workspace attested a new digest and script context.
+The absolute body sentinel, sources, and output inventory remained unchanged.
+The IDE agent confirmed the packaged Rust path and standalone dry run.
+Native AppImage acceptance remains pending due to the automatic-review usage limit.
+
+
 === IDE native project-context consumer qualification — 2026-10-23
 
 Two focused native Linux GUI Stories under
