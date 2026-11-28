@@ -4861,9 +4861,18 @@ class DaemonSession(
         }
         val classpath = (toolchain["compilerClasspath"] as? JsonArray)?.takeIf { it.size in 1..64 }
             ?: missing("toolchain.compilerClasspath")
+        val references = if (kind == KotlinStandaloneScriptQuery.Kind.REFERENCES) {
+            val includeDeclaration = params["includeDeclaration"]?.let { value ->
+                (value as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: missing("includeDeclaration")
+            } ?: true
+            val limit = params["limit"]?.let { value ->
+                (value as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it in 1..500 } ?: missing("limit")
+            } ?: 100
+            KotlinStandaloneScriptQuery.ReferencesOptions(includeDeclaration, limit)
+        } else KotlinStandaloneScriptQuery.ReferencesOptions()
         val request = KotlinStandaloneScriptQuery.Request(kind, host, path, expected, digest, KotlinToolchainRequest(
             current.workspace.root, absolute(toolchain["jdkHome"]), absolute(toolchain["compilerJar"]), classpath.map(::absolute),
-        ), position, draft)
+        ), position, draft, references)
         val result = KotlinStandaloneScriptQuery.read(current, request, cancellation)
         if (result is KotlinStandaloneScriptQuery.Result.Refused) return refuse(result.code, result.message)
         result as KotlinStandaloneScriptQuery.Result.Ready
@@ -4928,6 +4937,17 @@ class DaemonSession(
                     val hover = checkNotNull(result.hover)
                     put("text", hover.text); put("range", rangeToJson(hover.range))
                 })
+                KotlinStandaloneScriptQuery.Kind.REFERENCES -> {
+                    val references = checkNotNull(result.references)
+                    put("coverage", "same-script-kotlin-direct-calls")
+                    put("complete", false)
+                    put("total", references.total); put("returned", references.locations.size)
+                    put("truncated", references.locations.size < references.total)
+                    put("references", JsonArray(references.locations.map(::intelligenceLocationToJson)))
+                    put("referenceContentSha256", buildJsonObject {
+                        if (references.locations.isNotEmpty()) put(ProtocolPath.serialize(path), buffer?.contentSha256 ?: digest)
+                    })
+                }
                 KotlinStandaloneScriptQuery.Kind.DEFINITION -> {
                     val location = checkNotNull(result.definition)
                     put("locations", buildJsonArray { add(intelligenceLocationToJson(location)) })
@@ -6108,7 +6128,8 @@ class DaemonSession(
                     "standaloneSavedOutline" to true, "standaloneDraftOutline" to true,
                     "standaloneSavedHover" to true, "standaloneDraftHover" to true,
                     "standaloneSavedCompletion" to true, "standaloneDraftCompletion" to true,
-                    "standaloneSavedSignatureHelp" to true, "standaloneDraftSignatureHelp" to true),
+                    "standaloneSavedSignatureHelp" to true, "standaloneDraftSignatureHelp" to true,
+                    "standaloneSavedReferences" to true, "standaloneDraftReferences" to true),
             ),
             DaemonMethodCapability("kotlin.semantic.stop", "experimental", true, false),
             DaemonMethodCapability(

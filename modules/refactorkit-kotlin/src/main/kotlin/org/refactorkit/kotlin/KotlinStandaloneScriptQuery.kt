@@ -35,7 +35,7 @@ object KotlinStandaloneScriptQuery {
 
     enum class Kind(val wire: String, val needsPosition: Boolean = false) {
         DIAGNOSTICS("diagnostics"), DEFINITION("definition", true), OUTLINE("outline"), HOVER("hover", true),
-        COMPLETION("completion", true), SIGNATURE_HELP("signatureHelp", true);
+        COMPLETION("completion", true), SIGNATURE_HELP("signatureHelp", true), REFERENCES("references", true);
 
         val isCallAssist: Boolean get() = this == COMPLETION || this == SIGNATURE_HELP
     }
@@ -46,6 +46,9 @@ object KotlinStandaloneScriptQuery {
     data class ParameterLabel(val start: Int, val end: Int)
     data class Signature(val label: String, val parameters: List<ParameterLabel>, val activeParameter: Int?)
 
+    data class ReferencesOptions(val includeDeclaration: Boolean = true, val limit: Int = 100)
+    data class References(val locations: List<SourceLocation>, val total: Int)
+
     data class Request(
         val kind: Kind,
         val host: String,
@@ -55,6 +58,7 @@ object KotlinStandaloneScriptQuery {
         val toolchain: KotlinToolchainRequest,
         val position: SourcePosition? = null,
         val draft: Draft? = null,
+        val references: ReferencesOptions = ReferencesOptions(),
     )
 
     data class Draft(
@@ -84,6 +88,7 @@ object KotlinStandaloneScriptQuery {
             val hover: Hover? = null,
             val completions: List<Completion> = emptyList(),
             val signature: Signature? = null,
+            val references: References? = null,
         ) : Result
         data class Refused(val code: String, val message: String) : Result
     }
@@ -194,6 +199,8 @@ object KotlinStandaloneScriptQuery {
         }
         val diagnostics = mutableListOf<ScriptDiagnostic>()
         val destinations = mutableSetOf<SourceLocation>()
+        val declarations = mutableSetOf<SourceRange>()
+        val calls = mutableMapOf<SourceRange, MutableSet<SourceRange>>()
         val symbols = mutableListOf<OutlineSymbol>()
         val hovers = mutableSetOf<Pair<SourceRange, Hover>>()
         var truncated = false
@@ -216,6 +223,17 @@ object KotlinStandaloneScriptQuery {
                     val end = TextEdits.offsetOf(text, use.end)
                     if (start == end || declaration.start == declaration.end) return unavailable()
                     if (selected in start until end) destinations += SourceLocation(request.path, declaration)
+                }
+                fields.size == 3 && fields[0] == "N" && request.kind == Kind.REFERENCES -> {
+                    val declaration = range(text, fields[1], fields[2]) ?: return unavailable()
+                    if (declaration.start == declaration.end) return unavailable()
+                    declarations += declaration
+                }
+                fields.size == 5 && fields[0] == "B" && request.kind == Kind.REFERENCES -> {
+                    val use = range(text, fields[1], fields[2]) ?: return unavailable()
+                    val declaration = range(text, fields[3], fields[4]) ?: return unavailable()
+                    if (use.start == use.end || declaration.start == declaration.end) return unavailable()
+                    calls.getOrPut(declaration, ::mutableSetOf) += use
                 }
                 fields.size == 6 && fields[0] == "H" && request.kind == Kind.HOVER && selected != null -> {
                     val use = range(text, fields[1], fields[2]) ?: return unavailable()
@@ -246,6 +264,21 @@ object KotlinStandaloneScriptQuery {
                 "kotlin.scriptOutlineUnavailable", "The standalone script has frontend errors",
             )
             return Result.Ready(contextHash, emptyList(), null, symbols = symbols, truncated = truncated)
+        }
+        if (request.kind == Kind.REFERENCES) {
+            if (diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return bindingUnavailable(request.kind)
+            if (!declarations.containsAll(calls.keys)) return unavailable()
+            val cursor = requireNotNull(selected)
+            fun SourceRange.containsCursor() = cursor in
+                TextEdits.offsetOf(text, start) until TextEdits.offsetOf(text, end)
+            val declaration = declarations.singleOrNull { candidate ->
+                candidate.containsCursor() || calls[candidate].orEmpty().any { it.containsCursor() }
+            } ?: return bindingUnavailable(request.kind)
+            val ranges = calls[declaration].orEmpty().toMutableSet()
+            if (request.references.includeDeclaration) ranges += declaration
+            val listed = ranges.sortedWith(compareBy({ it.start.line }, { it.start.character }, { it.end.line }, { it.end.character }))
+                .take(request.references.limit).map { SourceLocation(request.path, it) }
+            return Result.Ready(contextHash, emptyList(), null, references = References(listed, ranges.size))
         }
         if (request.kind == Kind.HOVER) {
             if (diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return bindingUnavailable(request.kind)
@@ -351,6 +384,7 @@ object KotlinStandaloneScriptQuery {
         Kind.HOVER -> Result.Refused("kotlin.scriptHoverUnavailable", "No unique local binding was proven for this script position")
         Kind.COMPLETION -> Result.Refused("kotlin.scriptCompletionUnavailable", "No qualified local function prefix was found at this position")
         Kind.SIGNATURE_HELP -> Result.Refused("kotlin.scriptSignatureHelpUnavailable", "No unique local positional call was proven at this position")
+        Kind.REFERENCES -> Result.Refused("kotlin.scriptReferencesUnavailable", "No unique local script function was proven at this position")
         else -> definitionUnavailable()
     }
     private fun definitionUnavailable() = Result.Refused("kotlin.scriptDefinitionUnavailable", "No unique local declaration was proven for this script position")

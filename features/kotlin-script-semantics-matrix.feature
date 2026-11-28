@@ -87,3 +87,9 @@ Feature: Kotlin script semantics fail closed by host context
     Given a saved standalone Kotlin script with local overloads and a body sentinel
     When the daemon completes and describes local standalone script calls
     Then script assist attests the selected overload and buffer without evaluation
+
+  @cli-script-query @REQ-KOTLIN-MATRIX-001#standalone-script-finds-local-overload-usages
+  Scenario: Standalone script finds local overload usages
+    Given a saved standalone Kotlin script with local overloads and a body sentinel
+    When the daemon finds usages of a standalone script overload
+    Then script usages attest only direct same-script calls without evaluation

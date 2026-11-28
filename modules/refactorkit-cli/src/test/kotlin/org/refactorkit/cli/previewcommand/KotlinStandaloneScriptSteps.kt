@@ -351,6 +351,87 @@ class KotlinStandaloneScriptSteps {
         assertFalse(Files.exists(root.resolve("body-executed")))
     }
 
+    @When("the daemon finds usages of a standalone script overload")
+    fun readScriptUsages() {
+        val path = "Demo.kts"
+        valid += """
+            val second = answer(21)
+            val other = answer("x")
+            val alias: (Int) -> Int = ::answer
+            fun unused(): Int = 0
+        """.trimIndent() + "\n"
+        Files.writeString(root.resolve(path), valid)
+        Files.writeString(root.resolve("Peer.kts"), "fun answer(value: Int) = value\nval decoy = answer(41)\n")
+        draftText = valid.replace("answer(21)", "answer(\"y\")")
+        DaemonSession().use { daemon ->
+            val snapshot = daemon.dispatch("project.open", buildJsonObject {
+                put("root", root.toString()); put("resolveDependencies", false)
+            }).jsonObject.getValue("snapshotHash")
+            fun query(point: JsonObject, includeDeclaration: Boolean, draft: Boolean = false, limit: Int = 100) =
+                daemon.dispatch("kotlin.script.query", buildJsonObject {
+                    put("requestId", "script-refs-$draft-$includeDeclaration-$limit")
+                    put("kind", "references"); put("path", path); put("host", "standalone")
+                    put("expectedSnapshotHash", snapshot); put("toolchain", toolchain); put("position", point)
+                    put("includeDeclaration", includeDeclaration); put("limit", limit)
+                    if (draft) {
+                        val document = ImmutableEditorOverlayDocument(Path.of(path), 12, draftText)
+                        put("expectedBaseContentSha256", hash(valid)); put("expectedDocumentVersion", 12)
+                        put("expectedDocumentSha256", hash(draftText))
+                        put("expectedOverlayHash", ImmutableEditorOverlay.computeHash(listOf(document)))
+                        put("sourceAuthority", buildJsonObject {
+                            put("kind", "immutable-editor-overlay")
+                            put("documents", buildJsonArray { add(buildJsonObject {
+                                put("path", path); put("version", 12); put("content", draftText)
+                            }) })
+                        })
+                    } else {
+                        put("sourceAuthority", buildJsonObject {
+                            put("kind", "saved-snapshot"); put("path", path); put("contentSha256", hash(valid))
+                        })
+                    }
+                }).jsonObject
+            val call = position(3, valid.lineSequence().elementAt(3).indexOf("answer"))
+            draftReads = mapOf(
+                "saved" to query(position(0, 4), false),
+                "draft" to query(call, true, draft = true),
+                "capped" to query(call, false, limit = 1),
+                "empty" to query(position(8, 4), false),
+                "callable-reference" to query(position(7, valid.lineSequence().elementAt(7).indexOf("answer")), false),
+            )
+        }
+    }
+
+    @Then("script usages attest only direct same-script calls without evaluation")
+    fun attestScriptUsages() {
+        fun ready(key: String) = draftReads.getValue(key).also {
+            assertEquals(JsonPrimitive("ready"), it["status"], it.toString())
+            assertEquals(JsonPrimitive("same-script-kotlin-direct-calls"), it["coverage"])
+            assertEquals(JsonPrimitive(false), it["complete"])
+        }
+        val saved = ready("saved")
+        val draft = ready("draft")
+        val capped = ready("capped")
+        val empty = ready("empty")
+        fun reference(row: Int, source: String) = buildJsonObject {
+            val column = source.lineSequence().elementAt(row).indexOf("answer")
+            put("path", "Demo.kts")
+            put("range", buildJsonObject { put("start", position(row, column)); put("end", position(row, column + 6)) })
+        }
+        assertEquals(listOf(reference(3, valid), reference(5, valid)), saved.getValue("references").jsonArray.map { it.jsonObject })
+        assertEquals(listOf(reference(0, draftText), reference(3, draftText)), draft.getValue("references").jsonArray.map { it.jsonObject })
+        assertEquals(buildJsonObject { put("Demo.kts", hash(valid)) }, saved["referenceContentSha256"])
+        assertEquals(buildJsonObject { put("Demo.kts", hash(draftText)) }, draft["referenceContentSha256"])
+        assertEquals(JsonPrimitive(2), capped["total"])
+        assertEquals(JsonPrimitive(1), capped["returned"])
+        assertEquals(JsonPrimitive(true), capped["truncated"])
+        assertEquals(buildJsonObject {}, empty["referenceContentSha256"])
+        assertEquals(0, empty.getValue("references").jsonArray.size)
+        assertEquals(JsonPrimitive("kotlin.scriptReferencesUnavailable"),
+            draftReads["callable-reference"]?.get("error")?.jsonObject?.get("code"))
+        assertEquals(valid, Files.readString(root.resolve("Demo.kts")))
+        assertFalse(Files.exists(root.resolve("body-executed")))
+    }
+
     @After
     fun cleanup() {
         if (::root.isInitialized) root.toFile().deleteRecursively()

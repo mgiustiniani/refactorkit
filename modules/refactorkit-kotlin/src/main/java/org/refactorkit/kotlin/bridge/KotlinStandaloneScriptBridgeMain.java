@@ -41,18 +41,21 @@ import org.jetbrains.kotlin.diagnostics.rendering.RootDiagnosticRendererFactory;
 import org.jetbrains.kotlin.fir.FirElement;
 import org.jetbrains.kotlin.fir.declarations.FirFile;
 import org.jetbrains.kotlin.fir.declarations.FirFunction;
+import org.jetbrains.kotlin.fir.declarations.FirSimpleFunction;
 import org.jetbrains.kotlin.fir.declarations.FirValueParameter;
 import org.jetbrains.kotlin.fir.pipeline.FirResult;
 import org.jetbrains.kotlin.fir.pipeline.ModuleCompilerAnalyzedOutput;
 import org.jetbrains.kotlin.fir.references.FirResolvedNamedReference;
 import org.jetbrains.kotlin.fir.symbols.impl.FirCallableSymbol;
 import org.jetbrains.kotlin.fir.visitors.FirVisitorVoid;
+import org.jetbrains.kotlin.psi.KtCallExpression;
 import org.jetbrains.kotlin.psi.KtDeclaration;
 import org.jetbrains.kotlin.psi.KtFile;
 import org.jetbrains.kotlin.psi.KtNamedDeclaration;
 import org.jetbrains.kotlin.psi.KtNamedFunction;
 import org.jetbrains.kotlin.psi.KtParameter;
 import org.jetbrains.kotlin.psi.KtProperty;
+import org.jetbrains.kotlin.psi.KtQualifiedExpression;
 import org.jetbrains.kotlin.psi.KtPsiFactory;
 
 /** One standalone script, with an explicitly constructed environment and a frontend-only entry point. */
@@ -90,9 +93,10 @@ public final class KotlinStandaloneScriptBridgeMain {
         boolean definition = "definition".equals(args[7]);
         boolean hover = "hover".equals(args[7]);
         boolean outline = "outline".equals(args[7]);
+        boolean references = "references".equals(args[7]);
         boolean assist = "completion".equals(args[7]) || "signatureHelp".equals(args[7]);
         if ((assist ? args.length != 9 : args.length != 8) ||
-            (!definition && !hover && !outline && !assist && !"diagnostics".equals(args[7]))) {
+            (!definition && !hover && !outline && !assist && !references && !"diagnostics".equals(args[7]))) {
             throw new IllegalArgumentException("Invalid script query kind");
         }
 
@@ -163,7 +167,7 @@ public final class KotlinStandaloneScriptBridgeMain {
             if (outline && result != null && !reporter.getHasErrors()) {
                 outline(response, environment.getSourceFiles().get(0));
             }
-            if ((definition || hover) && result != null && !reporter.getHasErrors()) {
+            if ((definition || hover || references) && result != null && !reporter.getHasErrors()) {
                 Set<String> bindings = new LinkedHashSet<>();
                 FirVisitorVoid visitor = new FirVisitorVoid() {
                     @Override public void visitElement(FirElement element) { element.acceptChildren(this); }
@@ -171,8 +175,16 @@ public final class KotlinStandaloneScriptBridgeMain {
                         visitElement(element);
                         return null;
                     }
+                    @Override public void visitSimpleFunction(FirSimpleFunction declaration) {
+                        if (references && bindings.size() <= MAX_BINDINGS && declaration.getSource() instanceof KtPsiSourceElement) {
+                            PsiElement target = ((KtPsiSourceElement) declaration.getSource()).getPsi();
+                            PsiElement name = scriptFunctionName(target);
+                            if (name != null) bindings.add("N\t" + offsets(name.getTextRange()));
+                        }
+                        declaration.acceptChildren(this);
+                    }
                     @Override public void visitResolvedNamedReference(FirResolvedNamedReference reference) {
-                        addBinding(reference, bindings, hover);
+                        addBinding(reference, bindings, hover, references);
                     }
                 };
                 for (ModuleCompilerAnalyzedOutput output : result.getOutputs()) {
@@ -204,7 +216,7 @@ public final class KotlinStandaloneScriptBridgeMain {
         }
     }
 
-    private static void addBinding(FirResolvedNamedReference reference, Set<String> bindings, boolean hover) {
+    private static void addBinding(FirResolvedNamedReference reference, Set<String> bindings, boolean hover, boolean references) {
         if (bindings.size() > MAX_BINDINGS ||
             !(reference.getSource() instanceof KtPsiSourceElement) ||
             !(reference.getResolvedSymbol().getSource() instanceof KtPsiSourceElement)) return;
@@ -214,6 +226,7 @@ public final class KotlinStandaloneScriptBridgeMain {
         PsiElement name = ((KtNamedDeclaration) target).getNameIdentifier();
         if (name == null || !use.getContainingFile().equals(target.getContainingFile()) ||
             !use.getText().equals(name.getText())) return;
+        if (references && (scriptFunctionName(target) == null || !isDirectCall(use))) return;
         if (hover) {
             String signature = signature(reference, (KtNamedDeclaration) target, name.getText());
             if (signature != null && signature.length() <= MAX_MESSAGE) {
@@ -222,6 +235,20 @@ public final class KotlinStandaloneScriptBridgeMain {
         } else {
             bindings.add("B\t" + offsets(use.getTextRange()) + "\t" + offsets(name.getTextRange()));
         }
+    }
+
+    private static PsiElement scriptFunctionName(PsiElement target) {
+        if (!(target instanceof KtNamedFunction) || !(target.getContainingFile() instanceof KtFile)) return null;
+        KtFile file = (KtFile) target.getContainingFile();
+        if (file.getScript() == null || !file.getScript().getDeclarations().contains(target)) return null;
+        return ((KtNamedFunction) target).getNameIdentifier();
+    }
+
+    private static boolean isDirectCall(PsiElement use) {
+        if (!(use.getParent() instanceof KtCallExpression)) return false;
+        KtCallExpression call = (KtCallExpression) use.getParent();
+        return call.getCalleeExpression() == use && !(call.getParent() instanceof KtQualifiedExpression &&
+            ((KtQualifiedExpression) call.getParent()).getSelectorExpression() == call);
     }
 
     private static String signature(FirResolvedNamedReference reference, KtNamedDeclaration target, String name) {
