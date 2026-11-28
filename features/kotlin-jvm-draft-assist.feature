@@ -682,3 +682,14 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-draft-references-mutable-top-level-property-cold |
       | Maven        | test-draft-references-mutable-top-level-property-warm |
       | Gradle multi | test-draft-references-mutable-top-level-property-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-companion-overload
+  Scenario Outline: Kotlin draft definition resolves a companion overload
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon resolves overloaded Kotlin draft calls with "companion-main" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

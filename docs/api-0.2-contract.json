@@ -475,6 +475,7 @@
           "kotlinDraftSameSourceSetSavedDefinition": true,
           "kotlinTestDraftSameSourceSetSavedDefinition": true,
           "kotlinDraftSameSourceSetMemberDefinition": true,
+          "kotlinDraftSameSourceSetCompanionFunctionDefinition": true,
           "kotlinTestDraftSameSourceSetMemberDefinition": true,
           "kotlinDraftSameSourceSetTypeDefinition": true,
           "kotlinTestDraftSameSourceSetTypeDefinition": true,

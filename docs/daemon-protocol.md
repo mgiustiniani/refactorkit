@@ -1221,6 +1221,24 @@ and proves its JVM owner, member name, and descriptor. The destination
 can be a saved file or a captured buffer of the same source set. It has
 the corresponding origin and authority from the contracts above.
 
+Discover `kotlinDraftSameSourceSetCompanionFunctionDefinition` for
+explicit draft calls such as `Answer.score(41)` in the owning MAIN
+source set. Send `kind: "definition"` with the same
+`immutable-editor-overlay` authority. The qualified signatures take one
+`Int` or `String` and return `Int` from an ordinary companion of a top-level
+class. A ready companion response adds `functionDeclarationKind: "companion"`
+and a callable `jvmIdentity` with the exact companion owner (for example,
+`pkg.Answer$Companion`) and descriptor (`(I)I` or
+`(Ljava/lang/String;)I`). The single UTF-16 location selects the function name.
+A saved destination uses `same-source-set-kotlin-saved` and supplies
+`definitionContentSha256`. A captured destination uses
+`same-source-set-kotlin-draft` and its version and digest come from
+`sourceAuthority.documents`. A missing binding, a callable reference or an
+`@JvmStatic` declaration returns `kotlin.draftDefinitionUnavailable`.
+A stale overlay returns `kotlin.draftAuthorityStale`. The discovery flag
+covers draft definitions in MAIN only. Saved definitions and saved references
+retain their existing contract.
+
 Discover `kotlinDraftSameSourceSetTypeDefinition` in MAIN or
 `kotlinTestDraftSameSourceSetTypeDefinition` in TEST for references to a
 top-level Kotlin class, including its explicit primary constructor.

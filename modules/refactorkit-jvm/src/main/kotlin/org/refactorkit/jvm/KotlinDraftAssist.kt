@@ -16,8 +16,10 @@ import org.refactorkit.core.TextEdits
 import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
+import org.refactorkit.kotlin.KotlinCompilerDeclarationEvidence
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinCompilerPropertyAccess
+import org.refactorkit.kotlin.KotlinDeclarationVisibility
 import org.refactorkit.kotlin.KotlinPlainPropertyKind
 import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Path
@@ -73,6 +75,7 @@ sealed interface KotlinDraftAssistPayload {
         val origin: KotlinDraftDefinitionOrigin = KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_DRAFT,
         val propertyIdentity: KotlinDraftPropertyIdentity? = null,
         val isReadWritePropertyAccess: Boolean = false,
+        val isCompanionFunction: Boolean = false,
     ) : KotlinDraftAssistPayload {
         init {
             require((identity == null) != (propertyIdentity == null)) { "A definition requires exactly one semantic identity" }
@@ -110,6 +113,7 @@ object KotlinDraftAssist {
     private val missingImportProperty = Regex("""[ 	]*(?:private[ 	]+)?(?:val|var)[ 	]+$IDENTIFIER[ 	]*:[ 	]*($IDENTIFIER)\??[ 	]*(?:=.*)?""")
     private val packageDirective = Regex("""package[ 	]+$IDENTIFIER(?:\.$IDENTIFIER)*[ 	]*""")
     private val parameter = Regex("""$IDENTIFIER[ \t]*:[ \t]*$TYPE""")
+    private val plainCompanionFunctionHeader = Regex("""(?:public\s+)?fun\s+(?:/\*(?:[^*]|\*(?!/))*\*/\s*)*""")
     private val header = Regex("""($IDENTIFIER)[ \t]*\(([ \t]*(?:${parameter.pattern}(?:[ \t]*,[ \t]*${parameter.pattern}){0,7})?[ \t]*)\)[ \t]*:[ \t]*($TYPE)(?=[ \t\r\n={;]|$)""")
 
     fun diagnostics(
@@ -289,7 +293,7 @@ object KotlinDraftAssist {
                 val testScope = MixedKotlinReadService.isOwnedTestSource(project, path)
                 if (cancellation.isCancellationRequested()) return cancelled()
                 val local = if (mixed != null && compiler != null && (!testScope || testJavaEvidence != null)) {
-                    localDefinition(overlay, path, point, compiler)
+                    localDefinition(overlay, path, point, compiler, allowCompanion = !testScope)
                         ?: localJavaDefinition(boundContext, overlay, path, point, mixed, compiler)
                 } else null
                 if (local == null) {
@@ -735,6 +739,7 @@ object KotlinDraftAssist {
         path: Path,
         point: SourcePosition,
         compiler: KotlinCompilerDiagnosticsResult.Available,
+        allowCompanion: Boolean,
     ): KotlinDraftAssistPayload.Definition? {
         val usages = compiler.usages.filter { contains(it.location, path, point) }.distinct()
         val ids = usages.map { it.targetId }.toSet()
@@ -744,6 +749,8 @@ object KotlinDraftAssist {
         val usage = usages.singleOrNull { it.targetId == target.id } ?: return null
         val declaration = compiler.declarations[target.id]?.takeIf { it.jvmOwner.isNotBlank() } ?: return null
         val owner = declaration.jvmOwner
+        val isCompanionFunction = allowCompanion && target.kind == Symbol.Kind.FUNCTION && !declaration.isTopLevelFunction &&
+            isOwnedCompanionFunction(overlay.providerSnapshot, compiler, target, declaration)
         val (location, identity) = when (target.kind) {
             Symbol.Kind.CLASS -> {
                 if (!declaration.isTopLevelDeclaration || draftCallAt(overlay, usage.location) ||
@@ -764,7 +771,8 @@ object KotlinDraftAssist {
             Symbol.Kind.FUNCTION -> {
                 if (declaration.jvmName.isBlank() || !declaration.jvmDescriptor.startsWith("(")) return null
                 if (!declaration.isTopLevelFunction &&
-                    (!isOwnedClassMember(compiler, target) || !draftCallAt(overlay, usage.location, receiverRequired = true))
+                    (!(isCompanionFunction || isOwnedClassMember(compiler, target)) ||
+                        !draftCallAt(overlay, usage.location, receiverRequired = true))
                 ) return null
                 target.location to JdtJavaJvmIdentity(
                     JdtJavaJvmIdentityKind.CALLABLE, owner, declaration.jvmName, declaration.jvmDescriptor,
@@ -795,7 +803,8 @@ object KotlinDraftAssist {
             owner, target.name, declaration.jvmDescriptor, target.id.value, requireNotNull(declaration.plainPropertyKind),
         ) else null
         return KotlinDraftAssistPayload.Definition(location, identity, savedDigest, origin, property,
-            isReadWritePropertyAccess = usage.propertyAccess == KotlinCompilerPropertyAccess.READ_WRITE)
+            isReadWritePropertyAccess = usage.propertyAccess == KotlinCompilerPropertyAccess.READ_WRITE,
+            isCompanionFunction = isCompanionFunction)
     }
 
     private fun upstreamJavaDefinition(
@@ -872,6 +881,41 @@ object KotlinDraftAssist {
         val owner = localClassOwner(compiler, target.location.path, declaration.jvmOwner) ?: return false
         val ownerRange = compiler.declarations[owner.id]?.declarationRange ?: return false
         return target.location.range.start >= ownerRange.start && target.location.range.end <= ownerRange.end
+    }
+
+    private fun isOwnedCompanionFunction(
+        snapshot: ProjectSnapshot,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        function: Symbol,
+        declaration: KotlinCompilerDeclarationEvidence,
+    ): Boolean {
+        val ownerName = declaration.jvmOwner
+        val suffix = "\$Companion"
+        if (!ownerName.endsWith(suffix) || declaration.jvmName != function.name || declaration.hasJvmNameEffect ||
+            declaration.hasExtensionReceiver || declaration.isSuspendFunction ||
+            declaration.visibility != KotlinDeclarationVisibility.PUBLIC ||
+            (declaration.jvmDescriptor != "(I)I" && declaration.jvmDescriptor != "(Ljava/lang/String;)I")
+        ) return false
+
+        val targetPath = function.location.path
+        val outer = localClassOwner(compiler, targetPath, ownerName.removeSuffix(suffix)) ?: return false
+        val outerDeclaration = compiler.declarations.getValue(outer.id)
+        if (outerDeclaration.isDataClass || outerDeclaration.isSealedClass || outerDeclaration.isValueClass) return false
+        val companion = compiler.symbols?.symbols.orEmpty().singleOrNull {
+            it.kind == Symbol.Kind.OBJECT && it.location.path == targetPath &&
+                compiler.declarations[it.id]?.let { evidence -> evidence.isCompanion && evidence.jvmOwner == ownerName } == true
+        } ?: return false
+        val outerRange = outerDeclaration.declarationRange ?: return false
+        val companionRange = compiler.declarations.getValue(companion.id).declarationRange ?: return false
+        val functionRange = declaration.declarationRange ?: return false
+        if (outerRange.start >= companionRange.start || companionRange.end >= outerRange.end ||
+            companionRange.start >= functionRange.start || functionRange.end >= companionRange.end
+        ) return false
+
+        val content = snapshot.files.singleOrNull { it.path == targetPath }?.content ?: return false
+        val start = TextEdits.offsetOf(content, functionRange.start)
+        val name = TextEdits.offsetOf(content, function.location.range.start)
+        return start < name && plainCompanionFunctionHeader.matches(content.substring(start, name))
     }
 
     private fun localClassOwner(compiler: KotlinCompilerDiagnosticsResult.Available, path: Path, owner: String): Symbol? =

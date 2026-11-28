@@ -3679,6 +3679,16 @@ The IDE accepted eight scenarios and 80 steps in AppImage `97670bfb` on X11 (`ru
 |The replays distinguished the `Int` and `String` overloads, tracked the moved `Int` declaration in the draft, and preserved navigation to `String` after removing `Int`. They verified the saved digest, draft authority and UTF-16 ranges, and refused a missing overload, a callable reference, stale overlay and a MAIN document in a TEST overlay. All 226 runtime files were compared. Saved inputs and build outputs were preserved.
 The IDE accepted eight scenarios and 80 steps with AppImage `97670bfb` on X11 (`run-FXFSe5`) and KWin Wayland (`run-fGrFCf`). Both backends verified all 226 files and clean shutdown. The same-runtime top-level regression passed on X11 (`run-AzVeu6`).
 
+|[[kotlin-same-source-set-companion-draft-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Navigate from an explicit Kotlin draft call to an ordinary companion overload in the owning MAIN source set.
+|IDE and daemon consumers with immutable overlays and evaluated Maven or Gradle source ownership.
+|K2 proves the function and its exact companion owner and descriptor for one `Int` or `String` parameter and an `Int` result. The selected name range comes from the captured destination when present, or from the saved snapshot with an attested digest.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-companion-overload`
+|Discover `kotlinDraftSameSourceSetCompanionFunctionDefinition` on `intelligence.query`. The result adds `functionDeclarationKind=companion` to the existing saved or draft destination authority. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux baseline `63cec398` resolved saved companion definitions and saved references and refused both reads from drafts. Candidate `53dfab0f2031e7226f5ef32fe5d2f0b4749b7a7484c6a84a2c0a5ea58681ac26` passed two Cucumber examples and packaged Maven and Gradle mixed MAIN replays before the first build on JDK 21. The packaged replays compared all 226 runtime files and preserved sources and build outputs.
+|The replays matched both overloads, an instance method with the same name, and a second companion with a different JVM owner. They checked UTF-16 coordinates, the saved digest, the moved draft range, stale overlay and missing overload refusals. The story also refused a callable reference and an `@JvmStatic` declaration. The IDE Rust consumer verified the saved and moved draft targets on the Maven candidate. AppImage replay remains pending. Draft Find Usages for companions is an open increment.
+
 |[[kotlin-same-source-set-type-draft-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Navigate from a Kotlin draft type reference or primary constructor call to a top-level class in the same MAIN or owning TEST source set.
 |IDE and daemon consumers with immutable overlays and an evaluated Maven or Gradle context.

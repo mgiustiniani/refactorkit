@@ -1747,6 +1747,7 @@ class DaemonSession(
                             put("descriptor", identity.descriptor)
                         })
                     }
+                    if (payload.isCompanionFunction) put("functionDeclarationKind", "companion")
                     payload.propertyIdentity?.let { property ->
                         when (property.declarationKind) {
                             KotlinPlainPropertyKind.TOP_LEVEL -> Unit
@@ -6070,6 +6071,7 @@ class DaemonSession(
                     "kotlinDraftSameSourceSetSavedDefinition" to true,
                     "kotlinTestDraftSameSourceSetSavedDefinition" to true,
                     "kotlinDraftSameSourceSetMemberDefinition" to true,
+                    "kotlinDraftSameSourceSetCompanionFunctionDefinition" to true,
                     "kotlinTestDraftSameSourceSetMemberDefinition" to true,
                     "kotlinDraftSameSourceSetTypeDefinition" to true,
                     "kotlinTestDraftSameSourceSetTypeDefinition" to true,

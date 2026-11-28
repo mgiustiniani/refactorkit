@@ -147,6 +147,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-main-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-within-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-navigates-to-a-saved-source-in-the-owning-source-set or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-a-companion-overload or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-the-selected-class-method-overload or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-distinguishes-class-and-primary-constructor or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-binds-a-saved-java-static-method or " +
@@ -1717,7 +1718,11 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon resolves overloaded Kotlin draft calls with {string} evidence")
     fun overloadedDraftDefinition(mode: String) {
-        if (mode == "main") exerciseMainDraftDefinition(DraftDefinitionCase.MEMBER) else savedKotlinTestReads(mode)
+        when (mode) {
+            "main" -> exerciseMainDraftDefinition(DraftDefinitionCase.MEMBER)
+            "companion-main" -> exerciseMainDraftDefinition(DraftDefinitionCase.COMPANION)
+            else -> savedKotlinTestReads(mode)
+        }
     }
 
     @When("the daemon resolves Kotlin draft types and constructors with {string} evidence")
@@ -1866,7 +1871,7 @@ class KotlinDraftAssistSteps {
         return path
     }
 
-    private enum class DraftDefinitionCase { DRAFT, SAVED, MEMBER, TYPE, PROPERTY, MEMBER_PROPERTY, CONSTRUCTOR_PROPERTY, MUTABLE_PROPERTY, READ_WRITE_PROPERTY, MUTABLE_CONSTRUCTOR_PROPERTY, READ_WRITE_CONSTRUCTOR_PROPERTY, MUTABLE_TOP_LEVEL_PROPERTY }
+    private enum class DraftDefinitionCase { DRAFT, SAVED, MEMBER, COMPANION, TYPE, PROPERTY, MEMBER_PROPERTY, CONSTRUCTOR_PROPERTY, MUTABLE_PROPERTY, READ_WRITE_PROPERTY, MUTABLE_CONSTRUCTOR_PROPERTY, READ_WRITE_CONSTRUCTOR_PROPERTY, MUTABLE_TOP_LEVEL_PROPERTY }
 
     private fun exerciseMainDraftDefinition(definitionCase: DraftDefinitionCase = DraftDefinitionCase.DRAFT) {
         prepareSavedKotlinCycle()
@@ -1898,6 +1903,18 @@ class KotlinDraftAssistSteps {
         """.trimIndent() + "\n"
         when (definitionCase) {
             DraftDefinitionCase.MEMBER -> Files.writeString(file, memberDefinitionSource(packageLine, extra))
+            DraftDefinitionCase.COMPANION -> Files.writeString(file, """
+                $packageLine
+                class Answer {
+                    companion object {
+                        fun /* 😀 */ score(value: Int): Int = value
+                        fun score(value: String): Int = value.length
+                        @JvmStatic fun staticOnly(value: Int): Int = value
+                    }
+                    fun score(instance: Int): Int = instance + 100
+                }
+                class OtherAnswer { companion object { fun score(other: Int): Int = other } }
+            """.trimIndent() + "\n")
             DraftDefinitionCase.TYPE -> Files.writeString(file,
                 "$packageLine\n/* 😀 */ class LocalAnswer(val value: Int) { fun result(): String = value.toString()$extra }\n")
             DraftDefinitionCase.CONSTRUCTOR_PROPERTY, DraftDefinitionCase.MUTABLE_CONSTRUCTOR_PROPERTY,
@@ -1961,6 +1978,9 @@ class KotlinDraftAssistSteps {
                 else "kotlinTestDraftSameSourceSetMemberDefinition"
             assertEquals(JsonPrimitive(true), features[memberCapability])
         }
+        if (definitionCase == DraftDefinitionCase.COMPANION) {
+            assertEquals(JsonPrimitive(true), features["kotlinDraftSameSourceSetCompanionFunctionDefinition"])
+        }
         if (definitionCase == DraftDefinitionCase.TYPE) {
             val typeCapability = if (expectedJavaEvidence == null) "kotlinDraftSameSourceSetTypeDefinition"
                 else "kotlinTestDraftSameSourceSetTypeDefinition"
@@ -2018,12 +2038,14 @@ class KotlinDraftAssistSteps {
             identityKind: String = "callable",
             memberName: String = name,
             readWriteAccess: Boolean = false,
+            functionDeclarationKind: String? = null,
         ): JsonElement {
             val response = call("intelligence.query", args)
             assertEquals(JsonPrimitive("ready"), response["status"], response.toString())
             assertEquals(JsonPrimitive(if (savedTarget) "same-source-set-kotlin-saved" else "same-source-set-kotlin-draft"),
                 response["definitionOrigin"])
             assertFalse("draftMainDependencyScope" in response)
+            assertEquals(functionDeclarationKind?.let(::JsonPrimitive), response["functionDeclarationKind"])
             assertEquals(expectedJavaEvidence?.let { JsonPrimitive("test") }, response["sourceSetKind"])
             assertEquals(expectedJavaEvidence?.let(::JsonPrimitive), response["javaEvidence"])
             if (identityKind == "property") {
@@ -2212,6 +2234,36 @@ class KotlinDraftAssistSteps {
             refuse(request(name, callDraft("7", 12), withoutInt), "kotlin.draftDefinitionUnavailable")
             ready(request(name, stringCall, withoutInt), withoutInt, name, "LocalAnswer", declarationMarker = stringMarker)
             val reference = document(usePath, 13, "$packageLine\nval draftUse: (Int) -> String = LocalAnswer()::render\n")
+            refuse(request(name, reference), "kotlin.draftDefinitionUnavailable")
+            return
+        }
+        if (definitionCase == DraftDefinitionCase.COMPANION) {
+            val name = "score"
+            val intMarker = "fun /* 😀 */ score(value: Int)"
+            val stringMarker = "fun score(value: String)"
+            val saved = Files.readString(declarations)
+            val savedTarget = document(declarationPath, 0, saved)
+            fun callDraft(expression: String, version: Int) =
+                document(usePath, version, "$packageLine\nval draftUse = /* 😀 */ $expression\n")
+            val intCall = callDraft("Answer.score(41)", 10)
+            val firstHash = ready(request(name, intCall), savedTarget, name, "Answer\$Companion", "(I)I",
+                savedTarget = true, declarationMarker = intMarker, functionDeclarationKind = "companion")
+            val moved = document(declarationPath, 20, saved.replace("        $intMarker", "\n\n        $intMarker"))
+            val movedInt = request(name, intCall, moved)
+            refuse(JsonObject(movedInt + ("expectedOverlayHash" to firstHash)), "kotlin.draftAuthorityStale")
+            ready(movedInt, moved, name, "Answer\$Companion", "(I)I", declarationMarker = intMarker,
+                functionDeclarationKind = "companion")
+            val stringCall = callDraft("Answer.score(\"x\")", 11)
+            ready(request(name, stringCall, moved), moved, name, "Answer\$Companion", "(Ljava/lang/String;)I",
+                declarationMarker = stringMarker, functionDeclarationKind = "companion")
+            ready(request(name, callDraft("Answer().score(7)", 12), moved), moved, name, "Answer", "(I)I",
+                declarationMarker = "fun score(instance: Int)")
+            ready(request(name, callDraft("OtherAnswer.score(11)", 13), moved), moved, name, "OtherAnswer\$Companion",
+                "(I)I", declarationMarker = "fun score(other: Int)", functionDeclarationKind = "companion")
+            val renamed = document(declarationPath, 21, saved.replace(intMarker, intMarker.replace(name, "otherScore")))
+            refuse(request(name, intCall, renamed), "kotlin.draftDefinitionUnavailable")
+            refuse(request("staticOnly", callDraft("Answer.staticOnly(1)", 14)), "kotlin.draftDefinitionUnavailable")
+            val reference = document(usePath, 15, "$packageLine\nval draftUse: (Int) -> Int = Answer.Companion::score\n")
             refuse(request(name, reference), "kotlin.draftDefinitionUnavailable")
             return
         }
