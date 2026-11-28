@@ -1775,13 +1775,16 @@ class DaemonSession(
         } else false
         val expectedOverlayHash = expectedKotlinOverlayHash(params)
         val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
-            val overlay = parseIntelligenceOverlay(params.getValue("sourceAuthority").jsonObject, context.snapshot, "kotlin")
+            val captured = intelligenceOverlayDocuments(params.getValue("sourceAuthority").jsonObject)
+            val documents = captured.mapTo(mutableSetOf()) { it.path }
+            val mixedReferences = operation == KotlinDraftAssistKind.REFERENCES &&
+                context.snapshot.files.any { source -> source.languageId == "java" && source.path in documents }
+            val overlay = createIntelligenceOverlay(context.snapshot, captured, if (mixedReferences) null else "kotlin")
             val quickFix = operation == KotlinDraftAssistKind.ADD_MISSING_IMPORT
             val verifyDocument = diagnostics || quickFix || operation == KotlinDraftAssistKind.DEFINITION ||
                 operation == KotlinDraftAssistKind.REFERENCES ||
                 "expectedDocumentVersion" in params || "expectedDocumentSha256" in params
             val stale = verifyDocument && !matchesDraftDocument(params, overlay, path)
-            val documents = overlay.documents.map { it.path }.toSet()
             fun analyze(snapshot: ProjectSnapshot) = MixedKotlinReadService.analyzeDraft(
                 context, snapshot, path, toolchain, cancellation,
                 testEditorDocuments = documents,
@@ -1790,6 +1793,12 @@ class DaemonSession(
                 expectedOverlayHash != null && expectedOverlayHash != overlay.overlayHash ->
                     KotlinDraftAssistResult.Refused("kotlin.draftAuthorityStale", "The Kotlin overlay does not match the expected documents")
                 stale -> KotlinDraftAssistResult.Refused("kotlin.draftAuthorityStale", "The selected Kotlin document version or hash is stale")
+                mixedReferences -> {
+                    if (generation == null) missing("expectedIndexGeneration")
+                    val cursor = checkNotNull(point)
+                    KotlinDraftAssist.savedKotlinJavaDraftReferences(context, overlay, SourceLocation(path, SourceRange(cursor, cursor)),
+                        toolchain, cancellation, includeDeclaration, limit)
+                }
                 operation == null -> KotlinDraftAssist.diagnostics(overlay, path, limit, context.view.contextHash, cancellation) { snapshot ->
                     MixedKotlinReadService.analyzeDraftDiagnostics(context, snapshot, path, toolchain, cancellation, documents)
                 }
@@ -1812,6 +1821,13 @@ class DaemonSession(
         val (overlay, assist) = bound.value
         if (assist is KotlinDraftAssistResult.Refused) return refuse(assist.code, assist.message)
         assist as KotlinDraftAssistResult.Ready
+        val mixedReferences = (assist.payload as? KotlinDraftAssistPayload.References)?.sameModuleJavaDraftCallersAnalyzed == true
+        if (mixedReferences) {
+            val current = workspaceIndex.snapshot()
+            if (current?.snapshotHash != expected) return refuse("intelligence.snapshotStale", "Expected Kotlin snapshot is stale")
+            if (current.generation != generation) return refuse("intelligence.indexStale", "Expected index generation is stale")
+            if (lease != kotlinSemanticLease) return refuse("intelligence.semanticLeaseStale", "Kotlin semantic lease is stale")
+        }
         return buildJsonObject {
             put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", kind)
             put("snapshotHash", index.snapshotHash); put("providerSnapshotHash", overlay.providerSnapshot.hash)
@@ -1874,6 +1890,7 @@ class DaemonSession(
                     }
                     payload.jvmStaticBridgeIdentity?.let { put("jvmStaticBridgeIdentity", kotlinJvmIdentityJson(it)) }
                     if (payload.sameModuleSavedJavaCallersAnalyzed) put("sameModuleSavedJavaCallersAnalyzed", true)
+                    if (payload.sameModuleJavaDraftCallersAnalyzed) put("sameModuleJavaDraftCallersAnalyzed", true)
                     val mutable = payload.mutableProperty
                     if (mutable != null) {
                         put("propertyDeclarationKind", mutablePropertyDeclarationKind(mutable.declarationKind))
@@ -2499,12 +2516,14 @@ class DaemonSession(
         authority: JsonObject,
         saved: ProjectSnapshot,
         languageId: String,
-    ): ImmutableEditorOverlay {
+    ): ImmutableEditorOverlay = createIntelligenceOverlay(saved, intelligenceOverlayDocuments(authority), languageId)
+
+    private fun intelligenceOverlayDocuments(authority: JsonObject): List<ImmutableEditorOverlayDocument> {
         if (authority.keys != setOf("kind", "documents")) throw JsonRpcException(
             JsonRpcErrorCodes.INVALID_PARAMS, "immutable-editor-overlay requires only kind and documents",
         )
         val values = authority["documents"] as? JsonArray ?: missing("sourceAuthority.documents")
-        val documents = values.map { element ->
+        return values.map { element ->
             val value = element as? JsonObject ?: throw JsonRpcException(
                 JsonRpcErrorCodes.INVALID_PARAMS, "editor overlay document must be an object",
             )
@@ -2517,12 +2536,18 @@ class DaemonSession(
             val content = value.string("content") ?: missing("sourceAuthority.documents.content")
             ImmutableEditorOverlayDocument(path, version, content)
         }
-        return try {
+    }
+
+    private fun createIntelligenceOverlay(
+        saved: ProjectSnapshot,
+        documents: List<ImmutableEditorOverlayDocument>,
+        languageId: String?,
+    ): ImmutableEditorOverlay =
+        try {
             ImmutableEditorOverlay.create(saved, documents, expectedLanguageId = languageId)
         } catch (failure: RuntimeException) {
             throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, failure.message ?: "editor overlay is invalid")
         }
-    }
 
     private fun overlayDocumentSymbolsResponse(
         requestId: String,
@@ -6206,6 +6231,7 @@ class DaemonSession(
                     "mixedJvmSavedJvmStaticCompanionFunctionReferences" to true,
                     "javaDraftJvmStaticCompanionFunctionDefinition" to true,
                     "javaDraftJvmStaticCompanionFunctionReferences" to true,
+                    "mixedJvmSavedKotlinJavaDraftJvmStaticCompanionFunctionReferences" to true,
                     "kotlinSavedUpstreamJavaDefinition" to true,
                     "kotlinSavedUpstreamKotlinDefinition" to true,
                     "kotlinSavedUpstreamKotlinTypeDefinition" to true,

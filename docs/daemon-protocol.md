@@ -1380,6 +1380,27 @@ Java proof is unavailable, the reply keeps the Kotlin results and omits
 `sameModuleSavedJavaCallersAnalyzed`. Stale overlay requests retain their
 typed refusal.
 
+Discover `mixedJvmSavedKotlinJavaDraftJvmStaticCompanionFunctionReferences`
+to select a saved Kotlin declaration or call while including Java editor
+buffers from the same evaluated MAIN module. Send `kind: "references"`
+and `languageId: "kotlin"` with the existing Kotlin lease and Java context.
+The immutable overlay contains the selected Kotlin document, whose bytes
+must equal the saved source, and one or more Java documents. Identify the
+Kotlin document by path and bind it with `expectedDocumentVersion` and
+`expectedDocumentSha256`. Use `expectedOverlayHash` to pin the entire
+capture. `expectedIndexGeneration` is required and is checked again before
+returning a result.
+
+A ready reply uses `kotlin-k2-draft-assist-v1` and attests the whole overlay.
+It adds `sameModuleJavaDraftCallersAnalyzed: true` and both JVM identities
+to the partial references result. `referenceContentSha256` uses captured
+bytes for edited Java paths and saved bytes for other returned paths. The
+declaration option and limit use the existing references semantics. A
+divergent Kotlin document returns `kotlin.draftSavedKotlinDivergent`.
+A Java document outside the owning MAIN module returns
+`java.overlay.jvmStaticScopeUnavailable`. Stale authority and an unproven
+mixed binding return typed refusals.
+
 Discover `kotlinDraftSameSourceSetTypeDefinition` in MAIN or
 `kotlinTestDraftSameSourceSetTypeDefinition` in TEST for references to a
 top-level Kotlin class, including its explicit primary constructor.

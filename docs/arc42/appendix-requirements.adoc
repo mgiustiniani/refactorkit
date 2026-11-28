@@ -3855,6 +3855,16 @@ The IDE accepted four scenarios and 40 steps on X11 (`run-INdGnt`) and KWin Wayl
 |`@partial`. Linux candidate `be01ea1e00432f98bc28caff6f3ccbfd1cb60efddf7969d849f80d1459369e97` passed four Cucumber examples and 40 packaged checks on JDK 21 with all 226 files verified. Maven and Gradle passed before and after the build. Editing the Kotlin overload reduced the result from three to two and preserved the Java range and digest.
 |A bridge declared only in the overlay and a drifted project class pair returned Kotlin locations without the Java coverage marker. The replay checked exact UTF-16 ranges, declaration and limit, stale overlay refusal, saved references and F12 regressions, and preserved source and output bytes. AppImage remains pending.
 
+|[[saved-kotlin-jvmstatic-java-draft-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find uses of a saved Kotlin companion bridge from a Kotlin declaration or call with Java buffers open in the same MAIN module.
+|Daemon and IDE consumers with evaluated Maven or Gradle MAIN ownership, a Kotlin semantic lease, and immutable Kotlin and Java document authority.
+|The selected Kotlin document matches its saved bytes. K2 and JDT analyze the saved Kotlin sources and all captured Java signatures together to identify the same overload and return the effective ranges and hashes.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-companion-references-include-java-drafts`
+|Discover `mixedJvmSavedKotlinJavaDraftJvmStaticCompanionFunctionReferences`. A partial ready result uses `kotlin-k2-draft-assist-v1`, preserves the requested index generation, and adds `sameModuleJavaDraftCallersAnalyzed: true`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `38306df80169fc3da73065d0c97e7edcff8b98ab29a52f6aa90edfaaa1dd9667` passed four Cucumber examples and 36 packaged checks on JDK 21. All 226 files matched the archive. Maven and Gradle covered both cursors before and after the build, the change from three to two usages, both JVM identities, the optional declaration, and truncation.
+|The packaged checks refused divergent Kotlin, a Java TEST document, stale overlay authority and stale index generation. Source and output bytes were preserved across the read. AppImage remains pending.
+
 |[[kotlin-draft-type-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Find usages of a top-level Kotlin class with an explicit primary Int constructor in the owning MAIN or TEST source set.
 |Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle source set.

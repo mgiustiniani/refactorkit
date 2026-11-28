@@ -70,6 +70,7 @@ sealed interface KotlinDraftAssistPayload {
         val companionIdentity: JdtJavaJvmIdentity? = null,
         val jvmStaticBridgeIdentity: JdtJavaJvmIdentity? = null,
         val sameModuleSavedJavaCallersAnalyzed: Boolean = false,
+        val sameModuleJavaDraftCallersAnalyzed: Boolean = false,
     ) : KotlinDraftAssistPayload
     data class Definition(
         val location: SourceLocation,
@@ -238,6 +239,33 @@ object KotlinDraftAssist {
 
     private fun memberNameRange(line: Int, name: MatchGroup) =
         SourceRange(SourcePosition(line, name.range.first), SourcePosition(line, name.range.last + 1))
+
+    fun savedKotlinJavaDraftReferences(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        cursor: SourceLocation,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        includeDeclaration: Boolean,
+        limit: Int,
+    ): KotlinDraftAssistResult {
+        val proof = when (val result = KotlinSavedJavaJvmStaticDefinitionService.savedKotlinJavaDraftReferences(
+            context, overlay, cursor, toolchain, cancellation,
+        )) {
+            is KotlinSavedJavaJvmStaticDefinition.Ready -> result
+            is KotlinSavedJavaJvmStaticDefinition.Refused -> return refused(result.code, result.message)
+            null -> return draftReferencesUnavailable()
+        }
+        val snapshot = overlay.providerSnapshot
+        val javaPaths = snapshot.files.filter { it.languageId == "java" }.map { it.path }.toSet()
+        val locations = proof.references + listOfNotNull(proof.location.takeIf { includeDeclaration })
+        val references = referencePayload(snapshot, locations, limit, javaPaths) ?: return draftReferencesUnavailable()
+        return KotlinDraftAssistResult.Ready(references.copy(
+            companionIdentity = proof.identity,
+            jvmStaticBridgeIdentity = proof.bridgeIdentity,
+            sameModuleJavaDraftCallersAnalyzed = true,
+        ), proof.provenanceHash, null)
+    }
 
     fun query(
         overlay: ImmutableEditorOverlay,
