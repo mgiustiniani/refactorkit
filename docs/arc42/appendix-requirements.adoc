@@ -3815,6 +3815,16 @@ The IDE accepted four scenarios and 40 steps on X11 (`run-INdGnt`) and KWin Wayl
 |`@partial`. Linux candidate `c0d2d6d8f6f5a474cad7070687e6893c43c351480d3fda0b91e91cfc80e1f469` passed two Cucumber examples and nine packaged queries per provider on JDK 21 before the first build. The Maven case binds Kotlin CUSTOM MAIN by evaluated output ownership. All 226 files matched the archive.
 |The replays verified the bridge under reciprocal Java and Kotlin calls, the separate same-named Java declaration and other Kotlin owner, exclusion of the String and instance overloads, stale context refusal, and saved Kotlin F12 regression. Saved sources and outputs were preserved. AppImage remains pending.
 
+|[[java-draft-local-jvmstatic-companion-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Open a saved Kotlin companion declaration from a direct Java bridge call in a closed editor overlay.
+|IDE and daemon consumers with an evaluated Maven or Gradle MAIN source set, Java overlay authority and an explicit Kotlin toolchain.
+|JDT binds the captured Java documents together against Kotlin classes recompiled from the saved snapshot. The Kotlin declaration supplies the saved digest and UTF-16 range.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-draft-definition-resolves-a-saved-jvmstatic-companion`
+|Discover `javaDraftJvmStaticCompanionFunctionDefinition`. The reply attests every captured Java document and includes the saved Kotlin and static bridge identities. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `4593258e358767c55f1691e0b899305349bd51588838f9e4d693e6b4b1e00570` passed two Cucumber examples and nine packaged checks per provider on JDK 21 before the first build. All 226 runtime files matched.
+|The two-buffer fixture changed the bridge owner and the argument type in separate Java drafts. The replays verified saved destination coordinates and digest, saved Java regression, ordinary Java navigation with a foreign buffer, and refusal of foreign scope, Kotlin buffers and stale authority. Sources and build outputs were preserved. The IDE Rust consumer verified Maven before and after an offline MAIN build. AppImage remains pending.
+
 |[[kotlin-draft-type-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Find usages of a top-level Kotlin class with an explicit primary Int constructor in the owning MAIN or TEST source set.
 |Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle source set.
