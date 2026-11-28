@@ -169,6 +169,27 @@ caller. Proven Java declarations continue to use their ordinary Java
 locations. Ambiguous binary origins and stale context retain their typed
 refusals.
 
+Discover `javaDraftJvmStaticCompanionFunctionDefinition` for the same
+navigation from a closed Java editor overlay in the owning MAIN source
+set. Send `kind: "definition"`, `languageId: "java"`, `javaContext`,
+`kotlinDefinitionToolchain` and an `immutable-editor-overlay` containing
+the selected Java document. Supply its `expectedDocumentVersion` and
+`expectedDocumentSha256`. An optional `expectedOverlayHash` pins the
+entire overlay. For the Kotlin fallback, every captured document must
+be Java in the same evaluated MAIN source set. JDT analyzes those
+buffers together against Kotlin classes compiled from saved sources.
+Ordinary Java definitions use the existing editor route.
+
+A ready Kotlin target has the same `local-kotlin-source` origin, UTF-16
+range and saved destination digest as the saved Java route. The
+`sourceAuthority` attests the base snapshot and every captured Java
+document. A mismatched selected document returns
+`java.overlay.documentStale`. An obsolete observed version returns
+`java.overlay.versionStale`, and a mismatched overlay hash returns
+`java.overlay.hashStale`. A Kotlin document fails the Java overlay
+request validation. A Kotlin fallback with a Java document outside the
+owning MAIN returns `java.overlay.jvmStaticScopeUnavailable`.
+
 A separate `javaSavedUpstreamKotlinPropertyDefinition` capability qualifies
 a saved direct Java getter or setter invocation in the evaluated direct MAIN
 consumer of a Kotlin-only Maven or Gradle MAIN library. Send

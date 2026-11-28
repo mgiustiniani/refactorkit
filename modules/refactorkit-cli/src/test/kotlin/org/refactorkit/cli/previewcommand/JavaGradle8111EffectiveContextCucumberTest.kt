@@ -125,6 +125,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-companion-overloads or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-navigation-proves-a-jvmstatic-companion-bridge or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-java-definition-resolves-a-local-jvmstatic-companion or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-draft-definition-resolves-a-saved-jvmstatic-companion or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-companion-navigation-uses-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-member-overloads or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-a-type-and-its-constructions or " +
@@ -3797,6 +3798,7 @@ class KotlinDraftAssistSteps {
             "main-draft-companion-references" -> return verifyMainDraftReferences(DraftReferenceTarget.COMPANION)
             "main-draft-jvm-static-companion-references" -> return verifyMainDraftReferences(DraftReferenceTarget.JVM_STATIC_COMPANION)
             "main-saved-java-jvmstatic-definition" -> return verifySavedJavaJvmStaticDefinition()
+            "main-java-draft-jvmstatic-definition" -> return verifySavedJavaJvmStaticDefinition(draftMode = true)
         }
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
         val testReferences = case.startsWith("test-references-")
@@ -6312,7 +6314,7 @@ class KotlinDraftAssistSteps {
     @When("the daemon resolves saved Java accessors to their upstream Kotlin property")
     fun defineUpstreamKotlinPropertyFromJava() = renamePublicJvmProperties(downstream = true, javaNavigation = true)
 
-    private fun verifySavedJavaJvmStaticDefinition() {
+    private fun verifySavedJavaJvmStaticDefinition(draftMode: Boolean = false) {
         prepareSavedKotlinCycle()
         val kotlinRoot = root.resolve(path).parent
         val packageLine = Files.readAllLines(root.resolve(path)).first()
@@ -6329,6 +6331,7 @@ class KotlinDraftAssistSteps {
                 }
                 fun score(value: Long): Int = value.toInt()
             }
+            class OtherAnswer { companion object { @JvmStatic fun score(value: Int): Int = value + 200 } }
             val mixedPeer = JvmStaticCaller.value()
         """.trimIndent() + "\n"
         val javaSource = """
@@ -6343,6 +6346,9 @@ class KotlinDraftAssistSteps {
         """.trimIndent() + "\n"
         Files.writeString(kotlin, declarations)
         Files.writeString(java, javaSource)
+        val argument = javaRoot.resolve("DraftArgument.java")
+        val savedArgument = "$packageLine;\nclass DraftArgument { static long value = 41L; }\n"
+        if (draftMode) Files.writeString(argument, savedArgument)
         before = images()
         val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
         fun relative(file: Path) = root.relativize(file).joinToString("/")
@@ -6373,6 +6379,47 @@ class KotlinDraftAssistSteps {
                     put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
                     put("kotlinDefinitionToolchain", compiler)
                 }))
+            }
+            if (draftMode) {
+                assertEquals(JsonPrimitive(true), features["javaDraftJvmStaticCompanionFunctionDefinition"])
+                val buffer = javaSource.replace("Answer.score(41)", "OtherAnswer.score(DraftArgument.value)")
+                val argumentBuffer = savedArgument.replace("long value = 41L", "int value = 41")
+                fun digest(content: String) = sha(content.toByteArray(Charsets.UTF_8))
+                fun document(file: Path, version: Int, content: String) = buildJsonObject {
+                    put("path", relative(file)); put("version", version); put("content", content)
+                }
+                val cursor = location(java, buffer, "int bridge()")
+                val params = JsonObject(authority + buildJsonObject {
+                    put("requestId", "draft-bridge"); put("kind", "definition"); put("languageId", "java")
+                    put("path", relative(java)); put("position", cursor.getValue("range").jsonObject.getValue("start"))
+                    put("expectedIndexGeneration", call("index.status").getValue("generation"))
+                    put("expectedDocumentVersion", 12); put("expectedDocumentSha256", digest(buffer))
+                    put("kotlinDefinitionToolchain", compiler)
+                    put("sourceAuthority", buildJsonObject {
+                        put("kind", "immutable-editor-overlay")
+                        put("documents", JsonArray(listOf(document(java, 12, buffer), document(argument, 4, argumentBuffer))))
+                    })
+                })
+                val result = call("intelligence.query", params)
+                assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+                assertEquals(JsonPrimitive("local-kotlin-source"), result["definitionOrigin"])
+                assertEquals(identity("OtherAnswer\$Companion"), result["jvmIdentity"])
+                assertEquals(identity("OtherAnswer"), result["jvmStaticBridgeIdentity"])
+                assertEquals(JsonArray(listOf(location(kotlin, declarations, "class OtherAnswer"))), result["locations"])
+                assertEquals(buildJsonObject { put(relative(kotlin), digest(declarations)) }, result["definitionContentSha256"])
+                val captured = result.getValue("sourceAuthority").jsonObject.getValue("documents").jsonArray
+                assertEquals(mapOf(relative(java) to (12 to digest(buffer)), relative(argument) to (4 to digest(argumentBuffer))),
+                    captured.associate { entry ->
+                        val doc = entry.jsonObject
+                        doc.getValue("path").jsonPrimitive.content to
+                            (doc.getValue("version").jsonPrimitive.content.toInt() to doc.getValue("contentSha256").jsonPrimitive.content)
+                    })
+                val stale = call("intelligence.query", JsonObject(params + ("expectedDocumentVersion" to JsonPrimitive(11))))
+                assertEquals(JsonPrimitive("java.overlay.documentStale"), stale["error"]?.jsonObject?.get("code"))
+                assertFalse("locations" in stale)
+                val saved = define("int bridge()")
+                assertEquals(identity("Answer"), saved["jvmStaticBridgeIdentity"])
+                return@withSavedRefactoringDaemon
             }
             val result = define("int bridge()")
             assertEquals(JsonPrimitive("ready"), result["status"], result.toString())

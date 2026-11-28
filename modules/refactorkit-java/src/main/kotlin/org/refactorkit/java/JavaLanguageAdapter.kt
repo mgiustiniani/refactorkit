@@ -1226,7 +1226,7 @@ class JavaLanguageAdapter(
         JdtJavaSemanticAnalyzer().analyzeAuthoritatively(overlay, authorities)
     }
 
-    internal fun <T> withDiagnosticsOverlay(project: ProjectSnapshot, analyze: (ProjectSnapshot) -> T): T {
+    fun <T> withDiagnosticsOverlay(project: ProjectSnapshot, analyze: (ProjectSnapshot) -> T): T {
         val overlayRoot = Files.createTempDirectory("refactorkit-jdt-diagnostics-")
         return try {
             project.files.filter { it.languageId == "java" }.forEach { file ->

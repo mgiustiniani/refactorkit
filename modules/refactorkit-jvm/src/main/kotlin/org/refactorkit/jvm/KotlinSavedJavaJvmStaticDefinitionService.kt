@@ -2,6 +2,7 @@ package org.refactorkit.jvm
 
 import org.refactorkit.core.BuildModelStatus
 import org.refactorkit.core.Diagnostic
+import org.refactorkit.core.ImmutableEditorOverlay
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourceSetKind
@@ -9,6 +10,7 @@ import org.refactorkit.core.Symbol
 import org.refactorkit.core.owningBuildSourceRoots
 import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JavaContextAuthorityException
+import org.refactorkit.java.JavaLanguageAdapter
 import org.refactorkit.java.JdtJavaInvocationReceiverKind
 import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
@@ -40,7 +42,18 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         cursor: SourceLocation,
         request: KotlinToolchainRequest,
         cancellation: SemanticCancellationToken,
+    ): KotlinSavedJavaJvmStaticDefinition? = resolve(context, cursor, request, cancellation, null)
+
+    fun resolve(
+        context: JavaBoundContext,
+        cursor: SourceLocation,
+        request: KotlinToolchainRequest,
+        cancellation: SemanticCancellationToken,
+        overlay: ImmutableEditorOverlay?,
     ): KotlinSavedJavaJvmStaticDefinition? {
+        if (overlay != null && (overlay.baseSnapshotHash != context.snapshot.hash || overlay.document(cursor.path) == null)) {
+            return overlayScopeUnavailable()
+        }
         if (cancellation.isCancellationRequested()) return cancelled()
         val javaOwner = context.snapshot.owningBuildSourceRoots(cursor.path).singleOrNull {
             it.providerId in setOf("maven-effective-v1", "gradle-effective-v1") &&
@@ -72,11 +85,20 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         val scoped = KotlinSavedPublicJvmRename.scopedMain(snapshot, kotlinPath) ?: return null
         if (scoped.files.none { it.path == cursor.path && it.languageId == "java" }) return null
 
+        val scopedJava = scoped.files.filter { it.languageId == "java" }.map { it.path }.toSet()
+        if (overlay != null && overlay.documents.any { it.path !in scopedJava }) return overlayScopeUnavailable()
+        val javaSnapshot = if (overlay == null) scoped else scoped.copy(files = scoped.files.map { source ->
+            overlay.document(source.path)?.let { source.copy(content = it.content) } ?: source
+        })
         var javaBinding: JavaBridgeBinding? = null
         val evaluation = try {
             KotlinSavedJvmCompiler.evaluate(context, scoped, kotlinPath, toolchain, cancellation) { kotlin ->
                 kotlin.compilerDiagnosticsWithOutput(scoped) { output ->
-                    val analysis = JdtJavaSemanticAnalyzer().analyze(scoped, cancellation, listOf(output))
+                    val analyzer = JdtJavaSemanticAnalyzer()
+                    val analysis = if (overlay == null) analyzer.analyze(scoped, cancellation, listOf(output))
+                    else JavaLanguageAdapter().withDiagnosticsOverlay(javaSnapshot) { staged ->
+                        analyzer.analyze(staged, cancellation, listOf(output))
+                    }
                     val use = analysis.invocations.singleOrNull {
                         it.path == cursor.path && cursor.range.start >= it.nameRange.start &&
                             cursor.range.start < it.nameRange.end && !it.methodBindingRecovered &&
@@ -124,15 +146,20 @@ object KotlinSavedJavaJvmStaticDefinitionService {
             KotlinJavaPublicTypeRenamePlanner.hasCompetingClass(scoped, binding.bridge.ownerBinaryName)
         ) return ambiguous()
         if (!binding.kotlinBinary) return null
-        val provenance = KotlinDraftAssist.hash(listOf(
-            context.view.contextHash, context.snapshot.hash, scoped.hash, compiler.attestation.buildProjectionHash,
-            toolchain.provenance.projectionHash, evaluation.javaOutputHash, binding.bindingKey, identity.toString(),
-            binding.bridge.toString(), location.toString(),
-        ))
+        val provenance = KotlinDraftAssist.hash(buildList {
+            addAll(listOf(context.view.contextHash, context.snapshot.hash, scoped.hash, compiler.attestation.buildProjectionHash,
+                toolchain.provenance.projectionHash, evaluation.javaOutputHash, binding.bindingKey, identity.toString(),
+                binding.bridge.toString(), location.toString()))
+            if (overlay != null) add(overlay.overlayHash)
+        })
         return KotlinSavedJavaJvmStaticDefinition.Ready(location, identity, binding.bridge, provenance)
     }
 
     private data class JavaBridgeBinding(val bridge: JdtJavaJvmIdentity, val kotlinBinary: Boolean, val bindingKey: String)
+
+    private fun overlayScopeUnavailable() = KotlinSavedJavaJvmStaticDefinition.Refused(
+        "java.overlay.jvmStaticScopeUnavailable", "Every overlay document must belong to the selected evaluated Java MAIN source set",
+    )
 
     private fun ambiguous() = KotlinSavedJavaJvmStaticDefinition.Refused(
         "java.definitionKotlinBinaryAmbiguous", "More than one binary origin can supply the Kotlin companion or its static bridge",

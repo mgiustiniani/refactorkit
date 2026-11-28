@@ -89,12 +89,21 @@ class JavaEditorOverlaySession {
 
     fun query(contextRequest: JavaProjectContextRequest, request: JavaEditorQueryRequest,
               scan: () -> ProjectSnapshot, overlayFactory: (ProjectSnapshot) -> ImmutableEditorOverlay,
-              cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE): JavaEditorQueryResult {
+              cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE): JavaEditorQueryResult =
+        query(contextRequest, request, scan, overlayFactory, cancellation, null, null)
+
+    fun query(contextRequest: JavaProjectContextRequest, request: JavaEditorQueryRequest,
+              scan: () -> ProjectSnapshot, overlayFactory: (ProjectSnapshot) -> ImmutableEditorOverlay,
+              cancellation: SemanticCancellationToken,
+              checkOverlay: ((ImmutableEditorOverlay) -> JavaEditorQueryResult.Refused?)?,
+              definitionFallback: ((JavaBoundContext, ImmutableEditorOverlay, SourceLocation) -> JavaJdtDefinitionProjection.Available?)?,
+    ): JavaEditorQueryResult {
         val acquired = JavaBoundContext.acquire(contextRequest, scan, cancellation)
         if (acquired is JavaBoundContextResolution.Refused) return refused(acquired.code, acquired.message)
         val context = (acquired as JavaBoundContextResolution.Available).context
         val overlay = overlayFactory(context.snapshot)
         if (overlay.document(request.path) == null) return refused("java.overlay.selectionMissing", "Query path must be present in the closed overlay")
+        checkOverlay?.invoke(overlay)?.let { return it }
         if (request.kind == JavaEditorQueryKind.DIAGNOSTICS) diagnosticsContextRefusal(context, overlay)?.let { return it }
         val selectedRoot = context.snapshot.workspace.root
         if (root != selectedRoot) clear()
@@ -158,9 +167,18 @@ class JavaEditorOverlaySession {
                         is JavaJdtHoverProjection.Available -> JavaEditorQueryPayload.Hover(value)
                         is JavaJdtHoverProjection.Refused -> return@withDiagnosticsOverlay refused(value.diagnostic.code ?: "java.overlay.unavailable", value.diagnostic.message)
                     }
-                    JavaEditorQueryKind.DEFINITION -> when (val value = adapter.semanticDefinition(providerSnapshot, location, cancellation)) {
-                        is JavaJdtDefinitionProjection.Available -> JavaEditorQueryPayload.Definition(value)
-                        is JavaJdtDefinitionProjection.Refused -> return@withDiagnosticsOverlay refused(value.diagnostic.code ?: "java.overlay.unavailable", value.diagnostic.message)
+                    JavaEditorQueryKind.DEFINITION -> {
+                        val primary = adapter.semanticDefinition(providerSnapshot, location, cancellation)
+                        val needsFallback = when (primary) {
+                            is JavaJdtDefinitionProjection.Available -> primary.location == null
+                            is JavaJdtDefinitionProjection.Refused -> primary.diagnostic.code == "java.definitionKotlinSourceUnqualified"
+                        }
+                        val fallback = if (needsFallback) definitionFallback?.invoke(context, overlay, location) else null
+                        when (val value = fallback ?: primary) {
+                            is JavaJdtDefinitionProjection.Available -> JavaEditorQueryPayload.Definition(value)
+                            is JavaJdtDefinitionProjection.Refused -> return@withDiagnosticsOverlay refused(
+                                value.diagnostic.code ?: "java.overlay.unavailable", value.diagnostic.message)
+                        }
                     }
                     JavaEditorQueryKind.REFERENCES -> when (val value = adapter.semanticReferences(providerSnapshot, location, request.includeDeclaration, request.limit, cancellation)) {
                         is JavaJdtReferencesProjection.Available -> JavaEditorQueryPayload.References(value)

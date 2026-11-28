@@ -1168,26 +1168,7 @@ class DaemonSession(
         cancellation: SemanticCancellationToken,
         allowLegacyGradle: Boolean,
     ): JsonObject? {
-        val key = "kotlinDefinitionToolchain"
-        val configuration = params[key] as? JsonObject
-            ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "$key must be an object")
-        val request = try {
-            require(configuration.keys == setOf("jdkHome", "compilerJar", "compilerClasspath")) {
-                "$key requires jdkHome, compilerJar and compilerClasspath"
-            }
-            fun absolutePath(value: JsonElement?): Path {
-                require(value is JsonPrimitive && value.isString && value.content.length in 1..4096) {
-                    "$key paths must be bounded strings"
-                }
-                return Paths.get(value.content).also { require(it.isAbsolute) { "$key paths must be absolute" } }
-            }
-            val classpath = configuration["compilerClasspath"] as? JsonArray
-            require(classpath != null && classpath.size in 1..64) { "$key compilerClasspath requires 1..64 paths" }
-            KotlinToolchainRequest(context.snapshot.workspace.root, absolutePath(configuration["jdkHome"]),
-                absolutePath(configuration["compilerJar"]), classpath.map(::absolutePath))
-        } catch (failure: IllegalArgumentException) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, failure.message ?: "Invalid Kotlin definition toolchain")
-        }
+        val request = javaKotlinDefinitionToolchain(params, context.snapshot.workspace.root)
         // The ordinary Java definition route has already validated this saved cursor.
         val path = protocolRelativePath(requireNotNull(params.string("path")))
         val position = params.getValue("position").jsonObject
@@ -1222,22 +1203,13 @@ class DaemonSession(
         }
         when (val companion = KotlinSavedJavaJvmStaticDefinitionService.resolve(context, cursor, request, cancellation)) {
             is KotlinSavedJavaJvmStaticDefinition.Ready -> {
-                val destination = index.sources.singleOrNull { it.path.normalize() == companion.location.path.normalize() }
+                val metadata = javaJvmStaticDefinitionMetadata(companion, index)
                     ?: return intelligenceRefusal(requestId, "definition", index, "java.definitionKotlinJvmStaticUnqualified",
                         "The Kotlin companion declaration is absent from the attested saved index").jsonObject
                 val definition = javaDefinitionResponse(requestId, index, path,
                     JavaJdtDefinitionProjection.Available(companion.location, emptyList(), companion.provenanceHash),
                     context.adapter).jsonObject
-                return buildJsonObject {
-                    definition.forEach { (key, value) -> put(key, value) }
-                    put("definitionOrigin", "local-kotlin-source")
-                    put("functionDeclarationKind", "companion")
-                    put("jvmIdentity", kotlinJvmIdentityJson(companion.identity))
-                    put("jvmStaticBridgeIdentity", kotlinJvmIdentityJson(companion.bridgeIdentity))
-                    put("definitionContentSha256", buildJsonObject {
-                        put(ProtocolPath.serialize(destination.path), destination.contentSha256)
-                    })
-                }
+                return JsonObject(definition + metadata)
             }
             is KotlinSavedJavaJvmStaticDefinition.Refused -> return intelligenceRefusal(requestId, "definition", index,
                 companion.code, companion.message).jsonObject
@@ -1250,6 +1222,46 @@ class DaemonSession(
             is org.refactorkit.jvm.GradleKotlinDefinition.Refused -> intelligenceRefusal(requestId, "definition", index,
                 resolved.code, resolved.message)
         }.jsonObject
+    }
+
+    private fun javaKotlinDefinitionToolchain(params: JsonObject, root: Path): KotlinToolchainRequest {
+        val key = "kotlinDefinitionToolchain"
+        val configuration = params[key] as? JsonObject
+            ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "$key must be an object")
+        return try {
+            require(configuration.keys == setOf("jdkHome", "compilerJar", "compilerClasspath")) {
+                "$key requires jdkHome, compilerJar and compilerClasspath"
+            }
+            fun absolutePath(value: JsonElement?): Path {
+                require(value is JsonPrimitive && value.isString && value.content.length in 1..4096) {
+                    "$key paths must be bounded strings"
+                }
+                return Paths.get(value.content).also { require(it.isAbsolute) { "$key paths must be absolute" } }
+            }
+            val classpath = configuration["compilerClasspath"] as? JsonArray
+            require(classpath != null && classpath.size in 1..64) { "$key compilerClasspath requires 1..64 paths" }
+            KotlinToolchainRequest(root, absolutePath(configuration["jdkHome"]),
+                absolutePath(configuration["compilerJar"]), classpath.map(::absolutePath))
+        } catch (failure: IllegalArgumentException) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, failure.message ?: "Invalid Kotlin definition toolchain")
+        }
+    }
+
+    private fun javaJvmStaticDefinitionMetadata(
+        companion: KotlinSavedJavaJvmStaticDefinition.Ready,
+        index: WorkspaceIndex,
+    ): JsonObject? {
+        val destination = index.sources.singleOrNull { it.path.normalize() == companion.location.path.normalize() }
+            ?: return null
+        return buildJsonObject {
+            put("definitionOrigin", "local-kotlin-source")
+            put("functionDeclarationKind", "companion")
+            put("jvmIdentity", kotlinJvmIdentityJson(companion.identity))
+            put("jvmStaticBridgeIdentity", kotlinJvmIdentityJson(companion.bridgeIdentity))
+            put("definitionContentSha256", buildJsonObject {
+                put(ProtocolPath.serialize(destination.path), destination.contentSha256)
+            })
+        }
     }
 
     private fun javaMutationSelectionQuery(params: JsonObject, cancellation: SemanticCancellationToken,
@@ -1319,9 +1331,47 @@ class DaemonSession(
         if (kind == "diagnostics" && "expectedIndexGeneration" in params && (expectedGeneration == null || expectedGeneration < 1)) throw JsonRpcException(
             JsonRpcErrorCodes.INVALID_PARAMS, "Expected index generation must be a positive integer")
         if (expectedGeneration != null && expectedGeneration != index.generation) return intelligenceRefusal(requestId, kind, index, "intelligence.indexStale", "Expected index generation is stale")
+        val kotlinToolchain = if (kind == "definition" && "kotlinDefinitionToolchain" in params) {
+            javaKotlinDefinitionToolchain(params, root)
+        } else null
+        val expectedOverlayHash = if (kotlinToolchain != null) expectedKotlinOverlayHash(params) else null
+        var companionMetadata: JsonObject? = null
         return when (val result = javaEditorOverlaySession.query(javaContextRequest(params),
             org.refactorkit.java.JavaEditorQueryRequest(queryKind, path, position, limit, includeDeclaration, query),
-            { scanWorkspace(root) }, { saved -> parseIntelligenceOverlay(params.getValue("sourceAuthority").jsonObject, saved, "java") }, cancellation)) {
+            { scanWorkspace(root) }, { saved -> parseIntelligenceOverlay(params.getValue("sourceAuthority").jsonObject, saved, "java") },
+            cancellation,
+            checkOverlay = kotlinToolchain?.let {
+                { overlay ->
+                    when {
+                        !matchesDraftDocument(params, overlay, path) -> org.refactorkit.java.JavaEditorQueryResult.Refused(
+                            "java.overlay.documentStale", "Selected Java document differs from the requested version or digest",
+                        )
+                        expectedOverlayHash != null && expectedOverlayHash != overlay.overlayHash ->
+                            org.refactorkit.java.JavaEditorQueryResult.Refused(
+                                "java.overlay.hashStale", "Closed editor documents differ from the expected overlay hash",
+                            )
+                        else -> null
+                    }
+                }
+            },
+            definitionFallback = kotlinToolchain?.let { toolchain ->
+                { context, overlay, cursor ->
+                    when (val companion = KotlinSavedJavaJvmStaticDefinitionService.resolve(context, cursor, toolchain, cancellation, overlay)) {
+                        is KotlinSavedJavaJvmStaticDefinition.Ready -> {
+                            companionMetadata = javaJvmStaticDefinitionMetadata(companion, index)
+                                ?: throw org.refactorkit.java.JavaContextAuthorityException(
+                                    "java.definitionKotlinJvmStaticUnqualified", "The Kotlin declaration is absent from the saved index",
+                                )
+                            JavaJdtDefinitionProjection.Available(companion.location, emptyList(), companion.provenanceHash)
+                        }
+                        is KotlinSavedJavaJvmStaticDefinition.Refused -> throw org.refactorkit.java.JavaContextAuthorityException(
+                            companion.code, companion.message,
+                        )
+                        null -> null
+                    }
+                }
+            },
+        )) {
             is org.refactorkit.java.JavaEditorQueryResult.Refused -> intelligenceRefusal(requestId, kind, index, result.code, result.message)
             is org.refactorkit.java.JavaEditorQueryResult.Available -> {
                 val response = if (kind in setOf("typeDefinition", "typeHierarchy", "callHierarchy", "implementations")) {
@@ -1356,7 +1406,7 @@ class DaemonSession(
                         put("selection",org.refactorkit.java.JavaEditorMutationSelectionWire.render(payload.value))
                     }
                 }
-                JsonObject(response + mapOf(
+                JsonObject(response + companionMetadata.orEmpty() + mapOf(
                     "contextHash" to JsonPrimitive(result.context.view.contextHash),
                     "contextSchemaVersion" to JsonPrimitive(result.context.contextSchemaVersion),
                     "platformIdentities" to JsonArray(result.context.view.sdk.map { JsonPrimitive(it.identitySha256) }),
@@ -1652,7 +1702,7 @@ class DaemonSession(
             val verifyDocument = diagnostics || quickFix || operation == KotlinDraftAssistKind.DEFINITION ||
                 operation == KotlinDraftAssistKind.REFERENCES ||
                 "expectedDocumentVersion" in params || "expectedDocumentSha256" in params
-            val stale = verifyDocument && !matchesKotlinDraftDocument(params, overlay, path)
+            val stale = verifyDocument && !matchesDraftDocument(params, overlay, path)
             val documents = overlay.documents.map { it.path }.toSet()
             fun analyze(snapshot: ProjectSnapshot) = MixedKotlinReadService.analyzeDraft(
                 context, snapshot, path, toolchain, cancellation,
@@ -1821,7 +1871,7 @@ class DaemonSession(
         )
     } else null
 
-    private fun matchesKotlinDraftDocument(params: JsonObject, overlay: ImmutableEditorOverlay, path: Path): Boolean {
+    private fun matchesDraftDocument(params: JsonObject, overlay: ImmutableEditorOverlay, path: Path): Boolean {
         val version = (params["expectedDocumentVersion"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.longOrNull
             ?.takeIf { it >= 0 } ?: missing("expectedDocumentVersion")
         val hash = (params["expectedDocumentSha256"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
@@ -1908,7 +1958,7 @@ class DaemonSession(
             val evidence = when {
                 overlay != null -> {
                     if ((expectedOverlayHash != null && expectedOverlayHash != overlay.overlayHash) ||
-                        !matchesKotlinDraftDocument(params, overlay, path)
+                        !matchesDraftDocument(params, overlay, path)
                     ) MixedKotlinReadResult.Refused("kotlin.draftAuthorityStale", "The Kotlin draft authority is stale")
                     else MixedKotlinReadService.analyzeDraft(context, overlay.providerSnapshot, path, toolchain, cancellation,
                         testEditorDocuments = overlay.documents.map { it.path }.toSet(), savedNavigation = navigationQuery?.mode)
@@ -6049,6 +6099,7 @@ class DaemonSession(
                     "kotlinDefinitionToolchain" to true,
                     "javaSavedUpstreamKotlinPropertyDefinition" to true,
                     "javaSavedJvmStaticCompanionFunctionDefinition" to true,
+                    "javaDraftJvmStaticCompanionFunctionDefinition" to true,
                     "kotlinSavedUpstreamJavaDefinition" to true,
                     "kotlinSavedUpstreamKotlinDefinition" to true,
                     "kotlinSavedUpstreamKotlinTypeDefinition" to true,
