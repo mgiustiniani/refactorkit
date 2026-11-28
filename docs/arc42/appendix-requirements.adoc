@@ -3795,6 +3795,16 @@ The IDE accepted four scenarios and 40 steps on X11 (`run-INdGnt`) and KWin Wayl
 |`@partial`. Linux candidate `353446aa0e310e429422150dd81c1f91db526e658f07a8ae767d5f43db2336b7` passed four Cucumber examples and four packaged Maven and Gradle replays on JDK 21, covering both temporary and attested MAIN classes with a TEST-only JAR. The separate MAIN replays passed on the same ZIP. All 226 runtime files matched.
 |Both providers resolved a saved F12 target and a declaration moved in a captured buffer. References dropped from three to two after a companion buffer edit, preserved exact ranges and digests and could include the declaration once. Both operations refused overlays containing a MAIN document or a document in a qualified peer TEST module. Sources and outputs were preserved. The IDE Rust consumer verified Maven before and after the MAIN build. AppImage replay remains pending.
 
+|[[kotlin-draft-jvmstatic-companion-navigation]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Navigate from Kotlin drafts to an ordinary `@JvmStatic` companion `Int` overload and find its Kotlin usages in the owning MAIN source set.
+|IDE and daemon consumers with an immutable Kotlin editor overlay and evaluated Maven or Gradle source ownership.
+|The compiler proves the Kotlin source callable and inspects emitted classes for the exact public static bridge and its delegation to the companion method. The two owner identities are reported separately.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-navigation-proves-a-jvmstatic-companion-bridge`
+|Discover `kotlinDraftSameSourceSetJvmStaticCompanionFunctionDefinition` and `kotlinDraftSameSourceSetJvmStaticCompanionFunctionReferences`. The ordinary companion result adds `jvmStaticBridgeIdentity`. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `b009e6e779d6bd88808c15e2d94f93d7ada8d3ae48f4978ab14ae20df120b96f` passed two Cucumber examples and 17 packaged Maven and Gradle queries per provider on JDK 21. All 226 files matched the archive. The parser accepts the original compiler symbol frame and validates the exact additional bridge field when present.
+|The replays verified both Kotlin call forms, saved and moved draft targets, references dropping from three to two, the instance and overload controls, and refusal of a same-named annotation without a bridge. The separate probe identified the Java call's outer static binding with JDT and `javap` and confirmed the saved Kotlin baseline. The IDE Rust consumer passed the reciprocal fixture and ordinary companion regression. AppImage remains pending.
+
 |[[kotlin-draft-type-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Find usages of a top-level Kotlin class with an explicit primary Int constructor in the owning MAIN or TEST source set.
 |Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle source set.

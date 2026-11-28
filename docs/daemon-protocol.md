@@ -1255,12 +1255,28 @@ and a callable `jvmIdentity` with the exact companion owner (for example,
 A saved destination uses `same-source-set-kotlin-saved` and supplies
 `definitionContentSha256`. A captured destination uses
 `same-source-set-kotlin-draft` and its version and digest come from
-`sourceAuthority.documents`. A missing binding, a callable reference or an
-`@JvmStatic` declaration returns `kotlin.draftDefinitionUnavailable`.
+`sourceAuthority.documents`. A missing binding or a callable reference
+returns `kotlin.draftDefinitionUnavailable`.
 A stale overlay returns `kotlin.draftAuthorityStale`. The TEST variant also
 reports `sourceSetKind: "test"` and the current `javaEvidence`, and refuses
 MAIN or peer overlay documents with `kotlin.testDraftScopeUnavailable`.
 Saved definitions and saved references retain their existing contract.
+
+Discover `kotlinDraftSameSourceSetJvmStaticCompanionFunctionDefinition` and
+`kotlinDraftSameSourceSetJvmStaticCompanionFunctionReferences` for Kotlin
+drafts in the owning MAIN source set. Both `Answer.score(41)` and
+`Answer.Companion.score(41)` select the public companion declaration with
+descriptor `(I)I`. K2 proves the callable binding. The compiler also
+verifies the annotation in the emitted class and checks that the outer
+public static method delegates to the exact companion method. In addition
+to `functionDeclarationKind: "companion"`, a ready result carries
+`jvmIdentity` for the companion callable and `jvmStaticBridgeIdentity`
+for the matching static callable in the outer class. The fields use the
+same callable schema and attest different JVM owners. Origins, UTF-16
+locations, digests and overlay authority use the existing companion
+contracts. Find Usages reports partial Kotlin coverage in the owning
+MAIN source set. A callable without verified bridge evidence returns the
+existing typed draft refusal.
 
 Discover `kotlinDraftSameSourceSetTypeDefinition` in MAIN or
 `kotlinTestDraftSameSourceSetTypeDefinition` in TEST for references to a
