@@ -8860,11 +8860,21 @@ and from 2 to 1 for Int. The regular overload stays at one. The draft
 definition records the exact JVM descriptors `(Ljava/lang/String;)I`,
 `(I)I`, and `(Z)I`. Source and build-output inventories are unchanged.
 
-The IDE verified the Maven cycle separately over the extracted ZIP.
-The consumer uses the existing contract and reattests saved definition
-targets before opening them. AppImage X11 and Wayland remain pending
-after the focused two-scenario dry run. See
+The IDE verified the Maven and Gradle cycles separately over the
+extracted ZIP. The consumer uses the existing contract and reattests
+saved definition targets before opening them. AppImage X11 and Wayland
+remain pending after the focused two-scenario dry run. See
 link:../requirements/kotlin-advanced-shapes-and-platform-matrices.md#top-level-extension-navigation[the extension navigation boundary].
+
+Managed rename for these extension receivers remains actionable. The
+saved-cursor probe on the same ZIP returns
+`kotlin.renameCursorUnsupported` at both declarations and calls for
+private `String.score()` and `Int.score()` in mixed Maven and Gradle MAIN.
+The ordinary private overload remains previewable with two exact tokens.
+The probes preserve the file and create no journal. A separate K2
+candidate-image probe verifies the JVM descriptors and runtime result
+with both renames tested independently. Qualification of managed Apply
+and Undo remains open under the existing private rename requirement.
 
 [[IDENativeProjectContextCompositeFailsafe]]
 [[kotlin-standalone-script-query]]
