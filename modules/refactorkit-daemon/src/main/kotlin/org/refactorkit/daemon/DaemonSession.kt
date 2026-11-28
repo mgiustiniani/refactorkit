@@ -4861,18 +4861,22 @@ class DaemonSession(
         }
         val classpath = (toolchain["compilerClasspath"] as? JsonArray)?.takeIf { it.size in 1..64 }
             ?: missing("toolchain.compilerClasspath")
-        val references = if (kind == KotlinStandaloneScriptQuery.Kind.REFERENCES) {
+        val callSearch = if (kind.isCallSearch) {
             val includeDeclaration = params["includeDeclaration"]?.let { value ->
                 (value as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: missing("includeDeclaration")
             } ?: true
             val limit = params["limit"]?.let { value ->
                 (value as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it in 1..500 } ?: missing("limit")
             } ?: 100
-            KotlinStandaloneScriptQuery.ReferencesOptions(includeDeclaration, limit)
-        } else KotlinStandaloneScriptQuery.ReferencesOptions()
+            val direction = if (kind == KotlinStandaloneScriptQuery.Kind.CALL_HIERARCHY) {
+                KotlinStandaloneScriptQuery.Direction.entries.singleOrNull { it.wire == params.string("direction") }
+                    ?: missing("direction")
+            } else null
+            KotlinStandaloneScriptQuery.CallSearchOptions(includeDeclaration, limit, direction)
+        } else KotlinStandaloneScriptQuery.CallSearchOptions()
         val request = KotlinStandaloneScriptQuery.Request(kind, host, path, expected, digest, KotlinToolchainRequest(
             current.workspace.root, absolute(toolchain["jdkHome"]), absolute(toolchain["compilerJar"]), classpath.map(::absolute),
-        ), position, draft, references)
+        ), position, draft, callSearch)
         val result = KotlinStandaloneScriptQuery.read(current, request, cancellation)
         if (result is KotlinStandaloneScriptQuery.Result.Refused) return refuse(result.code, result.message)
         result as KotlinStandaloneScriptQuery.Result.Ready
@@ -4937,6 +4941,29 @@ class DaemonSession(
                     val hover = checkNotNull(result.hover)
                     put("text", hover.text); put("range", rangeToJson(hover.range))
                 })
+                KotlinStandaloneScriptQuery.Kind.CALL_HIERARCHY -> {
+                    val hierarchy = checkNotNull(result.callHierarchy)
+                    val contentSha256 = buffer?.contentSha256 ?: digest
+                    fun symbol(function: KotlinStandaloneScriptQuery.ScriptFunction) = buildJsonObject {
+                        val position = function.location.range.start
+                        put("id", "${result.scriptContextHash}:${position.line}:${position.character}")
+                        put("name", function.name)
+                        put("location", intelligenceLocationToJson(function.location))
+                        put("contentSha256", contentSha256)
+                    }
+                    val truncated = hierarchy.groups.size < hierarchy.total
+                    put("direction", checkNotNull(callSearch.direction).wire)
+                    put("scope", "same-script-kotlin-direct-calls")
+                    put("complete", false); put("scopeComplete", !truncated)
+                    put("total", hierarchy.total); put("returned", hierarchy.groups.size); put("truncated", truncated)
+                    put("root", symbol(hierarchy.root))
+                    put("items", buildJsonArray { hierarchy.groups.forEach { group -> add(buildJsonObject {
+                        put("method", symbol(group.method))
+                        put("callSites", JsonArray(group.callSites.map { location ->
+                            JsonObject(intelligenceLocationToJson(location).jsonObject + ("contentSha256" to JsonPrimitive(contentSha256)))
+                        }))
+                    }) } })
+                }
                 KotlinStandaloneScriptQuery.Kind.REFERENCES -> {
                     val references = checkNotNull(result.references)
                     put("coverage", "same-script-kotlin-direct-calls")
@@ -6129,7 +6156,8 @@ class DaemonSession(
                     "standaloneSavedHover" to true, "standaloneDraftHover" to true,
                     "standaloneSavedCompletion" to true, "standaloneDraftCompletion" to true,
                     "standaloneSavedSignatureHelp" to true, "standaloneDraftSignatureHelp" to true,
-                    "standaloneSavedReferences" to true, "standaloneDraftReferences" to true),
+                    "standaloneSavedReferences" to true, "standaloneDraftReferences" to true,
+                    "standaloneSavedCallHierarchy" to true, "standaloneDraftCallHierarchy" to true),
             ),
             DaemonMethodCapability("kotlin.semantic.stop", "experimental", true, false),
             DaemonMethodCapability(

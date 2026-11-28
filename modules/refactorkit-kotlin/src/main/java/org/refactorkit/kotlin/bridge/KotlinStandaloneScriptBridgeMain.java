@@ -49,12 +49,15 @@ import org.jetbrains.kotlin.fir.references.FirResolvedNamedReference;
 import org.jetbrains.kotlin.fir.symbols.impl.FirCallableSymbol;
 import org.jetbrains.kotlin.fir.visitors.FirVisitorVoid;
 import org.jetbrains.kotlin.psi.KtCallExpression;
+import org.jetbrains.kotlin.psi.KtClassOrObject;
 import org.jetbrains.kotlin.psi.KtDeclaration;
 import org.jetbrains.kotlin.psi.KtFile;
+import org.jetbrains.kotlin.psi.KtLambdaExpression;
 import org.jetbrains.kotlin.psi.KtNamedDeclaration;
 import org.jetbrains.kotlin.psi.KtNamedFunction;
 import org.jetbrains.kotlin.psi.KtParameter;
 import org.jetbrains.kotlin.psi.KtProperty;
+import org.jetbrains.kotlin.psi.KtPropertyAccessor;
 import org.jetbrains.kotlin.psi.KtQualifiedExpression;
 import org.jetbrains.kotlin.psi.KtPsiFactory;
 
@@ -93,10 +96,11 @@ public final class KotlinStandaloneScriptBridgeMain {
         boolean definition = "definition".equals(args[7]);
         boolean hover = "hover".equals(args[7]);
         boolean outline = "outline".equals(args[7]);
-        boolean references = "references".equals(args[7]);
+        boolean hierarchy = "callHierarchy".equals(args[7]);
+        boolean callSearch = hierarchy || "references".equals(args[7]);
         boolean assist = "completion".equals(args[7]) || "signatureHelp".equals(args[7]);
         if ((assist ? args.length != 9 : args.length != 8) ||
-            (!definition && !hover && !outline && !assist && !references && !"diagnostics".equals(args[7]))) {
+            (!definition && !hover && !outline && !assist && !callSearch && !"diagnostics".equals(args[7]))) {
             throw new IllegalArgumentException("Invalid script query kind");
         }
 
@@ -167,7 +171,7 @@ public final class KotlinStandaloneScriptBridgeMain {
             if (outline && result != null && !reporter.getHasErrors()) {
                 outline(response, environment.getSourceFiles().get(0));
             }
-            if ((definition || hover || references) && result != null && !reporter.getHasErrors()) {
+            if ((definition || hover || callSearch) && result != null && !reporter.getHasErrors()) {
                 Set<String> bindings = new LinkedHashSet<>();
                 FirVisitorVoid visitor = new FirVisitorVoid() {
                     @Override public void visitElement(FirElement element) { element.acceptChildren(this); }
@@ -176,7 +180,7 @@ public final class KotlinStandaloneScriptBridgeMain {
                         return null;
                     }
                     @Override public void visitSimpleFunction(FirSimpleFunction declaration) {
-                        if (references && bindings.size() <= MAX_BINDINGS && declaration.getSource() instanceof KtPsiSourceElement) {
+                        if (callSearch && bindings.size() <= MAX_BINDINGS && declaration.getSource() instanceof KtPsiSourceElement) {
                             PsiElement target = ((KtPsiSourceElement) declaration.getSource()).getPsi();
                             PsiElement name = scriptFunctionName(target);
                             if (name != null) bindings.add("N\t" + offsets(name.getTextRange()));
@@ -184,7 +188,7 @@ public final class KotlinStandaloneScriptBridgeMain {
                         declaration.acceptChildren(this);
                     }
                     @Override public void visitResolvedNamedReference(FirResolvedNamedReference reference) {
-                        addBinding(reference, bindings, hover, references);
+                        addBinding(reference, bindings, hover, callSearch, hierarchy);
                     }
                 };
                 for (ModuleCompilerAnalyzedOutput output : result.getOutputs()) {
@@ -216,7 +220,7 @@ public final class KotlinStandaloneScriptBridgeMain {
         }
     }
 
-    private static void addBinding(FirResolvedNamedReference reference, Set<String> bindings, boolean hover, boolean references) {
+    private static void addBinding(FirResolvedNamedReference reference, Set<String> bindings, boolean hover, boolean callSearch, boolean hierarchy) {
         if (bindings.size() > MAX_BINDINGS ||
             !(reference.getSource() instanceof KtPsiSourceElement) ||
             !(reference.getResolvedSymbol().getSource() instanceof KtPsiSourceElement)) return;
@@ -226,14 +230,16 @@ public final class KotlinStandaloneScriptBridgeMain {
         PsiElement name = ((KtNamedDeclaration) target).getNameIdentifier();
         if (name == null || !use.getContainingFile().equals(target.getContainingFile()) ||
             !use.getText().equals(name.getText())) return;
-        if (references && (scriptFunctionName(target) == null || !isDirectCall(use))) return;
+        if (callSearch && (scriptFunctionName(target) == null || !isDirectCall(use))) return;
         if (hover) {
             String signature = signature(reference, (KtNamedDeclaration) target, name.getText());
             if (signature != null && signature.length() <= MAX_MESSAGE) {
                 bindings.add("H\t" + offsets(use.getTextRange()) + "\t" + offsets(name.getTextRange()) + "\t" + encode(signature));
             }
         } else {
-            bindings.add("B\t" + offsets(use.getTextRange()) + "\t" + offsets(name.getTextRange()));
+            PsiElement caller = hierarchy ? scriptCallerName(use) : null;
+            bindings.add("B\t" + offsets(use.getTextRange()) + "\t" + offsets(name.getTextRange()) +
+                (caller == null ? "" : "\t" + offsets(caller.getTextRange())));
         }
     }
 
@@ -242,6 +248,18 @@ public final class KotlinStandaloneScriptBridgeMain {
         KtFile file = (KtFile) target.getContainingFile();
         if (file.getScript() == null || !file.getScript().getDeclarations().contains(target)) return null;
         return ((KtNamedFunction) target).getNameIdentifier();
+    }
+
+    private static PsiElement scriptCallerName(PsiElement use) {
+        for (PsiElement parent = use.getParent(); parent != null; parent = parent.getParent()) {
+            if (parent instanceof KtLambdaExpression || parent instanceof KtClassOrObject ||
+                parent instanceof KtPropertyAccessor) return null;
+            if (parent instanceof KtNamedFunction) {
+                PsiElement body = ((KtNamedFunction) parent).getBodyExpression();
+                return body != null && PsiTreeUtil.isAncestor(body, use, false) ? scriptFunctionName(parent) : null;
+            }
+        }
+        return null;
     }
 
     private static boolean isDirectCall(PsiElement use) {

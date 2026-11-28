@@ -35,9 +35,11 @@ object KotlinStandaloneScriptQuery {
 
     enum class Kind(val wire: String, val needsPosition: Boolean = false) {
         DIAGNOSTICS("diagnostics"), DEFINITION("definition", true), OUTLINE("outline"), HOVER("hover", true),
-        COMPLETION("completion", true), SIGNATURE_HELP("signatureHelp", true), REFERENCES("references", true);
+        COMPLETION("completion", true), SIGNATURE_HELP("signatureHelp", true), REFERENCES("references", true),
+        CALL_HIERARCHY("callHierarchy", true);
 
         val isCallAssist: Boolean get() = this == COMPLETION || this == SIGNATURE_HELP
+        val isCallSearch: Boolean get() = this == REFERENCES || this == CALL_HIERARCHY
     }
 
     data class OutlineSymbol(val name: String, val kind: String, val range: SourceRange)
@@ -46,8 +48,14 @@ object KotlinStandaloneScriptQuery {
     data class ParameterLabel(val start: Int, val end: Int)
     data class Signature(val label: String, val parameters: List<ParameterLabel>, val activeParameter: Int?)
 
-    data class ReferencesOptions(val includeDeclaration: Boolean = true, val limit: Int = 100)
+    enum class Direction(val wire: String) { INCOMING("incoming"), OUTGOING("outgoing") }
+    data class CallSearchOptions(val includeDeclaration: Boolean = true, val limit: Int = 100, val direction: Direction? = null)
     data class References(val locations: List<SourceLocation>, val total: Int)
+    data class ScriptFunction(val name: String, val location: SourceLocation)
+    data class CallGroup(val method: ScriptFunction, val callSites: List<SourceLocation>)
+    data class CallHierarchy(val root: ScriptFunction, val groups: List<CallGroup>, val total: Int)
+    private data class CallEdge(val caller: SourceRange, val callee: SourceRange, val site: SourceRange)
+    private val sourceOrder = compareBy<SourceRange>({ it.start.line }, { it.start.character }, { it.end.line }, { it.end.character })
 
     data class Request(
         val kind: Kind,
@@ -58,7 +66,7 @@ object KotlinStandaloneScriptQuery {
         val toolchain: KotlinToolchainRequest,
         val position: SourcePosition? = null,
         val draft: Draft? = null,
-        val references: ReferencesOptions = ReferencesOptions(),
+        val callSearch: CallSearchOptions = CallSearchOptions(),
     )
 
     data class Draft(
@@ -89,6 +97,7 @@ object KotlinStandaloneScriptQuery {
             val completions: List<Completion> = emptyList(),
             val signature: Signature? = null,
             val references: References? = null,
+            val callHierarchy: CallHierarchy? = null,
         ) : Result
         data class Refused(val code: String, val message: String) : Result
     }
@@ -201,6 +210,7 @@ object KotlinStandaloneScriptQuery {
         val destinations = mutableSetOf<SourceLocation>()
         val declarations = mutableSetOf<SourceRange>()
         val calls = mutableMapOf<SourceRange, MutableSet<SourceRange>>()
+        val edges = mutableSetOf<CallEdge>()
         val symbols = mutableListOf<OutlineSymbol>()
         val hovers = mutableSetOf<Pair<SourceRange, Hover>>()
         var truncated = false
@@ -224,16 +234,21 @@ object KotlinStandaloneScriptQuery {
                     if (start == end || declaration.start == declaration.end) return unavailable()
                     if (selected in start until end) destinations += SourceLocation(request.path, declaration)
                 }
-                fields.size == 3 && fields[0] == "N" && request.kind == Kind.REFERENCES -> {
+                fields.size == 3 && fields[0] == "N" && request.kind.isCallSearch -> {
                     val declaration = range(text, fields[1], fields[2]) ?: return unavailable()
                     if (declaration.start == declaration.end) return unavailable()
                     declarations += declaration
                 }
-                fields.size == 5 && fields[0] == "B" && request.kind == Kind.REFERENCES -> {
+                fields[0] == "B" && request.kind.isCallSearch &&
+                    (fields.size == 5 || fields.size == 7 && request.kind == Kind.CALL_HIERARCHY) -> {
                     val use = range(text, fields[1], fields[2]) ?: return unavailable()
                     val declaration = range(text, fields[3], fields[4]) ?: return unavailable()
                     if (use.start == use.end || declaration.start == declaration.end) return unavailable()
                     calls.getOrPut(declaration, ::mutableSetOf) += use
+                    if (fields.size == 7) {
+                        val caller = range(text, fields[5], fields[6]) ?: return unavailable()
+                        edges += CallEdge(caller, declaration, use)
+                    }
                 }
                 fields.size == 6 && fields[0] == "H" && request.kind == Kind.HOVER && selected != null -> {
                     val use = range(text, fields[1], fields[2]) ?: return unavailable()
@@ -265,19 +280,19 @@ object KotlinStandaloneScriptQuery {
             )
             return Result.Ready(contextHash, emptyList(), null, symbols = symbols, truncated = truncated)
         }
-        if (request.kind == Kind.REFERENCES) {
+        if (request.kind.isCallSearch) {
             if (diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return bindingUnavailable(request.kind)
-            if (!declarations.containsAll(calls.keys)) return unavailable()
+            if (!declarations.containsAll(calls.keys) || edges.any { it.caller !in declarations }) return unavailable()
             val cursor = requireNotNull(selected)
             fun SourceRange.containsCursor() = cursor in
                 TextEdits.offsetOf(text, start) until TextEdits.offsetOf(text, end)
             val declaration = declarations.singleOrNull { candidate ->
                 candidate.containsCursor() || calls[candidate].orEmpty().any { it.containsCursor() }
             } ?: return bindingUnavailable(request.kind)
+            if (request.kind == Kind.CALL_HIERARCHY) return buildCallHierarchy(contextHash, text, request, declaration, edges)
             val ranges = calls[declaration].orEmpty().toMutableSet()
-            if (request.references.includeDeclaration) ranges += declaration
-            val listed = ranges.sortedWith(compareBy({ it.start.line }, { it.start.character }, { it.end.line }, { it.end.character }))
-                .take(request.references.limit).map { SourceLocation(request.path, it) }
+            if (request.callSearch.includeDeclaration) ranges += declaration
+            val listed = ranges.sortedWith(sourceOrder).take(request.callSearch.limit).map { SourceLocation(request.path, it) }
             return Result.Ready(contextHash, emptyList(), null, references = References(listed, ranges.size))
         }
         if (request.kind == Kind.HOVER) {
@@ -289,6 +304,30 @@ object KotlinStandaloneScriptQuery {
         if (diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return definitionUnavailable()
         val definition = destinations.singleOrNull() ?: return definitionUnavailable()
         return Result.Ready(contextHash, emptyList(), definition)
+    }
+
+    private fun buildCallHierarchy(
+        contextHash: String,
+        text: String,
+        request: Request,
+        declaration: SourceRange,
+        edges: Set<CallEdge>,
+    ): Result {
+        val direction = request.callSearch.direction ?: return bindingUnavailable(request.kind)
+        val groups = when (direction) {
+            Direction.INCOMING -> edges.filter { it.callee == declaration }.groupBy(CallEdge::caller)
+            Direction.OUTGOING -> edges.filter { it.caller == declaration }.groupBy(CallEdge::callee)
+        }
+        fun function(range: SourceRange): ScriptFunction {
+            val name = text.substring(TextEdits.offsetOf(text, range.start), TextEdits.offsetOf(text, range.end))
+            return ScriptFunction(name.removeSurrounding("`"), SourceLocation(request.path, range))
+        }
+        val items = groups.keys.sortedWith(sourceOrder).take(request.callSearch.limit).map { target ->
+            val sites = groups.getValue(target).map(CallEdge::site).distinct().sortedWith(sourceOrder)
+                .map { SourceLocation(request.path, it) }
+            CallGroup(function(target), sites)
+        }
+        return Result.Ready(contextHash, emptyList(), null, callHierarchy = CallHierarchy(function(declaration), items, groups.size))
     }
 
     private fun parseCallAssist(rows: List<String>, contextHash: String, text: String, kind: Kind, selected: Int): Result {
@@ -385,6 +424,7 @@ object KotlinStandaloneScriptQuery {
         Kind.COMPLETION -> Result.Refused("kotlin.scriptCompletionUnavailable", "No qualified local function prefix was found at this position")
         Kind.SIGNATURE_HELP -> Result.Refused("kotlin.scriptSignatureHelpUnavailable", "No unique local positional call was proven at this position")
         Kind.REFERENCES -> Result.Refused("kotlin.scriptReferencesUnavailable", "No unique local script function was proven at this position")
+        Kind.CALL_HIERARCHY -> Result.Refused("kotlin.scriptCallHierarchyUnavailable", "No unique local script function was proven at this position")
         else -> definitionUnavailable()
     }
     private fun definitionUnavailable() = Result.Refused("kotlin.scriptDefinitionUnavailable", "No unique local declaration was proven for this script position")

@@ -182,6 +182,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-MATRIX-001#standalone-script-outlines-and-explains-local-bindings or " +
         "@REQ-KOTLIN-MATRIX-001#standalone-script-completes-and-describes-local-calls or " +
         "@REQ-KOTLIN-MATRIX-001#standalone-script-finds-local-overload-usages or " +
+        "@REQ-KOTLIN-MATRIX-001#standalone-script-groups-local-call-sites or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-parameters-and-local-variables or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-private-top-level-properties or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-top-level-property-with-primitive-updates or " +

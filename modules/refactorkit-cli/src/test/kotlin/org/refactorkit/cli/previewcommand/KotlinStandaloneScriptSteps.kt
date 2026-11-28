@@ -432,6 +432,87 @@ class KotlinStandaloneScriptSteps {
         assertFalse(Files.exists(root.resolve("body-executed")))
     }
 
+    @When("the daemon reads incoming and outgoing script calls")
+    fun readScriptCallHierarchy() {
+        val path = "Demo.kts"
+        valid = valid.replace("value + 1", "helper(value) + helper(1)") + """
+            fun helper(value: Int): Int = value
+            fun entry(): Int = /* 😀 */ answer(41) + answer(21) + answer("x")
+            fun second(): Int = answer(3)
+            fun opaque(): () -> Int = { answer(5) }
+        """.trimIndent() + "\n"
+        draftText = valid.replace("answer(21)", "answer(\"y\")")
+        Files.writeString(root.resolve(path), valid)
+        DaemonSession().use { daemon ->
+            val snapshot = daemon.dispatch("project.open", buildJsonObject {
+                put("root", root.toString()); put("resolveDependencies", false)
+            }).jsonObject.getValue("snapshotHash")
+            fun query(direction: String, point: JsonObject, text: String? = null, limit: Int = 100) =
+                daemon.dispatch("kotlin.script.query", buildJsonObject {
+                    put("requestId", "$direction-${text != null}-$limit"); put("kind", "callHierarchy")
+                    put("path", path); put("host", "standalone"); put("expectedSnapshotHash", snapshot)
+                    put("toolchain", toolchain); put("position", point); put("direction", direction); put("limit", limit)
+                    if (text == null) {
+                        put("sourceAuthority", buildJsonObject {
+                            put("kind", "saved-snapshot"); put("path", path); put("contentSha256", hash(valid))
+                        })
+                    } else {
+                        val document = ImmutableEditorOverlayDocument(Path.of(path), 12, text)
+                        put("expectedBaseContentSha256", hash(valid)); put("expectedDocumentVersion", 12)
+                        put("expectedDocumentSha256", hash(text)); put("expectedOverlayHash", ImmutableEditorOverlay.computeHash(listOf(document)))
+                        put("sourceAuthority", buildJsonObject {
+                            put("kind", "immutable-editor-overlay")
+                            put("documents", buildJsonArray { add(buildJsonObject {
+                                put("path", path); put("version", 12); put("content", text)
+                            }) })
+                        })
+                    }
+                }).jsonObject
+            val declaration = position(0, 4)
+            val call = position(6, draftText.lineSequence().elementAt(6).indexOf("answer"))
+            draftReads = mapOf(
+                "saved-in" to query("incoming", declaration),
+                "saved-out" to query("outgoing", declaration),
+                "draft-in" to query("incoming", call, draftText),
+                "draft-out" to query("outgoing", call, draftText),
+                "truncated" to query("incoming", declaration, limit = 1),
+            )
+        }
+    }
+
+    @Then("script call hierarchy groups exact overload sites without evaluation")
+    fun attestScriptCallHierarchy() {
+        fun ready(key: String) = draftReads.getValue(key).also {
+            assertEquals(JsonPrimitive("ready"), it["status"], it.toString())
+            assertEquals(JsonPrimitive("same-script-kotlin-direct-calls"), it["scope"])
+            assertEquals(JsonPrimitive(false), it["complete"])
+        }
+        for ((mode, text, entryCount) in listOf(Triple("saved", valid, 2), Triple("draft", draftText, 1))) {
+            val incoming = ready("$mode-in")
+            val outgoing = ready("$mode-out")
+            assertEquals(incoming["root"], outgoing["root"])
+            assertEquals(JsonPrimitive(hash(text)), incoming.getValue("root").jsonObject["contentSha256"])
+            val callers = incoming.getValue("items").jsonArray.map { it.jsonObject }
+            assertEquals(listOf(JsonPrimitive("entry"), JsonPrimitive("second")),
+                callers.map { it.getValue("method").jsonObject.getValue("name") })
+            assertEquals(listOf(entryCount, 1), callers.map { it.getValue("callSites").jsonArray.size })
+            val sites = callers.first().getValue("callSites").jsonArray
+            val first = sites.first().jsonObject
+            val column = text.lineSequence().elementAt(6).indexOf("answer")
+            assertEquals(buildJsonObject { put("start", position(6, column)); put("end", position(6, column + 6)) }, first["range"])
+            assertEquals(JsonPrimitive(hash(text)), first["contentSha256"])
+            val callee = outgoing.getValue("items").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive("helper"), callee.getValue("method").jsonObject["name"])
+            assertEquals(2, callee.getValue("callSites").jsonArray.size)
+        }
+        val limited = ready("truncated")
+        assertEquals(JsonPrimitive(false), limited["scopeComplete"])
+        assertEquals(JsonPrimitive(2), limited["total"])
+        assertEquals(JsonPrimitive(1), limited["returned"])
+        assertEquals(valid, Files.readString(root.resolve("Demo.kts")))
+        assertFalse(Files.exists(root.resolve("body-executed")))
+    }
+
     @After
     fun cleanup() {
         if (::root.isInitialized) root.toFile().deleteRecursively()
