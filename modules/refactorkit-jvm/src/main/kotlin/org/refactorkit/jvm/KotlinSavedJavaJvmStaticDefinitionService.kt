@@ -79,6 +79,29 @@ object KotlinSavedJavaJvmStaticDefinitionService {
     ): KotlinSavedJavaJvmStaticDefinition? =
         resolve(context, cursor, toolchain, cancellation, overlay = null, references = true)
 
+    internal data class DraftJavaCallers(val locations: List<SourceLocation>, val provenanceHash: String)
+
+    internal fun draftJavaCallers(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        declaration: SourceLocation,
+        identity: JdtJavaJvmIdentity,
+        bridge: JdtJavaJvmIdentity,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): DraftJavaCallers? {
+        if (overlay.baseSnapshotHash != context.snapshot.hash) return null
+        val saved = context.snapshot.files.singleOrNull {
+            it.path == declaration.path && it.languageId == "kotlin"
+        } ?: return null
+        if (overlay.document(declaration.path)?.content?.let { it != saved.content } == true) return null
+        val proven = resolve(context, declaration, toolchain, cancellation, overlay = null,
+            references = true, kotlinDraft = overlay) as? KotlinSavedJavaJvmStaticDefinition.Ready ?: return null
+        if (proven.location != declaration || proven.identity != identity || proven.bridgeIdentity != bridge) return null
+        val savedJava = context.snapshot.files.asSequence().filter { it.languageId == "java" }.map { it.path }.toSet()
+        return DraftJavaCallers(proven.references.filter { it.path in savedJava }, proven.provenanceHash)
+    }
+
     fun selectsCompanionBridge(compiler: KotlinCompilerDiagnosticsResult.Available, cursor: SourceLocation): Boolean {
         fun selected(location: SourceLocation) = location.path == cursor.path &&
             cursor.range.start >= location.range.start && cursor.range.start < location.range.end
@@ -125,6 +148,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         cancellation: SemanticCancellationToken,
         overlay: ImmutableEditorOverlay?,
         references: Boolean,
+        kotlinDraft: ImmutableEditorOverlay? = null,
     ): KotlinSavedJavaJvmStaticDefinition? {
         if (overlay != null && (overlay.baseSnapshotHash != context.snapshot.hash || overlay.document(cursor.path) == null)) {
             return overlayScopeUnavailable()
@@ -133,10 +157,14 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         if (context.view.sdk.none { it.platformHome == toolchain.jdkHome }) return null
         val source = context.snapshot.files.singleOrNull { it.path == cursor.path } ?: return null
         val kotlinSelection = references && source.languageId == "kotlin"
-        val snapshot = KotlinJvmBuildModelIntegration.attach(context.snapshot, toolchain)
+        val snapshot = KotlinJvmBuildModelIntegration.attach(kotlinDraft?.providerSnapshot ?: context.snapshot, toolchain)
         val kotlinPath = if (kotlinSelection) cursor.path else javaSelectionScope(context, snapshot, cursor.path) ?: return null
         val scoped = KotlinSavedPublicJvmRename.scopedMain(snapshot, kotlinPath) ?: return null
         if (scoped.files.none { it.path == cursor.path }) return null
+        if (kotlinDraft != null) {
+            val scopedKotlin = scoped.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet()
+            if (kotlinDraft.documents.any { it.path !in scopedKotlin }) return null
+        }
 
         val moduleName = if (references) evaluatedKotlinModuleName(scoped, kotlinPath) else null
         val scopedJava = scoped.files.filter { it.languageId == "java" }.map { it.path }.toSet()
@@ -228,6 +256,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
             binaryDigests.forEach { (entry, digest) -> add(entry); add(digest) }
             uses.forEach { add(it.toString()) }
             if (overlay != null) add(overlay.overlayHash)
+            if (kotlinDraft != null) add(kotlinDraft.overlayHash)
         })
         return KotlinSavedJavaJvmStaticDefinition.Ready(location, identity, bridge, provenance, uses, scoped.hash)
     }

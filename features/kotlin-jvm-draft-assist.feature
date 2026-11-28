@@ -763,3 +763,16 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Maven        | main-saved-static-references-warm      |
       | Gradle multi | main-saved-static-references-cold      |
       | Gradle multi | main-saved-static-references-warm      |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-jvmstatic-companion-references-include-saved-java
+  Scenario Outline: Draft JvmStatic companion references include saved Java
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                   |
+      | Maven        | main-draft-static-references-cold      |
+      | Maven        | main-draft-static-references-warm      |
+      | Gradle multi | main-draft-static-references-cold      |
+      | Gradle multi | main-draft-static-references-warm      |

@@ -1342,6 +1342,25 @@ contracts. Find Usages reports partial Kotlin coverage in the owning
 MAIN source set. A callable without verified bridge evidence returns the
 existing typed draft refusal.
 
+Discover `mixedJvmDraftJvmStaticCompanionFunctionReferences` to include
+direct saved Java invocations in the Kotlin draft Find Usages response.
+The request uses the same Kotlin overlay, cursor and MAIN scope. The
+companion declaration file must match its saved content. The daemon
+compiles the effective Kotlin buffers with the saved Java sources in
+temporary storage and requires JDT to bind Java invocations to the
+exact bridge emitted for that image. Existing project bytecode, when
+present for the bridge, must agree with the compiled pair.
+
+A response with `sameModuleSavedJavaCallersAnalyzed: true` includes the
+attested Java invocations in the same partial result as the Kotlin ones.
+The companion and bridge identities and Kotlin overlay authority retain
+their existing shapes. The digest table covers the returned locations
+using the effective bytes of each file, including the saved Java bytes.
+The declaration option and limit apply to the combined results. If the
+Java proof is unavailable, the reply keeps the Kotlin results and omits
+`sameModuleSavedJavaCallersAnalyzed`. Stale overlay requests retain their
+typed refusal.
+
 Discover `kotlinDraftSameSourceSetTypeDefinition` in MAIN or
 `kotlinTestDraftSameSourceSetTypeDefinition` in TEST for references to a
 top-level Kotlin class, including its explicit primary constructor.

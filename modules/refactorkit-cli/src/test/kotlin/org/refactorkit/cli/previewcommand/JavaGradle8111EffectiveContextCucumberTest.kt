@@ -127,6 +127,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-navigation-proves-a-jvmstatic-companion-bridge or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-java-definition-resolves-a-local-jvmstatic-companion or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-jvmstatic-companion-references-cross-java-and-kotlin or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-jvmstatic-companion-references-include-saved-java or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-draft-definition-resolves-a-saved-jvmstatic-companion or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-companion-navigation-uses-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-member-overloads or " +
@@ -3802,6 +3803,10 @@ class KotlinDraftAssistSteps {
             "main-saved-java-jvmstatic-definition" -> return verifySavedJavaJvmStaticDefinition()
             "main-saved-static-references-cold", "main-saved-static-references-warm" ->
                 return verifySavedJavaJvmStaticDefinition(referenceMode = case.removePrefix("main-saved-static-references-"))
+            "main-draft-static-references-cold", "main-draft-static-references-warm" ->
+                return verifySavedJavaJvmStaticDefinition(
+                    referenceMode = case.removePrefix("main-draft-static-references-"), draftReferences = true,
+                )
             "main-java-draft-jvmstatic-definition" -> return verifySavedJavaJvmStaticDefinition(draftMode = true)
         }
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
@@ -6318,7 +6323,11 @@ class KotlinDraftAssistSteps {
     @When("the daemon resolves saved Java accessors to their upstream Kotlin property")
     fun defineUpstreamKotlinPropertyFromJava() = renamePublicJvmProperties(downstream = true, javaNavigation = true)
 
-    private fun verifySavedJavaJvmStaticDefinition(draftMode: Boolean = false, referenceMode: String? = null) {
+    private fun verifySavedJavaJvmStaticDefinition(
+        draftMode: Boolean = false,
+        referenceMode: String? = null,
+        draftReferences: Boolean = false,
+    ) {
         prepareSavedKotlinCycle()
         val kotlinRoot = root.resolve(path).parent
         val packageLine = Files.readAllLines(root.resolve(path)).first()
@@ -6408,6 +6417,76 @@ class KotlinDraftAssistSteps {
                     put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
                     put("kotlinDefinitionToolchain", compiler)
                 }))
+            }
+            if (draftReferences) {
+                assertEquals(JsonPrimitive(true), features["mixedJvmDraftJvmStaticCompanionFunctionReferences"])
+                fun digest(text: String) = sha(text.toByteArray(Charsets.UTF_8))
+                fun query(
+                    content: String,
+                    version: Int,
+                    declarationText: String = declarations,
+                    newTarget: Boolean = false,
+                    expectedOverlay: String? = null,
+                ): JsonObject {
+                    val selected = if (newTarget) location(callers, content, "val direct")
+                        else location(kotlin, declarations, "@JvmStatic")
+                    return call("intelligence.query", JsonObject(kotlinAuthority + buildJsonObject {
+                        put("requestId", "draft-bridge-refs-$version"); put("kind", "references"); put("languageId", "kotlin")
+                        put("path", selected.getValue("path")); put("position", selected.getValue("range").jsonObject.getValue("start"))
+                        put("expectedDocumentVersion", if (newTarget) version else 25)
+                        put("expectedDocumentSha256", digest(if (newTarget) content else declarationText))
+                        put("includeDeclaration", false)
+                        expectedOverlay?.let { put("expectedOverlayHash", it) }
+                        put("sourceAuthority", buildJsonObject {
+                            put("kind", "immutable-editor-overlay")
+                            put("documents", buildJsonArray {
+                                add(buildJsonObject { put("path", relative(kotlin)); put("version", if (newTarget) 26 else 25); put("content", declarationText) })
+                                add(buildJsonObject { put("path", relative(callers)); put("version", version); put("content", content) })
+                            })
+                        })
+                    }))
+                }
+                val first = calls + "\n"
+                val edited = first.replace("Answer.Companion.score(41)", "Answer.Companion.score(\"other\")")
+                val javaUse = location(java, javaSource, "int bridge()")
+                for ((index, draft) in listOf(first, edited).withIndex()) {
+                    val reply = query(draft, 31 + index)
+                    assertEquals(JsonPrimitive("ready"), reply["status"], reply.toString())
+                    assertEquals(JsonPrimitive(true), reply["sameModuleSavedJavaCallersAnalyzed"])
+                    assertEquals(JsonPrimitive("partial"), reply["completeness"])
+                    assertEquals(JsonPrimitive(false), reply["complete"])
+                    assertEquals(identity("Answer\$Companion"), reply["jvmIdentity"])
+                    assertEquals(identity("Answer"), reply["jvmStaticBridgeIdentity"])
+                    val uses = listOf(javaUse, location(callers, draft, "val direct")) +
+                        listOfNotNull(location(callers, draft, "val explicit").takeIf { index == 0 })
+                    assertEquals(JsonArray(uses), reply["references"])
+                    assertEquals(JsonPrimitive(3 - index), reply["total"])
+                    assertEquals(buildJsonObject {
+                        put(relative(java), digest(javaSource)); put(relative(callers), digest(draft))
+                    }, reply["referenceContentSha256"])
+                    val captured = reply.getValue("sourceAuthority").jsonObject.getValue("documents").jsonArray
+                    assertEquals(mapOf(relative(kotlin) to (25 to digest(declarations)), relative(callers) to (31 + index to digest(draft))),
+                        captured.associate {
+                            val document = it.jsonObject
+                            document.getValue("path").jsonPrimitive.content to
+                                (document.getValue("version").jsonPrimitive.int to document.getValue("contentSha256").jsonPrimitive.content)
+                        })
+                    if (index == 0) {
+                        val overlayHash = reply.getValue("sourceAuthority").jsonObject.getValue("overlayHash").jsonPrimitive.content
+                        val stale = query(edited, 32, expectedOverlay = overlayHash)
+                        assertEquals(JsonPrimitive("kotlin.draftAuthorityStale"), stale["error"]?.jsonObject?.get("code"))
+                        assertFalse("references" in stale)
+                    }
+                }
+                val newDeclarations = declarations +
+                    "class DraftAnswer { companion object { @JvmStatic fun score(value: Int): Int = value } }\n"
+                val newDraft = edited.replaceFirst("Answer.score(41)", "DraftAnswer.score(41)")
+                val unqualified = query(newDraft, 33, newDeclarations, newTarget = true)
+                assertEquals(JsonPrimitive("ready"), unqualified["status"], unqualified.toString())
+                assertEquals(identity("DraftAnswer"), unqualified["jvmStaticBridgeIdentity"])
+                assertFalse("sameModuleSavedJavaCallersAnalyzed" in unqualified)
+                assertEquals(JsonArray(listOf(location(callers, newDraft, "val direct"))), unqualified["references"])
+                return@withSavedRefactoringDaemon
             }
             if (referenceMode != null) {
                 assertEquals(JsonPrimitive(true), features["mixedJvmSavedJvmStaticCompanionFunctionReferences"])

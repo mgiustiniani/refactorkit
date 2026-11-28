@@ -69,6 +69,7 @@ sealed interface KotlinDraftAssistPayload {
         val mutableProperty: KotlinDraftMutablePropertyReferences? = null,
         val companionIdentity: JdtJavaJvmIdentity? = null,
         val jvmStaticBridgeIdentity: JdtJavaJvmIdentity? = null,
+        val sameModuleSavedJavaCallersAnalyzed: Boolean = false,
     ) : KotlinDraftAssistPayload
     data class Definition(
         val location: SourceLocation,
@@ -286,8 +287,12 @@ object KotlinDraftAssist {
                     ?: return if (cancellation.isCancellationRequested()) cancelled() else compilationUnavailable()
                 val testScope = MixedKotlinReadService.isOwnedTestSource(project, path)
                 if (testScope && testJavaEvidence == null) return draftReferencesUnavailable()
-                sameSourceSetReferences(overlay, path, point, compiler, includeDeclaration, limit, allowJvmStatic = !testScope)
-                    ?: return draftReferencesUnavailable()
+                sameSourceSetReferences(overlay, path, point, compiler, includeDeclaration, limit, allowJvmStatic = !testScope) {
+                    declaration, identity, bridge ->
+                    KotlinSavedJavaJvmStaticDefinitionService.draftJavaCallers(
+                        boundContext, overlay, declaration, identity, bridge, toolchain, cancellation,
+                    )?.also { proofs += it.provenanceHash }
+                } ?: return draftReferencesUnavailable()
             }
             KotlinDraftAssistKind.DEFINITION -> {
                 val mixed = analyze(project) as? MixedKotlinReadResult.Available
@@ -629,6 +634,8 @@ object KotlinDraftAssist {
         includeDeclaration: Boolean,
         limit: Int,
         allowJvmStatic: Boolean,
+        savedJavaCallers: (SourceLocation, JdtJavaJvmIdentity, JdtJavaJvmIdentity) ->
+            KotlinSavedJavaJvmStaticDefinitionService.DraftJavaCallers?,
     ): KotlinDraftAssistPayload.References? {
         val snapshot = overlay.providerSnapshot
         val selectedUsages = compiler.usages.filter { contains(it.location, path, point) }
@@ -713,9 +720,13 @@ object KotlinDraftAssist {
         val locations = mutableProperty?.accesses?.keys?.toList() ?: uses.map { it.location } + listOfNotNull(declarationLocation)
         val paths = locations.mapTo(mutableSetOf(path, target.location.path)) { it.path }
         if (MixedKotlinReadService.draftScopeRefusal(snapshot, path, paths) != null) return null
-        return referencePayload(snapshot, locations, limit)?.copy(
+        val bridgeIdentity = companionIdentity?.let { jvmStaticBridgeIdentity(declaration) }
+        val java = if (companionIdentity != null && bridgeIdentity != null)
+            savedJavaCallers(target.location, companionIdentity, bridgeIdentity) else null
+        val javaPaths = java?.locations.orEmpty().map { it.path }.toSet()
+        return referencePayload(snapshot, locations + java?.locations.orEmpty(), limit, javaPaths)?.copy(
             mutableProperty = mutableProperty, companionIdentity = companionIdentity,
-            jvmStaticBridgeIdentity = companionIdentity?.let { jvmStaticBridgeIdentity(declaration) },
+            jvmStaticBridgeIdentity = bridgeIdentity, sameModuleSavedJavaCallersAnalyzed = java != null,
         )
     }
 
@@ -746,6 +757,7 @@ object KotlinDraftAssist {
         snapshot: ProjectSnapshot,
         locations: List<SourceLocation>,
         limit: Int,
+        savedJavaPaths: Set<Path> = emptySet(),
     ): KotlinDraftAssistPayload.References? {
         val all = locations.distinct().sortedWith(
             compareBy({ it.path.toString() }, { it.range.start }, { it.range.end }),
@@ -753,7 +765,9 @@ object KotlinDraftAssist {
         val returned = all.take(limit)
         val sources = snapshot.files.associateBy { it.path }
         val hashes = returned.map { it.path }.distinct().associateWith { locationPath ->
-            val source = sources[locationPath]?.takeIf { it.languageId == "kotlin" } ?: return null
+            val source = sources[locationPath]?.takeIf {
+                it.languageId == "kotlin" || it.languageId == "java" && locationPath in savedJavaPaths
+            } ?: return null
             hash(listOf(source.content))
         }
         return KotlinDraftAssistPayload.References(returned, hashes, all.size)

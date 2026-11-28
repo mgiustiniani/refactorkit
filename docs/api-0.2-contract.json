@@ -448,6 +448,7 @@
           "kotlinDraftSameSourceSetMemberReferences": true,
           "kotlinDraftSameSourceSetCompanionFunctionReferences": true,
           "kotlinDraftSameSourceSetJvmStaticCompanionFunctionReferences": true,
+          "mixedJvmDraftJvmStaticCompanionFunctionReferences": true,
           "kotlinTestDraftSameSourceSetMemberReferences": true,
           "kotlinTestDraftSameSourceSetCompanionFunctionReferences": true,
           "kotlinDraftSameSourceSetTypeReferences": true,

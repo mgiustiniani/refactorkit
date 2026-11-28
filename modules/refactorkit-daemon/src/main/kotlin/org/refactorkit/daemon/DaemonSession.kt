@@ -1857,6 +1857,7 @@ class DaemonSession(
                         put("jvmIdentity", kotlinJvmIdentityJson(identity))
                     }
                     payload.jvmStaticBridgeIdentity?.let { put("jvmStaticBridgeIdentity", kotlinJvmIdentityJson(it)) }
+                    if (payload.sameModuleSavedJavaCallersAnalyzed) put("sameModuleSavedJavaCallersAnalyzed", true)
                     val mutable = payload.mutableProperty
                     if (mutable != null) {
                         put("propertyDeclarationKind", mutablePropertyDeclarationKind(mutable.declarationKind))
@@ -6218,6 +6219,7 @@ class DaemonSession(
                     "kotlinDraftSameSourceSetMemberReferences" to true,
                     "kotlinDraftSameSourceSetCompanionFunctionReferences" to true,
                     "kotlinDraftSameSourceSetJvmStaticCompanionFunctionReferences" to true,
+                    "mixedJvmDraftJvmStaticCompanionFunctionReferences" to true,
                     "kotlinTestDraftSameSourceSetMemberReferences" to true,
                     "kotlinTestDraftSameSourceSetCompanionFunctionReferences" to true,
                     "kotlinDraftSameSourceSetTypeReferences" to true,
