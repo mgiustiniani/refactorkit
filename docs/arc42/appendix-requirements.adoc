@@ -8900,7 +8900,31 @@ separate Preview and Apply capabilities, and eight rebind/Apply/Undo
 cycles with empty diagnostics. The offline copies run with an isolated
 TEST dependency and print `EXTENSION_RENAME:28:TEST`. The same-name MAIN
 and peer TEST declarations and all original outputs remain intact.
+The IDE confirmed packaged Rust replay on Maven MAIN and TEST cold/warm,
+including the JAR isolated to TEST, and a four-scenario AppImage dry run.
 Native AppImage replay is pending.
+
+[[kotlin-public-jvm-extension-rename]]
+=== Saved Kotlin public JVM extension rename
+
+`REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-public-jvm-extension`
+covers a public top-level `String` extension with an ordinary `Int`
+parameter and result in the same evaluated MAIN as its direct Kotlin and
+Java callers. The earlier ZIP `c1a501a7` refused the qualified cursor even
+with consent. A K2/JDT counterfactual verified the facade owner and
+`(Ljava/lang/String;I)I` descriptor in both images. The managed path retains
+the same identity across the rename and rechecks both images under lock.
+
+The Linux candidate
+`63cec3981e9dd439c2aafd37661e5408921f564bb0efa80f1a7cd671828916d4`
+qualifies declaration or call selection, one edit each to
+`PublicAnswers.kt`, `KotlinPublicCaller.kt`, and `JavaPublicCaller.java`,
+lease rebind, Apply and byte-exact Undo. The Maven and Gradle replay uses
+cold and warm MAIN on JDK 21. Offline copies verify `42/42` before and
+after, and javap confirms both renamed calls and the untouched `(II)I`
+and `(Z)I` overloads. Missing consent, collisions, Kotlin and Java callable
+references to the target, and a consumer in TEST refuse without writes or
+journal. Native AppImage replay is pending.
 
 [[IDENativeProjectContextCompositeFailsafe]]
 [[kotlin-standalone-script-query]]

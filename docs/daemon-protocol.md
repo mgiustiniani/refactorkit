@@ -1508,6 +1508,26 @@ binding proof returns `jvm.renameReferenceCompletenessUnavailable`. The
 plan supports the existing public JVM lease rebind, verified Apply and
 journal-backed Undo. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-public-jvm-member-function-rename).
 
+Discover `kotlinSavedPublicJvmExtensionFunctionCursorRename` and
+`kotlinSavedPublicJvmExtensionFunctionRenameVerifiedApply` on Preview and
+Apply. The first public extension scope is a top-level
+`String.function(value: Int): Int` with direct Kotlin calls and direct
+Java static calls to its facade in the same evaluated mixed MAIN module.
+Use saved `renameSymbol`, `kotlinRenamePosition`, and explicit
+`arguments.acceptExternalConsumerRisk: true`.
+A ready plan has `renameScope: "public-jvm"`, `renameTargetKind: "function"`,
+`functionDeclarationKind: "top-level-extension"`, and the callable
+`jvmCallableBindings.before` / `after` objects. The owner and descriptor
+`(Ljava/lang/String;I)I` agree across both images.
+
+The compiler verifies all edited calls and preserves proven Kotlin and
+Java homonyms, including the Int extension and a regular overload.
+Missing consent, a conflicting new name, callable references, and
+unproved or outside-scope consumers refuse. The saved public JVM gate
+rechecks K2 and JDT bindings under the Apply lock. Lease rebind and
+journal-backed Undo use the existing saved rename contract.
+See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-public-jvm-extension-rename).
+
 Discover `kotlinSavedDownstreamPublicJvmPropertyCursorRename` on
 `refactor.preview` and `kotlinSavedDownstreamPublicJvmPropertyRenameVerifiedApply`
 on `refactor.apply` for an ordinary public top-level Kotlin `Int` property
