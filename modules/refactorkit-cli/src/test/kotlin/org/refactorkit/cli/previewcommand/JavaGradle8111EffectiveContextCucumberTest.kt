@@ -177,6 +177,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-java-accessors-define-the-upstream-kotlin-property or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-member-function or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-cursor-renames-a-private-extension or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-a-private-extension or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-public-member-function-rename-preserves-overloads or " +
         "@REQ-KOTLIN-MATRIX-001#standalone-script-compiles-local-editor-evidence or " +
         "@REQ-KOTLIN-MATRIX-001#standalone-script-draft-attests-one-editor-buffer or " +
@@ -3682,6 +3683,7 @@ class KotlinDraftAssistSteps {
         val inferredOpen = case.startsWith("inferred-open-test")
         val testRename = case.startsWith("test-rename-")
         val memberFunctionTestRename = case.startsWith("test-rename-member-function-")
+        val extensionFunctionTestRename = case.startsWith("test-rename-extension-")
         val lexicalTestRename = case.startsWith("test-rename-lexical-")
         val propertyTestRename = case.startsWith("test-rename-property-")
         val propertyCase = when {
@@ -3829,7 +3831,14 @@ class KotlinDraftAssistSteps {
             "private fun ownedSeed(): String = Greeter.message() + fixture.testonly.TestOnly.token()",
             "private object Peer { fun ownedSeed(): String = \"same-name\" }",
             "fun callTest(): String = /* 😀 */ ownedSeed() + Peer.ownedSeed()")
-        if (memberFunctionTestRename) {
+        if (extensionFunctionTestRename) {
+            writePrivateExtensionFixture(root.resolve(testPath), "package $namespace",
+                "fun testScopeEvidence() = fixture.testonly.TestOnly.token()")
+            Files.writeString(root.resolve(mainCaller),
+                "package $namespace\nprivate fun String.renderScore(value: Int) = value\nfun sameMain() = \"main\".renderScore(7)\n")
+            Files.writeString(root.resolve(testPath).resolveSibling("SeparateTest.kt"),
+                "package $namespace\nprivate fun String.renderScore(value: Int) = value\nfun sameTest() = \"test\".renderScore(7)\n")
+        } else if (memberFunctionTestRename) {
             writePrivateMemberFunctionFixture(root.resolve(testPath), "package $namespace",
                 "fun testScopeEvidence() = fixture.testonly.TestOnly.token()")
             Files.writeString(root.resolve(mainCaller), "package $namespace\nclass MainMemberPeer { fun calculate(value: Int) = value }\n")
@@ -4116,6 +4125,11 @@ class KotlinDraftAssistSteps {
             }
             if (testDelete) {
                 verifyKotlinTestDelete(daemon, start, authority, testPath, unused, case)
+                return@withSavedRefactoringDaemon
+            }
+            if (extensionFunctionTestRename) {
+                val evidence = if (case.endsWith("-warm")) "attested-main-output" else "saved-main-source-classes"
+                verifyPrivateExtensionRename(daemon, start, authority, root.resolve(testPath), evidence)
                 return@withSavedRefactoringDaemon
             }
             if (memberFunctionTestRename) {
@@ -4780,7 +4794,14 @@ class KotlinDraftAssistSteps {
     private fun renamePrivateExtension() {
         prepareSavedKotlinCycle()
         val file = root.resolve(path).resolveSibling("ExtensionRename.kt")
-        val packageLine = Files.readAllLines(root.resolve(path)).first()
+        writePrivateExtensionFixture(file, Files.readAllLines(root.resolve(path)).first())
+        before = images()
+        withSavedRefactoringDaemon { daemon, start ->
+            verifyPrivateExtensionRename(daemon, start, start(), file, null)
+        }
+    }
+
+    private fun writePrivateExtensionFixture(file: Path, packageLine: String, extra: String = "") {
         val source = """
             $packageLine
             private fun String.renderScore(value: Int): Int = length + value
@@ -4791,74 +4812,83 @@ class KotlinDraftAssistSteps {
             val blockedReference: (String, Int) -> Int = String::blocked
             fun answer(): Int = /* 😀 */ "abc".renderScore(1) + "defg".renderScore(1) + 6.renderScore(1) + renderScore(true) + Peer().renderScore(1)
         """.trimIndent() + "\n"
-        Files.writeString(file, source)
-        before = images()
-        withSavedRefactoringDaemon { daemon, start ->
-            fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
-            val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
-            for ((method, flag) in listOf(
-                "refactor.preview" to "kotlinSavedPrivateExtensionFunctionCursorRename",
-                "refactor.apply" to "kotlinSavedPrivateExtensionFunctionRenameVerifiedApply",
-            )) assertEquals(JsonPrimitive(true), methods.single { it["name"] == JsonPrimitive(method) }
-                .getValue("features").jsonObject[flag])
-            val authority = start()
-            val relative = root.relativize(file)
-            val wirePath = relative.joinToString("/")
-            val journal = root.resolve(".refactorkit/transactions")
-            fun preview(row: Int, name: String, snapshot: JsonElement? = null): JsonObject =
-                JsonObject(authority + buildJsonObject {
-                    snapshot?.let { put("expectedSnapshotHash", it) }
-                    put("operation", "renameSymbol"); put("languageId", "kotlin")
-                    put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
-                    put("arguments", buildJsonObject { put("newName", "renamed") })
-                    put("kotlinRenamePosition", buildJsonObject {
-                        put("path", wirePath); put("position", position(source.lines()[row].indexOf(name) + 1, row))
-                    })
-                })
-            for ((params, code) in listOf(
-                preview(5, "blocked") to "kotlin.renameReferenceCompletenessUnavailable",
-                preview(7, "renderScore", JsonPrimitive("0".repeat(64))) to "kotlin.renameAuthorityStale",
-            )) {
-                val failure = runCatching { call("refactor.preview", params) }.exceptionOrNull() as? JsonRpcException
-                assertEquals(JsonPrimitive(code), failure?.data?.jsonObject?.get("refusalCode"), failure.toString())
-                assertEquals(before, images())
-                assertFalse(Files.exists(journal))
-            }
-            val plan = call("refactor.preview", preview(if (maven) 1 else 7, "renderScore"))
-            assertEquals(JsonPrimitive("PREVIEW"), plan["status"])
-            assertEquals(JsonPrimitive("function"), plan["renameTargetKind"])
-            assertEquals(JsonPrimitive("top-level-extension"), plan["functionDeclarationKind"])
-            assertEquals(JsonPrimitive(3), plan["provenRenameTokenCount"])
-            assertEquals(buildJsonArray { add(JsonPrimitive(wirePath)) }, plan["affectedFiles"])
-            assertEquals(before, images())
-            val bindings = plan.getValue("jvmCallableBindings").jsonObject
-            val owner = "${packageLine.removePrefix("package ").trim()}.ExtensionRenameKt"
-            for ((side, name) in listOf("before" to "renderScore", "after" to "renamed")) {
-                assertEquals(buildJsonObject {
-                    put("kind", "callable"); put("ownerBinaryName", owner); put("memberName", name); put("descriptor", "(Ljava/lang/String;I)I")
-                }, bindings[side])
-            }
+        Files.writeString(file, source + extra + "\n")
+    }
 
-            assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
-            val rebound = start()
-            assertNotEquals(authority["semanticLease"], rebound["semanticLease"])
-            assertEquals(authority["javaContext"], rebound["javaContext"])
-            val applied = call("refactor.apply", JsonObject(rebound + ("planId" to plan.getValue("planId"))))
-            assertEquals(JsonPrimitive("applied"), applied["status"])
-            assertEquals(buildJsonArray {}, applied["diagnostics"])
-            val expected = source.replace("fun String.renderScore(", "fun String.renamed(")
-                .replace("\"abc\".renderScore(", "\"abc\".renamed(")
-                .replace("\"defg\".renderScore(", "\"defg\".renamed(")
-            assertEquals(expected, Files.readString(file))
-            assertEquals(before.filterKeys { it != relative }, images().filterKeys { it != relative })
-            val transaction = applied.getValue("transactionId")
-            val persisted = Files.readString(journal.resolve(transaction.jsonPrimitive.content + ".json"))
-            assertTrue("kotlinCleanRollbackSnapshot" in persisted)
-            val undone = call("patch.rollback", buildJsonObject { put("transactionId", transaction) })
-            assertEquals(JsonPrimitive("rolledBack"), undone["status"])
-            assertEquals(buildJsonArray {}, undone["diagnostics"])
+    private fun verifyPrivateExtensionRename(
+        daemon: DaemonSession,
+        start: () -> JsonObject,
+        authority: JsonObject,
+        file: Path,
+        testEvidence: String?,
+    ) {
+        val source = Files.readString(file)
+        val packageLine = source.lineSequence().first()
+        fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
+        val methods = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
+        val scope = if (testEvidence == null) "kotlinSavedPrivate" else "kotlinSavedTestPrivate"
+        for ((method, flag) in listOf(
+            "refactor.preview" to "${scope}ExtensionFunctionCursorRename",
+            "refactor.apply" to "${scope}ExtensionFunctionRenameVerifiedApply",
+        )) assertEquals(JsonPrimitive(true), methods.single { it["name"] == JsonPrimitive(method) }
+            .getValue("features").jsonObject[flag])
+        val relative = root.relativize(file)
+        val wirePath = relative.joinToString("/")
+        val journal = root.resolve(".refactorkit/transactions")
+        fun preview(row: Int, name: String, snapshot: JsonElement? = null): JsonObject =
+            JsonObject(authority + buildJsonObject {
+                snapshot?.let { put("expectedSnapshotHash", it) }
+                put("operation", "renameSymbol"); put("languageId", "kotlin")
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                put("arguments", buildJsonObject { put("newName", "renamed") })
+                put("kotlinRenamePosition", buildJsonObject {
+                    put("path", wirePath); put("position", position(source.lines()[row].indexOf(name) + 1, row))
+                })
+            })
+        for ((params, code) in listOf(
+            preview(5, "blocked") to "kotlin.renameReferenceCompletenessUnavailable",
+            preview(7, "renderScore", JsonPrimitive("0".repeat(64))) to "kotlin.renameAuthorityStale",
+        )) {
+            val failure = runCatching { call("refactor.preview", params) }.exceptionOrNull() as? JsonRpcException
+            assertEquals(JsonPrimitive(code), failure?.data?.jsonObject?.get("refusalCode"), failure.toString())
             assertEquals(before, images())
+            assertFalse(Files.exists(journal))
         }
+        val plan = call("refactor.preview", preview(if (maven) 1 else 7, "renderScore"))
+        assertEquals(JsonPrimitive("PREVIEW"), plan["status"])
+        assertEquals(JsonPrimitive("function"), plan["renameTargetKind"])
+        assertEquals(JsonPrimitive("top-level-extension"), plan["functionDeclarationKind"])
+        assertEquals(JsonPrimitive(3), plan["provenRenameTokenCount"])
+        assertEquals(testEvidence?.let(::JsonPrimitive), plan["javaEvidence"])
+        assertEquals(testEvidence?.let { JsonPrimitive("test") }, plan["sourceSetKind"])
+        assertEquals(buildJsonArray { add(JsonPrimitive(wirePath)) }, plan["affectedFiles"])
+        assertEquals(before, images())
+        val bindings = plan.getValue("jvmCallableBindings").jsonObject
+        val owner = "${packageLine.removePrefix("package ").trim()}.${file.fileName.toString().removeSuffix(".kt")}Kt"
+        for ((side, name) in listOf("before" to "renderScore", "after" to "renamed")) {
+            assertEquals(buildJsonObject {
+                put("kind", "callable"); put("ownerBinaryName", owner); put("memberName", name); put("descriptor", "(Ljava/lang/String;I)I")
+            }, bindings[side])
+        }
+        assertEquals(JsonPrimitive(true), call("kotlin.semantic.stop")["stopped"])
+        val rebound = start()
+        assertNotEquals(authority["semanticLease"], rebound["semanticLease"])
+        assertEquals(authority["javaContext"], rebound["javaContext"])
+        val applied = call("refactor.apply", JsonObject(rebound + ("planId" to plan.getValue("planId"))))
+        assertEquals(JsonPrimitive("applied"), applied["status"])
+        assertEquals(buildJsonArray {}, applied["diagnostics"])
+        val expected = source.replace("fun String.renderScore(", "fun String.renamed(")
+            .replace("\"abc\".renderScore(", "\"abc\".renamed(")
+            .replace("\"defg\".renderScore(", "\"defg\".renamed(")
+        assertEquals(expected, Files.readString(file))
+        assertEquals(before.filterKeys { it != relative }, images().filterKeys { it != relative })
+        val transaction = applied.getValue("transactionId")
+        val persisted = Files.readString(journal.resolve(transaction.jsonPrimitive.content + ".json"))
+        assertTrue("kotlinCleanRollbackSnapshot" in persisted)
+        val undone = call("patch.rollback", buildJsonObject { put("transactionId", transaction) })
+        assertEquals(JsonPrimitive("rolledBack"), undone["status"])
+        assertEquals(buildJsonArray {}, undone["diagnostics"])
+        assertEquals(before, images())
     }
 
     private fun verifyPrivateMemberFunctionRename(

@@ -100,6 +100,8 @@ object KotlinSavedPrivateRename {
     const val TEST_MEMBER_FUNCTION_APPLY_CAPABILITY = "kotlinSavedTestPrivateMemberFunctionRenameVerifiedApply"
     const val EXTENSION_FUNCTION_CAPABILITY = "kotlinSavedPrivateExtensionFunctionCursorRename"
     const val EXTENSION_FUNCTION_APPLY_CAPABILITY = "kotlinSavedPrivateExtensionFunctionRenameVerifiedApply"
+    const val TEST_EXTENSION_FUNCTION_CAPABILITY = "kotlinSavedTestPrivateExtensionFunctionCursorRename"
+    const val TEST_EXTENSION_FUNCTION_APPLY_CAPABILITY = "kotlinSavedTestPrivateExtensionFunctionRenameVerifiedApply"
     const val REBIND_CAPABILITY = "kotlinSavedPrivateRenameLeaseRebind"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedPrivateRenameToolchain"
     private const val GATE = "kotlin-saved-private-function-rename-v1"
@@ -188,7 +190,7 @@ object KotlinSavedPrivateRename {
             val functionEvidence = compiler.declarations[function.id] ?: return unavailable()
             val plain = when {
                 memberFunction -> plainMemberFunction(compiler, function, functionEvidence, text)
-                extensionFunction -> testScope == null && plainExtensionFunction(function, functionEvidence, text)
+                extensionFunction -> plainExtensionFunction(function, functionEvidence, text)
                 else -> plainFunction(function, functionEvidence, text)
             }
             if (!plain) return unsupported()

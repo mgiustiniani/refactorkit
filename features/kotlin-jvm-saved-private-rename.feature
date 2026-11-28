@@ -330,3 +330,16 @@ Feature: Managed rename for a saved Kotlin private top-level function
       | build        |
       | Maven        |
       | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-cursor-renames-a-private-extension
+  Scenario Outline: Saved Kotlin TEST cursor renames a private extension
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When a saved Kotlin function rename is requested with "<case>"
+    Then only the compiler-closed rename can apply and roll back exactly
+
+    Examples:
+      | build        | case                            |
+      | Maven        | test-rename-extension-cold      |
+      | Gradle multi | test-rename-extension-cold      |
+      | Maven        | test-rename-extension-warm      |
+      | Gradle multi | test-rename-extension-warm      |
