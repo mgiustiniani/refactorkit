@@ -8929,7 +8929,20 @@ overload in an attested draft, excluded callable references and homonyms
 in a nested function and another script, and verified UTF-16 ranges and
 source digests. The replay checked empty and truncated results, declaration
 inclusion, typed refusals, and preservation of files, outputs, and the
-absolute body sentinel. Native AppImage acceptance is pending.
+absolute body sentinel. The IDE agent passed five Rust tests on the
+extracted ZIP and the AppImage dry run. Native AppImage replay is pending.
+
+`REQ-KOTLIN-MATRIX-001#standalone-script-groups-local-call-sites`
+qualifies incoming and outgoing Call Hierarchy on saved and draft
+standalone scripts. K2 binds direct calls to individual overloads, and
+PSI bounds each caller to a declared function body. The Linux ZIP
+`39a45138f7e0460737cbd7825068efdea0386933414906d8d9e92c3ecf3ddc12`
+passed Story BDD and packaged replay on JDK 21 with 226 runtime files
+verified. LF and CRLF cases checked both directions, root identity,
+UTF-16 and SHA-256 on methods and call sites, and removal of one incoming
+site while preserving its caller. The replay also verified the scope
+limit, verified empty outgoing results, and typed refusals without
+source, output, or body-sentinel changes. Native AppImage replay is pending.
 
 
 === IDE native project-context consumer qualification — 2026-10-23

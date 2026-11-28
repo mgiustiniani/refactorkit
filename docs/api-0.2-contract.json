@@ -653,7 +653,9 @@
           "standaloneSavedSignatureHelp": true,
           "standaloneDraftSignatureHelp": true,
           "standaloneSavedReferences": true,
-          "standaloneDraftReferences": true
+          "standaloneDraftReferences": true,
+          "standaloneSavedCallHierarchy": true,
+          "standaloneDraftCallHierarchy": true
         }
       },
       {

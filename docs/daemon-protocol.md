@@ -533,6 +533,28 @@ empty digest map. Compiler errors or an unproved selection refuse with
 `kotlin.scriptReferencesUnavailable`. Existing host and stale-authority
 refusals also apply.
 
+Discover `standaloneSavedCallHierarchy` or `standaloneDraftCallHierarchy`
+for `kind: "callHierarchy"` with the same source authority and UTF-16
+position as references. Set `direction` to `incoming` or `outgoing`.
+The optional `limit` caps related functions, defaults to 100, and accepts
+1 through 500. A ready response echoes `direction` and gives
+`scope: "same-script-kotlin-direct-calls"`, `complete: false`, `total`,
+`returned`, `truncated`, and `scopeComplete: !truncated`.
+
+The `root` is `{id, name, location: {path, range}, contentSha256}`.
+Each `items` entry has a `method` with the same shape and a
+`callSites` array of `{path, range, contentSha256}` on the exact callee
+name. All digests refer to the effective script bytes. The root ID and
+location agree across both directions under the same authority.
+Items are ordered by declaration range and sites by call range.
+The provider groups K2-bound immediate calls inside named functions directly
+declared by the script. Calls in lambdas, nested functions, classes, default
+arguments, or top-level executable statements do not contribute an edge.
+References through other files, callable references, and external bindings
+are outside the scope. A proven function can have zero edges. A compiler
+error or unproved selection returns `kotlin.scriptCallHierarchyUnavailable`
+without items.
+
 Saved Kotlin/JVM Find Implementations
 
 Discover `intelligence.query.features.kotlinSavedSnapshotImplementations`.
