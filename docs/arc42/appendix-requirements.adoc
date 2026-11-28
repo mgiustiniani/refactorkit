@@ -3815,6 +3815,16 @@ The IDE accepted four scenarios and 40 steps on X11 (`run-INdGnt`) and KWin Wayl
 |`@partial`. Linux candidate `c0d2d6d8f6f5a474cad7070687e6893c43c351480d3fda0b91e91cfc80e1f469` passed two Cucumber examples and nine packaged queries per provider on JDK 21 before the first build. The Maven case binds Kotlin CUSTOM MAIN by evaluated output ownership. All 226 files matched the archive.
 |The replays verified the bridge under reciprocal Java and Kotlin calls, the separate same-named Java declaration and other Kotlin owner, exclusion of the String and instance overloads, stale context refusal, and saved Kotlin F12 regression. Saved sources and outputs were preserved. AppImage remains pending.
 
+|[[saved-jvmstatic-companion-cross-language-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find saved uses of a Kotlin companion method and its generated `@JvmStatic` bridge from either language in the same evaluated MAIN module.
+|IDE and daemon consumers with saved-snapshot authority, evaluated Maven or Gradle MAIN ownership and an attested Kotlin toolchain.
+|K2 proves the companion method and its public static bridge. JDT supplies direct Java invocation ranges for that bridge. The daemon compares any existing class pair byte for byte against temporary output compiled with the project module name.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-jvmstatic-companion-references-cross-java-and-kotlin`
+|Discover `mixedJvmSavedJvmStaticCompanionFunctionReferences`. Java requests provide `kotlinDefinitionToolchain` and keep the standard Java provider metadata. Mixed results carry both JVM identities, per-path digests and partial coverage. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `31b7e985eb42be1c4d1fa8e6bcdf260e5f8cac11d1c7f9d381745eeb18d7ac28` passed four Cucumber examples and 44 packaged checks on JDK 21. The four positive Maven and Gradle cases exercised both cursors before and after the build, exact UTF-16 ranges and hashes for three calls, optional declaration, truncation and overload and peer exclusions. All 226 runtime files matched.
+|Both selections refused incomplete, drifted and ambiguous classes without returning locations. Sources and outputs were preserved. Java saved F12 and two-buffer overlay F12 passed on the same candidate. The IDE Rust consumer passed four packaged Maven tests before and after the offline build. AppImage remains pending.
+
 |[[java-draft-local-jvmstatic-companion-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Open a saved Kotlin companion declaration from a direct Java bridge call in a closed editor overlay.
 |IDE and daemon consumers with an evaluated Maven or Gradle MAIN source set, Java overlay authority and an explicit Kotlin toolchain.
