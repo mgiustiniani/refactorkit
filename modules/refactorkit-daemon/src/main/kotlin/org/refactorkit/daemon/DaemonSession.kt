@@ -1398,15 +1398,27 @@ class DaemonSession(
             javaKotlinDefinitionToolchain(params, root)
         } else null
         val expectedOverlayHash = if (kotlinToolchain != null) expectedKotlinOverlayHash(params) else null
+        var mixedReferences = false
+        var ordinaryReferences: JavaJdtReferencesProjection.Available? = null
         var companionMetadata: JsonObject? = null
         var companionReferences: KotlinSavedJavaJvmStaticDefinition.Ready? = null
         return when (val result = javaEditorOverlaySession.query(javaContextRequest(params),
             org.refactorkit.java.JavaEditorQueryRequest(queryKind, path, position, limit, includeDeclaration, query),
-            { scanWorkspace(root) }, { saved -> parseIntelligenceOverlay(params.getValue("sourceAuthority").jsonObject, saved, "java") },
+            { scanWorkspace(root) }, { saved ->
+                val captured = intelligenceOverlayDocuments(params.getValue("sourceAuthority").jsonObject)
+                val paths = captured.mapTo(mutableSetOf()) { it.path }
+                mixedReferences = kind == "references" && kotlinToolchain != null &&
+                    saved.files.any { it.languageId == "kotlin" && it.path in paths }
+                createIntelligenceOverlay(saved, captured, if (mixedReferences) null else "java")
+            },
             cancellation,
             checkOverlay = kotlinToolchain?.let {
                 { overlay ->
                     when {
+                        mixedReferences && overlay.providerSnapshot.files.none { it.path == path && it.languageId == "java" } ->
+                            org.refactorkit.java.JavaEditorQueryResult.Refused(
+                                "java.overlay.jvmStaticScopeUnavailable", "Mixed references require a Java anchor in the owning MAIN",
+                            )
                         !matchesDraftDocument(params, overlay, path) -> org.refactorkit.java.JavaEditorQueryResult.Refused(
                             "java.overlay.documentStale", "Selected Java document differs from the requested version or digest",
                         )
@@ -1437,10 +1449,21 @@ class DaemonSession(
             },
             attestReferences = kotlinToolchain?.takeIf { kind == "references" }?.let { toolchain ->
                 { context, overlay, cursor ->
-                    val proof = KotlinSavedJavaJvmStaticDefinitionService.javaDraftReferences(
+                    val proof = if (mixedReferences) {
+                        val attested = KotlinSavedJavaJvmStaticDefinitionService.javaMixedDraftReferences(
+                            context, overlay, cursor, toolchain, cancellation, includeDeclaration, limit,
+                        )
+                        ordinaryReferences = attested.ordinary
+                        if (attested.companion == null && ordinaryReferences == null) {
+                            throw org.refactorkit.java.JavaContextAuthorityException(
+                                "java.overlay.jvmStaticReferencesUnavailable", "The mixed capture does not prove the Java reference target",
+                            )
+                        }
+                        attested.companion
+                    } else KotlinSavedJavaJvmStaticDefinitionService.javaDraftReferences(
                         context, overlay, cursor, toolchain, cancellation,
                     )
-                    if (proof is KotlinSavedJavaJvmStaticDefinition.Refused && proof.code == "intelligence.cancelled") {
+                    if (proof is KotlinSavedJavaJvmStaticDefinition.Refused && (mixedReferences || proof.code == "intelligence.cancelled")) {
                         throw org.refactorkit.java.JavaContextAuthorityException(proof.code, proof.message)
                     }
                     companionReferences = proof as? KotlinSavedJavaJvmStaticDefinition.Ready
@@ -1470,7 +1493,9 @@ class DaemonSession(
                     is org.refactorkit.java.JavaEditorQueryPayload.Diagnostics -> javaEditorDiagnosticsResponse(requestId, index, payload)
                     is org.refactorkit.java.JavaEditorQueryPayload.Hover -> javaHoverResponse(requestId, index, path, payload.value, result.adapter).jsonObject
                     is org.refactorkit.java.JavaEditorQueryPayload.Definition -> javaDefinitionResponse(requestId, index, path, payload.value, result.adapter).jsonObject
-                    is org.refactorkit.java.JavaEditorQueryPayload.References -> javaReferencesResponse(requestId, index, path, payload.value, result.adapter).jsonObject
+                    is org.refactorkit.java.JavaEditorQueryPayload.References -> javaReferencesResponse(
+                        requestId, index, path, ordinaryReferences ?: payload.value, result.adapter,
+                    ).jsonObject
                     is org.refactorkit.java.JavaEditorQueryPayload.Symbols -> javaEditorSymbolsResponse(requestId, kind, index, payload)
                     is org.refactorkit.java.JavaEditorQueryPayload.MutationSelection -> buildJsonObject {
                         put("schemaVersion",1);put("requestId",requestId);put("status","ready");put("kind","mutationSelection")
@@ -1482,7 +1507,9 @@ class DaemonSession(
                     }
                 }
                 val qualified = companionReferences?.let { proof ->
-                    savedJvmStaticReferencesResponse(requestId, index, response, proof, includeDeclaration, limit, result.overlay)
+                    val metadata = if (mixedReferences) JsonObject(response + ("sameModuleMixedDraftCallersAnalyzed" to JsonPrimitive(true)))
+                        else response
+                    savedJvmStaticReferencesResponse(requestId, index, metadata, proof, includeDeclaration, limit, result.overlay)
                 } ?: response
                 JsonObject(qualified + companionMetadata.orEmpty() + mapOf(
                     "contextHash" to JsonPrimitive(result.context.view.contextHash),
@@ -6234,6 +6261,7 @@ class DaemonSession(
                     "mixedJvmSavedJvmStaticCompanionFunctionReferences" to true,
                     "javaDraftJvmStaticCompanionFunctionDefinition" to true,
                     "javaDraftJvmStaticCompanionFunctionReferences" to true,
+                    "javaMixedDraftJvmStaticCompanionFunctionReferences" to true,
                     "mixedJvmSavedKotlinJavaDraftJvmStaticCompanionFunctionReferences" to true,
                     "mixedJvmKotlinJavaDraftJvmStaticCompanionFunctionReferences" to true,
                     "kotlinSavedUpstreamJavaDefinition" to true,

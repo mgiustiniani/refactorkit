@@ -131,6 +131,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-draft-jvmstatic-companion-references-include-saved-kotlin or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-companion-references-include-java-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-companion-references-include-kotlin-and-java-drafts or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-companion-references-include-kotlin-and-java-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-draft-definition-resolves-a-saved-jvmstatic-companion or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-companion-navigation-uses-the-owning-test-source-set or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-references-bind-member-overloads or " +
@@ -3824,6 +3825,11 @@ class KotlinDraftAssistSteps {
                     referenceMode = case.removePrefix("kotlin-java-draft-refs-"),
                     javaDraftReferences = true, savedKotlinCursor = true, mixedKotlinJavaDraft = true,
                 )
+            "java-kotlin-mixed-refs-cold", "java-kotlin-mixed-refs-warm" ->
+                return verifySavedJavaJvmStaticDefinition(
+                    referenceMode = case.removePrefix("java-kotlin-mixed-refs-"),
+                    javaDraftReferences = true, javaMixedCursor = true,
+                )
             "main-java-draft-jvmstatic-definition" -> return verifySavedJavaJvmStaticDefinition(draftMode = true)
         }
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
@@ -6347,6 +6353,7 @@ class KotlinDraftAssistSteps {
         javaDraftReferences: Boolean = false,
         savedKotlinCursor: Boolean = false,
         mixedKotlinJavaDraft: Boolean = false,
+        javaMixedCursor: Boolean = false,
     ) {
         prepareSavedKotlinCycle()
         val kotlinRoot = root.resolve(path).parent
@@ -6397,18 +6404,27 @@ class KotlinDraftAssistSteps {
                 |    public static int bridge()
             """.trimMargin().trimEnd())
         }.let { source ->
-            if (savedKotlinCursor) source.lineSequence().filterNot { "int otherInt()" in it }.joinToString("\n")
-            else source
+            val callers = if (savedKotlinCursor || javaMixedCursor)
+                source.lineSequence().filterNot { "int otherInt()" in it }.joinToString("\n") else source
+            if (javaMixedCursor) callers.replaceFirst(
+                "return /* 😀 */ Answer.score(41)", "return /* 😀 */ OtherAnswer.score(DraftInputKt.argument())",
+            ).replaceFirst(
+                "    public static int peer()", "    public static int secondary() { return OtherAnswer.score(DraftArgument.value); }\n    public static int peer()",
+            ) else callers
         } + "\n"
         Files.writeString(kotlin, declarations)
         Files.writeString(java, javaSource)
         val argument = javaRoot.resolve("DraftArgument.java")
-        val savedArgument = "$packageLine;\nclass DraftArgument { static long value = 41L; }\n"
+        val savedArgument = if (javaMixedCursor) "$packageLine;\nclass DraftArgument { static int value = 41; }\n"
+            else "$packageLine;\nclass DraftArgument { static long value = 41L; }\n"
+        val helper = kotlinRoot.resolve("DraftInput.kt")
+        val savedHelper = "$packageLine\nfun argument(): Int = 41\n"
+        if (javaMixedCursor) Files.writeString(helper, savedHelper)
         if (draftMode || javaDraftReferences) Files.writeString(argument, savedArgument)
         val foreign = root.resolve(root.relativize(javaRoot).toString().replace("/src/main/java", "/src/test/java"))
             .resolve("Outside.java")
         val foreignSource = "$packageLine; class Outside {}"
-        if (savedKotlinCursor) {
+        if (savedKotlinCursor || javaMixedCursor) {
             Files.createDirectories(foreign.parent)
             Files.writeString(foreign, foreignSource)
         }
@@ -6474,6 +6490,108 @@ class KotlinDraftAssistSteps {
                     put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
                     put("kotlinDefinitionToolchain", compiler)
                 }))
+            }
+            if (javaMixedCursor) {
+                assertEquals(JsonPrimitive(true), features["javaMixedDraftJvmStaticCompanionFunctionReferences"])
+                fun digest(text: String) = sha(text.toByteArray(Charsets.UTF_8))
+                fun document(file: Path, version: Int, content: String) = buildJsonObject {
+                    put("path", relative(file)); put("version", version); put("content", content)
+                }
+                val javaAnchor = document(java, 10, javaSource)
+                val intPeer = document(argument, 20, savedArgument)
+                val stringPeer = document(argument, 21, savedArgument.replace("int value = 41", "String value = \"peer\""))
+                val cleanKotlin = document(callers, 30, savedKotlinCalls)
+                val edited = savedKotlinCalls.replace("OtherAnswer.Companion.score(40)", "OtherAnswer.Companion.score(\"edited\")")
+                assertNotEquals(savedKotlinCalls, edited)
+                val cleanHelper = document(helper, 40, savedHelper)
+                val editedHelper = document(helper, 41, "$packageLine\nfun argument(): String = \"helper\"\n")
+                val generation = call("index.status").getValue("generation")
+                fun refs(
+                    label: String,
+                    documents: List<JsonObject>,
+                    include: Boolean = false,
+                    limit: Int = 20,
+                    marker: String = "int bridge()",
+                    expectedOverlayHash: String? = null,
+                ): JsonObject {
+                    val at = location(java, javaSource, marker)
+                    return call("intelligence.query", JsonObject(authority + buildJsonObject {
+                        put("requestId", label); put("kind", "references"); put("languageId", "java")
+                        put("path", relative(java)); put("position", at.getValue("range").jsonObject.getValue("start"))
+                        put("expectedIndexGeneration", generation)
+                        put("expectedDocumentVersion", 10); put("expectedDocumentSha256", digest(javaSource))
+                        put("kotlinDefinitionToolchain", compiler); put("includeDeclaration", include); put("limit", limit)
+                        expectedOverlayHash?.let { put("expectedOverlayHash", it) }
+                        put("sourceAuthority", buildJsonObject {
+                            put("kind", "immutable-editor-overlay"); put("documents", JsonArray(documents))
+                        })
+                    }))
+                }
+                fun verify(reply: JsonObject, all: List<JsonObject>, documents: List<JsonObject>, descriptor: String, limit: Int = 20) {
+                    assertEquals(JsonPrimitive("ready"), reply["status"], reply.toString())
+                    assertEquals(generation, reply["indexGeneration"])
+                    assertEquals(JsonPrimitive("java-jdt-bindings-v1"), reply["providerId"])
+                    assertEquals(JsonPrimitive(true), reply["sameModuleMixedDraftCallersAnalyzed"])
+                    assertEquals(JsonPrimitive(false), reply["complete"])
+                    assertEquals(JsonPrimitive("partial"), reply["completeness"])
+                    assertEquals(identity("OtherAnswer\$Companion", descriptor), reply["jvmIdentity"])
+                    assertEquals(identity("OtherAnswer", descriptor), reply["jvmStaticBridgeIdentity"])
+                    assertEquals(JsonPrimitive(all.size), reply["total"])
+                    val returned = all.take(limit)
+                    assertEquals(JsonArray(returned), reply["references"])
+                    assertEquals(JsonPrimitive(returned.size), reply["returned"])
+                    assertEquals(JsonPrimitive(returned.size < all.size), reply["truncated"])
+                    val captured = documents.associate {
+                        it.getValue("path").jsonPrimitive.content to (it.getValue("version").jsonPrimitive.int to
+                            digest(it.getValue("content").jsonPrimitive.content))
+                    }
+                    val expectedDigests = returned.associate {
+                        val path = it.getValue("path").jsonPrimitive.content
+                        path to JsonPrimitive(captured[path]?.second ?: digest(declarations))
+                    }
+                    assertEquals(JsonObject(expectedDigests), reply["referenceContentSha256"])
+                    val observed = reply.getValue("sourceAuthority").jsonObject.getValue("documents").jsonArray.associate {
+                        val doc = it.jsonObject
+                        doc.getValue("path").jsonPrimitive.content to (doc.getValue("version").jsonPrimitive.int to
+                            doc.getValue("contentSha256").jsonPrimitive.content)
+                    }
+                    assertEquals(captured, observed)
+                }
+                val main = location(java, javaSource, "int bridge()")
+                val secondary = location(java, javaSource, "int secondary()")
+                val intKotlin = location(callers, savedKotlinCalls, "val peer")
+                val editedUse = location(callers, savedKotlinCalls, "val otherInt")
+                val baseline = listOf(javaAnchor, intPeer, cleanKotlin, cleanHelper)
+                val first = refs("int-baseline", baseline)
+                verify(first, listOf(main, secondary, intKotlin, editedUse), baseline, "(I)I")
+                val kotlinOnly = listOf(javaAnchor, intPeer, document(callers, 31, edited), cleanHelper)
+                verify(refs("kotlin-only", kotlinOnly), listOf(main, secondary, intKotlin), kotlinOnly, "(I)I")
+                val javaOnly = listOf(javaAnchor, stringPeer, document(callers, 32, savedKotlinCalls), cleanHelper)
+                verify(refs("java-only", javaOnly), listOf(main, intKotlin, editedUse), javaOnly, "(I)I")
+                val both = listOf(javaAnchor, stringPeer, document(callers, 33, edited), cleanHelper)
+                verify(refs("both", both), listOf(main, intKotlin), both, "(I)I")
+                val helperOnly = listOf(javaAnchor, document(argument, 22, savedArgument),
+                    document(callers, 34, savedKotlinCalls), editedHelper)
+                val stringReferences = listOf(location(java, javaSource, "int otherString()"), main,
+                    location(callers, savedKotlinCalls, "val otherString ="), location(callers, savedKotlinCalls, "val otherStringExplicit"))
+                verify(refs("helper-only", helperOnly), stringReferences, helperOnly, "(Ljava/lang/String;)I")
+                val declaration = location(kotlin, declarations, "@JvmStatic fun score(value: String)")
+                verify(refs("truncated", helperOnly, include = true, limit = 1), stringReferences.take(2) +
+                    listOf(declaration) + stringReferences.drop(2), helperOnly, "(Ljava/lang/String;)I", 1)
+                val ordinary = refs("ordinary", helperOnly, marker = "int peer()")
+                assertEquals(JsonPrimitive("semantic"), ordinary["completeness"], ordinary.toString())
+                assertFalse("sameModuleMixedDraftCallersAnalyzed" in ordinary)
+                assertEquals(JsonArray(listOf(location(java, javaSource, "int peer()"))), ordinary["references"])
+                val failures = listOf(
+                    refs("stale", helperOnly, expectedOverlayHash = "0".repeat(64)) to "java.overlay.hashStale",
+                    refs("outside", helperOnly + document(foreign, 50, foreignSource)) to "java.overlay.jvmStaticScopeUnavailable",
+                    refs("declaration-draft", helperOnly + document(kotlin, 51, declarations + "\n")) to "kotlin.draftSavedKotlinDivergent",
+                )
+                for ((reply, code) in failures) {
+                    assertEquals(JsonPrimitive(code), reply["error"]?.jsonObject?.get("code"), reply.toString())
+                    assertFalse("references" in reply)
+                }
+                return@withSavedRefactoringDaemon
             }
             if (savedKotlinCursor) {
                 assertEquals(JsonPrimitive(true), features["mixedJvmSavedKotlinJavaDraftJvmStaticCompanionFunctionReferences"])

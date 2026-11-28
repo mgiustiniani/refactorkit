@@ -3875,6 +3875,16 @@ The IDE accepted four scenarios and 40 steps on X11 (`run-INdGnt`) and KWin Wayl
 |`@partial`. Linux candidate `88fa0be1978b121e6615610afea992cdc67cbc03858fb23d3fe44c075d9b3751` passed four Cucumber examples and 48 packaged checks on JDK 21. All 226 runtime files matched. Maven and Gradle ran cold and warm, from the dirty Kotlin call and saved declaration, with three usages initially, two after either edit, and one after both.
 |The replays verified exact UTF-16 ranges and source digests, optional declaration, truncation, and typed refusal for a changed declaration, stale authority, stale index, or a Java TEST capture. Source and output bytes were preserved. The IDE Rust consumer passed the Maven cold and warm replay. AppImage remains pending.
 
+|[[java-jvmstatic-kotlin-and-java-draft-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
+|Find uses from a Java cursor when Java and Kotlin documents are captured in the same MAIN source set.
+|IDE and daemon consumers with evaluated Maven or Gradle MAIN ownership, Kotlin toolchain and immutable editor authority. The Java anchor must be present and may match its saved bytes.
+|K2 and JDT use the same capture. The companion and bridge identities follow the overload selected at the Java anchor. The Kotlin declaration file retains its saved bytes.
+|`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-companion-references-include-kotlin-and-java-drafts`
+|Discover `javaMixedDraftJvmStaticCompanionFunctionReferences`. A qualified bridge reply uses `java-jdt-bindings-v1`, partial coverage and `sameModuleMixedDraftCallersAnalyzed: true`. An ordinary Java source binding proved on the same image returns the semantic Java response. See link:../daemon-protocol.md[the daemon protocol].
+|link:../../features/kotlin-jvm-draft-assist.feature[Kotlin draft assistance feature]
+|`@partial`. Linux candidate `e1063054080d3243e61e1f168a170711a8ed90904262319f9944141aa99d5b88` passed four Cucumber examples, 56 packaged checks before and after the Maven and Gradle builds, and 24 Kotlin cursor regression checks on JDK 21. All 226 runtime files matched. Independent Kotlin and Java edits each reduced references from four to three, and both edits reduced them to two. A Kotlin helper edit selected the String overload with byte-identical Java captures and exact UTF-16 ranges and digests.
+|The replays checked the optional declaration, truncation, Java-only and ordinary Java controls, and typed refusals for stale authority, out-of-scope captures, divergent declaration or absent anchor. Source and output bytes were preserved. The IDE Rust consumer passed Maven cold and warm. AppImage remains pending.
+
 |[[kotlin-draft-type-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
 |Find usages of a top-level Kotlin class with an explicit primary Int constructor in the owning MAIN or TEST source set.
 |Daemon and IDE consumers with an immutable editor overlay and an evaluated Maven or Gradle source set.

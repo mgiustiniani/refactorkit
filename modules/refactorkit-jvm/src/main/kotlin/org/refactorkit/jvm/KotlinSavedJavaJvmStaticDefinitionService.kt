@@ -11,7 +11,10 @@ import org.refactorkit.core.Symbol
 import org.refactorkit.core.owningBuildSourceRoots
 import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JavaContextAuthorityException
+import org.refactorkit.java.JavaJdtDefinitionProjection
+import org.refactorkit.java.JavaJdtReferencesProjection
 import org.refactorkit.java.JavaLanguageAdapter
+import org.refactorkit.java.JdtJavaAnalysisCache
 import org.refactorkit.java.JdtJavaInvocationReceiverKind
 import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
@@ -87,6 +90,36 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         cancellation: SemanticCancellationToken,
     ): KotlinSavedJavaJvmStaticDefinition? = discover(request)?.let {
         resolve(context, cursor, it, cancellation, overlay, references = true)
+    }
+
+    data class JavaMixedDraftReferences(
+        val companion: KotlinSavedJavaJvmStaticDefinition?,
+        val ordinary: JavaJdtReferencesProjection.Available?,
+    )
+
+    fun javaMixedDraftReferences(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        cursor: SourceLocation,
+        request: KotlinToolchainRequest,
+        cancellation: SemanticCancellationToken,
+        includeDeclaration: Boolean,
+        limit: Int,
+    ): JavaMixedDraftReferences {
+        val toolchain = discover(request) ?: return JavaMixedDraftReferences(null, null)
+        var ordinary: JavaJdtReferencesProjection.Available? = null
+        val proof = resolve(context, cursor, toolchain, cancellation, overlay, references = true, kotlinJavaDraft = true) {
+            snapshot, analysis ->
+            val adapter = JavaLanguageAdapter(JdtJavaAnalysisCache(analyze = { candidate, _ ->
+                analysis.copy(snapshotHash = candidate.hash)
+            }))
+            val target = adapter.semanticDefinition(snapshot, cursor, cancellation)
+            if (target is JavaJdtDefinitionProjection.Available && target.location != null) {
+                ordinary = adapter.semanticReferences(snapshot, cursor, includeDeclaration, limit, cancellation)
+                    as? JavaJdtReferencesProjection.Available
+            }
+        }
+        return JavaMixedDraftReferences(proof, ordinary)
     }
 
     internal fun kotlinJavaDraftReferences(
@@ -173,6 +206,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         references: Boolean,
         kotlinDraft: ImmutableEditorOverlay? = null,
         kotlinJavaDraft: Boolean = false,
+        onOrdinaryReferences: ((ProjectSnapshot, JdtJavaSemanticAnalysisResult) -> Unit)? = null,
     ): KotlinSavedJavaJvmStaticDefinition? {
         if (overlay != null && (overlay.baseSnapshotHash != context.snapshot.hash || overlay.document(cursor.path) == null)) {
             return overlayScopeUnavailable()
@@ -182,7 +216,8 @@ object KotlinSavedJavaJvmStaticDefinitionService {
         val source = context.snapshot.files.singleOrNull { it.path == cursor.path } ?: return null
         val kotlinSelection = references && source.languageId == "kotlin"
         val snapshot = KotlinJvmBuildModelIntegration.attach(kotlinDraft?.providerSnapshot ?: context.snapshot, toolchain)
-        val kotlinPath = if (kotlinSelection) cursor.path else javaSelectionScope(context, snapshot, cursor.path) ?: return null
+        val kotlinPath = if (kotlinSelection) cursor.path else javaSelectionScope(context, snapshot, cursor.path)
+            ?: return if (kotlinJavaDraft) overlayScopeUnavailable() else null
         val scoped = KotlinSavedPublicJvmRename.scopedMain(snapshot, kotlinPath)
             ?: return if (kotlinJavaDraft) overlayScopeUnavailable() else null
         if (scoped.files.none { it.path == cursor.path }) return null
@@ -231,13 +266,17 @@ object KotlinSavedJavaJvmStaticDefinitionService {
             compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }
         ) return null
         val analysis = javaAnalysis ?: return null
+        fun ordinaryReferences(): KotlinSavedJavaJvmStaticDefinition? {
+            onOrdinaryReferences?.invoke(compilerSnapshot, analysis)
+            return null
+        }
         val point = cursor.range.start
         fun selected(location: SourceLocation) =
             location.path == cursor.path && point >= location.range.start && point < location.range.end
         val binding = if (kotlinSelection) null else {
             val selectedCall = analysis.invocations.singleOrNull { selected(SourceLocation(it.path, it.nameRange)) }
-                ?: return null
-            javaBridgeBinding(analysis, selectedCall, javaDraftReferences) ?: return null
+                ?: return ordinaryReferences()
+            javaBridgeBinding(analysis, selectedCall, javaDraftReferences) ?: return ordinaryReferences()
         }
         val selectedIds = if (kotlinSelection) compiler.usages.filter { selected(it.location) }.map { it.targetId }.toSet()
             else emptySet()
@@ -255,7 +294,7 @@ object KotlinSavedJavaJvmStaticDefinitionService {
             if (!kotlinSelection && bridge != binding?.bridge) return@mapNotNull null
             Triple(symbol, bridge.copy(ownerBinaryName = evidence.jvmOwner), bridge)
         }
-        if (declarations.isEmpty()) return null
+        if (declarations.isEmpty()) return ordinaryReferences()
         val (symbol, identity, bridge) = declarations.singleOrNull() ?: return ambiguous()
         if (kotlinJavaDraft) {
             val captured = overlay?.document(symbol.location.path)

@@ -233,6 +233,22 @@ A stale document or overlay receives the existing Java overlay refusal.
 When the mixed proof is unavailable, the response uses the ordinary
 Java references contract.
 
+Discover `javaMixedDraftJvmStaticCompanionFunctionReferences` to include
+Kotlin documents in that Java references capture. Send the selected Java
+anchor even if it matches the saved bytes. Bind it with the same version
+and SHA-256. The mixed route uses the existing Java context, generation
+and Kotlin toolchain parameters and requires no Kotlin semantic lease.
+All captured Kotlin and Java documents must belong to the same evaluated
+MAIN. The Kotlin bridge declaration file must retain its saved bytes.
+
+A qualified bridge reply reports `sameModuleMixedDraftCallersAnalyzed: true`
+with the Java provider, both JVM identities, partial coverage and hashes
+from the effective capture. K2 and JDT use the same image, so a Kotlin peer
+edit may change the overload selected at an unchanged Java call. A Java
+source target proven in that image uses the ordinary semantic reply shape.
+Out-of-scope documents, divergent declaration bytes and stale authority
+receive typed refusals.
+
 A separate `javaSavedUpstreamKotlinPropertyDefinition` capability qualifies
 a saved direct Java getter or setter invocation in the evaluated direct MAIN
 consumer of a Kotlin-only Maven or Gradle MAIN library. Send
