@@ -486,6 +486,7 @@ class KotlinStandaloneScriptSteps {
             val owner = Owner(count = 7)
             val current = /* 😀 */ owner.count
             val property = owner::count
+            val anotherOwner = Owner(count = 9)
             fun local(): Int {
                 var amount = 41
                 /* 😀 */ amount += 1
@@ -508,6 +509,7 @@ class KotlinStandaloneScriptSteps {
         Files.writeString(root.resolve("Peer.kts"), "fun answer(value: Int) = value\nval decoy = answer(41)\n")
         draftText = valid.replace("answer(21)", "answer(\"y\")").replaceFirst("return amount", "return 99")
             .replace("Box(seed = 21)", "Box(seed = \"y\")")
+            .replace("Owner(count = 9)", "Owner(9)")
         DaemonSession().use { daemon ->
             val snapshot = daemon.dispatch("project.open", buildJsonObject {
                 put("root", root.toString()); put("resolveDependencies", false)
@@ -542,7 +544,8 @@ class KotlinStandaloneScriptSteps {
                 "capped" to query(call, false, limit = 1),
                 "empty" to query(position(8, 4), false),
                 "constructor-property" to query(position(9, valid.lineSequence().elementAt(9).indexOf("count")), false),
-                "argument-label" to query(position(10, valid.lineSequence().elementAt(10).indexOf("count")), false),
+                "argument-label" to query(tokenPosition(valid, "val owner", "count"), false),
+                "argument-label-draft" to query(tokenPosition(draftText, "val owner", "count"), false, draft = true),
                 "callable-reference" to query(position(7, valid.lineSequence().elementAt(7).indexOf("answer")), false),
                 "local-declaration" to query(amountPosition(valid, "var amount = 41"), false),
                 "local-draft" to query(amountPosition(draftText, "amount += 1"), true, draft = true),
@@ -591,8 +594,6 @@ class KotlinStandaloneScriptSteps {
             position(line, valid.lineSequence().elementAt(line).indexOf("count"))
         }
         assertEquals(offsets, locations.map { it.getValue("range").jsonObject["start"] })
-        assertEquals(JsonPrimitive("kotlin.scriptReferencesUnavailable"),
-            draftReads.getValue("argument-label")["error"]?.jsonObject?.get("code"))
         fun localUsages(key: String, source: String, vararg markers: String) {
             val result = draftReads.getValue(key)
             assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
@@ -613,6 +614,10 @@ class KotlinStandaloneScriptSteps {
             })
             assertEquals(buildJsonObject { put("Demo.kts", hash(source)) }, result["referenceContentSha256"])
         }
+        constructorUsages("argument-label", valid, listOf("val owner", "val anotherOwner").map {
+            tokenPosition(valid, it, "count")
+        })
+        constructorUsages("argument-label-draft", draftText, listOf(tokenPosition(draftText, "val owner", "count")))
         constructorUsages("constructor-saved", valid, listOf("val stored", "val firstBox", "val secondBox").map {
             tokenPosition(valid, it, "seed")
         })

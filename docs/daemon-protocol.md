@@ -886,7 +886,9 @@ local variable, `"same-script-kotlin-parameter-references"` for a function
 parameter or an ordinary primary or secondary constructor parameter, or
 `"same-script-kotlin-type-references"` for a type. A parameter
 search follows reads and the labels of named arguments bound to the selected
-parameter of the resolved overload. The result also gives
+parameter of the resolved overload. For a primary constructor parameter declared with
+`val` or `var`, a named argument label selects the parameter’s labels. The shared
+declaration token and property accesses select the property. The result also gives
 `complete: false`, `total`, `returned`, `truncated`, and `references`
 in source order. A callable reference location includes
 `accessKind: "callable-reference"`. The result includes

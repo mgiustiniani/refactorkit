@@ -288,6 +288,7 @@ object KotlinStandaloneScriptQuery {
         val propertyDeclarations = mutableSetOf<SourceRange>()
         val parameterDeclarations = mutableSetOf<SourceRange>()
         val uses = mutableMapOf<SourceRange, MutableSet<SourceRange>>()
+        val constructorPropertyLabels = mutableMapOf<SourceRange, MutableSet<SourceRange>>()
         val callableReferences = mutableMapOf<SourceRange, MutableSet<SourceRange>>()
         val edges = mutableSetOf<CallEdge>()
         val types = mutableMapOf<SourceRange, TypeShape>()
@@ -353,12 +354,14 @@ object KotlinStandaloneScriptQuery {
                     if (fields[0] == "P") propertyDeclarations += declaration
                     if (fields[0] == "A") parameterDeclarations += declaration
                 }
-                (fields[0] == "B" && request.kind.isCallSearch || fields[0] == "R" && request.kind == Kind.REFERENCES) &&
+                (fields[0] == "B" && request.kind.isCallSearch ||
+                    (fields[0] == "R" || fields[0] == "Q") && request.kind == Kind.REFERENCES) &&
                     (fields.size == 5 || fields.size == 7 && request.kind == Kind.CALL_HIERARCHY) -> {
                     val use = range(text, fields[1], fields[2]) ?: return unavailable()
                     val declaration = range(text, fields[3], fields[4]) ?: return unavailable()
                     if (use.start == use.end || declaration.start == declaration.end) return unavailable()
-                    uses.getOrPut(declaration, ::mutableSetOf) += use
+                    val bindings = if (fields[0] == "Q") constructorPropertyLabels else uses
+                    bindings.getOrPut(declaration, ::mutableSetOf) += use
                     if (fields[0] == "R") callableReferences.getOrPut(declaration, ::mutableSetOf) += use
                     if (fields.size == 7) {
                         val caller = range(text, fields[5], fields[6]) ?: return unavailable()
@@ -414,26 +417,31 @@ object KotlinStandaloneScriptQuery {
         if (request.kind.isCallSearch) {
             if (diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return bindingUnavailable(request.kind)
             val candidates = declarations + types.keys
-            if (!candidates.containsAll(uses.keys) || edges.any { it.caller !in declarations }) return unavailable()
+            if (!candidates.containsAll(uses.keys) || !propertyDeclarations.containsAll(constructorPropertyLabels.keys) ||
+                edges.any { it.caller !in declarations }) return unavailable()
             val cursor = requireNotNull(selected)
             fun SourceRange.containsCursor() = cursor in
                 TextEdits.offsetOf(text, start) until TextEdits.offsetOf(text, end)
-            val declaration = candidates.singleOrNull { candidate ->
+            val labelsAtCursor = constructorPropertyLabels.filterValues { labels -> labels.any { it.containsCursor() } }
+            val declarationsAtCursor = candidates.filter { candidate ->
                 candidate.containsCursor() || uses[candidate].orEmpty().any { it.containsCursor() }
-            } ?: return if (typeEvidenceLimited) {
+            }
+            val declaration = (declarationsAtCursor + labelsAtCursor.keys).singleOrNull() ?: return if (typeEvidenceLimited) {
                 Result.Refused("kotlin.scriptEvidenceLimit", "The script type reference evidence exceeds its limit")
             } else bindingUnavailable(request.kind)
             if (request.kind == Kind.CALL_HIERARCHY) return buildCallHierarchy(contextHash, text, request, declaration, edges)
-            val ranges = uses[declaration].orEmpty().toMutableSet()
+            val selectedLabels = labelsAtCursor[declaration]
+            val ranges = (selectedLabels ?: uses[declaration].orEmpty()).toMutableSet()
             if (request.search.includeDeclaration) ranges += declaration
             val listed = ranges.sortedWith(sourceOrder).take(request.search.limit).map { SourceLocation(request.path, it) }
-            val coverage = when (declaration) {
-                in types -> ReferenceCoverage.TYPE_REFERENCES
-                in propertyDeclarations -> ReferenceCoverage.PROPERTY_ACCESSES
-                in parameterDeclarations -> ReferenceCoverage.PARAMETER_REFERENCES
+            val coverage = when {
+                selectedLabels != null || declaration in parameterDeclarations -> ReferenceCoverage.PARAMETER_REFERENCES
+                declaration in types -> ReferenceCoverage.TYPE_REFERENCES
+                declaration in propertyDeclarations -> ReferenceCoverage.PROPERTY_ACCESSES
                 else -> ReferenceCoverage.DIRECT_CALLS
             }
-            return Result.Ready(contextHash, emptyList(), null, references = References(listed, callableReferences[declaration].orEmpty(), ranges.size, coverage))
+            val callableUses = if (selectedLabels == null) callableReferences[declaration].orEmpty() else emptySet()
+            return Result.Ready(contextHash, emptyList(), null, references = References(listed, callableUses, ranges.size, coverage))
         }
         if (request.kind == Kind.HOVER) {
             if (diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return bindingUnavailable(request.kind)

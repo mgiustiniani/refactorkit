@@ -331,9 +331,12 @@ public final class KotlinStandaloneScriptBridgeMain {
             if (!(target instanceof KtParameter) || !target.getContainingFile().equals(argument.getContainingFile())) continue;
             PsiElement parameter = references ? referencedScriptParameterName(target)
                 : ((KtParameter) target).getNameIdentifier();
+            boolean constructorPropertyLabel = references && parameter == null;
+            if (constructorPropertyLabel) parameter = scriptPropertyName(target);
             PsiElement label = argument.getArgumentName().getReferenceExpression().getReferencedNameElement();
             if (parameter != null && label.getText().equals(parameter.getText())) {
-                bindings.add("B\t" + offsets(label.getTextRange()) + "\t" + offsets(parameter.getTextRange()));
+                bindings.add((constructorPropertyLabel ? "Q\t" : "B\t") +
+                    offsets(label.getTextRange()) + "\t" + offsets(parameter.getTextRange()));
             }
         }
     }
