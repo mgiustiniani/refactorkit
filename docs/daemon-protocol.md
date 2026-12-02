@@ -3589,8 +3589,7 @@ A ready response includes both locations and
 RefactorKit verifies the method and its runtime annotation in temporary Kotlin
 compiler output. The selection covers public, ordinary JUnit 4 methods in
 public top-level classes with a public no-argument constructor. It excludes
-overloads, ignored tests, custom runners, and TEST source sets with Java
-sources. The lookup never runs the method. Consumers submit the verified
+overloads, ignored tests, and custom runners. The lookup never runs the method. Consumers submit the verified
 identity to their own test runner.
 
 A provider advertising `savedJvmJupiterTestAtCursor` also returns
@@ -3601,6 +3600,17 @@ Jupiter covers the same class and method shape as JUnit 4. It accepts a direct
 test annotation with display name and tag annotations. Disabled tests,
 repeated or parameterized tests, custom extensions, and other runtime-visible
 annotations on the selected class or method are outside this scope.
+
+The `savedMixedJvmTestAtCursor` feature extends cursor lookup to saved Java
+and Kotlin sources in the same owning TEST source set. RefactorKit uses
+temporary compiler output to prove the Java dependencies, then reads the
+selected Kotlin method from the compiler output. If Java also depends on
+Kotlin TEST, RefactorKit verifies that K2 reproduces the initial Kotlin
+bytecode when run against the temporary Java binaries. The query works before
+a test build and leaves project output directories untouched. A broken or
+unproven mixed compilation returns `kotlin.testTargetMixedCompilationUnavailable`.
+The existing report-identity route still requires verified test outputs when
+Java shares the scope.
 
 Cursor mode can refuse with `kotlin.testTargetSourceStale` when the saved
 digest differs, `kotlin.testTargetOwnerUnavailable` when the file is outside

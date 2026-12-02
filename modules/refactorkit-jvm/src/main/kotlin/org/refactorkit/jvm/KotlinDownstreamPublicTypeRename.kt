@@ -1146,6 +1146,7 @@ internal object KotlinDownstreamPublicTypeRename {
         javaImage: JavaEphemeralCompiler.ClassImageLease?,
         replayLease: KotlinTestSourceReads.MainImageLease?,
         captureImports: ((Path) -> KotlinImportCompileScope?)?,
+        classfileConsumer: ((Path, KotlinCompilerDiagnosticsResult.Available) -> Unit)? = null,
     ): MixedKotlinReadResult? {
         val inputs = consumerJavaInputs(context, view, provider, javaSourceSetId, testCompiler, mainClasspath)
             ?: return null
@@ -1161,16 +1162,29 @@ internal object KotlinDownstreamPublicTypeRename {
             collision = MixedKotlinReadService.hasJavaClassCollision(jar, inputs.modules.single().classpathEntries, workspace)
             return !collision && !cancellation.isCancellationRequested()
         }
-        fun analyzeJavaBinary(jar: Path): KotlinCompilerDiagnosticsResult = if (captureImports != null) {
-            compiler.analyzeWithNamedDiagnostics(view, listOf(jar))
-        } else compiler.analyzeWithAdditionalClasspath(view, listOf(jar))
+        fun analyzeJavaBinary(
+            jar: Path,
+            confirmOutput: (Path) -> Boolean = { true },
+        ): KotlinCompilerDiagnosticsResult {
+            if (classfileConsumer != null) {
+                return compiler.analyzeWithCompiledSymbolOutput(view, listOf(jar)) { output, compiled ->
+                    if (confirmOutput(output) && !cancellation.isCancellationRequested()) {
+                        val competingOwners = mainClasses + jarClasses(jar)
+                        collision = competingOwners.any { owner -> Files.exists(output.resolve(owner.replace('.', '/') + ".class")) }
+                        if (!collision) classfileConsumer(output, compiled)
+                    }
+                }
+            }
+            return if (captureImports != null) compiler.analyzeWithNamedDiagnostics(view, listOf(jar))
+            else compiler.analyzeWithAdditionalClasspath(view, listOf(jar))
+        }
         fun available(result: KotlinCompilerDiagnosticsResult): KotlinCompilerDiagnosticsResult.Available? =
             (result as? KotlinCompilerDiagnosticsResult.Available)?.takeIf {
                 it.attestation.snapshotHash == view.hash && it.attestation.process != null
             }
         fun evidenceFromOutput(outputHash: String?): MixedKotlinReadResult? {
             if (collision) return MixedKotlinReadResult.Refused("kotlin.mixedJavaBinaryAmbiguous",
-                "The TEST classpath contains a competing origin for an owned Java TEST class")
+                "The TEST classpath contains competing origins for an owned TEST class")
             if (cancellation.isCancellationRequested()) return null
             if (outputHash == null) return null
             val result = diagnostics ?: return null
@@ -1207,7 +1221,7 @@ internal object KotlinDownstreamPublicTypeRename {
         fun javaImageCurrent(image: KotlinTestSourceReads.ReciprocalJavaImage): Boolean =
             runCatching { ClasspathEvidence.capture(workspace, image.jar, ClasspathEvidenceKind.ENTRY) == image.fingerprint }
                 .getOrDefault(false)
-        if (previous != null && javaImageCurrent(previous) && observe(previous.jar)) {
+        if (classfileConsumer == null && previous != null && javaImageCurrent(previous) && observe(previous.jar)) {
             var replayedJava: JavaEphemeralCompilationResult? = null
             var sameJavaBinaries = false
             // Each probe must compile its own Kotlin bytes. Reuse Java for that K2 pass only if
@@ -1245,9 +1259,12 @@ internal object KotlinDownstreamPublicTypeRename {
             if (observe(jar)) {
                 val fingerprints = MixedKotlinReferences.fingerprints(initial)
                 var confirmed = false
-                val replay = compiler.analyzeWithAdditionalClasspathAndCompiledOutput(view, listOf(jar)) { output ->
+                fun matchesBootstrap(output: Path): Boolean {
                     confirmed = fingerprints.isNotEmpty() && fingerprints == MixedKotlinReferences.fingerprints(output)
+                    return confirmed
                 }
+                val replay = if (classfileConsumer != null) analyzeJavaBinary(jar, ::matchesBootstrap)
+                else compiler.analyzeWithAdditionalClasspathAndCompiledOutput(view, listOf(jar)) { matchesBootstrap(it) }
                 if (confirmed) {
                     diagnostics = available(replay)
                     if (diagnostics != null) imports = captureImports?.invoke(jar)

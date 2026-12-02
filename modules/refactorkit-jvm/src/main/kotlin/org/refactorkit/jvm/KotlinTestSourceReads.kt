@@ -171,7 +171,7 @@ internal object KotlinTestSourceReads {
         if (localJavaNavigation != null && javaTests.isEmpty()) {
             return MixedKotlinReadResult.Refused("kotlin.testLocalJavaMethodNotApplicable", "The owning TEST has no Java sources")
         }
-        val mixedCompilerRead = compilerRead != null && javaTests.isNotEmpty()
+        val mixedCompilerRead = javaTests.isNotEmpty() && (compilerRead != null || classfileConsumer != null)
         if (tests.isEmpty() ||
             (tests + javaMain + javaTests).any { file -> generated.any(file.path::startsWith) } ||
             (localJavaNavigation == null && !mixedCompilerRead && javaTests.isNotEmpty() &&
@@ -348,18 +348,22 @@ internal object KotlinTestSourceReads {
                 } else {
                     KotlinDownstreamPublicTypeRename.proveTestCompilerRead(
                         context, view, checkNotNull(selected), model.providerId, javaTest.id, testCompiler, toolchain,
-                        classpath, classes, cancellation, image.evidence, checkNotNull(compilerRead).allowSourceDiagnosticErrors,
-                        compilerRead.requireErrorEvidence, compilerRead.javaImage, lease.takeIf { compilerRead.javaImage != null }, captureImports,
+                        classpath, classes, cancellation, image.evidence, compilerRead?.allowSourceDiagnosticErrors == true,
+                        compilerRead?.requireErrorEvidence == true, compilerRead?.javaImage,
+                        lease.takeIf { compilerRead?.javaImage != null }, captureImports, classfileConsumer,
                     )
                 }
                 if (cancellation.isCancellationRequested()) return cancelled()
                 if (!outputsCurrent() || !current(image.fingerprints)) return unavailable("MAIN class evidence changed during analysis")
                 return proof ?: if (mixedCompilerRead) {
-                    if (compilerRead?.allowSourceDiagnosticErrors == true)
-                        MixedKotlinReadResult.Refused("kotlin.testMixedDiagnosticsUnavailable",
+                    when {
+                        classfileConsumer != null -> MixedKotlinReadResult.Refused("kotlin.testTargetMixedCompilationUnavailable",
+                            "The saved Java and Kotlin TEST compiler inputs could not be verified")
+                        compilerRead?.allowSourceDiagnosticErrors == true -> MixedKotlinReadResult.Refused("kotlin.testMixedDiagnosticsUnavailable",
                             "The owning Java and Kotlin TEST diagnostics could not be verified")
-                    else MixedKotlinReadResult.Refused("kotlin.draftCompilationUnavailable",
-                        "The owning Java and Kotlin TEST compiler inputs could not be verified")
+                        else -> MixedKotlinReadResult.Refused("kotlin.draftCompilationUnavailable",
+                            "The owning Java and Kotlin TEST compiler inputs could not be verified")
+                    }
                 } else MixedKotlinReadResult.Refused("kotlin.testLocalJavaMethodNotApplicable",
                     "The cursor does not resolve to a Java method in the owning TEST")
             }

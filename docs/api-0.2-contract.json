@@ -694,6 +694,7 @@
           "savedJvmTestIdentity": true,
           "savedJvmTestAtCursor": true,
           "savedJvmJupiterTestAtCursor": true,
+          "savedMixedJvmTestAtCursor": true,
           "mixedJavaTestOutputs": true,
           "javaCallsKotlinTestOutputs": true,
           "reciprocalJavaKotlinTestOutputs": true,

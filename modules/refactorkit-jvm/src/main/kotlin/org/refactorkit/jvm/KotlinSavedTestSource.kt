@@ -21,6 +21,7 @@ object KotlinSavedTestSource {
     const val FEATURE = "savedJvmTestIdentity"
     const val CURSOR_FEATURE = "savedJvmTestAtCursor"
     const val JUPITER_CURSOR_FEATURE = "savedJvmJupiterTestAtCursor"
+    const val MIXED_CURSOR_FEATURE = "savedMixedJvmTestAtCursor"
     const val JAVA_TEST_OUTPUTS_FEATURE = "mixedJavaTestOutputs"
     const val KOTLIN_TEST_DEPENDENCY_FEATURE = "javaCallsKotlinTestOutputs"
     const val RECIPROCAL_TEST_FEATURE = "reciprocalJavaKotlinTestOutputs"
