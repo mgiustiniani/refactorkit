@@ -3578,6 +3578,27 @@ request also returns `methodLocation`. Each location has a workspace-relative
 `path`, zero-based UTF-16 `range`, and saved `contentSha256`. Compare the
 digest with the target document before using the range.
 
+The separately advertised `savedJvmTestAtCursor` feature accepts a saved
+editor location in place of the JVM identity fields. Keep the same bound TEST
+authority and send `sourceSelection: {path, contentSha256, position}`, where
+`position` is a zero-based UTF-16 point within the declared method name.
+Omit `className`, `methodName`, and `methodDescriptor` in this mode.
+
+A ready response includes both locations and
+`testIdentity: {className, methodName, methodDescriptor: "()V", framework: "junit4"}`.
+RefactorKit verifies the method and its runtime annotation in temporary Kotlin
+compiler output. The selection covers public, ordinary JUnit 4 methods in
+public top-level classes with a public no-argument constructor. It excludes
+overloads, ignored tests, custom runners, and TEST source sets with Java
+sources. The lookup never runs the method. Consumers submit the verified
+identity to their own test runner.
+
+Cursor mode can refuse with `kotlin.testTargetSourceStale` when the saved
+digest differs, `kotlin.testTargetOwnerUnavailable` when the file is outside
+the selected Kotlin TEST scope, or `kotlin.testTargetUnavailable` when the
+compiler and bytecode cannot establish a supported method. Existing
+authority and compiler refusals still apply.
+
 A refusal contains `schemaVersion: 1`, `requestId`, `status: "refused"`, and
 `failure {code, message}`. `kotlin.testSourceClassNotFound` means an exact JVM
 class was absent after complete Kotlin declaration analysis. A consumer can

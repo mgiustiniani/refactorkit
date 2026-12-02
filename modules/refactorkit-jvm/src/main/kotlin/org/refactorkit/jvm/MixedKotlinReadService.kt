@@ -114,6 +114,22 @@ object MixedKotlinReadService {
         definitionCursor = testMainReferenceCursor?.takeIf { isOwnedTestSource(context.snapshot, path) },
     )
 
+    internal fun analyzeSavedTestWithClassfiles(
+        context: JavaBoundContext,
+        path: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        consumer: (Path, KotlinCompilerDiagnosticsResult.Available) -> Unit,
+    ): MixedKotlinReadResult {
+        if (!isOwnedTestSource(context.snapshot, path)) {
+            return unavailable("A Kotlin test target requires an owned saved TEST source")
+        }
+        return analyzeSnapshot(
+            context, context.snapshot, path, toolchain, cancellation,
+            captureReferenceBinaries = false, testClassfileConsumer = consumer,
+        )
+    }
+
     internal data class MixedTestCompilerRead(
         val documents: Set<Path>,
         val allowSourceDiagnosticErrors: Boolean = false,
@@ -427,6 +443,7 @@ object MixedKotlinReadService {
         productionDependencies: KotlinDownstreamPublicTypeRename.ProductionDependencyArchives? = null,
         testLocalJavaNavigation: TestLocalJavaNavigation? = null,
         testCompilerRead: MixedTestCompilerRead? = null,
+        testClassfileConsumer: ((Path, KotlinCompilerDiagnosticsResult.Available) -> Unit)? = null,
     ): MixedKotlinReadResult {
         if (cancellation.isCancellationRequested()) return cancelled()
         val kotlinOwner = snapshot.owningBuildSourceRoots(path).singleOrNull {
@@ -498,7 +515,7 @@ object MixedKotlinReadService {
                     context, model, module, sourceSet, javaSet, kotlinOwner.sourceSet.sourceRoots,
                     kotlinEnvironment, toolchain, cancellation, snapshot, captureImportScope, compiler, mainImageLease,
                     allowVerifiedJavaTestOutputs, javaImportMember, testMainPropertyImport, definitionCursor, dependencies,
-                    testLocalJavaNavigation, testCompilerRead, path,
+                    testLocalJavaNavigation, testCompilerRead, path, testClassfileConsumer,
                 )
             if (productionDependencies != null) return analyzeTest(productionDependencies)
             if ((definitionCursor != null || testLocalJavaNavigation != null || testCompilerRead != null) &&

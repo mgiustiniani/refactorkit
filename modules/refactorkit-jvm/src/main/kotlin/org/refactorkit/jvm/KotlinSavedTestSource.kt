@@ -1,19 +1,25 @@
 package org.refactorkit.jvm
 
 import org.refactorkit.core.BuildModelStatus
+import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourceLocation
+import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.owningBuildSourceRoots
 import org.refactorkit.java.JavaBoundContext
+import org.refactorkit.java.Junit4TestClassfile
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinJvmBuildModelProjector
 import org.refactorkit.kotlin.KotlinSemanticToolchain
+import java.nio.file.Files
+import java.nio.file.Path
 import java.security.MessageDigest
 
 object KotlinSavedTestSource {
     const val METHOD = "kotlin.testSource"
     const val FEATURE = "savedJvmTestIdentity"
+    const val CURSOR_FEATURE = "savedJvmTestAtCursor"
     const val JAVA_TEST_OUTPUTS_FEATURE = "mixedJavaTestOutputs"
     const val KOTLIN_TEST_DEPENDENCY_FEATURE = "javaCallsKotlinTestOutputs"
     const val RECIPROCAL_TEST_FEATURE = "reciprocalJavaKotlinTestOutputs"
@@ -29,7 +35,9 @@ object KotlinSavedTestSource {
 
     data class Location(val source: SourceLocation, val contentSha256: String)
 
-    sealed interface Result {
+    sealed interface LookupResult
+
+    sealed interface Result : LookupResult {
         data class Found(val classLocation: Location, val methodLocation: Location?) : Result
         data class Refused(val code: String, val message: String) : Result
     }
@@ -50,13 +58,7 @@ object KotlinSavedTestSource {
         val snapshot = context.snapshot
         val scope = snapshot.files.filter { source ->
             if (source.languageId != "kotlin" || !source.path.toString().endsWith(".kt")) return@filter false
-            val owner = snapshot.owningBuildSourceRoots(source.path).singleOrNull {
-                it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID &&
-                    it.modelStatus == BuildModelStatus.AVAILABLE && !it.generated
-            }
-            owner != null && owner.module.attributes["baseModelProvider"] == identity.providerId &&
-                owner.module.attributes["baseModuleId"] == identity.moduleId &&
-                owner.sourceSet.id == identity.sourceSetId && MixedKotlinReadService.isOwnedTestSource(snapshot, source.path)
+            ownsTestSource(snapshot, source.path, identity.providerId, identity.moduleId, identity.sourceSetId)
         }.associateBy { it.path }
         val anchor = scope.keys.minOrNull() ?: return Result.Refused(
             "kotlin.testSourceOwnerUnavailable", "The selected provider, module and source set have no qualified Kotlin TEST sources",
@@ -84,8 +86,7 @@ object KotlinSavedTestSource {
             symbol.kind == Symbol.Kind.CLASS && declarations.getValue(symbol.id).isTopLevelDeclaration
         } ?: return unavailable()
         val source = scope[owner.location.path] ?: return unavailable()
-        val digest = MessageDigest.getInstance("SHA-256").digest(source.content.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+        val digest = contentDigest(source.content)
         val classLocation = Location(owner.location, digest)
         val methodName = identity.methodName ?: return Result.Found(classLocation, null)
         val candidates = index.symbols.filter { symbol ->
@@ -104,6 +105,107 @@ object KotlinSavedTestSource {
         ) return unavailable()
         return Result.Found(classLocation, Location(method.location, digest))
     }
+
+    data class SourceSelection(
+        val providerId: String,
+        val moduleId: String,
+        val sourceSetId: String,
+        val path: Path,
+        val position: SourcePosition,
+        val contentSha256: String,
+    )
+
+    sealed interface TargetResult : LookupResult {
+        data class Found(val identity: Identity, val classLocation: Location, val methodLocation: Location) : TargetResult
+        data class Refused(val code: String, val message: String) : TargetResult
+    }
+
+    /** Resolves a test only when the declaration and a runnable JUnit 4 method share one K2 compilation. */
+    fun findTarget(
+        context: JavaBoundContext,
+        selection: SourceSelection,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): TargetResult {
+        val snapshot = context.snapshot
+        val path = selection.path
+        val source = snapshot.files.singleOrNull { it.path == path && it.languageId == "kotlin" }
+        if (source == null || !path.toString().endsWith(".kt") ||
+            !ownsTestSource(snapshot, path, selection.providerId, selection.moduleId, selection.sourceSetId)
+        ) return TargetResult.Refused("kotlin.testTargetOwnerUnavailable", "The saved Kotlin file does not belong to the selected TEST source set")
+
+        val digest = contentDigest(source.content)
+        if (digest != selection.contentSha256) {
+            return TargetResult.Refused("kotlin.testTargetSourceStale", "The saved Kotlin test source changed")
+        }
+        var target: TargetResult.Found? = null
+        val analysis = MixedKotlinReadService.analyzeSavedTestWithClassfiles(
+            context, path, toolchain, cancellation,
+        ) { output, compiled ->
+            if (!cancellation.isCancellationRequested()) {
+                target = matchTarget(selection, output, compiled, digest)
+            }
+        }
+        if (analysis is MixedKotlinReadResult.Refused) return TargetResult.Refused(analysis.code, analysis.message)
+        if ((analysis as MixedKotlinReadResult.Available).compiler !is KotlinCompilerDiagnosticsResult.Available) {
+            return TargetResult.Refused("kotlin.testTargetUnavailable", "The compiler did not attest the saved Kotlin test")
+        }
+        return target ?: TargetResult.Refused(
+            "kotlin.testTargetUnavailable",
+            "The cursor does not select a verified ordinary JUnit 4 test method",
+        )
+    }
+
+    private fun matchTarget(
+        selection: SourceSelection,
+        output: Path,
+        compiled: KotlinCompilerDiagnosticsResult.Available,
+        digest: String,
+    ): TargetResult.Found? {
+        if (compiled.symbolFailure != null || compiled.attestation.process == null) return null
+        val symbols = compiled.symbols?.symbols ?: return null
+        val declarations = compiled.declarations
+        val method = symbols.singleOrNull {
+            it.kind == Symbol.Kind.FUNCTION && it.location.path == selection.path &&
+                selection.position >= it.location.range.start && selection.position < it.location.range.end
+        } ?: return null
+        val proof = declarations[method.id] ?: return null
+        val binaryName = proof.jvmOwner
+        val methodName = proof.jvmName
+        if (!qualifiedClass.matches(binaryName) || !ordinaryMethod.matches(methodName) ||
+            proof.jvmDescriptor != "()V" || proof.hasJvmNameEffect || proof.hasExtensionReceiver || proof.isSuspendFunction
+        ) return null
+        val owner = symbols.singleOrNull {
+            it.kind == Symbol.Kind.CLASS && declarations[it.id]?.jvmIdentity == binaryName &&
+                declarations[it.id]?.isTopLevelDeclaration == true && it.location.path == selection.path
+        } ?: return null
+        val binary = output.resolve(binaryName.replace('.', '/') + ".class")
+        if (!Files.isRegularFile(binary) || Files.size(binary) > 1024 * 1024 ||
+            !Junit4TestClassfile.hasOrdinaryTest(Files.readAllBytes(binary), binaryName, methodName)
+        ) return null
+        val identity = Identity(selection.providerId, selection.moduleId, selection.sourceSetId, binaryName, methodName, "()V")
+        return TargetResult.Found(identity, Location(owner.location, digest), Location(method.location, digest))
+    }
+
+    private fun ownsTestSource(
+        snapshot: ProjectSnapshot,
+        path: Path,
+        providerId: String,
+        moduleId: String,
+        sourceSetId: String,
+    ): Boolean {
+        val owner = snapshot.owningBuildSourceRoots(path).singleOrNull {
+            it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID &&
+                it.modelStatus == BuildModelStatus.AVAILABLE && !it.generated
+        } ?: return false
+        return owner.module.attributes["baseModelProvider"] == providerId &&
+            owner.module.attributes["baseModuleId"] == moduleId &&
+            owner.sourceSet.id == sourceSetId && MixedKotlinReadService.isOwnedTestSource(snapshot, path)
+    }
+
+    private fun contentDigest(content: String): String =
+        MessageDigest.getInstance("SHA-256").digest(content.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     private fun unavailable() = Result.Refused(
         "kotlin.testSourceUnavailable", "No exact compiler-proven Kotlin declaration matches the reported identity",

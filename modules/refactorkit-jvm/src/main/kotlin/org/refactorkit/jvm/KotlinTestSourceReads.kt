@@ -150,6 +150,7 @@ internal object KotlinTestSourceReads {
         localJavaNavigation: MixedKotlinReadService.TestLocalJavaNavigation? = null,
         compilerRead: MixedKotlinReadService.MixedTestCompilerRead? = null,
         selected: Path? = null,
+        classfileConsumer: ((Path, KotlinCompilerDiagnosticsResult.Available) -> Unit)? = null,
     ): MixedKotlinReadResult {
         val saved = context.snapshot
         val workspace = saved.workspace.root
@@ -416,6 +417,9 @@ internal object KotlinTestSourceReads {
                     result
                 }
                 kotlinProof != null -> kotlinProof.compiler
+                classfileConsumer != null -> testCompiler.analyzeWithCompiledSymbolOutput(
+                    projected, image.classpath, classfileConsumer,
+                )
                 else -> compileTest(testCompiler, projected, image.classpath + listOfNotNull(javaTestImage?.jar), captureImportScope)
             }
             if (cancellation.isCancellationRequested()) return cancelled()

@@ -6101,11 +6101,30 @@ class DaemonSession(
         val requestId = field("requestId", ProtocolLimits.MAX_DIAGNOSTICS_REQUEST_ID_CHARS)
         val lease = field("semanticLease", 512)
         val request = javaContextRequest(params)
-        val identity = KotlinSavedTestSource.Identity(
-            requireNotNull(field("providerId", 256)), requireNotNull(field("moduleId", 4096)),
-            requireNotNull(field("sourceSetId", 512)), requireNotNull(field("className", 2048)),
+        val providerId = requireNotNull(field("providerId", 256))
+        val moduleId = requireNotNull(field("moduleId", 4096))
+        val sourceSetId = requireNotNull(field("sourceSetId", 512))
+        val selection = if ("sourceSelection" in params) {
+            if (listOf("className", "methodName", "methodDescriptor").any { it in params }) {
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "A Kotlin test lookup accepts one identity or source selection")
+            }
+            val source = params["sourceSelection"] as? JsonObject ?: missing("sourceSelection")
+            val path = protocolRelativePath(source.string("path") ?: missing("sourceSelection.path"))
+            val digest = (source["contentSha256"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)
+                ?.content?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: missing("sourceSelection.contentSha256")
+            val point = source["position"] as? JsonObject ?: missing("sourceSelection.position")
+            val line = (point["line"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.intOrNull
+            val character = (point["character"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.intOrNull
+            if (source.keys != setOf("path", "contentSha256", "position") ||
+                point.keys != setOf("line", "character") || line == null || line < 0 ||
+                character == null || character < 0 || !path.toString().endsWith(".kt")
+            ) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Kotlin test discovery requires a saved .kt selection and UTF-16 position")
+            KotlinSavedTestSource.SourceSelection(providerId, moduleId, sourceSetId, path, SourcePosition(line, character), digest)
+        } else null
+        val identity = if (selection == null) KotlinSavedTestSource.Identity(
+            providerId, moduleId, sourceSetId, requireNotNull(field("className", 2048)),
             field("methodName", 512, optional = true), field("methodDescriptor", 512, optional = true),
-        )
+        ) else null
         fun refuse(code: String, message: String) = buildJsonObject {
             put("schemaVersion", 1); put("requestId", requestId); put("status", "refused")
             put("failure", buildJsonObject { put("code", code); put("message", message) })
@@ -6115,7 +6134,8 @@ class DaemonSession(
             "kotlin.testSourceLeaseStale", "Kotlin semantic lease is missing or stale",
         )
         val result = JavaBoundContext.read(request, { scanWorkspace(root) }, cancellation) { context ->
-            KotlinSavedTestSource.find(context, identity, toolchain, cancellation)
+            if (selection == null) KotlinSavedTestSource.find(context, requireNotNull(identity), toolchain, cancellation)
+            else KotlinSavedTestSource.findTarget(context, selection, toolchain, cancellation)
         }
         if (lease != kotlinSemanticLease) return refuse("kotlin.testSourceLeaseStale", "Kotlin semantic lease changed")
         if (cancellation.isCancellationRequested()) return refuse("intelligence.cancelled", "Kotlin test source lookup was cancelled")
@@ -6123,7 +6143,7 @@ class DaemonSession(
         result as JavaBoundReadResult.Available
         val evidence = result.value
         if (evidence is KotlinSavedTestSource.Result.Refused) return refuse(evidence.code, evidence.message)
-        evidence as KotlinSavedTestSource.Result.Found
+        if (evidence is KotlinSavedTestSource.TargetResult.Refused) return refuse(evidence.code, evidence.message)
         fun location(value: KotlinSavedTestSource.Location) = buildJsonObject {
             put("path", ProtocolPath.serialize(value.source.path))
             put("range", rangeToJson(value.source.range))
@@ -6133,8 +6153,23 @@ class DaemonSession(
             put("schemaVersion", 1); put("requestId", requestId); put("status", "ready")
             put("snapshotHash", result.context.snapshot.hash); put("contextHash", result.context.view.contextHash)
             put("semanticLease", lease)
-            put("classLocation", location(evidence.classLocation))
-            evidence.methodLocation?.let { put("methodLocation", location(it)) }
+            when (evidence) {
+                is KotlinSavedTestSource.Result.Found -> {
+                    put("classLocation", location(evidence.classLocation))
+                    evidence.methodLocation?.let { put("methodLocation", location(it)) }
+                }
+                is KotlinSavedTestSource.TargetResult.Found -> {
+                    put("classLocation", location(evidence.classLocation))
+                    put("methodLocation", location(evidence.methodLocation))
+                    put("testIdentity", buildJsonObject {
+                        put("className", evidence.identity.className)
+                        put("methodName", requireNotNull(evidence.identity.methodName))
+                        put("methodDescriptor", requireNotNull(evidence.identity.methodDescriptor))
+                        put("framework", "junit4")
+                    })
+                }
+                else -> error("A Kotlin test source lookup must return a verified declaration")
+            }
         }
     }
 
@@ -7307,7 +7342,8 @@ class DaemonSession(
             ),
             DaemonMethodCapability(
                 KotlinSavedTestSource.METHOD, "experimental", true, false,
-                mapOf(KotlinSavedTestSource.FEATURE to true, KotlinSavedTestSource.JAVA_TEST_OUTPUTS_FEATURE to true,
+                mapOf(KotlinSavedTestSource.FEATURE to true, KotlinSavedTestSource.CURSOR_FEATURE to true,
+                    KotlinSavedTestSource.JAVA_TEST_OUTPUTS_FEATURE to true,
                     KotlinSavedTestSource.KOTLIN_TEST_DEPENDENCY_FEATURE to true, KotlinSavedTestSource.RECIPROCAL_TEST_FEATURE to true,
                     "exactUtf16Range" to true, "contentSha256" to true),
             ),

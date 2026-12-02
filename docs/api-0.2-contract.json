@@ -692,6 +692,7 @@
         "writesWorkspace": false,
         "features": {
           "savedJvmTestIdentity": true,
+          "savedJvmTestAtCursor": true,
           "mixedJavaTestOutputs": true,
           "javaCallsKotlinTestOutputs": true,
           "reciprocalJavaKotlinTestOutputs": true,
