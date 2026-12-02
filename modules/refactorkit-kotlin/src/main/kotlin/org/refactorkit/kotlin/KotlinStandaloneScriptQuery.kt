@@ -23,9 +23,10 @@ import java.util.jar.JarFile
 object KotlinStandaloneScriptQuery {
     const val METHOD = "kotlin.script.query"
     const val HOST = "standalone"
-    const val GRADLE_FORMAT_HOST = "gradle-kotlin-dsl"
+    const val GRADLE_DSL_HOST = "gradle-kotlin-dsl"
     const val FORMAT_CAPABILITY = "editorBufferFormat"
     const val FORMAT_ANALYSIS_MODE = "ktlint-kotlin-syntax"
+    const val SYNTAX_ANALYSIS_MODE = "kotlin-psi-syntax-only"
     const val ANALYSIS_MODE = "k2-psi-frontend-only"
     private const val MAX_SOURCE_BYTES = 256 * 1024
     private val digestPattern = Regex("[0-9a-f]{64}")
@@ -155,11 +156,13 @@ object KotlinStandaloneScriptQuery {
         val name = request.path.fileName?.toString().orEmpty()
         val formatting = request.kind == Kind.FORMAT && format != null && request.draft != null
         val gradle = name.endsWith(".gradle.kts")
-        val gradleFormatting = formatting && gradle && request.host == GRADLE_FORMAT_HOST
-        if (!gradleFormatting && (gradle || request.host.startsWith("gradle"))) return Result.Refused(
+        val gradleHost = gradle && request.host == GRADLE_DSL_HOST
+        val gradleDiagnostics = gradleHost && request.kind == Kind.DIAGNOSTICS
+        val supportedGradleQuery = gradleDiagnostics || (gradleHost && formatting)
+        if (!supportedGradleQuery && (gradle || request.host.startsWith("gradle"))) return Result.Refused(
             "kotlin.scriptGradleDslUnsupported", "Gradle Kotlin DSL requires its own evaluated host model",
         )
-        if ((!gradleFormatting && request.host != HOST) || !name.endsWith(".kts") || name.endsWith(".main.kts")) return Result.Refused(
+        if ((!supportedGradleQuery && request.host != HOST) || !name.endsWith(".kts") || name.endsWith(".main.kts")) return Result.Refused(
             "kotlin.scriptHostUnsupported", "The standard standalone Kotlin script host is required",
         )
         if (request.kind == Kind.FORMAT && !formatting) return Result.Refused(
@@ -221,7 +224,8 @@ object KotlinStandaloneScriptQuery {
         val scriptRuntime = compilerJar(toolchain, "kotlin-script-runtime-2.0.21.jar") ?: return toolchainUnavailable()
         val jdkModules = toolchain.jdkHome.resolve("lib/modules")
         val modulesHash = platformHash(jdkModules) ?: return toolchainUnavailable()
-        val context = listOf("standalone-kotlin-script-v1", ANALYSIS_MODE, request.path.joinToString("/"),
+        val analysisMode = if (gradleDiagnostics) SYNTAX_ANALYSIS_MODE else ANALYSIS_MODE
+        val context = listOf("standalone-kotlin-script-v1", analysisMode, request.path.joinToString("/"),
             request.contentSha256, toolchain.provenance.projectionHash, modulesHash)
         val semanticAuthority = draftAuthority?.let {
             listOf("immutable-editor-overlay", snapshot.hash, it.overlayHash)
@@ -236,6 +240,7 @@ object KotlinStandaloneScriptQuery {
                 val compiler = KotlinCompilerDiagnostics(toolchain, KotlinCompilerDiagnostics.REQUEST_TIMEOUT_MILLIS,
                     KotlinStandaloneScriptBridgeMain::class.java)
                 val workerKind = when {
+                    gradleDiagnostics -> "gradleSyntaxDiagnostics"
                     request.kind == Kind.OUTLINE && request.includeNestedTypes -> "outlineNestedTypes"
                     request.kind == Kind.OUTLINE && request.includeTypes -> "outlineTypes"
                     request.kind == Kind.SIGNATURE_HELP && request.includeOverloads -> "signatureHelpOverloads"

@@ -5834,9 +5834,11 @@ class DaemonSession(
         return buildJsonObject {
             put("schemaVersion", 1); put("requestId", requestId); put("kind", kind.wire)
             put("snapshotHash", current.hash); put("host", host); put("status", "ready")
-            put("analysisMode", if (kind == KotlinStandaloneScriptQuery.Kind.FORMAT) {
-                KotlinStandaloneScriptQuery.FORMAT_ANALYSIS_MODE
-            } else KotlinStandaloneScriptQuery.ANALYSIS_MODE)
+            put("analysisMode", when {
+                kind == KotlinStandaloneScriptQuery.Kind.FORMAT -> KotlinStandaloneScriptQuery.FORMAT_ANALYSIS_MODE
+                host == KotlinStandaloneScriptQuery.GRADLE_DSL_HOST -> KotlinStandaloneScriptQuery.SYNTAX_ANALYSIS_MODE
+                else -> KotlinStandaloneScriptQuery.ANALYSIS_MODE
+            })
             put("scriptContextHash", result.scriptContextHash)
             val buffer = result.draftAuthority
             put("sourceAuthority", buildJsonObject {
@@ -7230,6 +7232,7 @@ class DaemonSession(
                 KotlinStandaloneScriptQuery.METHOD, "experimental", true, false,
                 mapOf("standaloneSavedDiagnostics" to true, "standaloneSavedDefinition" to true,
                     "standaloneDraftDiagnostics" to true, "standaloneDraftDefinition" to true,
+                    "gradleDslSavedSyntaxDiagnostics" to true, "gradleDslDraftSyntaxDiagnostics" to true,
                     KotlinStandaloneScriptQuery.FORMAT_CAPABILITY to true,
                     "standaloneSavedOutline" to true, "standaloneDraftOutline" to true,
                     "standaloneSavedHover" to true, "standaloneDraftHover" to true,

@@ -704,6 +704,14 @@ runtime classpath, and the JDK image. Diagnostics include `code`,
 Definition gives one exact same-script function, property, or parameter
 location with a `definitionContentSha256` map.
 
+For a `.gradle.kts` file, discover `gradleDslSavedSyntaxDiagnostics` or
+`gradleDslDraftSyntaxDiagnostics` and send `kind: "diagnostics"` with
+`host: "gradle-kotlin-dsl"`. Saved and single-buffer draft authority use
+the same fields as standalone scripts. The ready response reports
+`analysisMode: "kotlin-psi-syntax-only"`. Gradle is never invoked and the
+script body and file annotations are never evaluated. Only parser errors
+are reported. The diagnostic query does not resolve Gradle DSL names.
+
 With `standaloneSavedTypeDefinition` or `standaloneDraftTypeDefinition`,
 the same `kind: "definition"` resolves class and interface names in type
 annotations, supertype entries and direct constructions. It also resolves

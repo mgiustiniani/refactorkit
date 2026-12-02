@@ -110,7 +110,8 @@ public final class KotlinStandaloneScriptBridgeMain {
             throw new IllegalArgumentException("Invalid script worker input");
         }
         String name = script.getFileName().toString();
-        if (!name.endsWith(".kts") || name.endsWith(".gradle.kts") || name.endsWith(".main.kts")) {
+        boolean gradleSyntax = "gradleSyntaxDiagnostics".equals(args[7]);
+        if (!name.endsWith(".kts") || name.endsWith(".gradle.kts") != gradleSyntax || name.endsWith(".main.kts")) {
             throw new IllegalArgumentException("Invalid standalone script name");
         }
         boolean definition = "definition".equals(args[7]);
@@ -125,7 +126,7 @@ public final class KotlinStandaloneScriptBridgeMain {
         boolean signatureHelp = "signatureHelp".equals(args[7]) || "signatureHelpOverloads".equals(args[7]);
         boolean assist = "completion".equals(args[7]) || signatureHelp;
         if ((assist || typeNavigation ? args.length != 9 : args.length != 8) ||
-            (!definition && !hover && !outline && !assist && !callSearch && !typeNavigation && !"diagnostics".equals(args[7]))) {
+            (!definition && !hover && !outline && !assist && !callSearch && !typeNavigation && !gradleSyntax && !"diagnostics".equals(args[7]))) {
             throw new IllegalArgumentException("Invalid script query kind");
         }
 
@@ -146,11 +147,11 @@ public final class KotlinStandaloneScriptBridgeMain {
             KtFile parsed = new KtPsiFactory(parser.getProject(), false).createFile(
                 name, new String(Files.readAllBytes(script), StandardCharsets.UTF_8).replace("\r\n", "\n"));
             if (!parsed.isScript()) throw new IllegalArgumentException("Expected a Kotlin script");
-            if (parsed.getFileAnnotationList() != null) return "REFUSED\tkotlin.scriptDirectiveUnsupported\n";
+            if (!gradleSyntax && parsed.getFileAnnotationList() != null) return "REFUSED\tkotlin.scriptDirectiveUnsupported\n";
 
             StringBuilder response = new StringBuilder("READY\t").append(args[0]).append('\n');
             Collection<PsiErrorElement> syntax = PsiTreeUtil.collectElementsOfType(parsed, PsiErrorElement.class);
-            if (!syntax.isEmpty() && !assist) {
+            if (gradleSyntax || (!syntax.isEmpty() && !assist)) {
                 if (syntax.size() > MAX_DIAGNOSTICS) return "REFUSED\tkotlin.scriptEvidenceLimit\n";
                 syntax.forEach(error -> diagnostic(response, "SYNTAX", "ERROR", error.getTextRange(), error.getErrorDescription()));
                 return response.toString();
