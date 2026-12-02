@@ -3597,9 +3597,18 @@ A provider advertising `savedJvmJupiterTestAtCursor` also returns
 `org.junit.jupiter.api.Test` annotation. The identity still uses the declared
 JVM method name, even when the test has a display name. Cursor lookup for
 Jupiter covers the same class and method shape as JUnit 4. It accepts a direct
-test annotation with display name and tag annotations. Disabled tests,
-repeated or parameterized tests, custom extensions, and other runtime-visible
-annotations on the selected class or method are outside this scope.
+test annotation with display name and tag annotations.
+
+With `savedJvmJupiterValueSourceTestAtCursor`, cursor lookup also supports a
+direct `@ParameterizedTest` with a single `@ValueSource`. The source must contain
+a nonempty literal array whose element type matches the method's single JVM
+parameter exactly. Supported types are the eight JVM primitive types and
+`String`. The result includes the actual void-returning method descriptor and
+`framework: "junit-jupiter"`. Consumers select the method by its JVM name so
+the test runner executes every invocation of that method. This feature covers
+cursor lookup. Report navigation still requires an ordinary `()V` method.
+Disabled and repeated tests, other argument sources, custom conversion and
+custom extensions are outside the cursor capabilities.
 
 The `savedMixedJvmTestAtCursor` feature extends cursor lookup to saved Java
 and Kotlin sources in the same owning TEST source set. RefactorKit uses

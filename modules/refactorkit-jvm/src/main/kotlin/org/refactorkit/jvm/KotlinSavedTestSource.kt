@@ -22,6 +22,7 @@ object KotlinSavedTestSource {
     const val CURSOR_FEATURE = "savedJvmTestAtCursor"
     const val JUPITER_CURSOR_FEATURE = "savedJvmJupiterTestAtCursor"
     const val MIXED_CURSOR_FEATURE = "savedMixedJvmTestAtCursor"
+    const val VALUE_SOURCE_CURSOR_FEATURE = "savedJvmJupiterValueSourceTestAtCursor"
     const val JAVA_TEST_OUTPUTS_FEATURE = "mixedJavaTestOutputs"
     const val KOTLIN_TEST_DEPENDENCY_FEATURE = "javaCallsKotlinTestOutputs"
     const val RECIPROCAL_TEST_FEATURE = "reciprocalJavaKotlinTestOutputs"
@@ -127,7 +128,7 @@ object KotlinSavedTestSource {
         data class Refused(val code: String, val message: String) : TargetResult
     }
 
-    /** Resolves a test only when the declaration and an ordinary JUnit test method share one K2 compilation. */
+    /** Resolves a test only when the declaration and a supported JUnit test method share one K2 compilation. */
     fun findTarget(
         context: JavaBoundContext,
         selection: SourceSelection,
@@ -180,7 +181,7 @@ object KotlinSavedTestSource {
         val binaryName = proof.jvmOwner
         val methodName = proof.jvmName
         if (!qualifiedClass.matches(binaryName) || !ordinaryMethod.matches(methodName) ||
-            proof.jvmDescriptor != "()V" || proof.hasJvmNameEffect || proof.hasExtensionReceiver || proof.isSuspendFunction
+            proof.hasJvmNameEffect || proof.hasExtensionReceiver || proof.isSuspendFunction
         ) return null
         val owner = symbols.singleOrNull {
             it.kind == Symbol.Kind.CLASS && declarations[it.id]?.jvmIdentity == binaryName &&
@@ -188,9 +189,9 @@ object KotlinSavedTestSource {
         } ?: return null
         val binary = output.resolve(binaryName.replace('.', '/') + ".class")
         if (!Files.isRegularFile(binary) || Files.size(binary) > 1024 * 1024) return null
-        val framework = JvmTestClassfile.ordinaryTestFramework(Files.readAllBytes(binary), binaryName, methodName)
+        val framework = JvmTestClassfile.testFramework(Files.readAllBytes(binary), binaryName, methodName, proof.jvmDescriptor)
             ?: return null
-        val identity = Identity(selection.providerId, selection.moduleId, selection.sourceSetId, binaryName, methodName, "()V")
+        val identity = Identity(selection.providerId, selection.moduleId, selection.sourceSetId, binaryName, methodName, proof.jvmDescriptor)
         return TargetResult.Found(identity, framework, Location(owner.location, digest), Location(method.location, digest))
     }
 
