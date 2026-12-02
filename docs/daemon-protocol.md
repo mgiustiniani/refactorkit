@@ -884,12 +884,15 @@ A ready result gives `coverage: "same-script-kotlin-direct-calls"` for
 a function, `"same-script-kotlin-property-accesses"` for a property or
 local variable, including variables introduced by destructuring.
 The result gives `"same-script-kotlin-parameter-references"` for a function
-parameter, an explicit lambda parameter or an ordinary constructor parameter, and
+parameter, a lambda parameter or an ordinary constructor parameter, and
 `"same-script-kotlin-type-references"` for a type. A parameter
 search follows reads and the labels of named arguments bound to the selected
 parameter of the resolved overload. For a primary constructor parameter declared with
 `val` or `var`, a named argument label selects the parameter’s labels. The shared
-declaration token and property accesses select the property. The result also gives
+declaration token and property accesses select the property. The implicit
+lambda parameter `it` is grouped by its owning lambda, including reads
+captured by nested lambdas. It contributes no declaration location.
+The result also gives
 `complete: false`, `total`, `returned`, `truncated`, and `references`
 in source order. A callable reference location includes
 `accessKind: "callable-reference"`. The result includes

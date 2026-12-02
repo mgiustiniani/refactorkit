@@ -512,6 +512,10 @@ class KotlinStandaloneScriptSteps {
                 val (component, _) = 41 to 1
                 return /* 😀 */ component
             }
+            val implicitBodies = listOf(1).map {
+                val nested = listOf(2).map { it * it }
+                /* 😀 */ it + nested.first()
+            }
         """.trimIndent() + "\n"
         Files.writeString(root.resolve(path), valid)
         Files.writeString(root.resolve("Peer.kts"), "fun answer(value: Int) = value\nval decoy = answer(41)\n")
@@ -519,6 +523,7 @@ class KotlinStandaloneScriptSteps {
             .replace("Box(seed = 21)", "Box(seed = \"y\")")
             .replace("Owner(count = 9)", "Owner(9)")
             .replace("once + serial", "once + 1")
+            .replace("it * it", "it * 2")
         DaemonSession().use { daemon ->
             val snapshot = daemon.dispatch("project.open", buildJsonObject {
                 put("root", root.toString()); put("resolveDependencies", false)
@@ -563,6 +568,9 @@ class KotlinStandaloneScriptSteps {
                 "lambda-saved" to query(tokenPosition(valid, "{ serial ->", "serial"), false),
                 "lambda-draft" to query(tokenPosition(draftText, "val once", "serial"), false, draft = true),
                 "destructured" to query(tokenPosition(valid, "val (component, _)", "component"), false),
+                "implicit-outer" to query(tokenPosition(valid, "it + nested", "it"), true),
+                "implicit-inner" to query(tokenPosition(valid, "it * it", "it"), true),
+                "implicit-inner-draft" to query(tokenPosition(draftText, "it * 2", "it"), true, draft = true),
             )
         }
     }
@@ -643,6 +651,11 @@ class KotlinStandaloneScriptSteps {
             tokenPosition(valid, it, "serial")
         })
         parameterUsages("lambda-draft", draftText, listOf(tokenPosition(draftText, "val once", "serial")))
+        parameterUsages("implicit-outer", valid, listOf(tokenPosition(valid, "it + nested", "it")))
+        parameterUsages("implicit-inner", valid, listOf(
+            tokenPosition(valid, "it * it", "it"), tokenPosition(valid, "it * it", "it", last = true),
+        ))
+        parameterUsages("implicit-inner-draft", draftText, listOf(tokenPosition(draftText, "it * 2", "it")))
         assertEquals(valid, Files.readString(root.resolve("Demo.kts")))
         assertFalse(Files.exists(root.resolve("body-executed")))
     }

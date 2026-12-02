@@ -54,6 +54,7 @@ import org.jetbrains.kotlin.fir.expressions.FirFunctionCall;
 import org.jetbrains.kotlin.fir.references.FirResolvedCallableReference;
 import org.jetbrains.kotlin.fir.references.FirResolvedNamedReference;
 import org.jetbrains.kotlin.fir.symbols.impl.FirCallableSymbol;
+import org.jetbrains.kotlin.fir.symbols.impl.FirAnonymousFunctionSymbol;
 import org.jetbrains.kotlin.fir.symbols.impl.FirPropertySymbol;
 import org.jetbrains.kotlin.fir.symbols.impl.FirValueParameterSymbol;
 import org.jetbrains.kotlin.fir.visitors.FirVisitorVoid;
@@ -344,13 +345,13 @@ public final class KotlinStandaloneScriptBridgeMain {
     }
 
     private static void addBinding(FirResolvedNamedReference reference, Set<String> bindings, boolean hover, boolean callSearch, boolean hierarchy) {
-        if (bindings.size() > MAX_BINDINGS ||
-            !(reference.getSource() instanceof KtPsiSourceElement) ||
-            !(reference.getResolvedSymbol().getSource() instanceof KtPsiSourceElement)) return;
+        if (bindings.size() > MAX_BINDINGS || !(reference.getSource() instanceof KtPsiSourceElement)) return;
+        PsiElement use = ((KtPsiSourceElement) reference.getSource()).getPsi();
+        if (callSearch && !hierarchy && addImplicitLambdaUse(reference, use, bindings)) return;
+        if (!(reference.getResolvedSymbol().getSource() instanceof KtPsiSourceElement)) return;
         PsiElement target = ((KtPsiSourceElement) reference.getResolvedSymbol().getSource()).getPsi();
         if (!(target instanceof KtNamedFunction || target instanceof KtProperty || target instanceof KtParameter ||
             target instanceof KtDestructuringDeclarationEntry)) return;
-        PsiElement use = ((KtPsiSourceElement) reference.getSource()).getPsi();
         PsiElement name = ((KtNamedDeclaration) target).getNameIdentifier();
         if (name == null || !use.getContainingFile().equals(target.getContainingFile()) ||
             !use.getText().equals(name.getText())) return;
@@ -373,6 +374,25 @@ public final class KotlinStandaloneScriptBridgeMain {
             bindings.add("B\t" + offsets(use.getTextRange()) + "\t" + offsets(name.getTextRange()) +
                 (caller == null ? "" : "\t" + offsets(caller.getTextRange())));
         }
+    }
+
+    private static boolean addImplicitLambdaUse(FirResolvedNamedReference reference, PsiElement use, Set<String> bindings) {
+        if (!(use instanceof KtNameReferenceExpression) || !"it".equals(use.getText()) ||
+            !(reference.getResolvedSymbol() instanceof FirValueParameterSymbol)) return false;
+        FirValueParameterSymbol parameter = (FirValueParameterSymbol) reference.getResolvedSymbol();
+        if (!"it".equals(parameter.getName().asString()) ||
+            !(parameter.getContainingFunctionSymbol() instanceof FirAnonymousFunctionSymbol)) return false;
+        FirAnonymousFunctionSymbol owner = (FirAnonymousFunctionSymbol) parameter.getContainingFunctionSymbol();
+        if (owner.getFir().getValueParameters().size() != 1 ||
+            owner.getFir().getValueParameters().get(0).getSymbol() != parameter ||
+            !(owner.getSource() instanceof KtPsiSourceElement)) return false;
+        PsiElement ownerPsi = ((KtPsiSourceElement) owner.getSource()).getPsi();
+        KtFunctionLiteral literal = ownerPsi instanceof KtFunctionLiteral ? (KtFunctionLiteral) ownerPsi
+            : ownerPsi instanceof KtLambdaExpression ? ((KtLambdaExpression) ownerPsi).getFunctionLiteral() : null;
+        if (literal == null || literal.hasParameterSpecification() || !PsiTreeUtil.isAncestor(literal, use, true)) return false;
+        // The opening brace identifies the owning lambda internally. It is not a declaration result.
+        bindings.add("I\t" + offsets(use.getTextRange()) + "\t" + offsets(literal.getLBrace().getTextRange()));
+        return true;
     }
 
     private static PsiElement scriptFunctionName(PsiElement target) {
