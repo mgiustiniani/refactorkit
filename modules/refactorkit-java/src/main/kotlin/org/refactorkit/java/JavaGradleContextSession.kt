@@ -249,9 +249,11 @@ private class GradleJavaModelExporter {
             import org.gradle.api.tasks.compile.JavaCompile
             import java.util.jar.JarFile
             def evaluatedSettingsFile = null
+            def evaluatedSettingsDirectory = null
             gradle.settingsEvaluated { settings ->
               try {
                 evaluatedSettingsFile = settings.settingsScript.resource?.file?.absolutePath
+                evaluatedSettingsDirectory = settings.settingsDir.canonicalPath
               } catch (Exception ignored) {
                 // Older or non-file-backed settings can still supply an ordinary build model.
               }
@@ -636,6 +638,7 @@ private class GradleJavaModelExporter {
                   def result = [schema:'gradle-java-effective-build-v1', gradleVersion:gradle.gradleVersion,
                     javaHome:System.getProperty('java.home'), buildPath:rootProject.buildTreePath,
                     buildName:rootProject.name, buildRoot:buildRoot.absolutePath, settingsFile:evaluatedSettingsFile,
+                    settingsDirectory:evaluatedSettingsDirectory,
                     includedBuilds:gradle.includedBuilds.collect { included ->
                       [name:included.name, buildRoot:included.projectDir.canonicalPath]
                     }.sort { it.buildRoot }, modules:modules]
@@ -757,6 +760,22 @@ private object GradleJavaModelProjection {
             buildRoot to script
         }.groupBy({ it.second }, { it.first })
             .mapNotNull { (path, owners) -> owners.singleOrNull()?.let { it to path } }.toMap()
+        val settingsBuilds = buildJsonArray {
+            for ((build, _, buildRoot) in buildRows) {
+                val script = kotlinSettingsScripts[buildRoot] ?: continue
+                val directory = build["settingsDirectory"]?.jsonPrimitive?.contentOrNull?.let(Path::of) ?: continue
+                if (!directory.startsWith(workspaceRoot)) continue
+                add(buildJsonObject {
+                    put("buildRoot", buildRoot)
+                    put("settingsPath", ProtocolPath.serialize(script))
+                    put("settingsDirectory", ProtocolPath.serialize(workspaceRoot.relativize(directory)).ifEmpty { "." })
+                    put("includedBuildRoots", buildJsonArray {
+                        build.getValue("includedBuilds").jsonArray.map { it.jsonObject.text("buildRoot") }
+                            .map(::relative).distinct().forEach { add(JsonPrimitive(ProtocolPath.serialize(it).ifEmpty { "." })) }
+                    })
+                })
+            }
+        }
         val modules = raw.map { (build, buildRoot, module) ->
             val moduleId = qualifiedModuleId(buildRoot, module.text("id"))
             val rootPath = workspaceRoot.resolve(relative(module.text("root")))
@@ -1064,6 +1083,7 @@ private object GradleJavaModelProjection {
             "credentialsAccess" to "build-controlled", "networkAccess" to "offline-resolution", "gradle.version" to document.text("gradleVersion"),
             "gradle.compilerSdkHome" to sdk.toString(), "gradle.runtimeJdkHome" to runtime.toString(),
             "gradle.compositeBuildCount" to buildRows.size.toString(),
+            "gradle.kotlinSettingsBuilds" to settingsBuilds.toString(),
             "gradle.exportSha256" to digest(document.toString().toByteArray(Charsets.UTF_8)),
             "gradle.workspaceRoot" to workspaceRoot.toString(),
             "gradle.projectPropertiesSha256" to digest(JsonObject(properties.toSortedMap().mapValues { JsonPrimitive(it.value) }).toString().toByteArray(Charsets.UTF_8)),

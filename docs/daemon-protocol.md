@@ -717,6 +717,18 @@ Each settings file belongs to its evaluated build even when project
 paths are identical across a composite. Computed or repeated includes
 and modules without a verified Kotlin build script contribute no links.
 
+Clients that also discover `gradleKotlinIncludedBuildNavigation` can set
+`includeGradleKotlinIncludedBuildNavigation: true` together with script
+ownership. The optional context-level `gradleKotlinIncludedBuildReferences`
+list contains a `source` settings identity with `path`, `contentSha256`
+and `range`, and a `target` settings identity with `path` and
+`contentSha256`. The source range covers a relative literal in a
+supported `includeBuild(...)` declaration. The destination comes from
+the corresponding direct edge in the evaluated build tree, including
+named and nested builds and builds without Java modules. Both files
+must be captured Kotlin settings scripts inside the workspace. Computed,
+aliased filesystem paths and duplicate references contribute no link.
+
 Standalone Kotlin scripts
 
 Discover `kotlin.script.query` with `standaloneSavedDiagnostics` or

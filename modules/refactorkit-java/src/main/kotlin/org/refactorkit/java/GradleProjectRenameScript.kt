@@ -9,6 +9,9 @@ internal object GradleProjectRenameScript {
         val accessor: Boolean = false,
     )
 
+    data class IncludedBuild(val path: String, val range: IntRange)
+    data class SettingsReferences(val modules: Map<String, IntRange>, val includedBuilds: List<IncludedBuild>)
+
     private const val identifier = "[A-Za-z_][A-Za-z0-9_]*"
     private const val segment = "[A-Za-z0-9][A-Za-z0-9._-]*"
     private const val projectPath = ":$segment(?::$segment)*"
@@ -29,7 +32,9 @@ internal object GradleProjectRenameScript {
     private val includeQuoted = Regex("""(?<quote>['"])$settingsPath\k<quote>""")
     private val settingsIncludePath = Regex(""""(?<path>$settingsPath)"""")
     private val settingsFeature = Regex("""enableFeaturePreview\s*\(\s*$quotedValue\s*\)""")
-    private val settingsIncludedBuild = Regex("""includeBuild\s*\(\s*$quotedValue\s*\)""")
+    private val settingsIncludedBuild = Regex("""includeBuild\s*\(""")
+    private val settingsBuildPath = Regex(""""(?<path>[A-Za-z0-9._/-]+)"""")
+    private val settingsBuildName = Regex("""\{\s*name\s*=\s*$quotedValue\s*;?\s*}""")
     private val settingsProjectMapping = Regex(
         """project\s*\(\s*"$projectPath"\s*\)\s*\.\s*(?:projectDir\s*=\s*file\s*\(\s*$quotedValue\s*\)|buildFileName\s*=\s*$quotedValue)""",
     )
@@ -83,27 +88,36 @@ internal object GradleProjectRenameScript {
         """systemProperty(?:\s*\(\s*$quotedValue\s*,\s*$quotedValue\s*\)|\s+$quotedValue\s*,\s*(?<local>$identifier))""",
     )
 
-    fun kotlinSettingsIncludes(source: String): Map<String, IntRange> {
-        if (source.length > 256 * 1024) return emptyMap()
+    fun kotlinSettingsReferences(source: String): SettingsReferences? {
+        if (source.length > 256 * 1024) return null
         val cursor = Cursor(source, kotlin = true)
         val declarations = mutableMapOf<String, IntRange>()
         val repeated = mutableSetOf<String>()
+        val includedBuilds = mutableListOf<IncludedBuild>()
         while (!cursor.atEnd()) {
             if (cursor.take(rootName) != null || cursor.take(settingsFeature) != null ||
-                cursor.take(settingsProjectMapping) != null || cursor.take(settingsIncludedBuild) != null
+                cursor.take(settingsProjectMapping) != null
             ) continue
-            if (cursor.take(kotlinInclude) == null) return emptyMap()
+            if (cursor.take(settingsIncludedBuild) != null) {
+                val path = cursor.take(settingsBuildPath)?.groups?.get("path") ?: return null
+                if (cursor.take(closeParenthesis) == null) return null
+                cursor.take(settingsBuildName)
+                includedBuilds += IncludedBuild(path.value, path.range)
+                if (includedBuilds.size > 256) return null
+                continue
+            }
+            if (cursor.take(kotlinInclude) == null) return null
             while (true) {
-                val path = cursor.take(settingsIncludePath)?.groups?.get("path") ?: return emptyMap()
+                val path = cursor.take(settingsIncludePath)?.groups?.get("path") ?: return null
                 val canonical = if (path.value.startsWith(':')) path.value else ":${path.value}"
                 if (declarations.put(canonical, path.range) != null) repeated += canonical
-                if (declarations.size > 256) return emptyMap()
+                if (declarations.size > 256) return null
                 if (cursor.take(closeParenthesis) != null) break
-                if (cursor.take(comma) == null) return emptyMap()
+                if (cursor.take(comma) == null) return null
                 if (cursor.take(closeParenthesis) != null) break
             }
         }
-        return declarations - repeated
+        return SettingsReferences(declarations - repeated, includedBuilds)
     }
 
     fun settingsAreLocal(fileName: String, source: String): Boolean {
