@@ -161,7 +161,11 @@ object KotlinDraftAssist {
     private val importTypeArgumentTokens = Regex("->|[<>]|${argumentDelimiters.pattern}", RegexOption.DOT_MATCHES_ALL)
     private val receiverCompletionSlot = Regex("""\.[ \t]*($IDENTIFIER|)$""")
     private val classLikeReceiverSuffix = Regex("""(?<![\w$])[A-Z][A-Za-z_0-9]*[ \t]*$""")
-    private val arithmeticAfterReceiver = Regex("""[ \t]*(\+(?![+=])|-(?![-=>])|\*(?!=)|/(?![/*=])|%(?!=))[ \t]*""")
+    private const val ARITHMETIC_OPERATOR = """\+(?![+=])|-(?![-=>])|\*(?!=)|/(?![/*=])|%(?!=)"""
+    private val arithmeticAfterReceiver = Regex("""[ \t]*($ARITHMETIC_OPERATOR)[ \t]*""")
+    private val arithmeticBeforeReceiver = Regex(
+        """(?<![+*/%\-])(?:$ARITHMETIC_OPERATOR)(?:[ \t]*\()*[ \t]*(?:$IDENTIFIER[ \t]*\.[ \t]*)*$IDENTIFIER[ \t]*$""",
+    )
     private val signedNumericOperand = Regex("""(?:[+-][ \t]*)?[0-9]""")
     private val receiverSlot = Regex("""(?<![\w.@])$IDENTIFIER\.($IDENTIFIER|)$""")
     private val identifier = Regex(IDENTIFIER)
@@ -2343,6 +2347,8 @@ object KotlinDraftAssist {
             text.substring(dot + 1, start).all { it == ' ' || it == '\t' }
         ) text.replaceRange(dot, dot + 1, " ") else null
 
+        val receiverLine = if (dot < 0) "" else text.subSequence(text.lastIndexOf('\n', dot - 1) + 1, dot)
+
         // These source shapes only affect probe order. K2 still has to resolve
         // the receiver and compile the final completion in the original context.
         val stringLiteral = "\"\""
@@ -2352,16 +2358,14 @@ object KotlinDraftAssist {
             val canConcatenate = it.groupValues[1] == "+"
             if (canConcatenate && signedNumericOperand.matchAt(text, it.range.last + 1) == null) stringLiteral
             else integerLiteral
-        }
+        } ?: integerLiteral.takeIf { arithmeticBeforeReceiver.containsMatchIn(receiverLine) }
         val ordinaryOperands = listOf("kotlin.TODO()", "it", stringLiteral)
         val operands = if (firstOperand == null) ordinaryOperands else
             listOf(firstOperand) + ordinaryOperands.filterNot { it == firstOperand }
         fun staticProbe(operand: String) =
             qualifier?.let { probe(it, "::class.let { $operand }") }?.takeIf { it.receiverCandidates != null }
 
-        val preferEarlyStaticProbe = qualifier != null && classLikeReceiverSuffix.containsMatchIn(
-            text.subSequence(text.lastIndexOf('\n', dot - 1) + 1, dot),
-        )
+        val preferEarlyStaticProbe = qualifier != null && classLikeReceiverSuffix.containsMatchIn(receiverLine)
         var stringFallback: KotlinCompilerDiagnosticsResult.Available? = null
         for ((index, operand) in operands.withIndex()) {
             val result = probe(text, "let { $operand }")
@@ -2380,9 +2384,9 @@ object KotlinDraftAssist {
         for (operand in if (preferEarlyStaticProbe) operands.drop(1) else operands) {
             staticProbe(operand)?.let { return it }
         }
-        if (firstOperand != stringLiteral) return null
-        // A computed operand can require numeric addition. Keep the existing
-        // probes first because the call's return type is not known from syntax.
+        if (firstOperand == integerLiteral) return null
+        // A numeric context can also come from an operand before the receiver.
+        // Try the integer probe after the ordinary probes when syntax has not already selected it.
         return probe(text, "let { $integerLiteral }")?.takeIf { it.receiverCandidates != null }
             ?: staticProbe(integerLiteral)
     }
