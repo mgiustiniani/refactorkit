@@ -14,6 +14,16 @@ object GradleKotlinBuildScriptNavigation {
         val range: SourceRange,
     )
 
+    fun settingsReferences(model: BuildModel, sources: Map<String, SourceFile>): Map<String, SourceRange> =
+        model.modules.groupBy { it.attributes["gradle.kotlinSettingsScript"] }.flatMap { (path, modules) ->
+            val file = sources[path] ?: return@flatMap emptyList()
+            val includes = GradleProjectRenameScript.kotlinSettingsIncludes(file.content)
+            modules.mapNotNull { module ->
+                val location = includes[module.attributes["gradle.projectPath"]] ?: return@mapNotNull null
+                module.id to TextEdits.rangeForOffset(file.content, location.first, location.last - location.first + 1)
+            }
+        }.toMap()
+
     fun dependencies(model: BuildModel, owner: BuildModule, source: SourceFile): List<ProjectDependency> {
         if (source.content.length > 256 * 1024) return emptyList()
         val path = source.path.fileName.toString()

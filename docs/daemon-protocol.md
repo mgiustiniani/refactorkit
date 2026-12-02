@@ -706,6 +706,17 @@ Computed expressions, scripts whose declarations cannot be qualified,
 and targets without a verified Kotlin build script contribute no
 locations. Both files use the saved context.
 
+Clients that also discover `gradleKotlinSettingsNavigation` can set
+`includeGradleKotlinSettingsNavigation: true` together with script
+ownership. The target module may then include
+`gradleKotlinSettingsReference: {path, contentSha256, range}`. It attests
+the Kotlin settings file selected by Gradle and the UTF-16 range of the
+module's unambiguous literal in a supported top-level `include(...)`
+declaration. The target remains the module's `gradleKotlinBuildScript`.
+Each settings file belongs to its evaluated build even when project
+paths are identical across a composite. Computed or repeated includes
+and modules without a verified Kotlin build script contribute no links.
+
 Standalone Kotlin scripts
 
 Discover `kotlin.script.query` with `standaloneSavedDiagnostics` or

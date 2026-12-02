@@ -3638,8 +3638,15 @@ class DaemonSession(
                 else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS,
                     "includeGradleKotlinBuildScriptDependencies must be a boolean")
             }
-        if (includeGradleKotlinBuildScriptDependencies && !includeGradleKotlinBuildScripts)
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Build script dependencies require build script ownership")
+        val includeGradleKotlinSettingsNavigation = supportsGradleKotlinSourceOwnership &&
+            when (p["includeGradleKotlinSettingsNavigation"]) {
+                null, JsonPrimitive(false) -> false
+                JsonPrimitive(true) -> true
+                else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS,
+                    "includeGradleKotlinSettingsNavigation must be a boolean")
+            }
+        if ((includeGradleKotlinBuildScriptDependencies || includeGradleKotlinSettingsNavigation) && !includeGradleKotlinBuildScripts)
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Gradle navigation requires build script ownership")
         val request = try {
             val fields = setOf("expectedSnapshotHash", "sdkHome", "providerId", "moduleId", "sourceSetId", "sourceSetKind",
                 "sourceRelativePath", "symbol", "expectedContextHash", "requiredFacts")
@@ -3649,7 +3656,7 @@ class DaemonSession(
             } else contextFields
             val supportedFields = if (supportsGradleKotlinSourceOwnership) {
                 acceptedFields + setOf("includeGradleKotlinSourceOwnership", "includeGradleKotlinBuildScripts",
-                    "includeGradleKotlinBuildScriptDependencies")
+                    "includeGradleKotlinBuildScriptDependencies", "includeGradleKotlinSettingsNavigation")
             } else acceptedFields
             require(p.keys.all { it in supportedFields }) {
                 if (aggregate) "project.context.aggregate contains unsupported parameters"
@@ -3748,7 +3755,8 @@ class DaemonSession(
             withGradleKotlinSourceOwnership(encoded.jsonObject, response.view)
         } else encoded
         return if (includeGradleKotlinBuildScripts)
-            withGradleKotlinBuildScripts(withOwnership.jsonObject, response.view, includeGradleKotlinBuildScriptDependencies)
+            withGradleKotlinBuildScripts(withOwnership.jsonObject, response.view, includeGradleKotlinBuildScriptDependencies,
+                includeGradleKotlinSettingsNavigation)
         else withOwnership
     }
 
@@ -6905,6 +6913,7 @@ class DaemonSession(
                 mapOf("typedSchemaV7" to true, "providerQualifiedSourceAssociation" to true,
                     "gradleBuildTreeProjectPath" to true, "gradleKotlinSourceOwnership" to true,
                     "gradleKotlinBuildScripts" to true, "gradleKotlinBuildScriptDependencies" to true,
+                    "gradleKotlinSettingsNavigation" to true,
                     "sourceSetKindSelection" to true, "mavenFailsafeExecutionMetadata" to true,
                     "mavenTestJvmSettings" to true, "testJvmSettingsAreSourceSetBound" to true,
                     "explicitOriginsOnly" to true,
@@ -6923,6 +6932,7 @@ class DaemonSession(
                 mapOf("typedSchemaV3" to true, "aggregateGradleCompositeBuildIdentity" to true,
                     "gradleBuildTreeProjectPath" to true, "gradleKotlinSourceOwnership" to true,
                     "gradleKotlinBuildScripts" to true, "gradleKotlinBuildScriptDependencies" to true,
+                    "gradleKotlinSettingsNavigation" to true,
                     "requiresExplicitGradleSync" to true, "snapshotBound" to true, "readOnly" to true),
             ),
             DaemonMethodCapability(
@@ -7532,6 +7542,7 @@ private fun withGradleKotlinBuildScripts(
     context: JsonObject,
     view: org.refactorkit.java.JavaProjectContextView,
     includeDependencies: Boolean,
+    includeSettings: Boolean,
 ): JsonObject {
     val model = view.buildModels.singleOrNull { it.providerId == "gradle-effective-v1" } ?: return context
     val owners = model.modules.associateBy { it.id }
@@ -7539,19 +7550,32 @@ private fun withGradleKotlinBuildScripts(
             module.attributes["gradle.kotlinBuildScript"]?.let { module.id to it }
         }.toMap()
     if (scripts.isEmpty()) return context
-    val paths = scripts.values.toSet()
+    val settings = if (includeSettings) model.modules.mapNotNull {
+        it.attributes["gradle.kotlinSettingsScript"]?.let { path -> it.id to path }
+    }.toMap() else emptyMap()
+    val paths = (scripts.values + settings.values).toSet()
     val tracked = view.snapshot.trackedFiles.filter { ProtocolPath.serialize(it.path) in paths }
         .associateBy { ProtocolPath.serialize(it.path) }
+    val settingsRanges = if (settings.isEmpty()) emptyMap()
+        else org.refactorkit.java.GradleKotlinBuildScriptNavigation.settingsReferences(model, tracked)
+    val digests = mutableMapOf<String, String>()
+    fun digest(path: String) = digests.getOrPut(path) {
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(tracked.getValue(path).content.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    }
+    fun rangeJson(range: SourceRange) = buildJsonObject {
+        put("start", buildJsonObject { put("line", range.start.line); put("character", range.start.character) })
+        put("end", buildJsonObject { put("line", range.end.line); put("character", range.end.character) })
+    }
     val modules = context.getValue("modules").jsonArray.map { element ->
         val module = element.jsonObject
         if (module.getValue("providerId").jsonPrimitive.content != "gradle-effective-v1") return@map module
-        val path = scripts[module.getValue("id").jsonPrimitive.content] ?: return@map module
+        val moduleId = module.getValue("id").jsonPrimitive.content
+        val path = scripts[moduleId] ?: return@map module
         val source = tracked[path] ?: return@map module
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(source.content.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-        JsonObject(module + ("gradleKotlinBuildScript" to buildJsonObject {
+        val buildScript = buildJsonObject {
             put("path", path)
-            put("contentSha256", digest)
+            put("contentSha256", digest(path))
             if (includeDependencies) {
                 val owner = owners.getValue(module.getValue("id").jsonPrimitive.content)
                 val dependencies = org.refactorkit.java.GradleKotlinBuildScriptNavigation.dependencies(model, owner, source)
@@ -7560,20 +7584,22 @@ private fun withGradleKotlinBuildScripts(
                     dependencies.forEach { dependency -> add(buildJsonObject {
                         put("configuration", dependency.configuration)
                         put("targetModuleId", dependency.targetModuleId)
-                        put("range", buildJsonObject {
-                            put("start", buildJsonObject {
-                                put("line", dependency.range.start.line)
-                                put("character", dependency.range.start.character)
-                            })
-                            put("end", buildJsonObject {
-                                put("line", dependency.range.end.line)
-                                put("character", dependency.range.end.character)
-                            })
-                        })
+                        put("range", rangeJson(dependency.range))
                     }) }
                 })
             }
-        }))
+        }
+        val fields = mutableMapOf<String, JsonElement>("gradleKotlinBuildScript" to buildScript)
+        val settingsPath = settings[moduleId]
+        val settingsRange = settingsRanges[moduleId]
+        if (settingsPath != null && settingsRange != null) {
+            fields["gradleKotlinSettingsReference"] = buildJsonObject {
+                put("path", settingsPath)
+                put("contentSha256", digest(settingsPath))
+                put("range", rangeJson(settingsRange))
+            }
+        }
+        JsonObject(module + fields)
     }
     return JsonObject(context + ("modules" to JsonArray(modules)))
 }

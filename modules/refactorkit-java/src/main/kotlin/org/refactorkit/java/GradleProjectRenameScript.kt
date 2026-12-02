@@ -27,6 +27,12 @@ internal object GradleProjectRenameScript {
     private val kotlinInclude = Regex("""include\s*\(""")
     private val includeDouble = Regex(""""$settingsPath"""")
     private val includeQuoted = Regex("""(?<quote>['"])$settingsPath\k<quote>""")
+    private val settingsIncludePath = Regex(""""(?<path>$settingsPath)"""")
+    private val settingsFeature = Regex("""enableFeaturePreview\s*\(\s*$quotedValue\s*\)""")
+    private val settingsIncludedBuild = Regex("""includeBuild\s*\(\s*$quotedValue\s*\)""")
+    private val settingsProjectMapping = Regex(
+        """project\s*\(\s*"$projectPath"\s*\)\s*\.\s*(?:projectDir\s*=\s*file\s*\(\s*$quotedValue\s*\)|buildFileName\s*=\s*$quotedValue)""",
+    )
     private val openParenthesis = Regex("""\(""")
     private val closeParenthesis = Regex("""\)""")
     private val comma = Regex(",")
@@ -76,6 +82,29 @@ internal object GradleProjectRenameScript {
     private val testProperty = Regex(
         """systemProperty(?:\s*\(\s*$quotedValue\s*,\s*$quotedValue\s*\)|\s+$quotedValue\s*,\s*(?<local>$identifier))""",
     )
+
+    fun kotlinSettingsIncludes(source: String): Map<String, IntRange> {
+        if (source.length > 256 * 1024) return emptyMap()
+        val cursor = Cursor(source, kotlin = true)
+        val declarations = mutableMapOf<String, IntRange>()
+        val repeated = mutableSetOf<String>()
+        while (!cursor.atEnd()) {
+            if (cursor.take(rootName) != null || cursor.take(settingsFeature) != null ||
+                cursor.take(settingsProjectMapping) != null || cursor.take(settingsIncludedBuild) != null
+            ) continue
+            if (cursor.take(kotlinInclude) == null) return emptyMap()
+            while (true) {
+                val path = cursor.take(settingsIncludePath)?.groups?.get("path") ?: return emptyMap()
+                val canonical = if (path.value.startsWith(':')) path.value else ":${path.value}"
+                if (declarations.put(canonical, path.range) != null) repeated += canonical
+                if (declarations.size > 256) return emptyMap()
+                if (cursor.take(closeParenthesis) != null) break
+                if (cursor.take(comma) == null) return emptyMap()
+                if (cursor.take(closeParenthesis) != null) break
+            }
+        }
+        return declarations - repeated
+    }
 
     fun settingsAreLocal(fileName: String, source: String): Boolean {
         val kotlin = fileName.endsWith(".kts")

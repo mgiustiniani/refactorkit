@@ -248,6 +248,14 @@ private class GradleJavaModelExporter {
             import org.gradle.api.attributes.DocsType
             import org.gradle.api.tasks.compile.JavaCompile
             import java.util.jar.JarFile
+            def evaluatedSettingsFile = null
+            gradle.settingsEvaluated { settings ->
+              try {
+                evaluatedSettingsFile = settings.settingsScript.resource?.file?.absolutePath
+              } catch (Exception ignored) {
+                // Older or non-file-backed settings can still supply an ordinary build model.
+              }
+            }
             gradle.projectsEvaluated {
               def exporter = rootProject.tasks.register('refactorkitEffectiveContext_v1') {
                 dependsOn(gradle.includedBuilds.collect { it.task(':refactorkitEffectiveContext_v1') })
@@ -627,7 +635,7 @@ private class GradleJavaModelExporter {
                   def buildRoot = rootProject.projectDir.canonicalFile
                   def result = [schema:'gradle-java-effective-build-v1', gradleVersion:gradle.gradleVersion,
                     javaHome:System.getProperty('java.home'), buildPath:rootProject.buildTreePath,
-                    buildName:rootProject.name, buildRoot:buildRoot.absolutePath,
+                    buildName:rootProject.name, buildRoot:buildRoot.absolutePath, settingsFile:evaluatedSettingsFile,
                     includedBuilds:gradle.includedBuilds.collect { included ->
                       [name:included.name, buildRoot:included.projectDir.canonicalPath]
                     }.sort { it.buildRoot }, modules:modules]
@@ -729,15 +737,24 @@ private object GradleJavaModelProjection {
             val id = qualifiedModuleId(buildRoot, module.text("id"))
             id to module["artifact"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content?.let(::relative)
         }
-        val kotlinBuildScripts = raw.mapNotNull { (_, buildRoot, module) ->
-            val file = module["buildFile"]?.jsonPrimitive?.contentOrNull?.let(Path::of) ?: return@mapNotNull null
-            val normalized = file.toAbsolutePath().normalize()
+        fun localKotlinScript(value: String): Path? {
+            val path = Path.of(value).toAbsolutePath().normalize()
             // The context receipt inventories local Gradle inputs without following symbolic links.
-            if (!normalized.startsWith(workspaceRoot) || !normalized.fileName.toString().endsWith(".gradle.kts") ||
-                !Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS) ||
-                runCatching { normalized.toRealPath() }.getOrNull() != normalized
-            ) return@mapNotNull null
-            qualifiedModuleId(buildRoot, module.text("id")) to workspaceRoot.relativize(normalized)
+            if (!path.startsWith(workspaceRoot) || !path.fileName.toString().endsWith(".gradle.kts") ||
+                !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) ||
+                runCatching { path.toRealPath() }.getOrNull() != path
+            ) return null
+            return workspaceRoot.relativize(path)
+        }
+        val kotlinBuildScripts = raw.mapNotNull { (_, buildRoot, module) ->
+            val script = module["buildFile"]?.jsonPrimitive?.contentOrNull?.let(::localKotlinScript) ?: return@mapNotNull null
+            qualifiedModuleId(buildRoot, module.text("id")) to script
+        }.groupBy({ it.second }, { it.first })
+            .mapNotNull { (path, owners) -> owners.singleOrNull()?.let { it to path } }.toMap()
+        val kotlinSettingsScripts = buildRows.mapNotNull { (build, _, buildRoot) ->
+            val script = build["settingsFile"]?.jsonPrimitive?.contentOrNull?.let(::localKotlinScript) ?: return@mapNotNull null
+            if (script in kotlinBuildScripts.values) return@mapNotNull null
+            buildRoot to script
         }.groupBy({ it.second }, { it.first })
             .mapNotNull { (path, owners) -> owners.singleOrNull()?.let { it to path } }.toMap()
         val modules = raw.map { (build, buildRoot, module) ->
@@ -1037,6 +1054,8 @@ private object GradleJavaModelProjection {
                             "$name\t${path.jsonPrimitive.content}"
                         })
                     }
+                }.orEmpty() + kotlinSettingsScripts[buildRoot]?.let {
+                    mapOf("gradle.kotlinSettingsScript" to ProtocolPath.serialize(it))
                 }.orEmpty())
         }
         fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
