@@ -161,7 +161,7 @@ object KotlinDraftAssist {
     private val importTypeArgumentTokens = Regex("->|[<>]|${argumentDelimiters.pattern}", RegexOption.DOT_MATCHES_ALL)
     private val receiverCompletionSlot = Regex("""\.[ \t]*($IDENTIFIER|)$""")
     private val classLikeReceiverSuffix = Regex("""(?<![\w$])[A-Z][A-Za-z_0-9]*[ \t]*$""")
-    private val additionAfterReceiver = Regex("""[ \t]*\+(?![+=])[ \t]*""")
+    private val arithmeticAfterReceiver = Regex("""[ \t]*(\+(?![+=])|-(?![-=>])|\*(?!=)|/(?![/*=])|%(?!=))[ \t]*""")
     private val signedNumericOperand = Regex("""(?:[+-][ \t]*)?[0-9]""")
     private val receiverSlot = Regex("""(?<![\w.@])$IDENTIFIER\.($IDENTIFIER|)$""")
     private val identifier = Regex(IDENTIFIER)
@@ -2346,10 +2346,12 @@ object KotlinDraftAssist {
         // These source shapes only affect probe order. K2 still has to resolve
         // the receiver and compile the final completion in the original context.
         val stringLiteral = "\"\""
-        val addition = additionAfterReceiver.matchAt(text, end)
+        val operator = arithmeticAfterReceiver.matchAt(text, end)
         val integerLiteral = "0"
-        val firstOperand = addition?.let { operator ->
-            if (signedNumericOperand.matchAt(text, operator.range.last + 1) != null) integerLiteral else stringLiteral
+        val firstOperand = operator?.let {
+            val canConcatenate = it.groupValues[1] == "+"
+            if (canConcatenate && signedNumericOperand.matchAt(text, it.range.last + 1) == null) stringLiteral
+            else integerLiteral
         }
         val ordinaryOperands = listOf("kotlin.TODO()", "it", stringLiteral)
         val operands = if (firstOperand == null) ordinaryOperands else
@@ -2378,7 +2380,7 @@ object KotlinDraftAssist {
         for (operand in if (preferEarlyStaticProbe) operands.drop(1) else operands) {
             staticProbe(operand)?.let { return it }
         }
-        if (addition == null || firstOperand == integerLiteral) return null
+        if (firstOperand != stringLiteral) return null
         // A computed operand can require numeric addition. Keep the existing
         // probes first because the call's return type is not known from syntax.
         return probe(text, "let { $integerLiteral }")?.takeIf { it.receiverCandidates != null }
