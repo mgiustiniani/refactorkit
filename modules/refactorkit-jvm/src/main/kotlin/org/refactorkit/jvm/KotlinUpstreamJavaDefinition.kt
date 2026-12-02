@@ -1,6 +1,11 @@
 package org.refactorkit.jvm
 
+import org.refactorkit.core.BuildModel
+import org.refactorkit.core.BuildModule
+import org.refactorkit.core.BuildSourceSet
+import org.refactorkit.core.DependencyScope
 import org.refactorkit.core.Diagnostic
+import org.refactorkit.core.SourceSetKind
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JavaMethodBindingSignature
@@ -8,7 +13,9 @@ import org.refactorkit.java.JavaMethodBindingSignatures
 import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.java.JdtJavaSemanticEvidence
+import org.refactorkit.java.JdtJavaSemanticSymbolKind
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
+import java.lang.reflect.Modifier
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -17,6 +24,7 @@ import java.util.zip.ZipFile
 
 enum class KotlinUpstreamDefinitionOrigin(val protocolId: String) {
     JAVA_SOURCE("upstream-java-source"),
+    LOCAL_JAVA_SOURCE("local-java-saved"),
     KOTLIN_SOURCE("upstream-kotlin-source"),
 }
 
@@ -52,6 +60,28 @@ internal object KotlinUpstreamJavaDefinition {
     const val NOT_APPLICABLE = "kotlin.upstreamDefinitionNotApplicable"
     private const val MAX_CLASS_BYTES = 2 * 1024 * 1024
 
+    fun mavenCompileModules(model: BuildModel, consumer: BuildModule, sourceSet: BuildSourceSet): Set<String> {
+        val directScopes = setOf(DependencyScope.COMPILE, DependencyScope.PROVIDED, DependencyScope.SYSTEM)
+        val visible = sourceSet.moduleDependencies.filter { it.scope in directScopes }
+            .mapTo(mutableSetOf()) { it.targetModuleId }
+        val modules = model.modules.associateBy { it.id }
+        val pending = ArrayDeque(listOf(consumer))
+        val visited = mutableSetOf<String>()
+        // Maven can expose a wider source-root closure than its compile graph.
+        while (pending.isNotEmpty()) {
+            val module = pending.removeFirst()
+            if (!visited.add(module.id) ||
+                module.attributes["java.maven.ordinaryReactorCompileDependencies"] != "true"
+            ) continue
+            val main = module.sourceSets.singleOrNull { it.kind == SourceSetKind.MAIN } ?: continue
+            for (edge in main.moduleDependencies.filter { it.scope == DependencyScope.COMPILE }) {
+                visible += edge.targetModuleId
+                modules[edge.targetModuleId]?.let(pending::addLast)
+            }
+        }
+        return visible - consumer.id
+    }
+
     fun prove(
         context: JavaBoundContext,
         cursor: SourceLocation,
@@ -74,7 +104,8 @@ internal object KotlinUpstreamJavaDefinition {
             .distinct().singleOrNull() ?: return unavailable()
         val analysis = context.view.analysis?.analysis ?: return unavailable()
         val declarations = analysis.symbols.filter {
-            it.path in sourcePaths && !it.recovered && it.evidence == JdtJavaSemanticEvidence.JDT_BINDING &&
+            it.path in sourcePaths && it.kind == JdtJavaSemanticSymbolKind.METHOD &&
+                !it.recovered && it.evidence == JdtJavaSemanticEvidence.JDT_BINDING &&
                 it.jvmIdentity == identity
         }.map { SourceLocation(it.path, it.sourceRange) }.distinct()
         if (declarations.size > 1) return ambiguous()
@@ -82,7 +113,7 @@ internal object KotlinUpstreamJavaDefinition {
         val classEntry = identity.ownerBinaryName.replace('.', '/') + ".class"
         try {
             val fresh = signatures(javaJar, classEntry, identity) ?: return unavailable()
-            if (fresh.none { it.isPublicStatic && it.descriptor == identity.descriptor }) return unavailable()
+            if (fresh.none { Modifier.isPublic(it.modifiers) && it.descriptor == identity.descriptor }) return unavailable()
             val warm = visibleOwnedOutputs.mapNotNull { signatures(it, classEntry, identity) }
             if (warm.size > 1) return ambiguous()
             if (warm.singleOrNull()?.let { it != fresh } == true) {
@@ -120,6 +151,6 @@ internal object KotlinUpstreamJavaDefinition {
     )
 
     private fun unavailable() = KotlinUpstreamDefinition.Refused(
-        "kotlin.upstreamDefinitionUnavailable", "No exact public static method could be verified in the declared upstream Java sources",
+        "kotlin.upstreamDefinitionUnavailable", "No exact public method could be verified in the declared upstream Java sources",
     )
 }

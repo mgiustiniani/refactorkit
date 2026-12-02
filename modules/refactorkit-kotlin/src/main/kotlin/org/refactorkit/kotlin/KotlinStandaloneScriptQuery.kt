@@ -23,6 +23,9 @@ import java.util.jar.JarFile
 object KotlinStandaloneScriptQuery {
     const val METHOD = "kotlin.script.query"
     const val HOST = "standalone"
+    const val GRADLE_FORMAT_HOST = "gradle-kotlin-dsl"
+    const val FORMAT_CAPABILITY = "editorBufferFormat"
+    const val FORMAT_ANALYSIS_MODE = "ktlint-kotlin-syntax"
     const val ANALYSIS_MODE = "k2-psi-frontend-only"
     private const val MAX_SOURCE_BYTES = 256 * 1024
     private val digestPattern = Regex("[0-9a-f]{64}")
@@ -36,16 +39,17 @@ object KotlinStandaloneScriptQuery {
     enum class Kind(val wire: String, val needsPosition: Boolean = false) {
         DIAGNOSTICS("diagnostics"), DEFINITION("definition", true), OUTLINE("outline"), HOVER("hover", true),
         COMPLETION("completion", true), SIGNATURE_HELP("signatureHelp", true), REFERENCES("references", true),
-        CALL_HIERARCHY("callHierarchy", true), IMPLEMENTATIONS("implementations", true), TYPE_HIERARCHY("typeHierarchy", true);
+        CALL_HIERARCHY("callHierarchy", true), IMPLEMENTATIONS("implementations", true), TYPE_HIERARCHY("typeHierarchy", true),
+        FORMAT("format");
 
         val isCallAssist: Boolean get() = this == COMPLETION || this == SIGNATURE_HELP
         val isCallSearch: Boolean get() = this == REFERENCES || this == CALL_HIERARCHY
         val isTypeNavigation: Boolean get() = this == IMPLEMENTATIONS || this == TYPE_HIERARCHY
     }
 
-    data class OutlineSymbol(val name: String, val kind: String, val range: SourceRange)
+    data class OutlineSymbol(val name: String, val kind: String, val range: SourceRange, val containerRange: SourceRange?)
     data class Hover(val text: String, val range: SourceRange)
-    data class Completion(val label: String, val detail: String, val insertText: String, val replacementRange: SourceRange)
+    data class Completion(val label: String, val detail: String, val insertText: String, val replacementRange: SourceRange, val symbolKind: String)
     data class ParameterLabel(val start: Int, val end: Int)
     data class Signature(val label: String, val parameters: List<ParameterLabel>, val activeParameter: Int?)
 
@@ -57,13 +61,26 @@ object KotlinStandaloneScriptQuery {
         val direction: Direction? = null,
         val typeDirection: TypeDirection = TypeDirection.BOTH,
     )
-    data class References(val locations: List<SourceLocation>, val total: Int)
+    enum class ReferenceCoverage(val wire: String) {
+        DIRECT_CALLS("same-script-kotlin-direct-calls"),
+        PROPERTY_ACCESSES("same-script-kotlin-property-accesses"),
+        TYPE_REFERENCES("same-script-kotlin-type-references"),
+    }
+    data class References(
+        val locations: List<SourceLocation>,
+        val callableReferences: Set<SourceRange>,
+        val total: Int,
+        val coverage: ReferenceCoverage,
+    )
     data class ScriptSymbol(val name: String, val location: SourceLocation)
     data class CallGroup(val method: ScriptSymbol, val callSites: List<SourceLocation>)
     data class CallHierarchy(val root: ScriptSymbol, val groups: List<CallGroup>, val total: Int)
     data class TypeItem(val relation: String, val symbol: ScriptSymbol)
     data class TypeNavigation(val root: ScriptSymbol, val items: List<TypeItem>, val total: Int)
-    private enum class TypeShape(val wire: String) { INTERFACE("interface"), CONCRETE("concrete"), ABSTRACT("abstract") }
+    private enum class TypeShape(val wire: String, val declarationKind: String, val concrete: Boolean = false) {
+        INTERFACE("interface", "interface"), CONCRETE("concrete", "class", true),
+        ABSTRACT("abstract", "class"), OBJECT("object", "object", true),
+    }
     private data class TypeEdge(val child: SourceRange, val parent: SourceRange, val use: SourceRange)
     private data class CallEdge(val caller: SourceRange, val callee: SourceRange, val site: SourceRange)
     private val sourceOrder = compareBy<SourceRange>({ it.start.line }, { it.start.character }, { it.end.line }, { it.end.character })
@@ -79,6 +96,8 @@ object KotlinStandaloneScriptQuery {
         val draft: Draft? = null,
         val search: SearchOptions = SearchOptions(),
         val includeTypes: Boolean = false,
+        val includeNestedTypes: Boolean = false,
+        val includeOverloads: Boolean = false,
     )
 
     data class Draft(
@@ -107,26 +126,43 @@ object KotlinStandaloneScriptQuery {
             val truncated: Boolean = false,
             val hover: Hover? = null,
             val completions: List<Completion> = emptyList(),
-            val signature: Signature? = null,
+            val signatures: List<Signature> = emptyList(),
             val references: References? = null,
             val callHierarchy: CallHierarchy? = null,
             val typeNavigation: TypeNavigation? = null,
             val definitionTargetKind: String? = null,
+            val formattedText: String? = null,
         ) : Result
         data class Refused(val code: String, val message: String) : Result
     }
 
-    fun read(snapshot: ProjectSnapshot, request: Request, cancellation: SemanticCancellationToken): Result {
+    sealed interface FormatOutcome {
+        data class Verified(val text: String, val provenanceHash: String) : FormatOutcome
+        data class Refused(val code: String, val message: String) : FormatOutcome
+    }
+
+    fun read(
+        snapshot: ProjectSnapshot,
+        request: Request,
+        cancellation: SemanticCancellationToken,
+        format: ((String, KotlinSemanticToolchain) -> FormatOutcome)? = null,
+    ): Result {
         if (cancellation.isCancellationRequested()) return cancelled()
         if (!digestPattern.matches(request.expectedSnapshotHash) || !digestPattern.matches(request.contentSha256) ||
             snapshot.hash != request.expectedSnapshotHash
         ) return stale()
         val name = request.path.fileName?.toString().orEmpty()
-        if (name.endsWith(".gradle.kts") || request.host.startsWith("gradle")) return Result.Refused(
+        val formatting = request.kind == Kind.FORMAT && format != null && request.draft != null
+        val gradle = name.endsWith(".gradle.kts")
+        val gradleFormatting = formatting && gradle && request.host == GRADLE_FORMAT_HOST
+        if (!gradleFormatting && (gradle || request.host.startsWith("gradle"))) return Result.Refused(
             "kotlin.scriptGradleDslUnsupported", "Gradle Kotlin DSL requires its own evaluated host model",
         )
-        if (request.host != HOST || !name.endsWith(".kts") || name.endsWith(".main.kts")) return Result.Refused(
+        if ((!gradleFormatting && request.host != HOST) || !name.endsWith(".kts") || name.endsWith(".main.kts")) return Result.Refused(
             "kotlin.scriptHostUnsupported", "The standard standalone Kotlin script host is required",
+        )
+        if (request.kind == Kind.FORMAT && !formatting) return Result.Refused(
+            "kotlin.scriptOverlayScopeUnsupported", "Script formatting requires a single versioned editor buffer",
         )
         val source = snapshot.trackedFiles.singleOrNull {
             it.path.normalize() == request.path && it.languageId in setOf("kotlin", "java-safe-delete-text")
@@ -164,6 +200,22 @@ object KotlinStandaloneScriptQuery {
             ?: return toolchainUnavailable()
         val toolchain = discovery.toolchain
         if (!qualifiedCompilerClasspath(toolchain)) return toolchainUnavailable()
+        if (format != null && formatting) {
+            if (cancellation.isCancellationRequested()) return cancelled()
+            val outcome = format(content, toolchain)
+            if (cancellation.isCancellationRequested()) return cancelled()
+            if (!matchesDisk(snapshot, request)) return stale()
+            return when (outcome) {
+                is FormatOutcome.Refused -> Result.Refused(outcome.code, outcome.message)
+                is FormatOutcome.Verified -> {
+                    val authority = checkNotNull(draftAuthority)
+                    val proof = listOf(FORMAT_ANALYSIS_MODE, request.host, request.path.toString(), snapshot.hash,
+                        request.contentSha256, authority.overlayHash, toolchain.provenance.projectionHash, outcome.provenanceHash)
+                    Result.Ready(hash(proof.joinToString("\u0000").toByteArray(Charsets.UTF_8)), emptyList(), null,
+                        draftAuthority = authority, formattedText = outcome.text)
+                }
+            }
+        }
         val stdlib = compilerJar(toolchain, "kotlin-stdlib-2.0.21.jar") ?: return toolchainUnavailable()
         val scriptRuntime = compilerJar(toolchain, "kotlin-script-runtime-2.0.21.jar") ?: return toolchainUnavailable()
         val jdkModules = toolchain.jdkHome.resolve("lib/modules")
@@ -182,10 +234,16 @@ object KotlinStandaloneScriptQuery {
                 val file = overlay.toOverlayPath(request.path) ?: return unavailable()
                 val compiler = KotlinCompilerDiagnostics(toolchain, KotlinCompilerDiagnostics.REQUEST_TIMEOUT_MILLIS,
                     KotlinStandaloneScriptBridgeMain::class.java)
-                val workerKind = if (request.kind == Kind.OUTLINE && request.includeTypes) "outlineTypes" else request.kind.wire
+                val workerKind = when {
+                    request.kind == Kind.OUTLINE && request.includeNestedTypes -> "outlineNestedTypes"
+                    request.kind == Kind.OUTLINE && request.includeTypes -> "outlineTypes"
+                    request.kind == Kind.SIGNATURE_HELP && request.includeOverloads -> "signatureHelpOverloads"
+                    else -> request.kind.wire
+                }
                 val arguments = listOf(file, toolchain.jdkHome, stdlib, scriptRuntime).map(Path::toString) + workerKind
                 val payload = compiler.standaloneScriptWorker(contextHash, overlay,
-                    if (request.kind.isCallAssist) arguments + requireNotNull(selected).toString() else arguments, cancellation)
+                    if (request.kind.isCallAssist || request.kind.isTypeNavigation) arguments + requireNotNull(selected).toString()
+                    else arguments, cancellation)
                 if (cancellation.isCancellationRequested()) return cancelled()
                 if (payload == null || overlay.verifySourcesUnchanged().isNotEmpty()) return unavailable()
                 parse(payload, contextHash, logicalText, request, selected)
@@ -220,19 +278,22 @@ object KotlinStandaloneScriptQuery {
             else -> return unavailable()
         }
         if (request.kind.isCallAssist) {
-            return parseCallAssist(lines.drop(1), contextHash, text, request.kind, requireNotNull(selected))
+            return parseCallAssist(lines.drop(1), contextHash, text, request, requireNotNull(selected))
         }
         val diagnostics = mutableListOf<ScriptDiagnostic>()
         val destinations = mutableSetOf<SourceLocation>()
         val typeDestinations = mutableSetOf<Pair<SourceLocation, String>>()
         val declarations = mutableSetOf<SourceRange>()
-        val calls = mutableMapOf<SourceRange, MutableSet<SourceRange>>()
+        val propertyDeclarations = mutableSetOf<SourceRange>()
+        val uses = mutableMapOf<SourceRange, MutableSet<SourceRange>>()
+        val callableReferences = mutableMapOf<SourceRange, MutableSet<SourceRange>>()
         val edges = mutableSetOf<CallEdge>()
         val types = mutableMapOf<SourceRange, TypeShape>()
         val inheritance = mutableSetOf<TypeEdge>()
-        val symbols = mutableListOf<OutlineSymbol>()
+        val symbols = linkedMapOf<Int, OutlineSymbol>()
         val hovers = mutableSetOf<Pair<SourceRange, Hover>>()
         var truncated = false
+        var typeEvidenceLimited = false
         for (row in lines.drop(1)) {
             val fields = row.split('\t')
             when {
@@ -253,19 +314,27 @@ object KotlinStandaloneScriptQuery {
                     if (start == end || declaration.start == declaration.end) return unavailable()
                     if (selected in start until end) destinations += SourceLocation(request.path, declaration)
                 }
-                fields.size == 6 && fields[0] == "K" && request.kind == Kind.DEFINITION && selected != null -> {
+                fields.size == 6 && fields[0] == "K" &&
+                    (request.kind == Kind.DEFINITION || request.kind == Kind.REFERENCES || request.kind.isTypeNavigation) &&
+                    selected != null -> {
                     val use = range(text, fields[1], fields[2]) ?: return unavailable()
                     val declaration = range(text, fields[3], fields[4]) ?: return unavailable()
-                    val kind = fields[5].takeIf { it == "class" || it == "interface" } ?: return unavailable()
+                    val kind = fields[5].takeIf { it in setOf("class", "interface", "object") } ?: return unavailable()
                     if (use.start == use.end || declaration.start == declaration.end) return unavailable()
-                    if (selected in fields[1].toInt() until fields[2].toInt()) {
+                    if (request.kind != Kind.DEFINITION) {
+                        val type = types[declaration] ?: return unavailable()
+                        if (type.declarationKind != kind) return unavailable()
+                        if (request.kind.isTypeNavigation && selected !in fields[1].toInt() until fields[2].toInt()) return unavailable()
+                        uses.getOrPut(declaration, ::mutableSetOf) += use
+                    } else if (selected in fields[1].toInt() until fields[2].toInt()) {
                         typeDestinations += SourceLocation(request.path, declaration) to kind
                     }
                 }
-                fields.size == 4 && fields[0] == "Y" && request.kind.isTypeNavigation -> {
+                fields.size == 4 && fields[0] == "Y" &&
+                    (request.kind.isTypeNavigation || request.kind == Kind.REFERENCES) -> {
                     val name = range(text, fields[1], fields[2]) ?: return unavailable()
                     val shape = TypeShape.entries.singleOrNull { it.wire == fields[3] } ?: return unavailable()
-                    if (name.start == name.end || types.put(name, shape) != null) return unavailable()
+                    if (typeEvidenceLimited || name.start == name.end || types.put(name, shape) != null) return unavailable()
                 }
                 fields.size == 7 && fields[0] == "E" && request.kind.isTypeNavigation -> {
                     val child = range(text, fields[1], fields[2]) ?: return unavailable()
@@ -274,17 +343,20 @@ object KotlinStandaloneScriptQuery {
                     if (use.start == use.end) return unavailable()
                     inheritance += TypeEdge(child, parent, use)
                 }
-                fields.size == 3 && fields[0] == "N" && request.kind.isCallSearch -> {
+                fields.size == 3 && (fields[0] == "N" && request.kind.isCallSearch ||
+                    fields[0] == "P" && request.kind == Kind.REFERENCES) -> {
                     val declaration = range(text, fields[1], fields[2]) ?: return unavailable()
                     if (declaration.start == declaration.end) return unavailable()
                     declarations += declaration
+                    if (fields[0] == "P") propertyDeclarations += declaration
                 }
-                fields[0] == "B" && request.kind.isCallSearch &&
+                (fields[0] == "B" && request.kind.isCallSearch || fields[0] == "R" && request.kind == Kind.REFERENCES) &&
                     (fields.size == 5 || fields.size == 7 && request.kind == Kind.CALL_HIERARCHY) -> {
                     val use = range(text, fields[1], fields[2]) ?: return unavailable()
                     val declaration = range(text, fields[3], fields[4]) ?: return unavailable()
                     if (use.start == use.end || declaration.start == declaration.end) return unavailable()
-                    calls.getOrPut(declaration, ::mutableSetOf) += use
+                    uses.getOrPut(declaration, ::mutableSetOf) += use
+                    if (fields[0] == "R") callableReferences.getOrPut(declaration, ::mutableSetOf) += use
                     if (fields.size == 7) {
                         val caller = range(text, fields[5], fields[6]) ?: return unavailable()
                         edges += CallEdge(caller, declaration, use)
@@ -303,16 +375,26 @@ object KotlinStandaloneScriptQuery {
                         hovers += declaration to Hover(signature, use)
                     }
                 }
-                fields.size == 4 && fields[0] == "S" && request.kind == Kind.OUTLINE && !truncated -> {
+                fields[0] == "S" && request.kind == Kind.OUTLINE && !truncated &&
+                    (fields.size == 4 || fields.size == 5 && request.includeNestedTypes) -> {
                     val kind = fields[1].takeIf {
-                        it == "function" || it == "property" || request.includeTypes && (it == "class" || it == "interface")
+                        it == "function" || it == "property" || request.includeTypes && (it == "class" || it == "interface") ||
+                            request.includeNestedTypes && it == "object"
                     } ?: return unavailable()
                     val symbolRange = range(text, fields[2], fields[3]) ?: return unavailable()
-                    val name = text.substring(fields[2].toInt(), fields[3].toInt()).takeIf(String::isNotEmpty)
-                        ?: return unavailable()
-                    symbols += OutlineSymbol(name, kind, symbolRange)
+                    val offset = fields[2].toInt()
+                    val name = text.substring(offset, fields[3].toInt()).takeIf(String::isNotEmpty) ?: return unavailable()
+                    val container = if (fields.size == 5) {
+                        if (kind == "function" || kind == "property") return unavailable()
+                        symbols[fields[4].toIntOrNull()]?.takeIf { it.kind in setOf("class", "interface", "object") }
+                            ?.range ?: return unavailable()
+                    } else null
+                    if (symbols.keys.lastOrNull()?.let { it >= offset } == true) return unavailable()
+                    symbols[offset] = OutlineSymbol(name, kind, symbolRange, container)
                 }
                 row == "T" && request.kind == Kind.OUTLINE && !truncated -> truncated = true
+                row == "L" && request.kind == Kind.REFERENCES && !typeEvidenceLimited && types.isEmpty() ->
+                    typeEvidenceLimited = true
                 else -> return unavailable()
             }
         }
@@ -320,26 +402,34 @@ object KotlinStandaloneScriptQuery {
             if (diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return Result.Refused(
                 "kotlin.scriptOutlineUnavailable", "The standalone script has frontend errors",
             )
-            return Result.Ready(contextHash, emptyList(), null, symbols = symbols, truncated = truncated)
+            return Result.Ready(contextHash, emptyList(), null, symbols = symbols.values.toList(), truncated = truncated)
         }
         if (request.kind.isTypeNavigation) {
             if (diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return bindingUnavailable(request.kind)
-            return buildTypeNavigation(contextHash, text, request, requireNotNull(selected), types, inheritance)
+            return buildTypeNavigation(contextHash, text, request, requireNotNull(selected), types, inheritance, uses.keys)
         }
         if (request.kind.isCallSearch) {
             if (diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return bindingUnavailable(request.kind)
-            if (!declarations.containsAll(calls.keys) || edges.any { it.caller !in declarations }) return unavailable()
+            val candidates = declarations + types.keys
+            if (!candidates.containsAll(uses.keys) || edges.any { it.caller !in declarations }) return unavailable()
             val cursor = requireNotNull(selected)
             fun SourceRange.containsCursor() = cursor in
                 TextEdits.offsetOf(text, start) until TextEdits.offsetOf(text, end)
-            val declaration = declarations.singleOrNull { candidate ->
-                candidate.containsCursor() || calls[candidate].orEmpty().any { it.containsCursor() }
-            } ?: return bindingUnavailable(request.kind)
+            val declaration = candidates.singleOrNull { candidate ->
+                candidate.containsCursor() || uses[candidate].orEmpty().any { it.containsCursor() }
+            } ?: return if (typeEvidenceLimited) {
+                Result.Refused("kotlin.scriptEvidenceLimit", "The script type reference evidence exceeds its limit")
+            } else bindingUnavailable(request.kind)
             if (request.kind == Kind.CALL_HIERARCHY) return buildCallHierarchy(contextHash, text, request, declaration, edges)
-            val ranges = calls[declaration].orEmpty().toMutableSet()
+            val ranges = uses[declaration].orEmpty().toMutableSet()
             if (request.search.includeDeclaration) ranges += declaration
             val listed = ranges.sortedWith(sourceOrder).take(request.search.limit).map { SourceLocation(request.path, it) }
-            return Result.Ready(contextHash, emptyList(), null, references = References(listed, ranges.size))
+            val coverage = when (declaration) {
+                in types -> ReferenceCoverage.TYPE_REFERENCES
+                in propertyDeclarations -> ReferenceCoverage.PROPERTY_ACCESSES
+                else -> ReferenceCoverage.DIRECT_CALLS
+            }
+            return Result.Ready(contextHash, emptyList(), null, references = References(listed, callableReferences[declaration].orEmpty(), ranges.size, coverage))
         }
         if (request.kind == Kind.HOVER) {
             if (diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return bindingUnavailable(request.kind)
@@ -360,10 +450,12 @@ object KotlinStandaloneScriptQuery {
         cursor: Int,
         types: Map<SourceRange, TypeShape>,
         edges: Set<TypeEdge>,
+        selectedTypeUses: Set<SourceRange>,
     ): Result {
         if (edges.any { it.child !in types || it.parent !in types }) return unavailable()
         fun SourceRange.containsCursor() = cursor in TextEdits.offsetOf(text, start) until TextEdits.offsetOf(text, end)
-        val candidates = types.keys.filter { it.containsCursor() } + edges.filter { it.use.containsCursor() }.map(TypeEdge::parent)
+        val candidates = selectedTypeUses + types.keys.filter { it.containsCursor() } +
+            edges.filter { it.use.containsCursor() }.map(TypeEdge::parent)
         val root = candidates.distinct().singleOrNull() ?: return bindingUnavailable(request.kind)
         val parents = edges.groupBy(TypeEdge::child)
         val children = edges.groupBy(TypeEdge::parent)
@@ -383,7 +475,7 @@ object KotlinStandaloneScriptQuery {
 
         val related = if (request.kind == Kind.IMPLEMENTATIONS) {
             if (types[root] != TypeShape.INTERFACE) return bindingUnavailable(request.kind)
-            items("concreteType", children[root].orEmpty().map(TypeEdge::child).distinct().filter { types[it] == TypeShape.CONCRETE })
+            items("concreteType", children[root].orEmpty().map(TypeEdge::child).distinct().filter { types[it]?.concrete == true })
         } else buildList {
             if (request.search.typeDirection != TypeDirection.SUBTYPES) {
                 addAll(items("supertype", descendants { parents[it].orEmpty().map(TypeEdge::parent) }))
@@ -422,36 +514,57 @@ object KotlinStandaloneScriptQuery {
         return Result.Ready(contextHash, emptyList(), null, callHierarchy = CallHierarchy(scriptSymbol(text, request.path, declaration), items, groups.size))
     }
 
-    private fun parseCallAssist(rows: List<String>, contextHash: String, text: String, kind: Kind, selected: Int): Result {
-        if (kind == Kind.COMPLETION) {
+    private fun parseCallAssist(rows: List<String>, contextHash: String, text: String, request: Request, selected: Int): Result {
+        if (request.kind == Kind.COMPLETION) {
             if (rows.size > 8) return unavailable()
             val items = rows.map { row ->
                 val fields = row.split('\t')
-                if (fields.size != 6 || fields[0] != "C" || fields[2].toIntOrNull() != selected) return unavailable()
+                if (fields.size != 7 || fields[0] != "C" || fields[2].toIntOrNull() != selected) return unavailable()
                 val replacement = range(text, fields[1], fields[2]) ?: return unavailable()
                 val prefix = text.substring(fields[1].toInt(), selected)
                 val name = fields[3]
                 val insertion = fields[5]
-                if (prefix.isEmpty() || !name.startsWith(prefix) || insertion != name && insertion != "$name()") return unavailable()
+                val symbolKind = fields[6].takeIf { it in setOf("function", "constructor", "property", "parameter") }
+                    ?: return unavailable()
+                val allowedInsertion = insertion == name ||
+                    (symbolKind == "parameter" && insertion == "$name = ") ||
+                    (symbolKind in setOf("function", "constructor") && insertion == "$name()")
+                if (prefix.isEmpty()) {
+                    val anchored = if (symbolKind == "parameter") {
+                        val preceding = text.substring(0, selected).trimEnd().lastOrNull()
+                        insertion == "$name = " && (preceding == '(' || preceding == ',')
+                    } else text.getOrNull(selected - 1) == '.'
+                    if (!anchored) return unavailable()
+                }
+                if (!name.startsWith(prefix) || !allowedInsertion) return unavailable()
                 val detail = decodeLabel(fields[4]) ?: return unavailable()
-                Completion(name, detail, insertion, replacement)
+                Completion(name, detail, insertion, replacement, symbolKind)
             }
             if (items.distinctBy(Completion::label).size != items.size) return unavailable()
             return Result.Ready(contextHash, emptyList(), null, completions = items)
         }
-        val fields = rows.singleOrNull()?.split('\t') ?: return unavailable()
-        if (fields.size !in 3..131 || fields[0] != "P" || fields.size % 2 != 1) return unavailable()
-        val active = fields[1].toIntOrNull() ?: return unavailable()
-        val label = decodeLabel(fields[2]) ?: return unavailable()
+        val maximum = if (request.includeOverloads) 8 else 1
+        if (rows.size !in 1..maximum) return unavailable()
+        val signatures = rows.map { parseSignature(it) ?: return unavailable() }
+        if (signatures.distinctBy(Signature::label).size != signatures.size ||
+            signatures.size > 1 && signatures.any { it.activeParameter == null }) return unavailable()
+        return Result.Ready(contextHash, emptyList(), null, signatures = signatures)
+    }
+
+    private fun parseSignature(row: String): Signature? {
+        val fields = row.split('\t')
+        if (fields.size !in 3..131 || fields[0] != "P" || fields.size % 2 != 1) return null
+        val active = fields[1].toIntOrNull() ?: return null
+        val label = decodeLabel(fields[2]) ?: return null
         val parameters = fields.drop(3).chunked(2).map { (first, second) ->
-            val start = first.toIntOrNull()?.takeIf { it in 0 until label.length } ?: return unavailable()
-            val end = second.toIntOrNull()?.takeIf { it in (start + 1)..label.length } ?: return unavailable()
+            val start = first.toIntOrNull()?.takeIf { it in 0 until label.length } ?: return null
+            val end = second.toIntOrNull()?.takeIf { it in (start + 1)..label.length } ?: return null
             ParameterLabel(start, end)
         }
         if (parameters.zipWithNext().any { (left, right) -> left.end >= right.start } ||
             (if (parameters.isEmpty()) active != -1 else active !in parameters.indices)
-        ) return unavailable()
-        return Result.Ready(contextHash, emptyList(), null, signature = Signature(label, parameters, active.takeIf { it >= 0 }))
+        ) return null
+        return Signature(label, parameters, active.takeIf { it >= 0 })
     }
 
     private fun decodeLabel(value: String): String? = runCatching { Base64.getDecoder().decode(value).toString(Charsets.UTF_8) }
@@ -515,8 +628,8 @@ object KotlinStandaloneScriptQuery {
         Kind.HOVER -> Result.Refused("kotlin.scriptHoverUnavailable", "No unique local binding was proven for this script position")
         Kind.COMPLETION -> Result.Refused("kotlin.scriptCompletionUnavailable", "No qualified local function prefix was found at this position")
         Kind.SIGNATURE_HELP -> Result.Refused("kotlin.scriptSignatureHelpUnavailable", "No unique local positional call was proven at this position")
-        Kind.REFERENCES -> Result.Refused("kotlin.scriptReferencesUnavailable", "No unique local script function was proven at this position")
-        Kind.CALL_HIERARCHY -> Result.Refused("kotlin.scriptCallHierarchyUnavailable", "No unique local script function was proven at this position")
+        Kind.REFERENCES -> Result.Refused("kotlin.scriptReferencesUnavailable", "No unique script function, property or type was proven at this position")
+        Kind.CALL_HIERARCHY -> Result.Refused("kotlin.scriptCallHierarchyUnavailable", "No unique script function, property or type was proven at this position")
         Kind.IMPLEMENTATIONS -> Result.Refused("kotlin.scriptImplementationsUnavailable", "No qualified script interface was proven at this position")
         Kind.TYPE_HIERARCHY -> Result.Refused("kotlin.scriptTypeHierarchyUnavailable", "No qualified script type was proven at this position")
         else -> definitionUnavailable()

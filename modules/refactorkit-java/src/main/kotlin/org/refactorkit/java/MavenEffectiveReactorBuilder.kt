@@ -185,7 +185,9 @@ internal data class MavenModuleModel(
     val mainMissingArtifactEvidence: List<MavenMissingArtifactEvidence>,
     val testMissingArtifactEvidence: List<MavenMissingArtifactEvidence>,
     val testGeneratedPathHints: Set<String>,
+    val ordinaryReactorCompileDependencies: Boolean = false,
     val kotlinPluginConfigured: Boolean = false,
+    val kotlinTestUsesMainFriendPath: Boolean = false,
     val kotlinJvmTarget: String? = null,
     val kotlinTargetJdk: String? = null,
     val kotlinCompilerPlugins: List<String> = emptyList(),
@@ -1002,7 +1004,15 @@ internal class MavenEffectiveReactorBuilder(
                 .filter { plugin -> plugin.executions.any { it.phase?.contains("test", ignoreCase = true) == true } }
                 .map { it.artifactId.removeSuffix("-maven-plugin").removeSuffix("-plugin") }
                 .filter(String::isNotBlank).toSet(),
+            ordinaryReactorCompileDependencies = mainReactorDirect.filter {
+                it.coordinate() in reactorCoordinates
+            }.all {
+                isReactorSourceDependency(it) && it.scope.normalizedScope() == "compile" && !it.isOptional && it.exclusions.isEmpty()
+            } && model.dependencyManagement?.dependencies.orEmpty().none { dependency ->
+                reactorCoordinates.any { it.groupId == dependency.groupId && it.artifactId == dependency.artifactId }
+            } && reactorCoordinates.groupBy { it.ga() }.values.all { it.size == 1 },
             kotlinPluginConfigured = kotlinPlugin(model) != null,
+            kotlinTestUsesMainFriendPath = kotlinTestUsesMainFriendPath(model),
             kotlinJvmTarget = kotlinJvmTarget(model),
             kotlinTargetJdk = kotlinTargetJdk(model),
             kotlinCompilerPlugins = kotlinCompilerPlugins(model),
@@ -1060,6 +1070,15 @@ internal class MavenEffectiveReactorBuilder(
 
     private fun kotlinPlugin(model: Model) = model.build?.plugins.orEmpty().firstOrNull { plugin ->
         plugin.artifactId == "kotlin-maven-plugin" && plugin.groupId in setOf(null, "org.jetbrains.kotlin")
+    }
+
+    private fun kotlinTestUsesMainFriendPath(model: Model): Boolean {
+        val plugin = kotlinPlugin(model) ?: return false
+        // Kotlin Maven 2.0.21 test-compile passes its production output to K2 as a friend.
+        if (plugin.version != "2.0.21" || plugin.executions.count { "test-compile" in it.goals } != 1) return false
+        return kotlinConfigurations(model).none { configuration ->
+            configuration.children.any { it.name in setOf("output", "outputDirectory", "friendPaths", "args") }
+        }
     }
 
     private fun kotlinJvmTarget(model: Model): String? = kotlinConfigurations(model).firstNotNullOfOrNull { configuration ->

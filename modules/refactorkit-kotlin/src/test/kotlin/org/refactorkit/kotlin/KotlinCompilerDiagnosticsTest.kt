@@ -13,6 +13,7 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -205,6 +206,29 @@ class KotlinCompilerDiagnosticsTest {
         assertTrue(shifted.usages.first().location.range.start.line > result.usages.first().location.range.start.line)
         assertTrue(shifted.index.symbols.single { it.name == "Holder" }.location.range.start.line >
             result.index.symbols.single { it.name == "Holder" }.location.range.start.line)
+    }
+
+    @Test
+    fun compiledKotlinExtensionExposesNamedArgumentsInDeclarationOrder() {
+        val expression = """fun example(): String = "😀".padStart(padChar = '0', length = 3)"""
+        val root = project(expression + "\n")
+        val toolchain = toolchain(root)
+        val snapshot = KotlinJvmBuildModelIntegration.attach(JavaProjectScanner().scan(root), toolchain)
+
+        val result = assertIs<KotlinCompilerDiagnosticsResult.Available>(
+            KotlinCompilerDiagnostics(toolchain)
+                .withSavedNavigation(KotlinCompilerSavedNavigation.SIGNATURE_HELP)
+                .analyze(snapshot),
+        )
+
+        assertNull(result.symbolFailure)
+        val call = result.signatureCalls.single { it.signature.label.startsWith("fun padStart(") }
+        assertEquals("fun padStart(length: Int, padChar: Char = …): String", call.signature.label)
+        assertEquals(listOf(1, 0), call.arguments.map { it.ordinal })
+        assertEquals(expression.indexOf("padChar"), call.arguments.first().range.start.character)
+        assertNull(call.javaIdentity)
+        assertEquals(expression + "\n", root.resolve("src/main/kotlin/fixture/Broken.kt").readText()
+            .substringAfter("package fixture\n"))
     }
 
     @Test
@@ -828,7 +852,10 @@ class KotlinCompilerDiagnosticsTest {
             import kotlin.jvm.JvmName
             data class DataShape(val value: Int)
             sealed class SealedShape
+            sealed interface SealedContract
+            data class ContractValue(val value: Int) : SealedContract
             @JvmInline value class ValueShape(val value: Int)
+            val valueShape: ValueShape = ValueShape(7)
             suspend fun suspendedShape(): Int = 1
             fun String.extensionShape(): Int = 2
             @JvmName("binaryNamedShape") fun sourceNamedShape(): Int = 3
@@ -844,7 +871,11 @@ class KotlinCompilerDiagnosticsTest {
 
         assertTrue(evidence("DataShape", org.refactorkit.core.Symbol.Kind.CLASS).isDataClass)
         assertTrue(evidence("SealedShape", org.refactorkit.core.Symbol.Kind.CLASS).isSealedClass)
+        assertTrue(evidence("SealedContract", org.refactorkit.core.Symbol.Kind.INTERFACE).isSealedClass)
         assertTrue(evidence("ValueShape", org.refactorkit.core.Symbol.Kind.CLASS).isValueClass)
+        val valueShape = result.index.symbols.single { it.name == "ValueShape" && it.kind == org.refactorkit.core.Symbol.Kind.CLASS }
+        assertEquals(2, result.usages.count { it.targetId == valueShape.id })
+        assertTrue(result.index.symbols.none { it.name == "ValueShape" && it.kind == org.refactorkit.core.Symbol.Kind.CONSTRUCTOR })
         assertTrue(evidence("suspendedShape", org.refactorkit.core.Symbol.Kind.FUNCTION).isSuspendFunction)
         assertTrue(evidence("extensionShape", org.refactorkit.core.Symbol.Kind.FUNCTION).hasExtensionReceiver)
         assertTrue(evidence("sourceNamedShape", org.refactorkit.core.Symbol.Kind.FUNCTION).hasJvmNameEffect)
@@ -859,6 +890,203 @@ class KotlinCompilerDiagnosticsTest {
             KotlinCompilerDiagnostics(delegatedToolchain).analyzeSymbols(delegatedSnapshot),
         )
         assertEquals("kotlin.symbolDelegatedPropertyUnsupported", delegated.reason.code)
+    }
+
+    @Test
+    fun delegatedPropertyNavigationUsesTheGetterTypeAndPreservesOtherBindings() {
+        val root = project("""
+            val /* 😀 */ score by lazy { 42 }
+            object Other { var other: Int by kotlin.properties.Delegates.notNull() }
+            fun selection(): Int = score
+            fun ordinary(): Int = selection()
+            fun readOther(): Int = Other.other
+            class Host { companion object { var unsupportedValue: Int by kotlin.properties.Delegates.notNull() } }
+            fun unsupported(): Int = Host.unsupportedValue
+        """.trimIndent())
+        val compilerToolchain = toolchain(root)
+        val snapshot = KotlinJvmBuildModelIntegration.attach(JavaProjectScanner().scan(root), compilerToolchain)
+        val compiler = KotlinCompilerDiagnostics(compilerToolchain)
+        val strict = assertIs<KotlinCompilerSymbolsResult.Refused>(compiler.analyzeSymbols(snapshot))
+        assertEquals("kotlin.symbolDelegatedPropertyUnsupported", strict.reason.code)
+
+        val navigation = compiler.withPropertyNavigation().analyzeSymbols(snapshot)
+        val result = assertIs<KotlinCompilerSymbolsResult.Available>(navigation, navigation.toString())
+        val score = result.index.symbols.single { it.name == "score" }
+        val declaration = result.declarations.getValue(score.id)
+        assertTrue(declaration.isDelegatedProperty)
+        assertEquals("I", declaration.jvmDescriptor)
+        assertEquals("fixture.BrokenKt#property:score:I", declaration.jvmIdentity)
+        assertEquals(13, score.location.range.start.character)
+        assertEquals(1, result.usages.count { it.targetId == score.id })
+        val ordinaryTarget = result.index.symbols.single { it.name == "selection" }
+        assertEquals(1, result.usages.count { it.targetId == ordinaryTarget.id })
+        val other = result.declarations.values.single { it.jvmIdentity == "fixture.Other#property:other:I" }
+        assertTrue(other.isMutableDelegatedProperty)
+        assertEquals(1, result.usages.count { it.targetId == other.id })
+        assertTrue(result.index.symbols.none { it.name == "unsupportedValue" })
+    }
+
+    @Test
+    fun mutableDelegatedPropertyNavigationUsesTheGetterAndSetter() {
+        val root = project("""
+            var /* 😀 */ score: Int by kotlin.properties.Delegates.observable(42) { _, _, _ -> }
+            fun read(): Int = score
+            fun write() { score = 9 }
+            fun update() { score += 1 }
+            fun unqualifiedUpdate() { score *= 2 }
+        """.trimIndent())
+        val compilerToolchain = toolchain(root)
+        val snapshot = KotlinJvmBuildModelIntegration.attach(JavaProjectScanner().scan(root), compilerToolchain)
+        val compiler = KotlinCompilerDiagnostics(compilerToolchain)
+        val strict = assertIs<KotlinCompilerSymbolsResult.Refused>(compiler.analyzeSymbols(snapshot))
+        assertEquals("kotlin.symbolDelegatedPropertyUnsupported", strict.reason.code)
+
+        val navigation = compiler.withPropertyNavigation().analyzeSymbols(snapshot)
+        val result = assertIs<KotlinCompilerSymbolsResult.Available>(navigation, navigation.toString())
+        val score = result.index.symbols.single { it.name == "score" }
+        val declaration = result.declarations.getValue(score.id)
+        assertTrue(declaration.isMutableDelegatedProperty)
+        assertNull(declaration.plainPropertyKind)
+        assertEquals("I", declaration.jvmDescriptor)
+        assertEquals(13, score.location.range.start.character)
+        val accesses = result.usages.filter { it.targetId == score.id }.mapNotNull { it.propertyAccess }
+        assertEquals(listOf(KotlinCompilerPropertyAccess.READ, KotlinCompilerPropertyAccess.WRITE,
+            KotlinCompilerPropertyAccess.READ_WRITE, KotlinCompilerPropertyAccess.UNSUPPORTED), accesses)
+    }
+
+    @Test
+    fun delegatedMembersKeepTheirReceiverAndAccessKind() {
+        val root = project("""
+            class Counter {
+                val /* 😀 */ label: String by lazy { "counter" }
+                var /* 😀 */ score: Int by kotlin.properties.Delegates.observable(7) { _, _, _ -> }
+                fun read(): Int = score
+            }
+            class Other { var score: Int by kotlin.properties.Delegates.notNull() }
+            fun label(counter: Counter): String = counter.label
+            fun write(counter: Counter) { counter.score = 8 }
+            fun increment(counter: Counter) { counter.score++ }
+            fun decoy(other: Other): Int = other.score
+            class Enclosing {
+                object Singleton {
+                    var /* 😀 */ score: Int by kotlin.properties.Delegates.observable(9) { _, _, _ -> }
+                }
+            }
+            fun readSingleton(): Int = Enclosing.Singleton.score
+            fun writeSingleton() { Enclosing.Singleton.score = 10 }
+            fun updateSingleton() { Enclosing.Singleton.score++ }
+        """.trimIndent())
+        val compilerToolchain = toolchain(root)
+        val snapshot = KotlinJvmBuildModelIntegration.attach(JavaProjectScanner().scan(root), compilerToolchain)
+        val compiler = KotlinCompilerDiagnostics(compilerToolchain)
+        val strict = assertIs<KotlinCompilerSymbolsResult.Refused>(compiler.analyzeSymbols(snapshot))
+        assertEquals("kotlin.symbolDelegatedPropertyUnsupported", strict.reason.code)
+
+        val navigation = compiler.withPropertyNavigation().analyzeSymbols(snapshot)
+        val result = assertIs<KotlinCompilerSymbolsResult.Available>(navigation, navigation.toString())
+        val declarations = result.declarations.values.filter { it.isDelegatedProperty }
+        val score = declarations.single { it.jvmIdentity == "fixture.Counter#property:score:I" }
+        assertTrue(score.isMutableDelegatedProperty)
+        assertNull(score.plainPropertyKind)
+        assertEquals(listOf(KotlinCompilerPropertyAccess.READ, KotlinCompilerPropertyAccess.WRITE,
+            KotlinCompilerPropertyAccess.READ_WRITE),
+            result.usages.filter { it.targetId == score.id }.mapNotNull { it.propertyAccess })
+        val other = declarations.single { it.jvmIdentity == "fixture.Other#property:score:I" }
+        assertEquals(1, result.usages.count { it.targetId == other.id })
+        val label = declarations.single { it.jvmIdentity == "fixture.Counter#property:label:Ljava/lang/String;" }
+        assertEquals(1, result.usages.count { it.targetId == label.id })
+        val singleton = declarations.single { it.jvmIdentity == "fixture.Enclosing\$Singleton#property:score:I" }
+        assertTrue(singleton.isMutableDelegatedProperty)
+        assertNull(singleton.plainPropertyKind)
+        assertEquals(listOf(KotlinCompilerPropertyAccess.READ, KotlinCompilerPropertyAccess.WRITE,
+            KotlinCompilerPropertyAccess.READ_WRITE),
+            result.usages.filter { it.targetId == singleton.id }.mapNotNull { it.propertyAccess })
+    }
+
+    @Test
+    fun propertyNavigationBindsImportsPerFileAndRetainsAliasSpelling() {
+        val root = project("""
+            import fixture.score as counter
+            import fixture.label as displayTitle
+            import fixture.spare as idle
+            import fixture.peaceful
+            var /* 😀 */ score: Int by kotlin.properties.Delegates.observable(7) { _, _, _ -> }
+            val label: String = "primary"
+            val spare: Int = 10
+            val peaceful: Int = 11
+            fun read(): Int = /* 😀 */ counter
+            fun write() { counter = 8 }
+            fun update() { counter += 2 }
+            fun labelRead(): String = displayTitle
+        """.trimIndent())
+        val dir = root.resolve("src/main/kotlin/fixture")
+        dir.resolve("Other.kt").writeText("package other\nvar score: Int = 9\n")
+        dir.resolve("OtherAccess.kt").writeText("package fixture\nimport other.score as counter\nfun otherRead() = counter\n")
+        val compilerToolchain = toolchain(root)
+        val snapshot = KotlinJvmBuildModelIntegration.attach(JavaProjectScanner().scan(root), compilerToolchain)
+        val compiler = KotlinCompilerDiagnostics(compilerToolchain)
+        val result = assertIs<KotlinCompilerSymbolsResult.Available>(compiler.withPropertyNavigation().analyzeSymbols(snapshot))
+        val score = result.declarations.values.single { it.jvmIdentity == "fixture.BrokenKt#property:score:I" }
+        val uses = result.usages.filter { it.targetId == score.id && it.propertyAccess != KotlinCompilerPropertyAccess.IMPORT }
+        val imports = result.usages.filter { it.targetId == score.id && it.propertyAccess == KotlinCompilerPropertyAccess.IMPORT }
+        assertEquals(listOf("score".length, "counter".length),
+            imports.map { it.location.range.end.character - it.location.range.start.character })
+        val spare = result.declarations.values.single { it.jvmIdentity == "fixture.BrokenKt#property:spare:I" }
+        val spareBindings = result.usages.filter { it.targetId == spare.id }
+        assertEquals(listOf(KotlinCompilerPropertyAccess.IMPORT, KotlinCompilerPropertyAccess.IMPORT),
+            spareBindings.map { it.propertyAccess })
+        val peaceful = result.declarations.values.single { it.jvmIdentity == "fixture.BrokenKt#property:peaceful:I" }
+        assertEquals(KotlinCompilerPropertyAccess.IMPORT, result.usages.single { it.targetId == peaceful.id }.propertyAccess)
+        assertEquals(listOf(KotlinCompilerPropertyAccess.READ, KotlinCompilerPropertyAccess.WRITE,
+            KotlinCompilerPropertyAccess.READ_WRITE), uses.mapNotNull { it.propertyAccess })
+        assertTrue(uses.all { it.location.path.fileName.toString() == "Broken.kt" })
+        assertTrue(uses.all { it.location.range.end.character - it.location.range.start.character == "counter".length })
+        val label = result.declarations.values.single { it.jvmIdentity == "fixture.BrokenKt#property:label:Ljava/lang/String;" }
+        val labelUse = result.usages.single { it.targetId == label.id && it.propertyAccess != KotlinCompilerPropertyAccess.IMPORT }.location.range
+        assertEquals("displayTitle".length, labelUse.end.character - labelUse.start.character)
+        val other = result.declarations.values.single { it.jvmIdentity == "other.OtherKt#property:score:I" }
+        assertEquals("OtherAccess.kt", result.usages.single { it.targetId == other.id && it.propertyAccess != KotlinCompilerPropertyAccess.IMPORT }.location.path.fileName.toString())
+    }
+
+    @Test
+    fun propertyNavigationDistinguishesCallableReferencesFromAccesses() {
+        val root = project("""
+            var score: Int = 42
+            class Holder(var count: Int)
+            class Other(var count: Int)
+        """.trimIndent())
+        val caller = root.resolve("src/main/kotlin/fixture/Caller.kt")
+        caller.writeText("""
+            package fixture
+            import fixture.score as shownScore
+            fun topReference() = /* 😀 */ ::shownScore
+            fun ordinaryRead() = shownScore
+            fun bound(holder: Holder) = holder::count
+            fun unbound() = Holder::count
+            fun unrelated() = Other::count
+        """.trimIndent())
+        val compilerToolchain = toolchain(root)
+        val snapshot = KotlinJvmBuildModelIntegration.attach(JavaProjectScanner().scan(root), compilerToolchain)
+        val compiler = KotlinCompilerDiagnostics(compilerToolchain)
+        val navigation = assertIs<KotlinCompilerDiagnosticsResult.Available>(compiler.withPropertyNavigation().analyze(snapshot))
+        assertNull(navigation.symbolFailure, "${navigation.diagnostics}")
+        val result = navigation
+        val score = result.declarations.values.single { it.jvmIdentity == "fixture.BrokenKt#property:score:I" }
+        val callable = result.usages.single { it.targetId == score.id && it.propertyAccess == KotlinCompilerPropertyAccess.CALLABLE_REFERENCE }
+        assertEquals("shownScore".length, callable.location.range.end.character - callable.location.range.start.character)
+        assertEquals(1, result.usages.count { it.targetId == score.id && it.propertyAccess == KotlinCompilerPropertyAccess.READ })
+        val holder = result.declarations.values.single { it.jvmIdentity == "fixture.Holder#property:count:I" }
+        val other = result.declarations.values.single { it.jvmIdentity == "fixture.Other#property:count:I" }
+        val callableSites = result.usages.filter { it.propertyAccess == KotlinCompilerPropertyAccess.CALLABLE_REFERENCE }
+        assertEquals(mapOf(score.id to 1, holder.id to 2, other.id to 1), callableSites.groupingBy { it.targetId }.eachCount())
+        val aliasedStrict = assertIs<KotlinCompilerDiagnosticsResult.Available>(compiler.analyze(snapshot))
+        assertEquals("kotlin.usagePropertyAliasUnsupported", aliasedStrict.symbolFailure?.code)
+        caller.writeText(caller.readText().replace("import fixture.score as shownScore\n", "").replace("shownScore", "score"))
+        val plainSnapshot = KotlinJvmBuildModelIntegration.attach(JavaProjectScanner().scan(root), compilerToolchain)
+        val strict = assertIs<KotlinCompilerDiagnosticsResult.Available>(compiler.analyze(plainSnapshot))
+        assertNull(strict.symbolFailure)
+        assertTrue(strict.usages.none { it.propertyAccess == KotlinCompilerPropertyAccess.CALLABLE_REFERENCE })
+        assertEquals(4, strict.callableReferences?.count { it.targetId == null })
     }
 
     @Test

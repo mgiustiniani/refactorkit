@@ -28,6 +28,9 @@ internal object KotlinSavedJvmCompiler {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
         captureInitializerExpressions: Boolean = false,
+        propertyNavigation: Boolean = false,
+        captureOrdinaryCommentRanges: Boolean = false,
+        captureBinaryCallableReferences: Boolean = false,
         action: (KotlinLanguageAdapter) -> T,
     ): Evaluation<T> {
         fun requireActive() {
@@ -38,7 +41,10 @@ internal object KotlinSavedJvmCompiler {
         }
         requireActive()
         val compiler = KotlinCompilerDiagnostics(toolchain).let {
-            if (captureInitializerExpressions) it.withInitializerExpressions() else it
+            val configured = if (captureInitializerExpressions) it.withInitializerExpressions() else it
+            val properties = if (propertyNavigation) configured.withPropertyNavigation() else configured
+            val comments = if (captureOrdinaryCommentRanges) properties.withOrdinaryCommentRanges() else properties
+            if (captureBinaryCallableReferences) comments.withBinaryCallableReferences() else comments
         }
         val java = localJavaSnapshot(context, snapshot, selectionPath)
         if (java.files.isEmpty()) {
@@ -88,8 +94,9 @@ internal object KotlinSavedJvmCompiler {
         kotlinSnapshot: ProjectSnapshot,
         javaSnapshot: ProjectSnapshot,
         canCompile: () -> Boolean,
+        cancellation: SemanticCancellationToken? = null,
         consumer: (Path) -> Unit,
-    ): JavaBootstrap = bootstrapJavaWithKotlinOutput(compiler, kotlinSnapshot, javaSnapshot, canCompile) { java, _ ->
+    ): JavaBootstrap = bootstrapJavaWithKotlinOutput(compiler, kotlinSnapshot, javaSnapshot, canCompile, cancellation) { java, _ ->
         consumer(java)
     }
 
@@ -99,6 +106,7 @@ internal object KotlinSavedJvmCompiler {
         kotlinSnapshot: ProjectSnapshot,
         javaSnapshot: ProjectSnapshot,
         canCompile: () -> Boolean,
+        cancellation: SemanticCancellationToken? = null,
         consumer: (javaJar: Path, kotlinOutput: Path) -> Unit,
     ): JavaBootstrap {
         var java: JavaEphemeralCompilationResult? = null
@@ -107,13 +115,13 @@ internal object KotlinSavedJvmCompiler {
             if (canCompile()) {
                 val module = javaSnapshot.modules.single()
                 val inputs = javaSnapshot.copy(modules = listOf(module.copy(classpathEntries = module.classpathEntries + listOf(kotlinOutput))))
-                java = JavaEphemeralCompiler().compile(inputs) { consumer(it, kotlinOutput) }
+                java = JavaEphemeralCompiler(cancellation = cancellation).compile(inputs) { consumer(it, kotlinOutput) }
             }
         }
         return JavaBootstrap(kotlin, java)
     }
 
-    private fun localJavaSnapshot(
+    internal fun localJavaSnapshot(
         context: JavaBoundContext,
         snapshot: ProjectSnapshot,
         path: Path,
@@ -155,22 +163,30 @@ internal object KotlinSavedJvmCompiler {
         ))
     }
 
-    fun withoutOwnOutputs(snapshot: ProjectSnapshot): ProjectSnapshot {
+    fun withoutOwnOutputs(snapshot: ProjectSnapshot, javaBindingPath: Path? = null): ProjectSnapshot {
         val kotlinProvider = KotlinJvmBuildModelProjector.PROVIDER_ID
         val kotlinModel = snapshot.buildModels.singleOrNull { it.providerId == kotlinProvider } ?: return snapshot
         val root = snapshot.workspace.root
         val ownOutputs = kotlinModel.modules.flatMap { it.sourceSets }.flatMap { it.outputDirectories }
             .map { root.resolve(it).normalize() }.toSet()
-        fun externalInputs(paths: List<Path>) = paths.filterNot { root.resolve(it).normalize() in ownOutputs }
-        // K2 rebuilds the owned declarations from source. In Maven, the same directory
-        // also contains the Java-side view of Kotlin classes. JDT must see the fresh K2 output.
+        val selectedGradleOutputs = javaBindingPath?.let { path ->
+            snapshot.owningBuildSourceRoots(path).singleOrNull {
+                it.providerId == kotlinProvider && it.module.attributes["baseModelProvider"] == "gradle-effective-v1"
+            }?.sourceSet?.outputDirectories?.map { root.resolve(it).normalize() }?.toSet()
+        }.orEmpty()
+        // The fresh K2 output is the only owned bytecode used to bind Java constructions.
         return snapshot.copy(buildModels = snapshot.buildModels.map { model ->
-            if (model.providerId !in setOf(kotlinProvider, "maven-effective-v1")) model else model.copy(
+            val excluded = when (model.providerId) {
+                kotlinProvider, "maven-effective-v1" -> ownOutputs
+                "gradle-effective-v1" -> selectedGradleOutputs
+                else -> emptySet()
+            }
+            if (excluded.isEmpty()) model else model.copy(
                 modules = model.modules.map { module ->
                     module.copy(sourceSets = module.sourceSets.map { sourceSet ->
                         sourceSet.copy(
-                            classpathEntries = externalInputs(sourceSet.classpathEntries),
-                            runtimeClasspathEntries = externalInputs(sourceSet.runtimeClasspathEntries),
+                            classpathEntries = sourceSet.classpathEntries.filterNot { root.resolve(it).normalize() in excluded },
+                            runtimeClasspathEntries = sourceSet.runtimeClasspathEntries.filterNot { root.resolve(it).normalize() in excluded },
                         )
                     })
                 },

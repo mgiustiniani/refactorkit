@@ -12,6 +12,50 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle |
       | Maven  |
 
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-resolves-the-selected-class-method-overload
+  Scenario Outline: Kotlin production drafts navigate with an evaluated production dependency
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon navigates a Kotlin production draft with an evaluated production dependency
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-diagnostics-follow-captured-java
+  Scenario Outline: Kotlin diagnostics follow captured Java production sources
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon checks the same Kotlin source with changed Java buffers
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-completion-proves-argument-labels
+  Scenario Outline: Draft completion proves overloaded Kotlin argument labels
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon completes a partial and an empty Kotlin argument label
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-completion-proves-compiled-argument-labels
+  Scenario Outline: Draft completion proves compiled Kotlin argument labels
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon completes argument labels from compiled Kotlin dependencies
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build  |
+      | Maven  |
+      | Gradle |
+
   @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence
   Scenario Outline: Incomplete Kotlin calls and receiver queries use bound draft evidence
     Given a Kotlin draft assistance fixture on evaluated "<build>"
@@ -100,6 +144,33 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-diagnostics |
       | Maven        | truncated        |
       | Gradle multi | stale            |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-draft-diagnostics-report-compiler-ranges
+  Scenario Outline: Kotlin test diagnostics respect the module friend path on <build>
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon diagnoses an immutable Kotlin draft with "test-diagnostics-friend" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-draft-diagnostics-report-compiler-ranges
+  Scenario Outline: Kotlin test definitions open internal declarations in saved production on <build>
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon diagnoses an immutable Kotlin draft with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                                   |
+      | Maven        | test-diagnostics-friend-definition                     |
+      | Gradle multi | test-diagnostics-friend-definition                     |
+      | Maven        | test-diagnostics-friend-definition-unicode             |
+      | Gradle multi | test-diagnostics-friend-definition-unicode             |
+      | Maven        | test-diagnostics-friend-definition-kotlin-only-unicode |
+      | Gradle multi | test-diagnostics-friend-definition-kotlin-only-unicode |
+
 
   @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-drafts-share-an-attested-source-set
   Scenario Outline: Kotlin drafts share an attested source set
@@ -284,7 +355,7 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | test-draft-type-definition-warm   |
 
   @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-binds-a-saved-java-static-method
-  Scenario Outline: Kotlin draft definition binds a saved Java static method
+  Scenario Outline: Kotlin draft definition binds saved Java static and instance methods
     Given a Kotlin draft assistance fixture on evaluated "<build>"
     When the daemon resolves a Java declaration from a Kotlin MAIN draft
     Then the extended assistance uses exact compiler evidence and preserves the workspace
@@ -295,7 +366,7 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi |
 
   @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-draft-definition-binds-a-saved-main-java-static-method
-  Scenario Outline: Kotlin TEST draft definition binds a saved MAIN Java static method
+  Scenario Outline: Kotlin TEST draft definition binds saved MAIN Java static and instance methods
     Given a Kotlin draft assistance fixture on evaluated "<build>"
     When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
     Then the extended assistance uses exact compiler evidence and preserves the workspace
@@ -868,6 +939,19 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Gradle multi | kotlin-java-overlay-references-cold |
       | Gradle multi | kotlin-java-overlay-references-warm |
 
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-java-navigation-with-production-dependency
+  Scenario Outline: Kotlin navigation resolves Java drafts with a production dependency
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                    |
+      | Maven        | kotlin-java-navigation-dependency-cold  |
+      | Maven        | kotlin-java-navigation-dependency-warm  |
+      | Gradle multi | kotlin-java-navigation-dependency-cold  |
+      | Gradle multi | kotlin-java-navigation-dependency-warm  |
+
   @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-local-method-references-include-kotlin-callers
   Scenario Outline: Java local method references include Kotlin callers
     Given a Kotlin draft assistance fixture on evaluated "<build>"
@@ -893,3 +977,42 @@ Feature: Compiler-backed Kotlin assistance on an immutable unsaved document
       | Maven        | saved-java-local-method-references-warm  |
       | Gradle multi | saved-java-local-method-references-cold  |
       | Gradle multi | saved-java-local-method-references-warm  |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-local-method-references-with-production-dependency
+  Scenario Outline: Java draft method references include Kotlin with a production dependency
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                    |
+      | Maven        | java-local-method-dependency-cold       |
+      | Maven        | java-local-method-dependency-warm       |
+      | Gradle multi | java-local-method-dependency-cold       |
+      | Gradle multi | java-local-method-dependency-warm       |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-local-method-references-with-production-dependency
+  Scenario Outline: Saved Java local method references with a production dependency
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                    |
+      | Maven        | saved-java-local-method-dependency-cold |
+      | Maven        | saved-java-local-method-dependency-warm |
+      | Gradle multi | saved-java-local-method-dependency-cold |
+      | Gradle multi | saved-java-local-method-dependency-warm |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-local-java-navigation-with-production-dependency
+  Scenario Outline: Saved Kotlin opens and finds calls to a local Java method with a production dependency
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                          |
+      | Maven        | kotlin-saved-java-navigation-dependency-cold  |
+      | Maven        | kotlin-saved-java-navigation-dependency-warm  |
+      | Gradle multi | kotlin-saved-java-navigation-dependency-cold  |
+      | Gradle multi | kotlin-saved-java-navigation-dependency-warm  |

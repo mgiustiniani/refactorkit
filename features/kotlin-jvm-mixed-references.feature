@@ -155,11 +155,51 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
     Then the extended assistance uses exact compiler evidence and preserves the workspace
 
     Examples:
-      | build        | case                 |
-      | Maven        | test-references-cold |
-      | Gradle multi | test-references-cold |
-      | Maven        | test-references-warm |
-      | Gradle multi | test-references-warm |
+      | build        | case                             |
+      | Maven        | test-references-cold             |
+      | Gradle multi | test-references-cold             |
+      | Maven        | test-references-warm             |
+      | Gradle multi | test-references-warm             |
+      | Maven        | test-references-internal-cold    |
+      | Gradle multi | test-references-internal-cold    |
+      | Maven        | test-references-internal-unicode |
+      | Gradle multi | test-references-internal-unicode |
+
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-references-include-bound-same-module-kotlin-tests
+  Scenario Outline: Kotlin TEST references open bound production and test uses on <build>
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "<case>" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | case                                                |
+      | Maven        | test-references-internal-anchor-unicode             |
+      | Gradle multi | test-references-internal-anchor-unicode             |
+      | Maven        | test-references-internal-anchor-kotlin-only-unicode |
+      | Gradle multi | test-references-internal-anchor-kotlin-only-unicode |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-references-include-bound-same-module-kotlin-tests
+  Scenario Outline: Kotlin TEST references open bound production and test uses with a production dependency on <build>
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "test-references-internal-anchor-kotlin-only-production-dependency-unicode" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-main-references-include-bound-same-module-kotlin-tests
+  Scenario Outline: Kotlin MAIN references find owning tests with a production dependency on <build>
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon qualifies saved Kotlin TEST reads with "test-references-internal-kotlin-only-production-dependency-unicode" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |
 
   @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-function-references-stay-in-the-owning-test-source-set
   Scenario Outline: Saved Kotlin TEST function references stay in the owning test source set

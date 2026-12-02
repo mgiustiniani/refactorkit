@@ -3702,7 +3702,7 @@ The IDE accepted eight scenarios and 80 steps with AppImage `f024dd46` on X11 (`
 The constructor signature change also passed eight scenarios and 80 steps with AppImage `058a0db4` on X11 (`run-VmDYoa`) and KWin Wayland (`run-pHevhC`). After the old construction was refused, the updated call returned `<init>(Ljava/lang/String;)V` at the same attested class range.
 
 |[[kotlin-draft-local-java-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
-|Navigate from a Kotlin MAIN draft to a saved public static Java method in the same module.
+|Navigate from a Kotlin MAIN draft to a saved public static or instance Java method in the same module.
 |IDE and daemon consumers with an immutable Kotlin overlay and an evaluated Maven or Gradle MAIN context.
 |K2 resolves the explicit call using Java compiled from saved sources, and JDT proves the exact declarations and modifiers. The result attests the Kotlin overlay and the saved Java source digest.
 |`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-draft-definition-binds-a-saved-java-static-method`
@@ -3712,7 +3712,7 @@ The constructor signature change also passed eight scenarios and 80 steps with A
 |The IDE accepted four scenarios and 40 steps on X11 (`run-YX43bR`) and KWin Wayland (`run-MtiPhr`) in AppImage `058a0db4`. It preserved the dirty Java buffer and sent no RPC for that attempt. After restoring it the same digest and range were valid. Both backends verified 226 runtime files.
 
 |[[kotlin-draft-local-java-overlay-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
-|Navigate from a Kotlin cursor to an explicit public static Java method in a common immutable MAIN capture.
+|Navigate from a Kotlin cursor to an explicit public static or instance Java method in a common immutable MAIN capture.
 |IDE and daemon consumers with evaluated Maven or Gradle MAIN ownership, a Kotlin lease, bound Java context and the captured Kotlin anchor. The selected Kotlin document may match the saved bytes.
 |K2 resolves the call against temporary Java classes built from the effective sources. JDT supplies the exact declaration and modifiers from the same view. The target digest and UTF-16 location follow the effective destination.
 |`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-java-definition-includes-editor-drafts`
@@ -3722,7 +3722,7 @@ The constructor signature change also passed eight scenarios and 80 steps with A
 |The direct replays preserved source and output bytes and verified typed refusals for stale authority, a foreign TEST document, a removed overload and competing binary origins. The two saved Java F12 regression replays and 52 packaged Java-cursor regression checks passed on the same ZIP. The IDE Rust consumer passed Maven cold and warm. The native profile passed dry-run and AppImage execution remains pending.
 
 |[[kotlin-draft-local-java-overlay-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
-|Find direct Kotlin and Java callers of an ordinary public static Java method from a Kotlin cursor in a mixed MAIN capture.
+|Find direct Kotlin and Java callers of an ordinary public Java method from a Kotlin cursor in a mixed MAIN capture.
 |IDE and daemon consumers with evaluated Maven or Gradle MAIN ownership, Kotlin lease, bound Java context and the immutable Kotlin and Java documents.
 |K2 proves the callable selected at the Kotlin cursor and the Kotlin callers. JDT proves the Java declaration and callers against the same effective sources. The result can add the Java declaration and attests each returned path.
 |`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-java-references-include-editor-drafts`
@@ -3732,7 +3732,7 @@ The constructor signature change also passed eight scenarios and 80 steps with A
 |The daemon returns one exact UTF-16 location for each proven call. Other overloads and owners are excluded. Aliased Kotlin locations carry the compiler-attested source spelling in `sourceName`. The zero-parameter method also qualifies. Stale authority, unsupported scope, missing targets and competing binary origins are typed refusals. The packaged replays preserved sources and outputs, including F12 and all three companion cases. The saved companion regression returned the same four Kotlin sites and one Java site as the baseline. The IDE Rust consumer passed Maven cold and warm from a qualified call and an alias. The native profile passed dry-run and AppImage execution remains pending.
 
 |[[kotlin-test-draft-main-java-definition]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
-|Navigate from an owning Kotlin TEST draft to a public static Java MAIN declaration in the same module.
+|Navigate from an owning Kotlin TEST draft to a public static or instance Java MAIN declaration in the same module.
 |IDE and daemon consumers with an immutable Kotlin TEST overlay and an evaluated Maven or Gradle context.
 |K2 resolves the call on the TEST classpath with a proven MAIN class image. The owner must be in that image and JDT must resolve the same callable and modifiers in the saved Java MAIN source.
 |`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-draft-definition-binds-a-saved-main-java-static-method`
@@ -3916,7 +3916,7 @@ The IDE accepted four scenarios and 40 steps on X11 (`run-INdGnt`) and KWin Wayl
 |The replays preserved source and output bytes and verified typed refusals for stale authority, a foreign TEST document, a missing bridge and competing binary origins. The IDE Rust consumer verified Maven cold and warm, Java-only F12 and mixed Find Usages. The native profile passed dry-run. AppImage execution remains pending.
 
 |[[java-draft-local-java-overlay-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
-|Find JVM usages of an ordinary public static Java method from its declaration or a Java call in a closed editor capture.
+|Find JVM usages of an ordinary public Java method from its declaration or a Java call in a closed editor capture.
 |IDE and daemon consumers with a Java anchor, evaluated Maven or Gradle MAIN context and an explicit Kotlin toolchain. Kotlin sources may be saved or captured alongside Java.
 |JDT supplies the Java target and callers. K2 supplies Kotlin references from the same effective source view with exact owner, member name and descriptor. A proven Kotlin import alias keeps its source spelling in `sourceName`.
 |`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-local-method-references-include-kotlin-callers`
@@ -3926,7 +3926,7 @@ The IDE accepted four scenarios and 40 steps on X11 (`run-INdGnt`) and KWin Wayl
 |The baseline saved-source probe on `62a94717f14739966d51d3d02718fbd7b4d9eddcdbd02ca4443a4d47afd51f23` returned the Java call and declaration from the Java cursor and proved one additional Kotlin caller independently with the same saved bytes. The qualified saved-source operation is tracked in <<java-saved-local-java-method-references>>.
 
 |[[java-saved-local-java-method-references]]REQ-KOTLIN-CAPABILITY-BOUNDARY-001
-|Find JVM usages of an ordinary public static Java method from a saved Java declaration or call.
+|Find JVM usages of an ordinary public Java method from a saved Java declaration or call.
 |IDE and daemon consumers with saved-snapshot authority, a bound Maven or Gradle MAIN context and an explicit Kotlin toolchain.
 |JDT proves the Java declaration and callers. K2 resolves Kotlin callers, including a verified import alias, against the same saved sources. The join uses the exact JVM owner, member and descriptor.
 |`@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-java-local-method-references-include-kotlin-callers`

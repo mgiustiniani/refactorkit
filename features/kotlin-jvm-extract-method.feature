@@ -17,6 +17,10 @@ Feature: Extract a private Kotlin function from a complete saved Int expression 
       | Gradle multi | selection |
       | Maven        | drift     |
       | Gradle multi | drift     |
+      | Maven        | inputs    |
+      | Gradle multi | inputs    |
+      | Maven        | unsafe-inputs |
+      | Gradle multi | unsafe-inputs |
 
   @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-extract-method-uses-the-owning-test-classpath
   Scenario Outline: Saved Kotlin TEST Extract Method uses the owning TEST classpath
@@ -32,3 +36,7 @@ Feature: Extract a private Kotlin function from a complete saved Int expression 
       | Gradle multi | test-extract-method-warm |
       | Maven        | test-extract-method-refused |
       | Gradle multi | test-extract-method-refused |
+      | Maven        | test-extract-method-inputs-cold |
+      | Gradle multi | test-extract-method-inputs-cold |
+      | Maven        | test-extract-method-inputs-warm |
+      | Gradle multi | test-extract-method-inputs-warm |

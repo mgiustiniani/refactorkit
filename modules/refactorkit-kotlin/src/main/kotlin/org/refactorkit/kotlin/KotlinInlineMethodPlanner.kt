@@ -9,6 +9,7 @@ import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.RefactoringEvidence
 import org.refactorkit.core.RiskLevel
 import org.refactorkit.core.SourceLocation
+import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceRange
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolId
@@ -17,8 +18,9 @@ import org.refactorkit.core.TextEdits
 import org.refactorkit.core.WorkspaceEdit
 import org.refactorkit.core.WorkspaceEditSimulator
 import org.refactorkit.core.owningBuildSourceRoots
+import java.util.TreeMap
 
-/** Inline one private top-level zero-argument integer-expression helper at its only direct call. */
+/** Inline a private top-level Int expression at its compiler-resolved direct calls. */
 class KotlinInlineMethodPlanner(
     private val kotlin: KotlinLanguageAdapter,
 ) {
@@ -52,10 +54,11 @@ class KotlinInlineMethodPlanner(
             ?: return refused(snapshot, "kotlin.inlineTargetMissing", "Kotlin inline target is absent")
         val declaration = before.declarations[target.id]
             ?: return refused(snapshot, "kotlin.inlineIdentityMissing", "Kotlin inline target lacks K2 evidence")
-        if (!declaration.isSimpleIntegerExpressionBody || !declaration.isTopLevelFunction ||
+        val parameterized = requireCallableProof && declaration.integerExpressionParameterReads != null
+        if ((!declaration.isSimpleIntegerExpressionBody && !parameterized) || !declaration.isTopLevelFunction ||
             declaration.visibility != KotlinDeclarationVisibility.PRIVATE) return refused(
             snapshot, "kotlin.inlineShapeUnsupported",
-            "Kotlin inline accepts one private top-level zero-argument integer-expression helper",
+            "Kotlin inline requires a supported private top-level Int expression body",
         )
         val unsupportedCallable = if (requireCallableProof) {
             before.callableReferences?.any { it.targetId == null || it.targetId == target.id } != false ||
@@ -65,14 +68,14 @@ class KotlinInlineMethodPlanner(
             snapshot, "kotlin.inlineCallableReferenceUnsupported",
             "Kotlin inline refuses a callable reference to the target or a callable reference without binding evidence",
         )
-        val calls = before.usages.filter { it.targetId == target.id }
-        if (calls.size != 1) return refused(
+        val calls = before.usages.filter { it.targetId == target.id }.sortedBy { it.location.range.start }
+        if (calls.isEmpty() || !requireCallableProof && calls.size != 1) return refused(
             snapshot, "kotlin.inlineUsageCardinalityUnsupported",
-            "Kotlin inline requires exactly one compiler-resolved direct call",
+            if (requireCallableProof) "Kotlin inline requires at least one compiler-resolved direct call"
+            else "Kotlin inline requires exactly one compiler-resolved direct call",
         )
-        val call = calls.single()
-        if (call.location.path.normalize() != target.location.path.normalize()) return refused(
-            snapshot, "kotlin.inlineCrossFileUnsupported", "Private bounded inline requires a same-file call",
+        if (calls.any { it.location.path.normalize() != target.location.path.normalize() }) return refused(
+            snapshot, "kotlin.inlineCrossFileUnsupported", "Every direct call to the private helper must be in the same file",
         )
         val source = snapshot.files.singleOrNull { it.path.normalize() == target.location.path.normalize() }
             ?: return refused(snapshot, "kotlin.inlineFileMissing", "Kotlin inline source file is absent")
@@ -88,34 +91,47 @@ class KotlinInlineMethodPlanner(
             ?: return refused(snapshot, "kotlin.inlineRangeUnavailable", "K2 omitted the helper declaration range")
         val bodyStart = TextEdits.offsetOf(source.content, bodyRange.start)
         val bodyEnd = TextEdits.offsetOf(source.content, bodyRange.end)
-        val callStart = TextEdits.offsetOf(source.content, call.location.range.start)
-        val callNameEnd = TextEdits.offsetOf(source.content, call.location.range.end)
         val declarationStart = TextEdits.offsetOf(source.content, declarationRange.start)
         var declarationEnd = TextEdits.offsetOf(source.content, declarationRange.end)
-        if (callStart !in 0 until callNameEnd || bodyStart !in 0 until bodyEnd ||
-            declarationStart !in 0 until declarationEnd || declarationEnd > source.content.length ||
-            callNameEnd + 2 > source.content.length || source.content.substring(callNameEnd, callNameEnd + 2) != "()") {
+        if (bodyStart !in 0 until bodyEnd ||
+            declarationStart !in 0 until declarationEnd || declarationEnd > source.content.length) {
             return refused(
-                snapshot, "kotlin.inlineDirectCallUnsupported",
-                "The compiler-resolved use is not an exact no-whitespace zero-argument call",
+                snapshot, "kotlin.inlineRangeUnavailable", "K2 returned an invalid inline range",
             )
         }
         if (declarationEnd + 2 <= source.content.length &&
             source.content.substring(declarationEnd, declarationEnd + 2) == "\r\n") declarationEnd += 2
         else if (declarationEnd < source.content.length && source.content[declarationEnd] == '\n') declarationEnd++
-        val expression = source.content.substring(bodyStart, bodyEnd)
-        val callRange = SourceRange(
-            call.location.range.start,
-            TextEdits.positionForOffset(source.content, callNameEnd + 2),
-        )
+        val inlining = if (parameterized) {
+            parameterizedInlining(source.content, target, declaration, bodyRange, calls, before)
+                ?: return refused(
+                    snapshot, "kotlin.inlineArgumentBindingUnavailable",
+                    "K2 could not bind all call arguments and helper reads to supported Int parameters",
+                )
+        } else {
+            val expression = "(${source.content.substring(bodyStart, bodyEnd)})"
+            Inlining(calls.map { call ->
+                val end = TextEdits.offsetOf(source.content, call.location.range.end)
+                if (!source.content.startsWith("()", end)) return refused(
+                    snapshot, "kotlin.inlineDirectCallUnsupported",
+                    "A compiler-resolved use is not an exact no-whitespace zero-argument call",
+                )
+                Replacement(
+                    SourceRange(call.location.range.start, TextEdits.positionForOffset(source.content, end + 2)),
+                    expression,
+                )
+            })
+        }
         val deleteRange = SourceRange(
             TextEdits.positionForOffset(source.content, declarationStart),
             TextEdits.positionForOffset(source.content, declarationEnd),
         )
-        val workspaceEdit = WorkspaceEdit(listOf(FileEdit.Modify(source.path, listOf(
-            TextEdit(callRange, "($expression)"),
-            TextEdit(deleteRange, ""),
-        ))))
+        if (inlining.replacements.any { it.range.start >= deleteRange.start && it.range.start < deleteRange.end }) {
+            return refused(snapshot, "kotlin.inlineDirectCallUnsupported", "The helper contains a recursive call")
+        }
+        val workspaceEdit = WorkspaceEdit(listOf(FileEdit.Modify(source.path,
+            inlining.replacements.map { TextEdit(it.range, it.text) } + TextEdit(deleteRange, ""),
+        )))
         val staged = runCatching { WorkspaceEditSimulator.apply(snapshot, workspaceEdit) }.getOrElse {
             return refused(snapshot, "kotlin.inlinePreviewInvalid", it.message ?: "Invalid Kotlin inline preview")
         }
@@ -126,16 +142,42 @@ class KotlinInlineMethodPlanner(
         if (requireCallableProof && after.callableReferences?.any { it.targetId == null || it.targetId == target.id } != false) {
             return refused(snapshot, "kotlin.inlineCallableReferenceUnsupported", "The staged Kotlin source lacks complete callable-reference evidence")
         }
-        if (target.id in after.declarations ||
-            before.declarations.keys.filterNot { it == target.id }.toSet() != after.declarations.keys) return refused(
+        val removed = inlining.parameters + target.id
+        if (before.declarations.keys - removed != after.declarations.keys) return refused(
             snapshot, "kotlin.inlinePostImageIdentityMismatch",
-            "K2 did not prove exact removal of only the private helper identity",
+            "K2 did not prove exact removal of the private helper and its parameters",
         )
+        val introducedTypes = if (parameterized) {
+            val current = staged.files.single { it.path == source.path }.content
+            val original = source.content
+            var delta = 0
+            inlining.replacements.flatMap { replacement ->
+                val start = TextEdits.offsetOf(original, replacement.range.start)
+                val end = TextEdits.offsetOf(original, replacement.range.end)
+                val removedPrefix = if (declarationEnd <= start) declarationEnd - declarationStart else 0
+                val projected = start + delta - removedPrefix
+                delta += replacement.text.length - (end - start)
+                if (!current.startsWith(replacement.text, projected)) return refused(
+                    snapshot, "kotlin.inlineBindingChanged", "The inlined call differs from the reviewed expression",
+                )
+                replacement.typeOffsets.map { offset ->
+                    val range = TextEdits.rangeForOffset(current, projected + offset, "Int".length)
+                    after.externalTypes.singleOrNull { type ->
+                        type.jvmBinaryName == "kotlin.Int" && type.location == SourceLocation(source.path, range)
+                    } ?: return refused(
+                        snapshot, "kotlin.inlineBindingChanged", "K2 did not prove the generated Int argument bindings",
+                    )
+                }
+            }.toSet()
+        } else emptySet()
         val beforeBindings = usageFingerprint(
-            before, snapshot, target.id, Triple(target.location.path.normalize(), declarationRange, bodyRange),
+            before, snapshot, removed, Triple(target.location.path.normalize(), declarationRange, bodyRange),
         )
-        val afterBindings = usageFingerprint(after, staged, target.id, null)
-        if (beforeBindings != afterBindings) return refused(
+        // The body's bindings appear once per inlined call. Bindings outside it must keep their original count.
+        val bodyBindings = usageFingerprint(before, snapshot, removed, null, onlyWithin = SourceLocation(source.path, bodyRange))
+        val expectedBindings = (beforeBindings + List(calls.size - 1) { bodyBindings }.flatten()).sorted()
+        val afterBindings = usageFingerprint(after, staged, removed, null, introducedTypes)
+        if (expectedBindings != afterBindings) return refused(
             snapshot, "kotlin.inlineBindingChanged",
             "Inlining changes a non-target compiler-resolved binding",
         )
@@ -145,22 +187,101 @@ class KotlinInlineMethodPlanner(
             snapshotHash = snapshot.hash,
             confidence = 0.99,
             requiresUserApproval = true,
-            summary = "Inline private integer-expression helper '${target.name}' at its only K2-proven call.",
+            summary = "Inline private integer-expression helper '${target.name}' at ${calls.size} verified ${if (calls.size == 1) "call" else "calls"}.",
             affectedFiles = workspaceEdit.affectedFiles(),
             workspaceEdit = workspaceEdit,
             diagnosticsBefore = before.diagnostics,
             diagnosticsAfterPreview = after.diagnostics,
-            warnings = listOf("Bounded inline removes exactly one private helper and preserves all other K2 identities."),
+            warnings = listOf("The inlined expression preserves the call's argument evaluation and all retained K2 bindings."),
             riskLevel = RiskLevel.LOW,
             evidence = RefactoringEvidence.NATIVE_AST,
         )
     }
 
+    private data class Replacement(
+        val range: SourceRange,
+        val text: String,
+        val typeOffsets: List<Int> = emptyList(),
+    )
+
+    private data class Inlining(val replacements: List<Replacement>, val parameters: Set<SymbolId> = emptySet())
+
+    private fun parameterizedInlining(
+        content: String,
+        target: Symbol,
+        declaration: KotlinCompilerDeclarationEvidence,
+        bodyRange: SourceRange,
+        calls: List<KotlinCompilerResolvedUsage>,
+        evidence: Evidence,
+    ): Inlining? {
+        val descriptor = declaration.jvmDescriptor
+        val parameterPrefix = "${declaration.jvmOwner}#parameter:${declaration.jvmName}$descriptor@"
+        val formals = evidence.declarations.values.filter { it.jvmIdentity.startsWith(parameterPrefix) }
+            .associate { it.jvmIdentity.removePrefix(parameterPrefix).toInt() to it.id }
+        if (descriptor != "(${"I".repeat(formals.size)})I") return null
+        val reads = evidence.usages.filter {
+            it.location.path == target.location.path &&
+                it.location.range.start >= bodyRange.start && it.location.range.end <= bodyRange.end
+        }
+        if (reads.size != declaration.integerExpressionParameterReads) return null
+
+        var prefix = "inlinedArgument"
+        while (prefix in content) prefix += "_"
+        val replacements = TreeMap<SourcePosition, Replacement>()
+        fun offset(position: SourcePosition) = TextEdits.offsetOf(content, position)
+        val bodyStart = offset(bodyRange.start)
+        val bodyEnd = offset(bodyRange.end)
+        for (index in calls.indices.reversed()) {
+            val call = calls[index].integerInlineCall ?: return null
+            if (call.arguments.size != formals.size) return null
+            val names = call.arguments.mapIndexed { position, argument ->
+                val parameter = formals[argument.ordinal] ?: return null
+                parameter to "$prefix${index * formals.size + position + 1}"
+            }.toMap()
+            val body = StringBuilder(content.substring(bodyStart, bodyEnd))
+            for (read in reads.sortedByDescending { it.location.range.start }) {
+                val name = names[read.targetId] ?: return null
+                val range = read.location.range
+                body.replace(offset(range.start) - bodyStart, offset(range.end) - bodyStart, name)
+            }
+            val typeOffsets = mutableListOf<Int>()
+            val text = buildString {
+                append('(')
+                for (argument in call.arguments) {
+                    append("when (val ").append(names.getValue(formals.getValue(argument.ordinal))).append(": kotlin.")
+                    typeOffsets += length
+                    append("Int = (")
+                    val nested = replacements.subMap(argument.range.start, true, argument.range.end, false)
+                    var cursor = offset(argument.range.start)
+                    for (child in nested.values) {
+                        if (child.range.end > argument.range.end) return null
+                        append(content, cursor, offset(child.range.start))
+                        typeOffsets += child.typeOffsets.map { length + it }
+                        append(child.text)
+                        cursor = offset(child.range.end)
+                    }
+                    append(content, cursor, offset(argument.range.end))
+                    nested.clear()
+                    append(")) { else -> ")
+                }
+                append(body)
+                repeat(call.arguments.size) { append(" }") }
+                append(')')
+            }
+            // Nested sites must be fully consumed by one compiler-resolved argument.
+            if (replacements.ceilingKey(call.range.start)?.let { it < call.range.end } == true) return null
+            replacements[call.range.start] = Replacement(call.range, text, typeOffsets)
+        }
+        return Inlining(replacements.values.toList(), formals.values.toSet())
+    }
+
     private fun usageFingerprint(
         evidence: Evidence,
         snapshot: ProjectSnapshot,
-        excluded: SymbolId,
+        excluded: Set<SymbolId>,
         excludedDeclaration: Triple<java.nio.file.Path, SourceRange, SourceRange>?,
+        introducedTypes: Set<KotlinCompilerExternalTypeUsage> = emptySet(),
+        onlyWithin: SourceLocation? = null,
     ): List<String> {
         val sources = snapshot.files.associateBy { it.path.normalize() }
         fun selected(path: java.nio.file.Path, range: SourceRange): String {
@@ -183,17 +304,23 @@ class KotlinInlineMethodPlanner(
             val inMovedBody = usageStart >= bodyStart && usageEnd <= bodyEnd
             return inDeclaration && !inMovedBody
         }
+        fun included(location: SourceLocation) =
+            !insideExcluded(location) && (onlyWithin == null || location.path == onlyWithin.path &&
+                location.range.start >= onlyWithin.range.start && location.range.end <= onlyWithin.range.end)
         return buildList {
-            evidence.usages.filterNot { it.targetId == excluded || insideExcluded(it.location) }.forEach {
+            evidence.usages.filter { it.targetId !in excluded && included(it.location) }.forEach {
                 add("I\u0000${it.location.path.normalize()}\u0000${it.targetId.value}\u0000${selected(it.location.path, it.location.range)}")
             }
-            evidence.externalTypes.filterNot { insideExcluded(it.location) }.forEach {
+            evidence.externalTypes.filter { it !in introducedTypes && included(it.location) }.forEach {
                 add("T\u0000${it.location.path.normalize()}\u0000${it.jvmBinaryName}\u0000${selected(it.location.path, it.location.range)}")
             }
-            evidence.callableReferences.orEmpty().forEach {
+            evidence.callableReferences.orEmpty().filter { included(it.location) }.forEach {
                 add("R\u0000${it.location.path.normalize()}\u0000${it.targetId?.value}\u0000${selected(it.location.path, it.location.range)}")
             }
-            evidence.externalCallables.filterNot { insideExcluded(it.location) }.forEach {
+            evidence.externalFields.filter { included(it.location) }.forEach {
+                add("F\u0000${it.location.path.normalize()}\u0000${it.jvmOwner}\u0000${it.fieldName}\u0000${it.jvmDescriptor}\u0000${selected(it.location.path, it.location.range)}")
+            }
+            evidence.externalCallables.filter { included(it.location) }.forEach {
                 add("C\u0000${it.location.path.normalize()}\u0000${it.jvmOwner}\u0000${it.callableName}\u0000${it.jvmDescriptor}\u0000${selected(it.location.path, it.location.range)}")
             }
         }.sorted()
@@ -205,7 +332,7 @@ class KotlinInlineMethodPlanner(
             result.diagnostics.none { it.severity == Diagnostic.Severity.ERROR }
         ) Evidence(
             result.symbols, result.declarations, result.usages, result.externalTypeUsages,
-            result.externalCallableUsages, result.diagnostics, result.callableReferences,
+            result.externalCallableUsages, result.externalFieldUsages, result.diagnostics, result.callableReferences,
         ) else null
         is KotlinCompilerDiagnosticsResult.Refused -> null
         is KotlinCompilerDiagnosticsResult.Error, null -> null
@@ -232,6 +359,7 @@ class KotlinInlineMethodPlanner(
         val usages: List<KotlinCompilerResolvedUsage>,
         val externalTypes: List<KotlinCompilerExternalTypeUsage>,
         val externalCallables: List<KotlinCompilerExternalCallableUsage>,
+        val externalFields: List<KotlinCompilerExternalFieldUsage>,
         val diagnostics: List<Diagnostic>,
         val callableReferences: List<KotlinCompilerCallableReference>?,
     )

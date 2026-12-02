@@ -1,16 +1,21 @@
 package org.refactorkit.jvm
 
+import org.refactorkit.kotlin.KotlinJvmBuildModelIntegration
 import org.refactorkit.core.BuildModel
 import org.refactorkit.core.BuildModelStatus
 import org.refactorkit.core.BuildModule
 import org.refactorkit.core.BuildSourceSet
+import org.refactorkit.core.ClasspathEvidence
+import org.refactorkit.core.ClasspathEvidenceKind
 import org.refactorkit.core.DependencyScope
 import org.refactorkit.core.Diagnostic
+import org.refactorkit.core.DiagnosticLocationPrecision
 import org.refactorkit.core.ImmutableEditorOverlay
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.Module
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SemanticCompletionItem
+import org.refactorkit.core.SourceFile
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceRange
@@ -21,10 +26,14 @@ import org.refactorkit.core.owningBuildSourceRoots
 import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JavaBuildSourceSetContext
 import org.refactorkit.java.JavaEffectiveProjectContextProvider
+import org.refactorkit.java.JavaLanguageAdapter
+import org.refactorkit.java.JavaContextAuthorityException
 import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.java.JdtJavaSemanticAnalyzer
 import org.refactorkit.java.JdtJavaSemanticAnalysisResult
+import org.refactorkit.java.JdtJavaSemanticEvidence
+import org.refactorkit.kotlin.KotlinCompilerDeclarationEvidence
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinCompilerExternalCallableUsage
@@ -37,6 +46,8 @@ import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.jar.JarFile
 
 data class KotlinDownstreamMainReferenceScope(
     val buildModelProviderId: String,
@@ -47,7 +58,17 @@ data class KotlinDownstreamMainReferenceScope(
     val kotlinSourceSetId: String,
 )
 
-/** Proves a public Kotlin type across one evaluated, direct MAIN module dependency. */
+data class KotlinDownstreamReferenceGraphScope(
+    val buildModelProviderId: String,
+    val ownerModuleId: String,
+    val ownerSourceSetId: String,
+    val consumerModuleId: String,
+    val javaSourceSetId: String,
+    val kotlinSourceSetId: String?,
+    val compileModuleIds: List<String>,
+)
+
+/** Proves public Kotlin JVM bindings across one evaluated, direct MAIN module dependency. */
 internal object KotlinDownstreamPublicTypeRename {
     private const val CONSTRUCTOR = "(I)V"
     private val compileScopes = setOf(DependencyScope.COMPILE, DependencyScope.PROVIDED)
@@ -69,14 +90,14 @@ internal object KotlinDownstreamPublicTypeRename {
         val pair = scopedPair(context, snapshot, declarationPath, fromConsumer = false) ?: return null
         if (pair.application.files.none { it.languageId == "java" } || pair.competingClass(identity.ownerBinaryName)) return null
 
-        val compiler = KotlinCompilerDiagnostics(toolchain)
+        val compiler = KotlinCompilerDiagnostics(toolchain).withPropertyNavigation()
         var consumer: ConsumerBindings? = null
         val owner = compiler.compileLibrary(pair.library, cancellation) { jar, classes, _ ->
             if (identity.ownerBinaryName in classes) {
                 consumer = proveConsumer(compiler, pair.application, jar, identity, cancellation)
             }
         } ?: return null
-        val declaration = ownedClass(owner, identity.ownerBinaryName) ?: return null
+        val declaration = ownedClass(owner, identity.ownerBinaryName)?.location ?: return null
         if (declaration.path != declarationPath) return null
         val uses = consumer ?: return null
         return Evidence(
@@ -85,6 +106,420 @@ internal object KotlinDownstreamPublicTypeRename {
             ),
             pair.scope,
         )
+    }
+
+    data class GraphTypeReferences(
+        val declaration: SourceLocation,
+        val identity: JdtJavaJvmIdentity,
+        val uses: Set<SourceLocation>,
+        val scopes: List<KotlinDownstreamReferenceGraphScope>,
+    )
+
+    fun graphTypeReferences(
+        context: JavaBoundContext,
+        declarationPath: Path,
+        identity: JdtJavaJvmIdentity,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): GraphTypeReferences? = proveGraphTypeReferences(context, declarationPath, toolchain, cancellation) {
+        ownedClassDefinition(it, identity.ownerBinaryName)
+    }
+
+    fun javaMethodReferences(
+        context: JavaBoundContext,
+        cursor: SourceLocation,
+        target: KotlinUpstreamDefinition.Available,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        includeDeclaration: Boolean,
+        limit: Int,
+        overlay: ImmutableEditorOverlay? = null,
+    ): KotlinDraftAssistResult.Ready? {
+        val snapshot = KotlinJvmBuildModelIntegration.attach(overlay?.providerSnapshot ?: context.snapshot, toolchain)
+        val identity = target.identity
+        val (library, consumers) = constructorDownstream(context, snapshot, target.location.path, javaLibrary = true)
+            ?: return null
+        val paths = (library.files + consumers.flatMap { it.project.files }).associateBy { it.path }
+        if (overlay != null && overlay.documents.any { paths[it.path]?.languageId != "kotlin" }) return null
+        val scope = consumers.first().scope
+        val compiler = KotlinCompilerDiagnostics(toolchain).withCancellation(cancellation)
+        val owner = ConstructorConsumer(library, scope.copy(consumerModuleId = scope.ownerModuleId,
+            javaSourceSetId = scope.ownerSourceSetId, kotlinSourceSetId = null, compileModuleIds = emptyList()))
+        val javaPaths = library.files.mapTo(mutableSetOf()) { it.path }
+        val uses = mutableSetOf<SourceLocation>()
+        val hashes = mutableListOf<String>()
+        var graphProven = false
+        val compiled = compileConstructorConsumer(context, owner, compiler, emptyList(), emptySet(), cancellation) image@{ image ->
+            val jar = image.jars.singleOrNull() ?: return@image
+            val binary = identity.ownerBinaryName.replace('.', '/') + ".class"
+            val signature = runCatching { KotlinUpstreamJavaDefinition.signatures(jar, binary, identity) }.getOrNull()
+                ?: return@image
+            if (identity.ownerBinaryName !in image.classes) return@image
+            val consumersProof = compileConstructorConsumers(context, consumers, compiler, cancellation,
+                mapOf(scope.ownerModuleId to image)) ?: return@image
+            for (consumer in consumers) {
+                val binding = consumersProof.singleOrNull { it.moduleId == consumer.scope.consumerModuleId } ?: return@image
+                val module = consumer.project.buildModels.single { it.providerId == scope.buildModelProviderId }.modules.single()
+                val environments = listOfNotNull(consumer.scope.javaSourceSetId, consumer.scope.kotlinSourceSetId)
+                    .distinct().map { id ->
+                        environment(context, scope.buildModelProviderId, module, module.sourceSets.single { it.id == id })
+                            ?: return@image
+                    }
+                val outputs = environments.flatMap { it.compileClasspath }.filter {
+                    it.moduleId == scope.ownerModuleId && it.dependencyScope in compileScopes && it.artifact == null
+                }.map { snapshot.workspace.root.resolve(it.path).normalize() }.distinct()
+                val observed = runCatching {
+                    outputs.mapNotNull { output ->
+                        KotlinUpstreamJavaDefinition.signatures(output, binary, identity).also { signature ->
+                            if (signature == null && Files.isRegularFile(output, NOFOLLOW_LINKS)) return@image
+                        }
+                    }
+                }.getOrNull() ?: return@image
+                if (observed.size > 1 || observed.singleOrNull()?.let { it != signature } == true) return@image
+                javaPaths += consumer.project.files.filter { it.languageId == "java" }.map { it.path }
+                uses += javaMethodCalls(binding.java, identity)
+                uses += binding.kotlin?.externalCallableUsages.orEmpty().filter {
+                    it.jvmOwner == identity.ownerBinaryName && it.callableName == identity.memberName &&
+                        it.jvmDescriptor == identity.descriptor && it.propertyAccess == null
+                }.map { it.location }.filter { location ->
+                    val text = paths[location.path]?.content ?: return@filter false
+                    val line = text.lineSequence().drop(location.range.end.line).firstOrNull() ?: return@filter false
+                    location.range.end.character <= line.length &&
+                        line.substring(location.range.end.character).trimStart().startsWith('(')
+                }
+                hashes += binding.outputHash
+            }
+            graphProven = true
+        } ?: return null
+        if (!graphProven || cancellation.isCancellationRequested()) return null
+        val ownerAnalysis = compiled.java ?: return null
+        val declaration = MixedKotlinReadService.localJavaMethod(ownerAnalysis, javaPaths, identity)
+            ?.takeIf { it == target.location } ?: return null
+        uses += javaMethodCalls(ownerAnalysis, identity)
+        uses.retainAll(uses.filter { selectsName(paths[it.path]?.content, it, identity.memberName) }.toSet())
+        if (!selectsName(paths[declaration.path]?.content, declaration, identity.memberName) ||
+            (uses + declaration).none { cursor.selects(it) }
+        ) return null
+        val locations = uses + listOfNotNull(declaration.takeIf { includeDeclaration })
+        val payload = KotlinDraftAssist.referencePayload(snapshot, locations.toList(), limit, javaPaths) ?: return null
+        return KotlinDraftAssistResult.Ready(
+            payload.copy(javaMethodIdentity = identity),
+            KotlinDraftAssist.hash(listOf(context.view.contextHash, snapshot.hash, compiled.outputHash,
+                identity.toString(), toolchain.provenance.projectionHash, overlay?.overlayHash.orEmpty()) + hashes),
+            null,
+            mainDependencyScopes = consumers.map { consumer -> consumer.scope.let {
+                KotlinDownstreamReferenceGraphScope(it.buildModelProviderId, it.ownerModuleId, it.ownerSourceSetId,
+                    it.consumerModuleId, it.javaSourceSetId, it.kotlinSourceSetId, it.compileModuleIds)
+            } },
+        )
+    }
+
+    private fun javaMethodCalls(analysis: JdtJavaSemanticAnalysisResult?, identity: JdtJavaJvmIdentity): List<SourceLocation> =
+        analysis?.invocations.orEmpty().filter {
+            it.methodJvmIdentity == identity && !it.methodBindingRecovered && it.evidence == JdtJavaSemanticEvidence.JDT_BINDING
+        }.map { SourceLocation(it.path, it.nameRange) }
+
+    private fun proveGraphTypeReferences(
+        context: JavaBoundContext,
+        declarationPath: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        overlay: ImmutableEditorOverlay? = null,
+        select: (KotlinCompilerDiagnosticsResult.Available) -> Symbol?,
+    ): GraphTypeReferences? {
+        val snapshot = overlay?.providerSnapshot ?: context.snapshot
+        val (library, consumers) = constructorDownstream(context, snapshot, declarationPath) ?: return null
+        if (consumers.size < 2 || cancellation.isCancellationRequested()) return null
+        if (overlay != null) {
+            val paths = (library.files + consumers.flatMap { it.project.files })
+                .filter { it.languageId == "kotlin" }.map { it.path }.toSet()
+            if (overlay.document(declarationPath) == null || overlay.documents.any { it.path !in paths }) return null
+        }
+        val scopes = consumers.map { it.scope }
+        val provider = scopes.first().buildModelProviderId
+        val compiler = KotlinCompilerDiagnostics(toolchain).withCancellation(cancellation)
+        var references: GraphTypeReferences? = null
+        compileConstructorLibrary(context, library, provider, compiler, cancellation) { jar, classes, javaJar, _, catalogue ->
+            val target = select(catalogue)?.takeIf { it.location.path == declarationPath } ?: return@compileConstructorLibrary
+            val binaryName = catalogue.declarations[target.id]?.jvmIdentity ?: return@compileConstructorLibrary
+            val identity = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.TYPE, binaryName, "", "L${binaryName.replace('.', '/')};")
+            if (binaryName !in classes || KotlinJavaPublicTypeRenamePlanner.hasCompetingClass(library, binaryName))
+                return@compileConstructorLibrary
+            val image = ConstructorImage(listOf(jar) + listOfNotNull(javaJar), classes)
+            val compiled = compileConstructorConsumers(context, consumers, compiler, cancellation,
+                mapOf(scopes.first().ownerModuleId to image)) ?: return@compileConstructorLibrary
+            val uses = mutableSetOf<SourceLocation>()
+            val draftTarget = overlay?.document(target.location.path)
+            val changedDeclaration = draftTarget != null && context.snapshot.files.singleOrNull {
+                it.path == target.location.path
+            }?.content != draftTarget.content
+            if (overlay != null) {
+                val constructors = catalogue.declarations.values.filter {
+                    it.jvmOwner == binaryName && it.jvmName == "<init>"
+                }.map { it.id }.toSet()
+                val ownerSources = library.files.associate { it.path to it.content }
+                uses += catalogue.usages.filter { use ->
+                    (use.targetId == target.id || use.targetId in constructors) &&
+                        selectsName(ownerSources[use.location.path], use.location, target.name)
+                }.map { it.location }
+            }
+            for (consumer in consumers) {
+                val scope = consumer.scope
+                val evidence = compiled.singleOrNull { it.moduleId == scope.consumerModuleId } ?: return@compileConstructorLibrary
+                val module = consumer.project.buildModels.single { it.providerId == provider }.modules.single()
+                val environments = listOfNotNull(scope.javaSourceSetId, scope.kotlinSourceSetId).distinct().map { id ->
+                    val sourceSet = module.sourceSets.single { it.id == id }
+                    environment(context, provider, module, sourceSet) ?: return@compileConstructorLibrary
+                }
+                val outputs = environments.flatMap { it.compileClasspath }
+                    .filter { it.moduleId == scope.ownerModuleId && it.dependencyScope in compileScopes && it.artifact == null }
+                    .map { snapshot.workspace.root.resolve(it.path).normalize() }.distinct()
+                val refusal = verifyVisibleDefinition(outputs, jar, identity)
+                if (refusal != null && !(changedDeclaration && refusal.code == "kotlin.upstreamKotlinDefinitionStale"))
+                    return@compileConstructorLibrary
+                val local = consumer.project.files.map { it.path }.toSet()
+                val proven = graphTypeUses(evidence, identity)
+                if (proven.any { it.path !in local }) return@compileConstructorLibrary
+                uses += proven
+            }
+            references = GraphTypeReferences(target.location, identity, uses, scopes.map { scope ->
+                KotlinDownstreamReferenceGraphScope(
+                    scope.buildModelProviderId, scope.ownerModuleId, scope.ownerSourceSetId,
+                    scope.consumerModuleId, scope.javaSourceSetId, scope.kotlinSourceSetId, scope.compileModuleIds,
+                )
+            })
+        } ?: return null
+        return references
+    }
+
+    private fun graphTypeUses(evidence: ConstructorConsumerEvidence, type: JdtJavaJvmIdentity): Set<SourceLocation> {
+        fun JdtJavaJvmIdentity?.isConstructor() = this?.kind == JdtJavaJvmIdentityKind.CALLABLE &&
+            ownerBinaryName == type.ownerBinaryName && memberName == "<init>"
+        return buildSet {
+            evidence.kotlin?.let { kotlin ->
+                addAll(kotlin.externalTypeUsages.filter { it.jvmBinaryName == type.ownerBinaryName }.map { it.location })
+                addAll(kotlin.externalCallableUsages.filter {
+                    it.jvmOwner == type.ownerBinaryName && it.callableName == "<init>"
+                }.map { it.location })
+            }
+            evidence.java?.let { java ->
+                addAll(java.bindingUses.filter { it.jvmIdentity == type && it.isKotlinBinaryOwner && !it.recovered }
+                    .map { SourceLocation(it.path, it.sourceRange) })
+                addAll(java.invocations.filter { !it.methodBindingRecovered && it.methodJvmIdentity.isConstructor() }
+                    .map { SourceLocation(it.path, it.nameRange) })
+            }
+        }
+    }
+
+    data class JavaTypeSelection(val identity: JdtJavaJvmIdentity, val evidence: Evidence)
+
+    fun javaTypeAtReference(
+        context: JavaBoundContext,
+        snapshot: ProjectSnapshot,
+        cursor: SourceLocation,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): JavaTypeSelection? {
+        val pair = scopedPair(context, snapshot, cursor.path, fromConsumer = true, javaCaller = true) ?: return null
+        val compiler = KotlinCompilerDiagnostics(toolchain).withPropertyNavigation()
+        var selection: JavaTypeSelection? = null
+        compiler.compileLibrary(pair.library, cancellation) { jar, classes, catalogue ->
+            val compiled = compileMixedConsumer(context, pair, compiler, jar, classes, cancellation) { kotlin, java, conflicts ->
+                if (java.warnings.isNotEmpty()) return@compileMixedConsumer
+                val typeUses = java.bindingUses.filter {
+                    !it.recovered && it.isKotlinBinaryOwner && cursor.selects(SourceLocation(it.path, it.sourceRange))
+                }.mapNotNull { it.jvmIdentity?.takeIf { identity -> identity.kind == JdtJavaJvmIdentityKind.TYPE } }.distinct()
+                val constructors = java.invocations.filter {
+                    !it.methodBindingRecovered && cursor.selects(SourceLocation(it.path, it.nameRange))
+                }.mapNotNull { it.methodJvmIdentity?.takeIf { identity -> identity.memberName == "<init>" } }.distinct()
+                val constructor = constructors.singleOrNull()
+                if (constructors.size > 1 || constructors.isNotEmpty() && constructor?.descriptor != CONSTRUCTOR)
+                    return@compileMixedConsumer
+                val owner = (constructor?.ownerBinaryName ?: typeUses.singleOrNull()?.ownerBinaryName)
+                    ?.takeIf { it in classes && it !in conflicts && !pair.competingClass(it) } ?: return@compileMixedConsumer
+                if (typeUses.any { it.ownerBinaryName != owner }) return@compileMixedConsumer
+                val type = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.TYPE, owner, "", "L${owner.replace('.', '/')};")
+                val initializer = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, owner, "<init>", CONSTRUCTOR)
+                if (verifyVisibleCallable(pair.visibleOutputs, jar, initializer) != null) return@compileMixedConsumer
+                val target = ownedClass(catalogue, owner) ?: return@compileMixedConsumer
+                val uses = consumerTypeBindings(kotlin, java, type) ?: return@compileMixedConsumer
+                val locations = if (constructor == null) uses.javaTypes else uses.javaConstructors
+                if (locations.none { cursor.selects(it) }) return@compileMixedConsumer
+                val bindings = KotlinJavaPublicTypeRenamePlanner.SavedBindings(
+                    target.location, uses.kotlinTypes, uses.javaTypes, CONSTRUCTOR, uses.kotlinConstructors, uses.javaConstructors,
+                )
+                if (!bindings.closes(snapshot, target.name)) return@compileMixedConsumer
+                selection = JavaTypeSelection(constructor ?: type, Evidence(bindings, pair.scope))
+            }
+            if (!compiled) selection = null
+        } ?: return null
+        return selection
+    }
+
+    data class ReferenceSelection(
+        val symbol: Symbol,
+        val declaration: KotlinCompilerDeclarationEvidence,
+        val access: KotlinCompilerPropertyAccess? = null,
+    )
+
+    fun typeOrPropertyAtReference(
+        context: JavaBoundContext,
+        cursor: SourceLocation,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): ReferenceSelection? {
+        val pair = scopedPair(context, context.snapshot, cursor.path, fromConsumer = true) ?: return null
+        val compiler = KotlinCompilerDiagnostics(toolchain).withPropertyNavigation()
+        val planner = KotlinJavaPublicTypeRenamePlanner(KotlinLanguageAdapter(compiler))
+        var selection: ReferenceSelection? = null
+        compiler.compileLibrary(pair.library, cancellation) { jar, classes, catalogue ->
+            val consumer = compiler.analyzeWithAdditionalClasspath(pair.application, listOf(jar)).clean()
+            val binding = consumer?.let { definitionBinding(it, cursor, classes) }
+            if (binding != null) {
+                val owner = binding.ownerBinaryName
+                if (pair.competingClass(owner) ||
+                    consumer.externalTypeUsages.any { cursor.selects(it.location) && it.jvmBinaryName != owner }
+                ) return@compileLibrary
+                val symbol = ownedClass(catalogue, owner) ?: return@compileLibrary
+                val declaration = catalogue.declarations[symbol.id] ?: return@compileLibrary
+                selection = ReferenceSelection(symbol, declaration)
+                return@compileLibrary
+            }
+            val compiled = compileMixedConsumer(context, pair, compiler, jar, classes, cancellation) { kotlin, _, conflicts ->
+                val use = kotlin.externalCallableUsages.filter {
+                    it.propertyAccess != null && cursor.selects(it.location)
+                }.distinct().singleOrNull()?.takeIf {
+                    it.jvmOwner in classes && it.jvmOwner !in conflicts && !pair.competingClass(it.jvmOwner)
+                } ?: return@compileMixedConsumer
+                selection = propertyAtAccess(context.snapshot, catalogue, planner, use)
+            }
+            if (!compiled) selection = null
+        } ?: return null
+        return selection
+    }
+
+    private fun propertyAtAccess(
+        snapshot: ProjectSnapshot,
+        library: KotlinCompilerDiagnosticsResult.Available,
+        planner: KotlinJavaPublicTypeRenamePlanner,
+        use: KotlinCompilerExternalCallableUsage,
+    ): ReferenceSelection? {
+        val access = use.propertyAccess?.takeIf {
+            it == KotlinCompilerPropertyAccess.READ || it == KotlinCompilerPropertyAccess.WRITE
+        } ?: return null
+        val getter = KotlinPublicJvmAccessorRole.GETTER
+        if (use.jvmDescriptor != getter.descriptor) return null
+        return library.symbols?.symbols.orEmpty().asSequence().mapNotNull { symbol ->
+            if (symbol.kind != Symbol.Kind.PROPERTY ||
+                getter.prefix + symbol.name.replaceFirstChar(Char::uppercaseChar) != use.callableName
+            ) return@mapNotNull null
+            val declaration = library.declarations[symbol.id] ?: return@mapNotNull null
+            val kind = declaration.plainPropertyKind?.takeIf {
+                it.isTopLevel && (access != KotlinCompilerPropertyAccess.WRITE || it.isMutable)
+            } ?: return@mapNotNull null
+            if (!selectsName(snapshot, use.location, symbol.name) ||
+                planner.propertyDeclaration(snapshot, library, symbol.location.path, use.jvmOwner, symbol.name, kind) != symbol
+            ) return@mapNotNull null
+            ReferenceSelection(symbol, declaration, access)
+        }.singleOrNull()
+    }
+
+    data class FunctionSelection(
+        val symbol: Symbol,
+        val declaration: KotlinCompilerDeclarationEvidence,
+        val evidence: Evidence?,
+    )
+
+    fun proveFunction(
+        context: JavaBoundContext,
+        snapshot: ProjectSnapshot,
+        declarationPath: Path,
+        identity: JdtJavaJvmIdentity,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): Evidence? {
+        val pair = scopedPair(context, snapshot, declarationPath, fromConsumer = false) ?: return null
+        return inspectFunction(context, snapshot, pair, toolchain, cancellation) { _, _, _ -> identity }
+            ?.takeIf { it.symbol.location.path == declarationPath }?.evidence
+    }
+
+    fun functionAtCall(
+        context: JavaBoundContext,
+        cursor: SourceLocation,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): FunctionSelection? {
+        val snapshot = context.snapshot
+        val pair = scopedPair(context, snapshot, cursor.path, fromConsumer = true) ?: return null
+        val source = pair.application.files.singleOrNull { it.path == cursor.path && it.languageId == "kotlin" } ?: return null
+        return inspectFunction(context, snapshot, pair, toolchain, cancellation) { kotlin, _, planner ->
+            val use = kotlin.externalCallableUsages.distinct().singleOrNull { cursor.selects(it.location) }
+                ?: return@inspectFunction null
+            if (!planner.directFunctionCall(source.content, use.location, use.callableName)) return@inspectFunction null
+            JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, use.jvmOwner, use.callableName, use.jvmDescriptor)
+        }
+    }
+
+    fun javaFunctionAtCall(
+        context: JavaBoundContext,
+        snapshot: ProjectSnapshot,
+        cursor: SourceLocation,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): FunctionSelection? {
+        val pair = scopedPair(context, snapshot, cursor.path, fromConsumer = true, javaCaller = true) ?: return null
+        val source = pair.application.files.singleOrNull { it.path == cursor.path && it.languageId == "java" } ?: return null
+        return inspectFunction(context, snapshot, pair, toolchain, cancellation, verifyVisibleBinary = true) { _, java, planner ->
+            val use = java.invocations.filter {
+                !it.methodBindingRecovered && cursor.selects(SourceLocation(it.path, it.nameRange))
+            }.singleOrNull() ?: return@inspectFunction null
+            val identity = use.methodJvmIdentity ?: return@inspectFunction null
+            identity.takeIf { planner.directFunctionCall(source.content, SourceLocation(use.path, use.nameRange), it.memberName) }
+        }
+    }
+
+    private fun inspectFunction(
+        context: JavaBoundContext,
+        snapshot: ProjectSnapshot,
+        pair: ScopedPair,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        verifyVisibleBinary: Boolean = false,
+        select: (KotlinCompilerDiagnosticsResult.Available, JdtJavaSemanticAnalysisResult, KotlinJavaPublicTypeRenamePlanner) -> JdtJavaJvmIdentity?,
+    ): FunctionSelection? {
+        if (pair.application.files.none { it.languageId == "java" }) return null
+        val compiler = KotlinCompilerDiagnostics(toolchain).withPropertyNavigation()
+        val planner = KotlinJavaPublicTypeRenamePlanner(KotlinLanguageAdapter(compiler))
+        var result: FunctionSelection? = null
+        compiler.compileLibrary(pair.library, cancellation) { jar, classes, catalogue ->
+            if (classes.any(pair::competingClass)) return@compileLibrary
+            val compiled = compileMixedConsumer(context, pair, compiler, jar, classes, cancellation) { kotlin, java, conflicts ->
+                if (java.warnings.isNotEmpty()) return@compileMixedConsumer
+                val identity = select(kotlin, java, planner)?.takeIf { it.ownerBinaryName in classes && it.ownerBinaryName !in conflicts }
+                    ?: return@compileMixedConsumer
+                if (verifyVisibleBinary && verifyVisibleCallable(pair.visibleOutputs, jar, identity, publicStaticRequired = true) != null)
+                    return@compileMixedConsumer
+                val owner = identity.ownerBinaryName
+                val name = identity.memberName
+                val target = catalogue.symbols?.symbols.orEmpty().singleOrNull { it.kind == Symbol.Kind.FUNCTION && it.name == name }
+                    ?: return@compileMixedConsumer
+                val source = pair.library.files.singleOrNull { it.path == target.location.path } ?: return@compileMixedConsumer
+                val declaration = catalogue.declarations[target.id] ?: return@compileMixedConsumer
+                if (!planner.plainPublicFunctionDeclaration(source.content, target, declaration, identity)) return@compileMixedConsumer
+                val libraryUses = catalogue.usages.filter { it.targetId == target.id }.map { it.location }
+                val kotlinCalls = kotlin.externalCallableUsages.filter {
+                    it.jvmOwner == owner && it.callableName == name && it.jvmDescriptor == identity.descriptor
+                }.map { it.location }.toSet()
+                val javaCalls = java.invocations.filter { !it.methodBindingRecovered && it.methodJvmIdentity == identity }
+                    .map { SourceLocation(it.path, it.nameRange) }.toSet()
+                val bindings = if (kotlinCalls.isEmpty()) null else {
+                    planner.directFunctionBindings(snapshot, target.location, kotlinCalls + libraryUses, javaCalls, name)
+                }
+                result = FunctionSelection(target, declaration, bindings?.let { Evidence(it, pair.scope) })
+            }
+            if (!compiled) result = null
+        } ?: return null
+        return result
     }
 
     data class PropertyEvidence(
@@ -99,11 +534,12 @@ internal object KotlinDownstreamPublicTypeRename {
     ): PropertyEvidence? {
         val pair = scopedPair(context, snapshot, declarationPath, fromConsumer = false) ?: return null
         if (pair.application.files.none { it.languageId == "java" } || pair.competingClass(owner)) return null
-        val compiler = KotlinCompilerDiagnostics(toolchain)
+        val compiler = KotlinCompilerDiagnostics(toolchain).withPropertyNavigation()
         var bindings: KotlinJavaPublicTypeRenamePlanner.SavedPropertyBindings? = null
         val library = compiler.compileLibrary(pair.library, cancellation) { jar, classes, catalogue ->
             if (owner !in classes || classes.any(pair::competingClass)) return@compileLibrary
-            val compiled = compilePropertyConsumer(context, pair, compiler, jar, setOf(owner), cancellation) { kotlin, java ->
+            val compiled = compileMixedConsumer(context, pair, compiler, jar, setOf(owner), cancellation) { kotlin, java, conflicts ->
+                if (conflicts.isNotEmpty()) return@compileMixedConsumer
                 bindings = KotlinJavaPublicTypeRenamePlanner(KotlinLanguageAdapter(compiler)).propertyBindings(
                     snapshot, declarationPath, owner, name, kind, accessors, closedNames, catalogue, java, kotlin,
                 )
@@ -114,44 +550,836 @@ internal object KotlinDownstreamPublicTypeRename {
         return bindings?.let { PropertyEvidence(it, pair.scope) }
     }
 
-    private fun compilePropertyConsumer(
+    fun compileConstructorCallers(
+        context: JavaBoundContext,
+        snapshot: ProjectSnapshot,
+        declarationPath: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): KotlinSavedLocalInitializerAuthority.Compilation? {
+        val (librarySnapshot, consumers) = constructorDownstream(context, snapshot, declarationPath) ?: return null
+        val scopes = consumers.map { it.scope }
+        val provider = scopes.first().buildModelProviderId
+        val sources = librarySnapshot.files + consumers.flatMap { it.project.files }
+        if (sources.map { it.path }.toSet().size != sources.size) return null
+        val javaPaths = sources.filter { it.languageId == "java" }.map { it.path }.toSet()
+        val compiler = KotlinCompilerDiagnostics(toolchain).withInitializerExpressions().withCancellation(cancellation)
+        var evidence: List<ConstructorConsumerEvidence>? = null
+        var libraryJava: JdtJavaSemanticAnalysisResult? = null
+        val library = compileConstructorLibrary(context, librarySnapshot, provider, compiler, cancellation) {
+                jar, classes, javaJar, bindings, _ ->
+            if (classes.isEmpty() || classes.any {
+                    KotlinJavaPublicTypeRenamePlanner.hasCompetingClass(librarySnapshot, it)
+                }) return@compileConstructorLibrary
+            libraryJava = bindings
+            val original = ConstructorImage(listOf(jar) + listOfNotNull(javaJar), classes)
+            evidence = compileConstructorConsumers(context, consumers, compiler, cancellation,
+                mapOf(scopes.first().ownerModuleId to original))
+        } ?: return null
+        val applications = evidence ?: return null
+        val hashes = listOfNotNull(library.javaOutputHash) + applications.map { it.outputHash }
+        val outputHash = if (hashes.size == 1) hashes.single() else MessageDigest.getInstance("SHA-256")
+            .digest(hashes.joinToString("").toByteArray(Charsets.US_ASCII)).joinToString("") { "%02x".format(it) }
+        return KotlinSavedLocalInitializerAuthority.Compilation(library.value, outputHash,
+            java = listOfNotNull(libraryJava) + applications.mapNotNull { it.java }, localJavaPaths = javaPaths,
+            downstreamScopes = scopes)
+    }
+
+    fun transitiveFunctionDefinition(
+        context: JavaBoundContext,
+        snapshot: ProjectSnapshot,
+        cursor: SourceLocation,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): KotlinUpstreamDefinition? {
+        val source = snapshot.files.singleOrNull { it.path == cursor.path && it.languageId == "java" } ?: return null
+        val compiler = KotlinCompilerDiagnostics(toolchain).withPropertyNavigation().withCancellation(cancellation)
+        val planner = KotlinJavaPublicTypeRenamePlanner(KotlinLanguageAdapter(compiler))
+        val definitions = mutableListOf<KotlinUpstreamDefinition.Available>()
+        for ((_, path) in constructorOwners(snapshot)) {
+            if (cancellation.isCancellationRequested()) return null
+            val (library, consumers) = constructorDownstream(context, snapshot, path, cursor.path) ?: continue
+            val selected = consumers.singleOrNull { node -> node.project.files.any { it.path == cursor.path } } ?: continue
+            val scope = selected.scope
+            if (scope.compileModuleIds.size < 2) continue
+            val provider = scope.buildModelProviderId
+            val module = selected.project.buildModels.single { it.providerId == provider }.modules.single()
+            val set = module.sourceSets.single { it.id == scope.javaSourceSetId }
+            val visibleOutputs = environment(context, provider, module, set)?.compileClasspath.orEmpty()
+                .filter { it.moduleId == scope.ownerModuleId && it.dependencyScope in compileScopes && it.artifact == null }
+                .map { snapshot.workspace.root.resolve(it.path).normalize() }
+            var selectedIdentity: JdtJavaJvmIdentity? = null
+            var failure: MixedKotlinReadResult.Refused? = null
+            val result = compileConstructorLibrary(context, library, provider, compiler, cancellation) { jar, classes, javaJar, _, _ ->
+                if (classes.isEmpty() || classes.any { KotlinJavaPublicTypeRenamePlanner.hasCompetingClass(library, it) }) {
+                    return@compileConstructorLibrary
+                }
+                val images = mapOf(scope.ownerModuleId to ConstructorImage(listOf(jar) + listOfNotNull(javaJar), classes))
+                val compiled = compileConstructorConsumers(context, consumers, compiler, cancellation, images)
+                    ?: return@compileConstructorLibrary
+                val invocation = compiled.flatMap { it.java?.invocations.orEmpty() }.singleOrNull {
+                    !it.methodBindingRecovered && cursor.selects(SourceLocation(it.path, it.nameRange))
+                } ?: return@compileConstructorLibrary
+                val identity = invocation.methodJvmIdentity?.takeIf {
+                    it.kind == JdtJavaJvmIdentityKind.CALLABLE && it.ownerBinaryName in classes
+                } ?: return@compileConstructorLibrary
+                if (!planner.directFunctionCall(source.content, SourceLocation(invocation.path, invocation.nameRange), identity.memberName)) {
+                    return@compileConstructorLibrary
+                }
+                failure = verifyVisibleCallable(visibleOutputs, jar, identity, publicStaticRequired = true)
+                selectedIdentity = identity
+            } ?: continue
+            val identity = selectedIdentity ?: continue
+            val declaration = ownedTopLevelFunction(result.value, identity) ?: continue
+            failure?.let { return KotlinUpstreamDefinition.Refused(it.code, it.message) }
+            definitions += KotlinUpstreamDefinition.Available(declaration.location, identity, KotlinUpstreamDefinitionOrigin.KOTLIN_SOURCE)
+        }
+        return when {
+            definitions.size > 1 -> KotlinUpstreamDefinition.Refused("kotlin.upstreamKotlinDefinitionAmbiguous",
+                "The upstream Kotlin function has competing source declarations")
+            else -> definitions.singleOrNull()
+        }
+    }
+
+    private fun constructorOwners(snapshot: ProjectSnapshot): Sequence<Pair<String, Path>> {
+        return snapshot.files.asSequence().filter { it.languageId == "kotlin" }.mapNotNull { file ->
+            val owner = snapshot.owningBuildSourceRoots(file.path).singleOrNull {
+                !it.generated && it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID
+            } ?: return@mapNotNull null
+            val base = snapshot.buildModels.singleOrNull {
+                it.providerId == owner.module.attributes["baseModelProvider"]
+            } ?: return@mapNotNull null
+            if (mainScope(base, owner.module, owner.sourceSet) == null) return@mapNotNull null
+            owner.module.id to file.path
+        }.distinctBy { it.first }
+    }
+
+    private data class ConstructorConsumerEvidence(
+        val moduleId: String,
+        val outputHash: String,
+        val java: JdtJavaSemanticAnalysisResult? = null,
+        val kotlin: KotlinCompilerDiagnosticsResult.Available? = null,
+    )
+
+    private data class ConstructorImage(
+        val jars: List<Path>,
+        val classes: Set<String>,
+        val importMembers: Map<String, Set<JdtJavaJvmIdentity>> = emptyMap(),
+    )
+
+    internal data class MoveGraphImage(
+        val catalogues: List<KotlinCompilerDiagnosticsResult.Available>,
+        val java: List<JdtJavaSemanticAnalysisResult>,
+        val classpath: List<Path>,
+        val outputHashes: List<String>,
+    )
+
+    private data class MoveGraph(
+        val ownerId: String,
+        val nodes: List<ConstructorConsumer>,
+        val tests: List<ConstructorConsumer>,
+    )
+
+    private fun moveGraph(context: JavaBoundContext, snapshot: ProjectSnapshot, declarationPath: Path): MoveGraph? {
+        val kotlinModel = snapshot.buildModels.singleOrNull {
+            it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && it.status == BuildModelStatus.AVAILABLE
+        } ?: return null
+        val owner = snapshot.owningBuildSourceRoots(declarationPath).singleOrNull {
+            !it.generated && it.providerId == kotlinModel.providerId
+        } ?: return null
+        val provider = owner.module.attributes["baseModelProvider"] ?: return null
+        val model = snapshot.buildModels.singleOrNull {
+            it.providerId == provider && it.status == BuildModelStatus.AVAILABLE &&
+                provider in setOf("maven-effective-v1", "gradle-effective-v1")
+        } ?: return null
+        val selected = mainScope(model, owner.module, owner.sourceSet) ?: return null
+        val modules = constructorModules(model, kotlinModel)
+        val visibility = ProductionCompileVisibility(context, model, modules, snapshot.workspace.root)
+        val ownerId = selected.module.id
+        val nodes = modules.mapNotNull { module ->
+            val roots = module.java.sourceRoots + module.kotlin.flatMap { it.kotlin.sourceRoots }
+            if (snapshot.files.none { file -> roots.any(file.path::startsWith) }) return@mapNotNull null
+            val dependencies = visibility.dependencies(module) ?: return null
+            val project = projectCompileConsumer(context, snapshot, model, kotlinModel, module, dependencies) ?: return null
+            ConstructorConsumer(project, KotlinSavedConstructorJavaCallers.DownstreamScope(
+                provider, ownerId, selected.baseKotlin.id, module.module.id, module.java.id,
+                module.kotlin.singleOrNull()?.baseKotlin?.id, dependencies.map { it.module.id },
+            ))
+        }
+        val selectedNode = nodes.singleOrNull { it.scope.consumerModuleId == ownerId } ?: return null
+        val tests = modules.flatMap { module ->
+            val javaSets = module.module.sourceSets.filter { it.kind == SourceSetKind.TEST }
+            javaSets.mapNotNull { java ->
+                val projection = kotlinModel.modules.singleOrNull {
+                    it.attributes["baseModelProvider"] == provider && it.attributes["baseModuleId"] == module.module.id
+                }
+                val matching = projection?.sourceSets.orEmpty().filter {
+                    it.id == java.id || provider == "maven-effective-v1" &&
+                        module.module.sourceSets.singleOrNull { base -> base.id == it.id }?.attributes?.get("visibility") == "test" &&
+                        it.outputDirectories.isNotEmpty() && it.outputDirectories.toSet() == java.outputDirectories.toSet()
+                }
+                val files = snapshot.files.filter { file ->
+                    when (file.languageId) {
+                        "java" -> java.sourceRoots.any(file.path::startsWith)
+                        "kotlin" -> matching.any { set -> set.sourceRoots.any(file.path::startsWith) }
+                        else -> false
+                    }
+                }
+                if (files.isEmpty()) return@mapNotNull null
+                val hasKotlin = files.any { it.languageId == "kotlin" }
+                val kotlin = if (hasKotlin) matching.singleOrNull() ?: return null else null
+                val baseKotlin = kotlin?.let { set -> module.module.sourceSets.singleOrNull { it.id == set.id } ?: return null }
+                val javaEnvironment = environment(context, provider, module.module, java, testSource = true) ?: return null
+                val kotlinEnvironment = baseKotlin?.let { set ->
+                    environment(context, provider, module.module, set, testSource = true) ?: return null
+                }
+                val references = moveTestDependencies(snapshot, provider, module, javaEnvironment, modules) ?: return null
+                if (kotlinEnvironment != null && (javaEnvironment.sourceLevel != kotlinEnvironment.sourceLevel ||
+                        moveTestDependencies(snapshot, provider, module, kotlinEnvironment, modules) != references)
+                ) return null
+                val removed = (references.flatMap { it.outputs } + module.outputs +
+                    java.outputDirectories + kotlin?.outputDirectories.orEmpty())
+                    .map { snapshot.workspace.root.resolve(it).normalize() }.toSet()
+                val generated = java.generatedSourceRoots + baseKotlin?.generatedSourceRoots.orEmpty() +
+                    kotlin?.generatedSourceRoots.orEmpty()
+                if (files.any { file -> file.path.fileName.toString() == "module-info.java" ||
+                        generated.any(file.path::startsWith)
+                    }) return null
+                fun projectSet(set: BuildSourceSet, env: JavaBuildSourceSetContext): BuildSourceSet? {
+                    val external = env.classpathEntries.filterNot { snapshot.workspace.root.resolve(it).normalize() in removed }
+                    if (external.any { snapshot.workspace.root.resolve(it).normalize().startsWith(snapshot.workspace.root) }) return null
+                    return set.copy(classpathEntries = external, moduleDependencies = emptyList(),
+                        resolvedArtifacts = set.resolvedArtifacts.filter { it.path in external })
+                }
+                val javaSet = projectSet(java, javaEnvironment) ?: return null
+                val kotlinSet = kotlin?.let { projectSet(it, checkNotNull(kotlinEnvironment)) ?: return null }
+                val baseSets = listOf(javaSet) + listOfNotNull(baseKotlin?.takeIf { it.id != java.id }?.let {
+                    projectSet(it, checkNotNull(kotlinEnvironment)) ?: return null
+                })
+                val projected = snapshot.copy(files = files, buildModels =
+                    listOf(model.copy(modules = listOf(module.module.copy(sourceSets = baseSets)))) +
+                        listOfNotNull(kotlinSet?.let {
+                            kotlinModel.copy(modules = listOf(checkNotNull(projection).copy(sourceSets = listOf(it))))
+                        }),
+                )
+                val available = nodes.map { it.scope.consumerModuleId }.toSet()
+                val ids = references.map { it.module.id }.filter { id -> id != module.module.id || id in available }
+                if (!available.containsAll(ids)) return null
+                val visibleMain = kotlinEnvironment?.compileClasspath.orEmpty().filter { it.moduleId == module.module.id }
+                    .map { snapshot.workspace.root.resolve(it.path).normalize() }.toSet()
+                val ownsFriend = module.module.id in ids && baseKotlin != null && module.kotlin.size == 1 &&
+                    KotlinTestSourceReads.hasMainFriendPath(provider, module.module, baseKotlin, snapshot.workspace.root, visibleMain)
+                ConstructorConsumer(projected, KotlinSavedConstructorJavaCallers.DownstreamScope(
+                    provider, ownerId, selected.baseKotlin.id, module.module.id, java.id, kotlinSet?.id, ids.sorted(),
+                ), usesOwnMainFriend = ownsFriend)
+            }
+        }
+        if (tests.isEmpty() && selectedNode.scope.compileModuleIds.isEmpty() &&
+            nodes.none { ownerId in it.scope.compileModuleIds }) return null
+        return MoveGraph(ownerId, nodes, tests)
+    }
+
+    private fun moveTestDependencies(
+        snapshot: ProjectSnapshot,
+        provider: String,
+        owner: ConstructorModule,
+        environment: JavaBuildSourceSetContext,
+        modules: List<ConstructorModule>,
+    ): List<ConstructorModule>? {
+        val root = snapshot.workspace.root
+        val knownTestOutputs = modules.flatMap { module ->
+            module.module.sourceSets.filter {
+                it.kind != SourceSetKind.MAIN && it.attributes["visibility"] != "main"
+            }.flatMap { set -> set.outputDirectories.map { root.resolve(it).normalize() to module.module.id } }
+        }
+        if (environment.compileClasspath.any { entry ->
+                knownTestOutputs.any { (path, moduleId) -> root.resolve(entry.path).normalize() == path &&
+                    moduleId != owner.module.id }
+            }) return null
+        return modules.filter { module ->
+            val outputs = module.outputs.map { root.resolve(it).normalize() }.toSet()
+            val observed = environment.compileClasspath.filter { root.resolve(it.path).normalize() in outputs }
+            if (observed.isNotEmpty()) observed.any { it.moduleId == module.module.id && it.dependencyScope != DependencyScope.CUSTOM }
+            else provider == "maven-effective-v1" && module.java.sourceRoots.isNotEmpty() &&
+                environment.sourceRoots.containsAll(module.java.sourceRoots)
+        }
+    }
+
+    internal fun hasMoveGraph(context: JavaBoundContext, snapshot: ProjectSnapshot, declarationPath: Path): Boolean =
+        moveGraph(context, snapshot, declarationPath) != null
+
+    internal fun analyzeMoveGraph(
+        context: JavaBoundContext,
+        snapshot: ProjectSnapshot,
+        declarationPath: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): MoveGraphImage? {
+        context.authority.requireCurrent()
+        val graph = moveGraph(context, snapshot, declarationPath) ?: return null
+        val projects = (graph.nodes + graph.tests).map { it.project }
+        val projectedSources = projects.flatMap { it.files }.map { it.path.normalize() }
+        val savedSources = snapshot.files.filter { it.languageId in setOf("kotlin", "java") }.map { it.path.normalize() }
+        // Every workspace source that could contain a consumer must be present in one compiler image.
+        if (projectedSources.sorted() != savedSources.sorted() || projectedSources.size != projectedSources.toSet().size) return null
+        val compiler = KotlinCompilerDiagnostics(toolchain).withCancellation(cancellation)
+            .withBinaryCallableReferences().withImportBindings()
+        val moduleIds = graph.nodes.map { it.scope.consumerModuleId }.toSet()
+        var hashes: List<String>? = null
+        var tests: List<ConstructorConsumerEvidence>? = null
+        val compiled = compileConstructorConsumers(context, graph.nodes, compiler, cancellation,
+            emptyMap(), selectedDependencies = moduleIds, verifyBootstrap = true,
+        ) { images ->
+            if (images.keys != moduleIds) return@compileConstructorConsumers
+            val fingerprints = images.toSortedMap().values.flatMap { image ->
+                image.jars.map { ClasspathEvidence.fingerprint(it, ClasspathEvidenceKind.ENTRY) }
+            }
+            val testFingerprints = mutableListOf<String>()
+            tests = graph.tests.map { test ->
+                val dependencies = test.scope.compileModuleIds.map(images::getValue)
+                val classes = dependencies.flatMap { it.classes }
+                if (classes.size != classes.toSet().size || classes.any {
+                        KotlinJavaPublicTypeRenamePlanner.hasCompetingClass(test.project, it)
+                    }) return@compileConstructorConsumers
+                val count = testFingerprints.size
+                val testCompiler = if (test.usesOwnMainFriend) {
+                    val friend = images.getValue(test.scope.consumerModuleId).jars.singleOrNull()
+                        ?: return@compileConstructorConsumers
+                    compiler.withEphemeralFriendPath(friend)
+                } else compiler
+                val compiledTest = compileConstructorConsumer(context, test, testCompiler, dependencies.flatMap { it.jars },
+                    classes.toSet(), cancellation, verifyBootstrap = true,
+                ) { image ->
+                    testFingerprints += image.jars.map { ClasspathEvidence.fingerprint(it, ClasspathEvidenceKind.ENTRY) }
+                } ?: return@compileConstructorConsumers
+                if (count == testFingerprints.size) return@compileConstructorConsumers
+                compiledTest
+            }
+            hashes = fingerprints + testFingerprints
+        } ?: return null
+        val owner = compiled.singleOrNull { it.moduleId == graph.ownerId } ?: return null
+        val ownerCatalogue = owner.kotlin ?: return null
+        val classpath = projects.flatMap { project ->
+            project.buildModels.flatMap { model -> model.modules.flatMap { module ->
+                module.sourceSets.flatMap { it.classpathEntries }
+            } }
+        }.distinct()
+        context.authority.requireCurrent()
+        if (cancellation.isCancellationRequested()) return null
+        val consumers = (compiled - owner) + (tests ?: return null)
+        return MoveGraphImage(
+            listOf(ownerCatalogue) + consumers.mapNotNull { it.kotlin },
+            listOfNotNull(owner.java) + consumers.mapNotNull { it.java },
+            classpath,
+            hashes ?: return null,
+        )
+    }
+
+    private fun compileConstructorConsumers(
+        context: JavaBoundContext,
+        pending: List<ConstructorConsumer>,
+        compiler: KotlinCompilerDiagnostics,
+        cancellation: SemanticCancellationToken,
+        images: Map<String, ConstructorImage>,
+        selectedDependencies: Set<String> = emptySet(),
+        importMember: KotlinImportQuery? = null,
+        verifyBootstrap: Boolean = false,
+        consumeImages: (Map<String, ConstructorImage>) -> Unit = {},
+    ): List<ConstructorConsumerEvidence>? {
+        if (pending.isEmpty()) {
+            consumeImages(images)
+            return emptyList()
+        }
+        if (cancellation.isCancellationRequested()) return null
+        val consumer = pending.firstOrNull { images.keys.containsAll(it.scope.compileModuleIds) } ?: return null
+        val remaining = pending - consumer
+        val upstream = consumer.scope.compileModuleIds.map(images::getValue)
+        val classes = upstream.flatMap { it.classes }
+        if (classes.size != classes.toSet().size || classes.any {
+                KotlinJavaPublicTypeRenamePlanner.hasCompetingClass(consumer.project, it)
+            }) return null
+        val consumerId = consumer.scope.consumerModuleId
+        val needsImage = consumerId in selectedDependencies || remaining.any { consumerId in it.scope.compileModuleIds }
+        var downstream: List<ConstructorConsumerEvidence>? = null
+        val evidence = compileConstructorConsumer(context, consumer, compiler, upstream.flatMap { it.jars },
+            classes.toSet(), cancellation, importMember = importMember, verifyBootstrap = verifyBootstrap, exportOutput = if (!needsImage) null else { image ->
+                downstream = compileConstructorConsumers(context, remaining, compiler, cancellation,
+                    images + (consumerId to image), selectedDependencies, importMember, verifyBootstrap, consumeImages)
+            }) ?: return null
+        val rest = if (needsImage) downstream else compileConstructorConsumers(
+            context, remaining, compiler, cancellation, images, selectedDependencies, importMember, verifyBootstrap, consumeImages,
+        )
+        return rest?.let { listOf(evidence) + it }
+    }
+
+    private fun jarClasses(jar: Path): Set<String> = JarFile(jar.toFile(), false).use { archive ->
+        archive.entries().asSequence().filter { !it.isDirectory && it.name.endsWith(".class") }
+            .map { it.name.removeSuffix(".class").replace('/', '.') }.toSet()
+    }
+
+    private fun compileConstructorConsumer(
+        context: JavaBoundContext,
+        consumer: ConstructorConsumer,
+        compiler: KotlinCompilerDiagnostics,
+        classpath: List<Path>,
+        classes: Set<String>,
+        cancellation: SemanticCancellationToken,
+        importMember: KotlinImportQuery? = null,
+        verifyBootstrap: Boolean = false,
+        exportOutput: ((ConstructorImage) -> Unit)?,
+    ): ConstructorConsumerEvidence? {
+        fun importMembers(catalogue: KotlinCompilerDiagnosticsResult.Available, kotlinArchive: Path) =
+            importMember?.let {
+                if (it.kind == KotlinImportKind.EXTENSION_PROPERTY) {
+                    KotlinImportCatalog.compiledExtensionProperties(kotlinArchive, it, cancellation)
+                } else KotlinImportCatalog.importableMembers(catalogue, it)
+            }.orEmpty()
+        val app = consumer.project
+        val scope = consumer.scope
+        if (app.files.none { it.languageId == "java" }) {
+            var hash: String? = null
+            val kotlin = compiler.withEphemeralClasspath(classpath).compileLibrary(app, cancellation) { jar, ownClasses, catalogue ->
+                if (ownClasses.isEmpty() || ownClasses.any(classes::contains)) return@compileLibrary
+                hash = ClasspathEvidence.fingerprint(jar, ClasspathEvidenceKind.ENTRY)
+                exportOutput?.invoke(ConstructorImage(listOf(jar), ownClasses, importMembers(catalogue, jar)))
+            } ?: return null
+            return ConstructorConsumerEvidence(scope.consumerModuleId, hash ?: return null, kotlin = kotlin)
+        }
+        var java: JdtJavaSemanticAnalysisResult? = null
+        var kotlin: KotlinCompilerDiagnosticsResult.Available? = null
+        val outputHash = if (scope.kotlinSourceSetId != null) {
+            var hash: String? = null
+            val compiled = compileMixedConsumer(context, app, scope.buildModelProviderId, scope.javaSourceSetId,
+                compiler, classpath, classes, cancellation, captureJavaOutput = { hash = it },
+                verifyBootstrap = verifyBootstrap,
+                exportOutput = exportOutput?.let { export -> export@{ javaJar, kotlinOutput, catalogue ->
+                    val javaClasses = jarClasses(javaJar)
+                    val kotlinJar = javaJar.parent.resolve(".refactorkit-constructor-kotlin.jar")
+                    if (javaClasses.isEmpty()) return@export
+                    val packed = KotlinTestSourceReads.archive(listOf(kotlinOutput), kotlinJar, cancellation,
+                        compiledJava = javaJar.takeIf { verifyBootstrap },
+                    )
+                    if (!verifyBootstrap && javaClasses.any(packed::contains)) return@export
+                    val archives = if (verifyBootstrap) listOf(kotlinJar) else listOf(javaJar, kotlinJar)
+                    export(ConstructorImage(archives, javaClasses + packed, importMembers(catalogue, kotlinJar)))
+                } },
+            ) { analysis, bindings, conflicts ->
+                if (bindings.warnings.isEmpty() && conflicts.isEmpty()) {
+                    java = bindings
+                    kotlin = analysis
+                }
+            }
+            if (!compiled) return null
+            hash
+        } else {
+            val inputs = consumerJavaInputs(context, app, scope.buildModelProviderId, scope.javaSourceSetId,
+                compiler, classpath) ?: return null
+            val compiled = JavaEphemeralCompiler(cancellation = cancellation).compile(inputs) { output ->
+                if (!cancellation.isCancellationRequested() &&
+                    !MixedKotlinReadService.hasJavaClassCollision(output, inputs.modules.single().classpathEntries, app.workspace.root)
+                ) {
+                    java = JdtJavaSemanticAnalyzer().analyze(app, cancellation, classpath).takeIf { it.warnings.isEmpty() }
+                    if (java != null && exportOutput != null) {
+                        val javaClasses = jarClasses(output)
+                        if (javaClasses.isNotEmpty()) exportOutput(ConstructorImage(listOf(output), javaClasses))
+                    }
+                }
+            } as? JavaEphemeralCompilationResult.Available
+            compiled?.outputHash
+        }
+        return ConstructorConsumerEvidence(scope.consumerModuleId, outputHash ?: return null, java ?: return null, kotlin)
+    }
+
+    private fun compileConstructorLibrary(
+        context: JavaBoundContext,
+        library: ProjectSnapshot,
+        provider: String,
+        compiler: KotlinCompilerDiagnostics,
+        cancellation: SemanticCancellationToken,
+        consume: (Path, Set<String>, Path?, JdtJavaSemanticAnalysisResult?, KotlinCompilerDiagnosticsResult.Available) -> Unit,
+    ): KotlinSavedJvmCompiler.Evaluation<KotlinCompilerDiagnosticsResult.Available>? {
+        if (library.files.none { it.languageId == "java" }) {
+            return compiler.compileLibrary(library, cancellation) { jar, classes, catalogue ->
+                consume(jar, classes, null, null, catalogue)
+            }?.let { KotlinSavedJvmCompiler.Evaluation(it, null) }
+        }
+        val module = library.buildModels.single { it.providerId == provider }.modules.single()
+        val sourceSet = module.sourceSets.singleOrNull { it.kind == SourceSetKind.MAIN } ?: return null
+        val inputs = consumerJavaInputs(context, library, provider, sourceSet.id, compiler, emptyList()) ?: return null
+        var kotlin: KotlinCompilerDiagnosticsResult.Available? = null
+        val bootstrap = KotlinSavedJvmCompiler.bootstrapJavaWithKotlinOutput(compiler, library, inputs,
+            canCompile = { !cancellation.isCancellationRequested() }, cancellation = cancellation,
+        ) { javaJar, bootstrapOutput ->
+            val initialJar = bootstrapOutput.parent.resolve(".refactorkit-bootstrap-library.jar")
+            KotlinTestSourceReads.archive(listOf(bootstrapOutput), initialJar, cancellation)
+            val externalClasspath = inputs.modules.single().classpathEntries +
+                library.buildModels.flatMap { it.modules }.flatMap { it.sourceSets }.flatMap { it.classpathEntries }
+            if (MixedKotlinReadService.hasJavaClassCollision(javaJar, externalClasspath + listOf(initialJar), library.workspace.root)) {
+                return@bootstrapJavaWithKotlinOutput
+            }
+            val javaClasses = jarClasses(javaJar)
+            var qualified = false
+            kotlin = compiler.withEphemeralClasspath(listOf(javaJar)).compileLibrary(library, cancellation) { jar, classes, catalogue ->
+                if (Files.mismatch(initialJar, jar) != -1L) return@compileLibrary
+                val bindings = JdtJavaSemanticAnalyzer().analyze(library, cancellation, listOf(jar))
+                if (bindings.warnings.isNotEmpty()) return@compileLibrary
+                qualified = true
+                consume(jar, classes + javaClasses, javaJar, bindings, catalogue)
+            }.takeIf { qualified }
+        }
+        val java = bootstrap.java as? JavaEphemeralCompilationResult.Available ?: return null
+        // Java source visibility is used only to produce the initial class image.
+        // The second pass supplies the catalogue used for the refactoring.
+        val initial = bootstrap.kotlin as? KotlinCompilerDiagnosticsResult.Available ?: return null
+        if (initial.attestation.process == null || initial.attestation.snapshotHash != library.hash ||
+            initial.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }
+        ) return null
+        return kotlin?.let { KotlinSavedJvmCompiler.Evaluation(it, java.outputHash) }
+    }
+
+    private fun consumerJavaInputs(
+        context: JavaBoundContext,
+        app: ProjectSnapshot,
+        provider: String,
+        sourceSetId: String,
+        compiler: KotlinCompilerDiagnostics,
+        upstreamClasspath: List<Path>,
+    ): ProjectSnapshot? {
+        val javaModule = app.buildModels.single { it.providerId == provider }.modules.single()
+        val javaSet = javaModule.sourceSets.single { it.id == sourceSetId }
+        val javaFiles = app.files.filter { it.languageId == "java" }
+        if (javaFiles.size !in 1..256) return null
+        val sourceLevel = environment(context, provider, javaModule, javaSet,
+            testSource = javaSet.kind == SourceSetKind.TEST)?.sourceLevel ?: return null
+        return app.copy(files = javaFiles, modules = listOf(Module(
+            javaModule.id, app.workspace.root.resolve(javaModule.root), javaSet.sourceRoots,
+            javaSet.classpathEntries + upstreamClasspath + listOfNotNull(compiler.semanticStandardLibrary()),
+            languageSettings = mapOf("java.sourceLevel" to sourceLevel.toString()),
+        )))
+    }
+
+    private fun compileMixedConsumer(
         context: JavaBoundContext,
         pair: ScopedPair,
         compiler: KotlinCompilerDiagnostics,
         jar: Path,
         owners: Set<String>,
         cancellation: SemanticCancellationToken,
-        consume: (KotlinCompilerDiagnosticsResult.Available, JdtJavaSemanticAnalysisResult) -> Unit,
+        consume: (KotlinCompilerDiagnosticsResult.Available, JdtJavaSemanticAnalysisResult, Set<String>) -> Unit,
+    ): Boolean = compileMixedConsumer(context, pair.application, pair.scope.buildModelProviderId,
+        pair.scope.javaSourceSetId, compiler, listOf(jar), owners, cancellation, consume = consume)
+
+    private fun compileMixedConsumer(
+        context: JavaBoundContext,
+        app: ProjectSnapshot,
+        provider: String,
+        javaSourceSetId: String,
+        compiler: KotlinCompilerDiagnostics,
+        upstream: List<Path>,
+        owners: Set<String>,
+        cancellation: SemanticCancellationToken,
+        captureJavaOutput: (String) -> Unit = {},
+        verifyBootstrap: Boolean = false,
+        stageJavaSources: Boolean = false,
+        exportOutput: ((Path, Path, KotlinCompilerDiagnosticsResult.Available) -> Unit)? = null,
+        consume: (KotlinCompilerDiagnosticsResult.Available, JdtJavaSemanticAnalysisResult, Set<String>) -> Unit,
     ): Boolean {
-        val app = pair.application
-        val javaModule = app.buildModels.single { it.providerId == pair.scope.buildModelProviderId }.modules.single()
-        val javaSet = javaModule.sourceSets.single { it.id == pair.scope.javaSourceSetId }
-        val javaFiles = app.files.filter { it.languageId == "java" }
-        if (javaFiles.size !in 1..256) return false
-        val javaInputs = app.copy(files = javaFiles, modules = listOf(Module(
-            javaModule.id, app.workspace.root.resolve(javaModule.root), javaSet.sourceRoots,
-            javaSet.classpathEntries + listOf(jar) + listOfNotNull(compiler.semanticStandardLibrary()),
-            languageSettings = mapOf("java.sourceLevel" to (
-                environment(context, pair.scope.buildModelProviderId, javaModule, javaSet)?.sourceLevel
-                    ?: return false
-            ).toString()),
-        )))
-        val appCompiler = compiler.withEphemeralClasspath(listOf(jar))
-        val bootstrap = KotlinSavedJvmCompiler.bootstrapJava(appCompiler, app, javaInputs,
-            canCompile = { !cancellation.isCancellationRequested() }) { javaJar ->
+        val javaInputs = consumerJavaInputs(
+            context, app, provider, javaSourceSetId, compiler, upstream,
+        ) ?: return false
+        val appCompiler = compiler.withEphemeralClasspath(upstream)
+        val bootstrap = KotlinSavedJvmCompiler.bootstrapJavaWithKotlinOutput(appCompiler, app, javaInputs,
+            canCompile = { !cancellation.isCancellationRequested() }, cancellation = cancellation,
+        ) { javaJar, initialOutput ->
+            val initialClasses = if (verifyBootstrap) MixedKotlinReferences.fingerprints(initialOutput) else emptyMap()
             if (MixedKotlinReadService.hasJavaClassCollision(
                     javaJar, javaInputs.modules.single().classpathEntries, app.workspace.root,
                 )
-            ) return@bootstrapJava
+            ) return@bootstrapJavaWithKotlinOutput
             var java: JdtJavaSemanticAnalysisResult? = null
-            val kotlin = appCompiler.analyzeWithAdditionalClasspathAndCompiledOutput(app, listOf(javaJar)) { output ->
-                if (!cancellation.isCancellationRequested() && owners.none { Files.exists(output.resolve(it.replace('.', '/') + ".class")) }) {
-                    java = JdtJavaSemanticAnalyzer().analyze(app, cancellation, listOf(jar, output))
+            var conflicts = emptySet<String>()
+            val kotlin = appCompiler.analyzeWithCompiledSymbolOutput(app, listOf(javaJar)) { output, catalogue ->
+                if (!cancellation.isCancellationRequested() && (!verifyBootstrap ||
+                        initialClasses.isNotEmpty() && initialClasses == MixedKotlinReferences.fingerprints(output))
+                ) {
+                    conflicts = owners.filterTo(mutableSetOf()) { Files.exists(output.resolve(it.replace('.', '/') + ".class")) }
+                    if (stageJavaSources && (conflicts.isNotEmpty() ||
+                            jarClasses(javaJar).any { Files.exists(output.resolve(it.replace('.', '/') + ".class")) })
+                    ) throw JavaContextAuthorityException(
+                        "kotlin.mixedJavaBinaryAmbiguous",
+                        "A production dependency is also declared by Kotlin sources in the selected module",
+                    )
+                    if (conflicts.isEmpty() || conflicts.size < owners.size) {
+                        val classpath = upstream + listOf(output)
+                        val analyzer = JdtJavaSemanticAnalyzer()
+                        java = if (stageJavaSources) {
+                            JavaLanguageAdapter().withDiagnosticsOverlay(app) { staged ->
+                                analyzer.analyze(staged, cancellation, classpath)
+                            }
+                        } else analyzer.analyze(app, cancellation, classpath)
+                        if (conflicts.isEmpty() && java?.warnings?.isEmpty() == true) exportOutput?.invoke(javaJar, output, catalogue)
+                    }
                 }
-            }.clean() ?: return@bootstrapJava
-            consume(kotlin, java ?: return@bootstrapJava)
+            }.clean() ?: return@bootstrapJavaWithKotlinOutput
+            consume(kotlin, java ?: return@bootstrapJavaWithKotlinOutput, conflicts)
         }
-        return bootstrap.java is JavaEphemeralCompilationResult.Available && !cancellation.isCancellationRequested()
+        val compiled = bootstrap.java as? JavaEphemeralCompilationResult.Available ?: return false
+        if (cancellation.isCancellationRequested()) return false
+        captureJavaOutput(compiled.outputHash)
+        return true
+    }
+
+    internal fun proveTestCompilerRead(
+        context: JavaBoundContext,
+        view: ProjectSnapshot,
+        selected: Path,
+        provider: String,
+        javaSourceSetId: String,
+        testCompiler: KotlinCompilerDiagnostics,
+        toolchain: KotlinSemanticToolchain,
+        mainClasspath: List<Path>,
+        mainClasses: Set<String>,
+        cancellation: SemanticCancellationToken,
+        evidence: MixedKotlinJavaEvidence,
+        allowSourceDiagnosticErrors: Boolean,
+        requireErrorEvidence: Boolean,
+        javaImage: JavaEphemeralCompiler.ClassImageLease?,
+        replayLease: KotlinTestSourceReads.MainImageLease?,
+        captureImports: ((Path) -> KotlinImportCompileScope?)?,
+    ): MixedKotlinReadResult? {
+        val inputs = consumerJavaInputs(context, view, provider, javaSourceSetId, testCompiler, mainClasspath)
+            ?: return null
+        val javaPaths = inputs.files.map { it.path }
+        if (javaPaths.any { it.fileName.toString() == "module-info.java" }) return null
+        val compiler = testCompiler.withEphemeralClasspath(mainClasspath).withDraftDiagnosticRanges()
+        val workspace = view.workspace.root
+        val javaCompiler = JavaEphemeralCompiler(cancellation = cancellation)
+        var collision = false
+        var diagnostics: KotlinCompilerDiagnosticsResult.Available? = null
+        var imports: KotlinImportCompileScope? = null
+        fun observe(jar: Path): Boolean {
+            collision = MixedKotlinReadService.hasJavaClassCollision(jar, inputs.modules.single().classpathEntries, workspace)
+            return !collision && !cancellation.isCancellationRequested()
+        }
+        fun analyzeJavaBinary(jar: Path): KotlinCompilerDiagnosticsResult = if (captureImports != null) {
+            compiler.analyzeWithNamedDiagnostics(view, listOf(jar))
+        } else compiler.analyzeWithAdditionalClasspath(view, listOf(jar))
+        fun available(result: KotlinCompilerDiagnosticsResult): KotlinCompilerDiagnosticsResult.Available? =
+            (result as? KotlinCompilerDiagnosticsResult.Available)?.takeIf {
+                it.attestation.snapshotHash == view.hash && it.attestation.process != null
+            }
+        fun evidenceFromOutput(outputHash: String?): MixedKotlinReadResult? {
+            if (collision) return MixedKotlinReadResult.Refused("kotlin.mixedJavaBinaryAmbiguous",
+                "The TEST classpath contains a competing origin for an owned Java TEST class")
+            if (cancellation.isCancellationRequested()) return null
+            if (outputHash == null) return null
+            val result = diagnostics ?: return null
+            return MixedKotlinReadResult.Available(result, javaPaths.toSet(), outputHash,
+                evidence, importScope = imports, testMainClasses = mainClasses)
+        }
+        fun evidenceFrom(java: JavaEphemeralCompilationResult?): MixedKotlinReadResult? =
+            evidenceFromOutput((java as? JavaEphemeralCompilationResult.Available)?.outputHash)
+        val direct = javaCompiler.compile(inputs, javaImage) { jar ->
+            if (observe(jar)) {
+                diagnostics = available(analyzeJavaBinary(jar))
+                if (diagnostics != null) imports = captureImports?.invoke(jar)
+            }
+        }
+        evidenceFrom(direct)?.let { return it }
+        if (cancellation.isCancellationRequested()) return null
+        if (direct !is JavaEphemeralCompilationResult.Refused || direct.code != "jvm.javaCompilationFailed") return null
+
+        val javaModule = inputs.modules.single()
+        fun currentInputs() = replayLease?.let {
+            runCatching {
+                JavaEphemeralCompiler.ClassImageInput(
+                    workspace, inputs.files, javaModule.languageSettings.getValue("java.sourceLevel").toInt(),
+                    javaModule.classpathEntries.map { ClasspathEvidence.capture(workspace, it, ClasspathEvidenceKind.ENTRY) },
+                )
+            }.getOrNull()
+        }
+        fun compileJavaAgainst(kotlin: Path, consume: (Path) -> Unit): JavaEphemeralCompilationResult =
+            javaCompiler.compile(inputs.copy(modules = listOf(javaModule.copy(
+                classpathEntries = javaModule.classpathEntries + listOf(kotlin),
+            ))), consume)
+        val input = currentInputs()
+        val previous = replayLease?.reciprocalJava?.takeIf { it.inputs == input }
+        fun javaImageCurrent(image: KotlinTestSourceReads.ReciprocalJavaImage): Boolean =
+            runCatching { ClasspathEvidence.capture(workspace, image.jar, ClasspathEvidenceKind.ENTRY) == image.fingerprint }
+                .getOrDefault(false)
+        if (previous != null && javaImageCurrent(previous) && observe(previous.jar)) {
+            var replayedJava: JavaEphemeralCompilationResult? = null
+            var sameJavaBinaries = false
+            // Each probe must compile its own Kotlin bytes. Reuse Java for that K2 pass only if
+            // compiling the captured Java against the new Kotlin output reproduces the exact JAR.
+            val kotlin = compiler.analyzeWithAdditionalClasspathAndCompiledOutput(view, listOf(previous.jar)) { output ->
+                if (!cancellation.isCancellationRequested()) {
+                    replayedJava = compileJavaAgainst(output) { jar ->
+                        sameJavaBinaries = Files.mismatch(jar, previous.jar) == -1L
+                    }
+                }
+            }
+            if (sameJavaBinaries && currentInputs() == input && javaImageCurrent(previous)) {
+                diagnostics = available(kotlin)
+                if (diagnostics != null) imports = captureImports?.invoke(previous.jar)
+                evidenceFrom(replayedJava)?.let { return it }
+            }
+            diagnostics = null
+            imports = null
+        }
+        if (cancellation.isCancellationRequested()) return null
+
+        fun retain(jar: Path): KotlinTestSourceReads.ReciprocalJavaImage? {
+            if (replayLease == null || input == null || cancellation.isCancellationRequested()) return null
+            return runCatching {
+                val copy = Files.createTempFile(replayLease.directory(), "java-test-", ".jar")
+                Files.copy(jar, copy, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                KotlinTestSourceReads.ReciprocalJavaImage(input, copy,
+                    ClasspathEvidence.capture(workspace, copy, ClasspathEvidenceKind.ENTRY))
+            }.getOrNull()
+        }
+        var retained: KotlinTestSourceReads.ReciprocalJavaImage? = null
+        val bootstrap = KotlinSavedJvmCompiler.bootstrapJavaWithKotlinOutput(compiler, view, inputs,
+            canCompile = { !cancellation.isCancellationRequested() }, cancellation = cancellation,
+        ) { jar, initial ->
+            if (observe(jar)) {
+                val fingerprints = MixedKotlinReferences.fingerprints(initial)
+                var confirmed = false
+                val replay = compiler.analyzeWithAdditionalClasspathAndCompiledOutput(view, listOf(jar)) { output ->
+                    confirmed = fingerprints.isNotEmpty() && fingerprints == MixedKotlinReferences.fingerprints(output)
+                }
+                if (confirmed) {
+                    diagnostics = available(replay)
+                    if (diagnostics != null) imports = captureImports?.invoke(jar)
+                    if (diagnostics != null) retained = retain(jar)
+                }
+            }
+        }
+        evidenceFrom(bootstrap.java)?.let {
+            if (it is MixedKotlinReadResult.Available && retained != null && currentInputs() == input) {
+                val lease = checkNotNull(replayLease)
+                val old = lease.reciprocalJava
+                lease.reciprocalJava = retained
+                if (old != null) runCatching { Files.deleteIfExists(old.jar) }
+            }
+            return it
+        }
+        if (cancellation.isCancellationRequested() || bootstrap.java != null) return null
+        // The saved-source fallback can only confirm a result that still contains errors.
+        if (!requireErrorEvidence) return null
+
+        // Kotlin draft errors can prevent the bootstrap from producing a class that Java calls.
+        // Compile the captured Java against the verified saved Kotlin API and reproduce the errors with those Java binaries.
+        fun selectedErrors(result: KotlinCompilerDiagnosticsResult) = available(result)?.diagnostics
+            ?.filter { it.severity == org.refactorkit.core.Diagnostic.Severity.ERROR }
+            ?.takeIf { errors -> errors.isNotEmpty() && errors.all {
+                it.location?.path == selected && it.locationPrecision == org.refactorkit.core.DiagnosticLocationPrecision.EXACT_RANGE
+            } }
+        val expected = selectedErrors(bootstrap.kotlin) ?: return null
+        val saved = context.snapshot.files.associateBy { it.path }
+        val savedSources = view.copy(files = view.files.map { saved[it.path] ?: return null })
+        // Recompute the saved projection. The draft's projection hash includes the edited source bytes.
+        val baseline = if (replayLease == null) savedSources else KotlinJvmBuildModelIntegration.attach(savedSources, toolchain)
+        val sourceAmbiguity = available(bootstrap.kotlin)?.ambiguousJavaCalls?.singleOrNull()
+        fun reproducesAmbiguity(replay: KotlinCompilerDiagnosticsResult.Available, errors: List<org.refactorkit.core.Diagnostic>): Boolean {
+            // Parameter names shown in the diagnostic can differ between Java source and bytecode.
+            val sourceError = expected.singleOrNull() ?: return false
+            val binaryError = errors.singleOrNull() ?: return false
+            if (sourceError.code != "KOTLIN_OVERLOAD_RESOLUTION_AMBIGUITY" || binaryError.code != sourceError.code ||
+                binaryError.location != sourceError.location
+            ) return false
+            val source = sourceAmbiguity ?: return false
+            val binary = replay.ambiguousJavaCalls.singleOrNull() ?: return false
+            return source.argument == binary.argument && source.probes.toSet() == binary.probes.toSet()
+        }
+        // The saved baseline and captured Java inputs can be identical across failed variants. The
+        // current variant still has to reproduce its K2 errors against the retained Java binary.
+        fun reproduce(jar: Path) {
+            if (!observe(jar)) return
+            val replay = available(analyzeJavaBinary(jar)) ?: return
+            val errors = selectedErrors(replay) ?: return
+            if (errors == expected || reproducesAmbiguity(replay, errors)) {
+                diagnostics = replay
+                imports = captureImports?.invoke(jar)
+            }
+        }
+        val savedProof = replayLease?.savedTestJava?.takeIf {
+            it.snapshotHash == baseline.hash && it.image.inputs == input && javaImageCurrent(it.image)
+        }
+        val replayedSavedProof = if (savedProof == null) false else {
+            reproduce(savedProof.image.jar)
+            if (currentInputs() == input && javaImageCurrent(savedProof.image)) {
+                evidenceFromOutput(savedProof.outputHash)?.let { return it }
+                true
+            } else {
+                diagnostics = null
+                imports = null
+                false
+            }
+        }
+        if (cancellation.isCancellationRequested()) return null
+        if (!replayedSavedProof) {
+            var compiled: JavaEphemeralCompilationResult? = null
+            var savedImage: KotlinTestSourceReads.ReciprocalJavaImage? = null
+            val savedKotlin = compiler.analyzeWithJavaSourcesAndCompiledOutput(baseline, javaPaths) { output ->
+                compiled = compileJavaAgainst(output) { jar ->
+                    reproduce(jar)
+                    if (!collision) savedImage = retain(jar)
+                }
+            }
+            val image = savedImage
+            val javaOutput = compiled as? JavaEphemeralCompilationResult.Available
+            if (javaOutput != null && image != null && currentInputs() == input &&
+                savedKotlin is KotlinCompilerDiagnosticsResult.Available && savedKotlin.attestation.process != null &&
+                savedKotlin.attestation.snapshotHash == baseline.hash
+            ) {
+                val lease = checkNotNull(replayLease)
+                val old = lease.savedTestJava
+                lease.savedTestJava = KotlinTestSourceReads.SavedTestJavaProof(baseline.hash, javaOutput.outputHash, image)
+                if (old != null) runCatching { Files.deleteIfExists(old.image.jar) }
+            }
+            evidenceFrom(compiled)?.let { return it }
+        }
+        if (cancellation.isCancellationRequested() || captureImports == null &&
+            (!allowSourceDiagnosticErrors || inputs.files.any { saved[it.path]?.content != it.content })
+        ) return null
+
+        // Without a usable saved Kotlin API, return only independently reproduced errors.
+        // Import suggestions additionally need an attested Java catalogue from a compilable variant.
+        val withoutJava = available(if (captureImports != null) compiler.analyzeWithNamedDiagnostics(view, emptyList())
+            else compiler.analyze(view)) ?: return null
+        if (cancellation.isCancellationRequested() || !withoutJava.diagnostics.containsAll(expected)) return null
+        return MixedKotlinReadResult.Available(
+            checkNotNull(available(bootstrap.kotlin)), javaPaths.toSet(), null, evidence, testMainClasses = mainClasses,
+        )
+    }
+
+    internal fun proveTestLocalJavaNavigation(
+        context: JavaBoundContext,
+        view: ProjectSnapshot,
+        provider: String,
+        javaSourceSetId: String,
+        testCompiler: KotlinCompilerDiagnostics,
+        mainClasspath: List<Path>,
+        mainClasses: Set<String>,
+        cancellation: SemanticCancellationToken,
+        query: MixedKotlinReadService.TestLocalJavaNavigation,
+        evidence: MixedKotlinJavaEvidence,
+    ): MixedKotlinReadResult.Available? {
+        var proof: Pair<KotlinCompilerDiagnosticsResult.Available, JdtJavaSemanticAnalysisResult>? = null
+        var outputHash: String? = null
+        val compiled = compileMixedConsumer(context, view, provider, javaSourceSetId, testCompiler,
+            mainClasspath, mainClasses, cancellation, captureJavaOutput = { outputHash = it },
+            verifyBootstrap = true, stageJavaSources = true,
+        ) { kotlin, java, _ -> proof = kotlin to java }
+        val (kotlin, java) = proof?.takeIf { compiled } ?: return null
+        val javaHash = outputHash ?: return null
+        val result = KotlinDraftAssist.testLocalJavaNavigation(context, view, kotlin, java, javaHash, query, evidence)
+            ?: return null
+        return MixedKotlinReadResult.Available(
+            kotlin, view.files.filter { it.languageId == "java" }.map { it.path }.toSet(), javaHash,
+            evidence, testMainClasses = mainClasses, testLocalJavaNavigation = result,
+        )
     }
 
     enum class PropertySelection { DECLARATION, KOTLIN_ACCESS, JAVA_ACCESS }
@@ -178,7 +1406,7 @@ internal object KotlinDownstreamPublicTypeRename {
         val fromConsumer = selection != PropertySelection.DECLARATION
         val pair = scopedPair(context, snapshot, cursor.path, fromConsumer, allowUnrelatedModules = true,
             javaCaller = selection == PropertySelection.JAVA_ACCESS) ?: return null
-        val compiler = KotlinCompilerDiagnostics(toolchain)
+        val compiler = KotlinCompilerDiagnostics(toolchain).withPropertyNavigation()
         val planner = KotlinJavaPublicTypeRenamePlanner(KotlinLanguageAdapter(compiler))
         var result: PropertyNavigation? = null
         compiler.compileLibrary(pair.library, cancellation) { jar, classes, library ->
@@ -198,21 +1426,21 @@ internal object KotlinDownstreamPublicTypeRename {
             }
             if (targets.isEmpty()) return@compileLibrary
             val owners = targets.map { it.first.ownerBinaryName }.toSet()
-            val compiled = compilePropertyConsumer(context, pair, compiler, jar, owners, cancellation) { kotlin, java ->
-                if (java.warnings.isNotEmpty()) return@compilePropertyConsumer
+            val compiled = compileMixedConsumer(context, pair, compiler, jar, owners, cancellation) { kotlin, java, conflicts ->
+                if (conflicts.isNotEmpty() || java.warnings.isNotEmpty()) return@compileMixedConsumer
                 val selected = targets.singleOrNull { (property, accessors) ->
                     when (selection) {
                         PropertySelection.DECLARATION -> true
                         PropertySelection.KOTLIN_ACCESS -> kotlin.externalCallableUsages.any {
                             cursor.selects(it.location) && it.propertyAccess != null &&
                                 it.bindsProperty(accessors.getValue(KotlinSavedPropertyAccess.READ)) &&
-                                selectsPropertyName(snapshot, it.location, property.propertyName)
+                                selectsName(snapshot, it.location, property.propertyName)
                         }
                         PropertySelection.JAVA_ACCESS -> javaAccessorLocations(java, accessors).any {
                             cursor.selects(it.first)
                         }
                     }
-                } ?: return@compilePropertyConsumer
+                } ?: return@compileMixedConsumer
                 val (property, accessors) = selected
                 val refusal = when {
                     pair.competingClass(property.ownerBinaryName) -> ambiguousDefinition()
@@ -222,10 +1450,10 @@ internal object KotlinDownstreamPublicTypeRename {
                 }
                 if (refusal != null) {
                     result = PropertyNavigation.Refused(KotlinUpstreamDefinition.Refused(refusal.code, refusal.message))
-                    return@compilePropertyConsumer
+                    return@compileMixedConsumer
                 }
                 val uses = propertyLocations(snapshot, property, accessors, library, kotlin, java)
-                if (fromConsumer && uses.keys.none { cursor.selects(it) }) return@compilePropertyConsumer
+                if (fromConsumer && uses.keys.none { cursor.selects(it) }) return@compileMixedConsumer
                 result = PropertyNavigation.Ready(property, uses, if (fromConsumer) kotlin else library,
                     library.attestation.snapshotHash, java.snapshotHash)
             }
@@ -251,8 +1479,11 @@ internal object KotlinDownstreamPublicTypeRename {
     private fun KotlinCompilerExternalCallableUsage.bindsProperty(getter: JdtJavaJvmIdentity) =
         jvmOwner == getter.ownerBinaryName && callableName == getter.memberName && jvmDescriptor == getter.descriptor
 
-    private fun selectsPropertyName(snapshot: ProjectSnapshot, location: SourceLocation, name: String): Boolean {
-        val text = snapshot.files.singleOrNull { it.path == location.path }?.content ?: return false
+    private fun selectsName(snapshot: ProjectSnapshot, location: SourceLocation, name: String): Boolean =
+        selectsName(snapshot.files.singleOrNull { it.path == location.path }?.content, location, name)
+
+    private fun selectsName(text: String?, location: SourceLocation, name: String): Boolean {
+        if (text == null) return false
         return text.substring(TextEdits.offsetOf(text, location.range.start), TextEdits.offsetOf(text, location.range.end)) == name
     }
 
@@ -269,7 +1500,7 @@ internal object KotlinDownstreamPublicTypeRename {
             .map { it.location to (it.propertyAccess ?: KotlinCompilerPropertyAccess.READ.takeUnless { property.isMutable }) } +
             kotlin.externalCallableUsages.filter { it.bindsProperty(getter) }.map { it.location to it.propertyAccess }
         val simpleKotlin = kotlinAccesses.mapNotNull { (location, access) ->
-            if (!selectsPropertyName(snapshot, location, property.propertyName)) return@mapNotNull null
+            if (!selectsName(snapshot, location, property.propertyName)) return@mapNotNull null
             when (access) {
                 KotlinCompilerPropertyAccess.READ -> location to KotlinSavedPropertyAccess.READ
                 KotlinCompilerPropertyAccess.WRITE -> location to KotlinSavedPropertyAccess.WRITE
@@ -310,32 +1541,99 @@ internal object KotlinDownstreamPublicTypeRename {
             }
             null -> Unit
         }
-        val pair = scopedPair(context, context.snapshot, cursor.path, fromConsumer = true) ?: return null
-        val compiler = KotlinCompilerDiagnostics(toolchain)
-        var captured: KotlinCompilerDiagnosticsResult.Available? = null
-        var identity: JdtJavaJvmIdentity? = null
-        var refusal: MixedKotlinReadResult.Refused? = null
-        val owner = compiler.compileLibrary(pair.library, cancellation) { jar, classes, _ ->
+        val pair = scopedPair(context, context.snapshot, cursor.path, fromConsumer = true)
+            ?: return transitiveDefinition(context, cursor, toolchain, cancellation)
+        val compiler = KotlinCompilerDiagnostics(toolchain).withCancellation(cancellation)
+        var definition: MixedKotlinReadResult? = null
+        compiler.compileLibrary(pair.library, cancellation) { jar, classes, catalogue ->
             val candidate = compiler.analyzeWithAdditionalClasspath(pair.application, listOf(jar)).clean()
                 ?: return@compileLibrary
-            val binding = definitionBinding(candidate, cursor, classes) ?: return@compileLibrary
-            refusal = when {
+            val binding = definitionBinding(candidate, cursor, classes, pair.application) ?: return@compileLibrary
+            val declaration = upstreamDeclaration(catalogue, binding) ?: return@compileLibrary
+            definition = when {
                 pair.competingClass(binding.ownerBinaryName) -> ambiguousDefinition()
-                else -> verifyVisibleCallable(pair.visibleOutputs, jar,
-                    JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, binding.ownerBinaryName, "<init>", CONSTRUCTOR))
+                else -> verifyVisibleDefinition(pair.visibleOutputs, jar, binding)
+                    ?: kotlinDefinition(candidate, declaration, binding)
             }
-            captured = candidate
-            identity = binding
-        } ?: return null
-        refusal?.let { return it }
-        val binding = identity ?: return null
-        val declaration = ownedClass(owner, binding.ownerBinaryName) ?: return null
-        return MixedKotlinReadResult.Available(
-            captured ?: return null, emptySet(), null, MixedKotlinJavaEvidence.NO_JAVA_SOURCES,
-            upstreamDefinition = KotlinUpstreamDefinition.Available(
-                declaration, binding, KotlinUpstreamDefinitionOrigin.KOTLIN_SOURCE,
-            ),
-        )
+        } ?: return transitiveDefinition(context, cursor, toolchain, cancellation)
+        return definition ?: transitiveDefinition(context, cursor, toolchain, cancellation)
+    }
+
+    private fun transitiveDefinition(
+        context: JavaBoundContext,
+        cursor: SourceLocation,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        overlay: ImmutableEditorOverlay? = null,
+    ): MixedKotlinReadResult? {
+        val snapshot = overlay?.providerSnapshot ?: context.snapshot
+        val compiler = KotlinCompilerDiagnostics(toolchain).withCancellation(cancellation)
+        var definition: MixedKotlinReadResult.Available? = null
+        var localDefinition: MixedKotlinReadResult.Available? = null
+        var qualifiedDependencyDraft = false
+        for ((_, path) in constructorOwners(snapshot)) {
+            if (cancellation.isCancellationRequested()) return null
+            val (library, consumers) = constructorDownstream(context, snapshot, path, cursor.path) ?: continue
+            val selected = consumers.singleOrNull { node ->
+                node.project.files.any { it.path == cursor.path && it.languageId == "kotlin" }
+            } ?: continue
+            if (overlay != null) {
+                val sourcePaths = (library.files + consumers.flatMap { it.project.files })
+                    .filter { it.languageId == "kotlin" }.map { it.path }.toSet()
+                if (overlay.document(cursor.path) == null || overlay.documents.any { it.path !in sourcePaths }) continue
+                qualifiedDependencyDraft = qualifiedDependencyDraft ||
+                    overlay.documents.any { doc -> selected.project.files.none { it.path == doc.path } }
+            }
+            val scope = selected.scope
+            val sourceSetId = scope.kotlinSourceSetId ?: continue
+            val provider = scope.buildModelProviderId
+            val module = selected.project.buildModels.single { it.providerId == provider }.modules.single()
+            val set = module.sourceSets.single { it.id == sourceSetId }
+            val outputs = environment(context, provider, module, set)?.compileClasspath.orEmpty()
+                .filter { it.moduleId == scope.ownerModuleId && it.dependencyScope in compileScopes && it.artifact == null }
+                .map { snapshot.workspace.root.resolve(it.path).normalize() }
+            var source: KotlinCompilerDiagnosticsResult.Available? = null
+            var binding: JdtJavaJvmIdentity? = null
+            var refusal: MixedKotlinReadResult.Refused? = null
+            var local: MixedKotlinReadResult.Available? = null
+            val owner = compileConstructorLibrary(context, library, provider, compiler, cancellation) { jar, classes, javaJar, _, _ ->
+                if (classes.isEmpty() || classes.any { KotlinJavaPublicTypeRenamePlanner.hasCompetingClass(library, it) })
+                    return@compileConstructorLibrary
+                val image = ConstructorImage(listOf(jar) + listOfNotNull(javaJar), classes)
+                val compiled = compileConstructorConsumers(context, consumers, compiler, cancellation,
+                    mapOf(scope.ownerModuleId to image)) ?: return@compileConstructorLibrary
+                val candidate = compiled.singleOrNull { it.moduleId == scope.consumerModuleId }?.kotlin
+                    ?: return@compileConstructorLibrary
+                val identity = definitionBinding(candidate, cursor, classes, selected.project)
+                if (identity == null) {
+                    if (overlay == null) {
+                        val evidence = MixedKotlinReadResult.Available(candidate, emptySet(), null, MixedKotlinJavaEvidence.NO_JAVA_SOURCES)
+                        val target = MixedKotlinReadService.definition(context, cursor, evidence, candidate)
+                        if (target?.path == cursor.path) local = evidence
+                    }
+                    return@compileConstructorLibrary
+                }
+                refusal = verifyVisibleDefinition(outputs, jar, identity)
+                source = candidate
+                binding = identity
+            } ?: continue
+            local?.let { localDefinition = it }
+            val identity = binding ?: continue
+            val location = upstreamDeclaration(owner.value, identity) ?: continue
+            refusal?.let {
+                val capturedTarget = overlay?.document(location.path) != null
+                if (!capturedTarget || it.code != "kotlin.upstreamKotlinDefinitionStale") return it
+            }
+            if (definition != null) return ambiguousDefinition()
+            val draftScope = overlay?.let { KotlinDownstreamMainReferenceScope(
+                provider, scope.ownerModuleId, scope.ownerSourceSetId, scope.consumerModuleId,
+                scope.javaSourceSetId, sourceSetId,
+            ) }
+            definition = kotlinDefinition(source ?: continue, location, identity, draftScope)
+        }
+        return definition ?: localDefinition ?: if (qualifiedDependencyDraft) {
+            KotlinDraftAssist.draftDefinitionUnavailable().let { MixedKotlinReadResult.Refused(it.code, it.message) }
+        } else null
     }
 
     fun draftTypeReferences(
@@ -348,6 +1646,27 @@ internal object KotlinDownstreamPublicTypeRename {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
     ): KotlinDraftAssistResult {
+        val graph = proveGraphTypeReferences(context, path, toolchain, cancellation, overlay) { catalogue ->
+            val target = catalogue.symbols?.symbols.orEmpty().singleOrNull {
+                it.kind == Symbol.Kind.CLASS && it.location.path == path &&
+                    point >= it.location.range.start && point < it.location.range.end
+            } ?: return@proveGraphTypeReferences null
+            val owner = catalogue.declarations[target.id]?.jvmIdentity ?: return@proveGraphTypeReferences null
+            ownedClassDefinition(catalogue, owner)?.takeIf { it.location == target.location }
+        }
+        if (graph != null && !cancellation.isCancellationRequested()) {
+            val locations = graph.uses - graph.declaration + listOfNotNull(graph.declaration.takeIf { includeDeclaration })
+            // The graph proves saved Java bindings and its overlay admits only Kotlin documents.
+            val javaPaths = graph.uses.map { it.path }.filter { it.toString().endsWith(".java") }.toSet()
+            val payload = KotlinDraftAssist.referencePayload(overlay.providerSnapshot, locations.toList(), limit, javaPaths)
+            if (payload != null) return KotlinDraftAssistResult.Ready(
+                payload.copy(downstreamTypeIdentity = graph.identity),
+                KotlinDraftAssist.hash(listOf(context.view.contextHash, overlay.baseSnapshotHash, overlay.overlayHash,
+                    toolchain.provenance.projectionHash, path.toString(), point.toString())),
+                null,
+                mainDependencyScopes = graph.scopes,
+            )
+        }
         val unavailable = KotlinDraftAssistResult.Refused(
             "kotlin.draftMainDependencyUnavailable", "A unique Kotlin MAIN dependency and its consumer could not be proven",
         )
@@ -373,7 +1692,7 @@ internal object KotlinDownstreamPublicTypeRename {
             } ?: return@compileLibrary
             val owner = catalogue.declarations[target.id]?.jvmIdentity ?: return@compileLibrary
             if (owner !in classes || classes.any(pair::competingClass) ||
-                ownedClass(catalogue, owner) != target.location
+                ownedClass(catalogue, owner)?.location != target.location
             ) return@compileLibrary
             val constructor = symbols.singleOrNull {
                 it.kind == Symbol.Kind.CONSTRUCTOR && catalogue.declarations[it.id]?.jvmOwner == owner
@@ -404,6 +1723,368 @@ internal object KotlinDownstreamPublicTypeRename {
             "intelligence.cancelled", "Interactive semantic query was cancelled",
         )
         return if (library == null) unavailable else response
+    }
+
+    internal data class ProductionDependencyArchives(
+        val archives: List<Path>,
+        val moduleOutputs: Map<String, Set<Path>>,
+        val classes: Set<String>,
+    ) {
+        val replacedOutputs: Set<Path> = moduleOutputs.values.flatten().toSet()
+        val moduleIds: Set<String> get() = moduleOutputs.keys
+
+        fun visibleToTest(
+            model: BuildModel,
+            owner: BuildModule,
+            test: BuildSourceSet,
+            environment: JavaBuildSourceSetContext,
+            workspace: Path,
+        ): Boolean {
+            val declared = test.moduleDependencies.filter { it.scope in compileScopes }.map { it.targetModuleId }.toSet()
+            if (declared.any { it != owner.id && it !in moduleOutputs }) return false
+            val mavenVisible = if (model.providerId == "maven-effective-v1") {
+                KotlinUpstreamJavaDefinition.mavenCompileModules(model, owner, test)
+            } else emptySet()
+            return moduleOutputs.all { (moduleId, outputs) ->
+                val observed = environment.compileClasspath.filter { workspace.resolve(it.path).normalize() in outputs }
+                if (observed.isEmpty()) {
+                    moduleId in mavenVisible && outputs.none(Files::exists)
+                } else observed.all { it.moduleId == moduleId && it.dependencyScope in compileScopes }
+            }
+        }
+    }
+
+    internal fun <T : Any> withProductionLocalJavaNavigation(
+        context: JavaBoundContext,
+        snapshot: ProjectSnapshot,
+        path: Path,
+        documents: Set<Path>,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        consume: (ProjectSnapshot, KotlinCompilerDiagnosticsResult.Available, JdtJavaSemanticAnalysisResult, String) -> T?,
+    ): T? {
+        if (context.view.sdk.none { it.platformHome == toolchain.jdkHome }) return null
+        val kotlinModel = snapshot.buildModels.singleOrNull {
+            it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && it.status == BuildModelStatus.AVAILABLE
+        } ?: return null
+        val owner = snapshot.owningBuildSourceRoots(path).singleOrNull {
+            it.providerId == kotlinModel.providerId && !it.generated
+        } ?: return null
+        val model = snapshot.buildModels.singleOrNull {
+            it.providerId == owner.module.attributes["baseModelProvider"] && it.status == BuildModelStatus.AVAILABLE &&
+                it.providerId in setOf("maven-effective-v1", "gradle-effective-v1")
+        } ?: return null
+        val scope = mainScope(model, owner.module, owner.sourceSet) ?: return null
+        val saved = KotlinJvmBuildModelIntegration.attach(context.snapshot, toolchain)
+        return withProductionDependencies(context, saved, model, scope.module, toolchain, cancellation) { dependencies ->
+            val view = project(context, snapshot, model, kotlinModel, scope, dependencies.replacedOutputs)
+                ?: return@withProductionDependencies null
+            val files = view.files.associate { it.path to it.languageId }
+            if (files[path] != "kotlin" || documents.any { it !in files }) return@withProductionDependencies null
+            val compiler = KotlinCompilerDiagnostics(toolchain).withCancellation(cancellation)
+            val external = view.buildModels.flatMap { it.modules }.flatMap { it.sourceSets }
+                .flatMap { it.classpathEntries }.distinct()
+            if (dependencies.archives.any { MixedKotlinReadService.hasJavaClassCollision(it, external, snapshot.workspace.root) }) {
+                throw JavaContextAuthorityException("kotlin.mixedJavaBinaryAmbiguous",
+                    "A production dependency also exists on the external compile classpath")
+            }
+            var analysis: Pair<KotlinCompilerDiagnosticsResult.Available, JdtJavaSemanticAnalysisResult>? = null
+            var javaHash: String? = null
+            val compiled = compileMixedConsumer(context, view, model.providerId, scope.java.id, compiler,
+                dependencies.archives, dependencies.classes, cancellation, captureJavaOutput = { javaHash = it },
+                verifyBootstrap = true, stageJavaSources = true,
+            ) { kotlin, java, _ -> analysis = kotlin to java }
+            val (kotlin, java) = analysis?.takeIf { compiled } ?: return@withProductionDependencies null
+            consume(view, kotlin, java, javaHash ?: return@withProductionDependencies null)
+        }
+    }
+
+    internal fun <T : Any> withProductionDependencies(
+        context: JavaBoundContext,
+        model: BuildModel,
+        module: BuildModule,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        consume: (ProductionDependencyArchives) -> T?,
+    ): T? = withProductionDependencies(context, KotlinJvmBuildModelIntegration.attach(context.snapshot, toolchain),
+        model, module, toolchain, cancellation, consume)
+
+    private fun <T : Any> withProductionDependencies(
+        context: JavaBoundContext,
+        snapshot: ProjectSnapshot,
+        model: BuildModel,
+        module: BuildModule,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        consume: (ProductionDependencyArchives) -> T?,
+    ): T? {
+        val root = snapshot.workspace.root
+        val kotlinModel = snapshot.buildModels.singleOrNull {
+            it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && it.status == BuildModelStatus.AVAILABLE
+        } ?: return null
+        val modules = constructorModules(model, kotlinModel)
+        val owner = modules.singleOrNull { it.module.id == module.id } ?: return null
+        val visibility = ProductionCompileVisibility(context, model, modules, root, allowUnbuiltMavenOutputs = true)
+        val graph = productionDependencies(owner, visibility) ?: return null
+        val dependencies = graph.getValue(owner)
+        if (dependencies.isEmpty()) return null
+        val ids = dependencies.map { it.module.id }.toSet()
+        val nodes = (graph - owner).map { (candidate, upstream) ->
+            val projected = projectCompileConsumer(context, snapshot, model, kotlinModel, candidate, upstream)
+                ?: return null
+            ConstructorConsumer(projected, KotlinSavedConstructorJavaCallers.DownstreamScope(
+                model.providerId, owner.module.id, owner.kotlin.singleOrNull()?.baseKotlin?.id ?: return null,
+                candidate.module.id, candidate.java.id, candidate.kotlin.singleOrNull()?.baseKotlin?.id,
+                upstream.map { it.module.id },
+            ))
+        }
+        val outputs = dependencies.associate { dependency ->
+            dependency.module.id to dependency.outputs.map { root.resolve(it).normalize() }.toSet()
+        }
+        val compiler = KotlinCompilerDiagnostics(toolchain).withCancellation(cancellation)
+        var result: T? = null
+        val proof = compileConstructorConsumers(context, nodes, compiler, cancellation, emptyMap(), ids) { images ->
+            val inputs = dependencies.map { images.getValue(it.module.id) }
+            val classes = inputs.flatMap { it.classes }
+            if (classes.size != classes.toSet().size || cancellation.isCancellationRequested()) {
+                return@compileConstructorConsumers
+            }
+            context.authority.requireCurrent()
+            result = consume(ProductionDependencyArchives(inputs.flatMap { it.jars }, outputs, classes.toSet()))
+            context.authority.requireCurrent()
+        }
+        return result.takeIf { proof != null && !cancellation.isCancellationRequested() }
+    }
+
+    private fun productionDependencies(
+        owner: ConstructorModule,
+        visibility: ProductionCompileVisibility,
+    ): Map<ConstructorModule, List<ConstructorModule>>? {
+        val graph = mutableMapOf<ConstructorModule, List<ConstructorModule>>()
+        val pending = ArrayDeque(listOf(owner))
+        while (pending.isNotEmpty()) {
+            val module = pending.removeFirst()
+            if (module in graph) continue
+            val dependencies = visibility.dependencies(module) ?: return null
+            graph[module] = dependencies
+            pending.addAll(dependencies)
+        }
+        return graph
+    }
+
+    fun workspaceDependencyDiagnostics(
+        context: JavaBoundContext,
+        snapshot: ProjectSnapshot,
+        path: Path,
+        documents: Set<Path>,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): MixedKotlinReadResult? {
+        val compiler = KotlinCompilerDiagnostics(toolchain).let {
+            if (documents.isEmpty()) it else it.withDraftDiagnosticRanges()
+        }
+        return withWorkspaceDependencyAnalyzer(
+            context, snapshot, path, documents, toolchain, cancellation, compiler,
+            includeJavaOnlySaved = false, unavailableCode = "kotlin.workspaceDependencyDiagnosticsUnavailable",
+            refuse = { it },
+        ) { analyze -> analyze(snapshot) }
+    }
+
+    internal fun <T : Any> withWorkspaceDependencyAnalyzer(
+        context: JavaBoundContext,
+        snapshot: ProjectSnapshot,
+        path: Path,
+        documents: Set<Path>,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        selectedCompiler: KotlinCompilerDiagnostics,
+        includeJavaOnlySaved: Boolean,
+        unavailableCode: String,
+        captureImportScope: Boolean = false,
+        importMember: KotlinImportQuery? = null,
+        javaImportMember: KotlinJavaImportQuery? = null,
+        allowUnbuiltMavenOutputs: Boolean = false,
+        refuse: (MixedKotlinReadResult.Refused) -> T,
+        useAnalyzer: ((ProjectSnapshot) -> MixedKotlinReadResult) -> T,
+    ): T? {
+
+        val kotlinModel = snapshot.buildModels.singleOrNull {
+            it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && it.status == BuildModelStatus.AVAILABLE
+        } ?: return null
+        val owner = snapshot.owningBuildSourceRoots(path).singleOrNull {
+            it.providerId == kotlinModel.providerId && !it.generated
+        } ?: return null
+        val provider = owner.module.attributes["baseModelProvider"] ?: return null
+        val model = snapshot.buildModels.singleOrNull {
+            it.providerId == provider && it.status == BuildModelStatus.AVAILABLE &&
+                provider in setOf("maven-effective-v1", "gradle-effective-v1")
+        } ?: return null
+        val scope = mainScope(model, owner.module, owner.sourceSet) ?: return null
+        val modules = constructorModules(model, kotlinModel)
+        val ownerModule = modules.singleOrNull { it.module.id == scope.module.id } ?: return null
+        val visibility = ProductionCompileVisibility(context, model, modules, snapshot.workspace.root, allowUnbuiltMavenOutputs)
+        val graph = productionDependencies(ownerModule, visibility) ?: return null
+        if (graph.getValue(ownerModule).isEmpty()) return null
+        if (!includeJavaOnlySaved && (graph.keys - ownerModule).none { it.kotlin.isNotEmpty() } &&
+            documents.all { document ->
+                ownerModule.java.sourceRoots.any(document::startsWith) ||
+                    scope.kotlin.sourceRoots.any(document::startsWith)
+            }
+        ) return null
+        val unavailable = MixedKotlinReadResult.Refused(unavailableCode,
+            "The production dependency graph could not be rebuilt in the evaluated compiler scope")
+        val nodes = graph.map { (module, dependencies) ->
+            val source = projectCompileConsumer(context, snapshot, model, kotlinModel, module, dependencies)
+                ?: return refuse(unavailable)
+            ConstructorConsumer(source, KotlinSavedConstructorJavaCallers.DownstreamScope(
+                provider, ownerModule.module.id, scope.baseKotlin.id, module.module.id, module.java.id,
+                module.kotlin.singleOrNull()?.baseKotlin?.id, dependencies.map { it.module.id },
+            ))
+        }
+        val selected = nodes.single { it.scope.consumerModuleId == ownerModule.module.id }
+        // A hidden dependency may be rebuilt for its direct consumer but cannot contribute an editor document.
+        val dependencyIds = selected.scope.compileModuleIds.toSet()
+        val capturedDependencyFiles = nodes.filter { it.scope.consumerModuleId in dependencyIds }
+            .flatMap { node -> node.project.files.map { it.path } }.toSet()
+        val selectedFiles = selected.project.files.map { it.path }.toSet()
+        if (documents.any { it !in selectedFiles && it !in capturedDependencyFiles }) {
+            return refuse(MixedKotlinReadResult.Refused("kotlin.draftSourceSetScopeUnavailable",
+                "Every draft document must belong to the selected production module or a visible compile dependency"))
+        }
+        val dependenciesCompiler = KotlinCompilerDiagnostics(toolchain).withCancellation(cancellation).let {
+            if (importMember?.kind in setOf(KotlinImportKind.PROPERTY, KotlinImportKind.EXTENSION_PROPERTY)) {
+                it.withImportBindings().withExternalJavaFieldBindings()
+            } else it
+        }
+        val compiler = selectedCompiler.withCancellation(cancellation)
+        var result: T? = null
+        val proof = compileConstructorConsumers(context, nodes - selected, dependenciesCompiler, cancellation,
+            emptyMap(), dependencyIds, importMember) { images ->
+            val dependencies = selected.scope.compileModuleIds.map(images::getValue)
+            val classes = dependencies.flatMap { it.classes }
+            if (classes.size == classes.toSet().size && classes.none {
+                    KotlinJavaPublicTypeRenamePlanner.hasCompetingClass(selected.project, it)
+                }
+            ) {
+                val allowDependencyDraftErrors = documents.any { it in capturedDependencyFiles }
+                val classpath = dependencies.flatMap { it.jars }
+                val importScope = if (captureImportScope) {
+                    val standardLibrary = compiler.semanticStandardLibrary() ?: return@compileConstructorConsumers
+                    val upstreamTypes = KotlinImportCatalog.topLevelClassVisibility(classpath, cancellation)
+                        ?: return@compileConstructorConsumers
+                    val javaFunctions = KotlinImportCatalog.javaStaticMembers(classpath, javaImportMember, cancellation)
+                        ?: return@compileConstructorConsumers
+                    val sourceSet = selected.project.buildModels.single { it.providerId == kotlinModel.providerId }
+                        .modules.single().sourceSets.single()
+                    KotlinImportCompileScope(
+                        selected.project.files.filter { it.languageId == "java" }.map { it.path }.toSet(),
+                        selected.project.files.filter { it.languageId == "kotlin" }.map { it.path }.toSet(),
+                        sourceSet.classpathEntries + listOf(standardLibrary),
+                        workspaceDependencyTypes = upstreamTypes,
+                        workspaceDependencyMembers = KotlinImportCatalog.mergeImportableMembers(dependencies.map { it.importMembers }),
+                        javaStaticMembers = javaFunctions,
+                    )
+                } else null
+                result = useAnalyzer { probe ->
+                    val sources = probe.files.associateBy { it.path }
+                    val files = selected.project.files.map { source -> sources[source.path] ?: return@useAnalyzer unavailable }
+                    val projected = selected.copy(project = selected.project.copy(files = files))
+                    selectedDependencyDiagnostics(
+                        context, projected, path, compiler, classpath, classes.toSet(), cancellation, allowDependencyDraftErrors,
+                        importScope, javaImportMember,
+                    ) ?: unavailable
+                }
+            }
+        }
+        if (cancellation.isCancellationRequested()) return refuse(MixedKotlinReadResult.Refused(
+            "intelligence.cancelled", "Interactive semantic query was cancelled",
+        ))
+        return if (proof == null) refuse(unavailable) else result ?: refuse(unavailable)
+    }
+
+    private fun selectedDependencyDiagnostics(
+        context: JavaBoundContext,
+        selected: ConstructorConsumer,
+        path: Path,
+        compiler: KotlinCompilerDiagnostics,
+        classpath: List<Path>,
+        owners: Set<String>,
+        cancellation: SemanticCancellationToken,
+        allowDependencyDraftErrors: Boolean,
+        importScope: KotlinImportCompileScope?,
+        javaImportMember: KotlinJavaImportQuery?,
+    ): MixedKotlinReadResult? {
+        val app = selected.project
+        val appCompiler = compiler.withEphemeralClasspath(classpath)
+        if (app.files.none { it.languageId == "java" }) {
+            return MixedKotlinReadResult.Available(
+                appCompiler.analyze(app), emptySet(), null, MixedKotlinJavaEvidence.NO_JAVA_SOURCES,
+                importScope = importScope,
+            )
+        }
+        val javaSnapshot = consumerJavaInputs(
+            context, app, selected.scope.buildModelProviderId, selected.scope.javaSourceSetId, compiler, classpath,
+        ) ?: return null
+        val javaPaths = javaSnapshot.files.map { it.path }.toSet()
+        var kotlin: KotlinCompilerDiagnosticsResult? = null
+        var javaTypes: Map<String, Boolean>? = null
+        var javaFunctions: Map<String, Set<JdtJavaJvmIdentity>>? = null
+        fun collectJavaImportTypes(javaJar: Path) {
+            if (importScope == null) return
+            javaTypes = KotlinImportCatalog.topLevelClassVisibility(listOf(javaJar), cancellation)
+            javaFunctions = KotlinImportCatalog.javaStaticMembers(listOf(javaJar), javaImportMember, cancellation)
+        }
+        fun provedImportScope(): KotlinImportCompileScope? {
+            val scope = importScope ?: return null
+            val types = javaTypes ?: return null
+            val functions = javaFunctions ?: return null
+            return scope.copy(capturedJavaTypes = types, javaStaticMembers =
+                KotlinImportCatalog.mergeImportableMembers(listOf(scope.javaStaticMembers, functions)))
+        }
+        fun analyze(javaJar: Path) {
+            if (!cancellation.isCancellationRequested() &&
+                jarClasses(javaJar).none { it in owners } &&
+                !MixedKotlinReadService.hasJavaClassCollision(javaJar, javaSnapshot.modules.single().classpathEntries, app.workspace.root)
+            ) {
+                collectJavaImportTypes(javaJar)
+                kotlin = appCompiler.analyzeWithAdditionalClasspath(app, listOf(javaJar))
+            }
+        }
+        val java = JavaEphemeralCompiler(cancellation = cancellation).compile(javaSnapshot) { analyze(it) }
+        val proven = when (java) {
+            is JavaEphemeralCompilationResult.Available -> java
+            is JavaEphemeralCompilationResult.Refused -> {
+                if (java.code != "jvm.javaCompilationFailed") return MixedKotlinReadResult.Refused(java.code, java.message)
+                val bootstrap = KotlinSavedJvmCompiler.bootstrapJava(
+                    appCompiler, app, javaSnapshot, { !cancellation.isCancellationRequested() }, cancellation, ::analyze,
+                )
+                if (bootstrap.java == null && importScope == null && allowDependencyDraftErrors && javaSnapshot.files.all { file ->
+                        context.snapshot.files.any { it.path == file.path && it.content == file.content }
+                    }
+                ) {
+                    // K2 reads the unchanged local Java sources during the first mixed compilation.
+                    // An error in Kotlin can prevent that compilation from producing classes for javac.
+                    val sourceView = bootstrap.kotlin as? KotlinCompilerDiagnosticsResult.Available
+                    val errors = sourceView?.diagnostics.orEmpty().filter { it.severity == Diagnostic.Severity.ERROR }
+                    if (sourceView?.attestation?.process != null && sourceView.attestation.snapshotHash == app.hash &&
+                        errors.isNotEmpty() && errors.all {
+                            it.location?.path == path && it.locationPrecision == DiagnosticLocationPrecision.EXACT_RANGE
+                        }
+                    ) return MixedKotlinReadResult.Available(
+                        sourceView, javaPaths, null, MixedKotlinJavaEvidence.KOTLIN_ERRORS_BEFORE_JAVA,
+                    )
+                }
+                bootstrap.java as? JavaEphemeralCompilationResult.Available ?:
+                    return MixedKotlinReadService.diagnosticsWhenKotlinPreventsJavaCompilation(
+                        context, app.copy(modules = javaSnapshot.modules), app, path, appCompiler,
+                        app.buildModels.flatMap { it.modules }.flatMap { it.sourceSets }.flatMap { it.classpathEntries },
+                        cancellation, { appCompiler.analyzeWithAdditionalClasspath(app, it) }, ::collectJavaImportTypes,
+                    ).let { if (it is MixedKotlinReadResult.Available) it.copy(importScope = provedImportScope()) else it }
+            }
+        }
+        val result = kotlin?.takeIf { it.attestation.snapshotHash == app.hash } ?: return null
+        return MixedKotlinReadResult.Available(result, javaPaths, proven.outputHash, MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES,
+            importScope = provedImportScope())
     }
 
     fun draftDiagnostics(
@@ -517,7 +2198,9 @@ internal object KotlinDownstreamPublicTypeRename {
     ): KotlinDraftAssistResult? {
         val definition = kind == KotlinDraftAssistKind.DEFINITION
         val pair = draftPair(context, overlay.providerSnapshot, path, overlay.documents.map { it.path }.toSet(),
-            requireLibraryDocument = !definition) ?: return null
+            requireLibraryDocument = !definition) ?: return if (definition && documentAuthorityVerified) {
+                graphDraftDefinition(context, overlay, path, point, toolchain, cancellation)
+            } else null
         if (!documentAuthorityVerified) return KotlinDraftAssistResult.Refused(
             "kotlin.draftAuthorityStale", "Expected Kotlin document version and digest are required",
         )
@@ -586,7 +2269,45 @@ internal object KotlinDownstreamPublicTypeRename {
         if (cancellation.isCancellationRequested()) return KotlinDraftAssistResult.Refused(
             "intelligence.cancelled", "Interactive semantic query was cancelled",
         )
+        if (definition && (response as? KotlinDraftAssistResult.Refused)?.code == "kotlin.draftDefinitionUnavailable") return graphDraftDefinition(context, overlay, path, point, toolchain, cancellation) ?: response
         return response
+    }
+
+    private fun graphDraftDefinition(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        path: Path,
+        point: SourcePosition,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): KotlinDraftAssistResult? {
+        val result = transitiveDefinition(context, SourceLocation(path, SourceRange(point, point)), toolchain, cancellation, overlay)
+        if (cancellation.isCancellationRequested()) return KotlinDraftAssistResult.Refused(
+            "intelligence.cancelled", "Interactive semantic query was cancelled",
+        )
+        return when (result) {
+            is MixedKotlinReadResult.Refused -> KotlinDraftAssistResult.Refused(result.code, result.message)
+            is MixedKotlinReadResult.Available -> {
+                val target = result.upstreamDefinition as? KotlinUpstreamDefinition.Available ?: return null
+                val scope = target.mainDependencyScope ?: return null
+                val evidence = result.compiler.clean()?.attestation ?: return null
+                val captured = overlay.document(target.location.path)
+                val digest = if (captured != null) null else {
+                    val saved = context.snapshot.files.singleOrNull { it.path == target.location.path } ?: return null
+                    KotlinDraftAssist.hash(listOf(saved.content))
+                }
+                KotlinDraftAssistResult.Ready(
+                    KotlinDraftAssistPayload.Definition(target.location, target.identity, digest,
+                        if (captured == null) KotlinDraftDefinitionOrigin.UPSTREAM_KOTLIN_SAVED
+                        else KotlinDraftDefinitionOrigin.UPSTREAM_KOTLIN_DRAFT),
+                    KotlinDraftAssist.hash(listOf(context.view.contextHash, overlay.baseSnapshotHash, overlay.overlayHash,
+                        KotlinDraftAssistKind.DEFINITION.name, path.toString(), point.toString(), toolchain.provenance.projectionHash,
+                        evidence.snapshotHash, evidence.ephemeralClasspathHash)),
+                    null, scope,
+                )
+            }
+            null -> null
+        }
     }
 
     private fun draftLibraryMember(
@@ -623,7 +2344,7 @@ internal object KotlinDownstreamPublicTypeRename {
         )
         if (site == null) return unavailable
         val text = overlay.document(path)?.content ?: return null
-        val compiler = KotlinCompilerDiagnostics(toolchain).withDraftDiagnosticRanges()
+        val compiler = KotlinCompilerDiagnostics(toolchain).withDraftDiagnosticRanges().withImportBindings()
         val standardLibrary = compiler.semanticStandardLibrary() ?: return unavailable
         val sourceSet = pair.application.buildModels.single { it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID }
             .modules.single().sourceSets.single()
@@ -661,7 +2382,7 @@ internal object KotlinDownstreamPublicTypeRename {
             }
             val found = KotlinImportCatalog.find(pair.application, path, site.offset, site.name, context, scope,
                 (documents intersect kotlinPaths) - path, cancellation, upstreamTypes = mapOf(owner to true)) {
-                compile(site.replaceType(text, KotlinImportCatalog.NEUTRAL_TYPE))
+                compile(site.neutralize(text))
             }
             if (found == KotlinImportCandidateResult.Ambiguous) {
                 response = ambiguous
@@ -669,7 +2390,7 @@ internal object KotlinDownstreamPublicTypeRename {
             }
             val candidate = (found as? KotlinImportCandidateResult.Unique)?.candidate
                 ?.takeIf { it.qualifiedName == owner && it.kotlinSymbol == null } ?: return@compileLibrary
-            val action = KotlinDraftAssist.proveImport(path, text, site, candidate, ::compile) ?: return@compileLibrary
+            val action = KotlinDraftAssist.proveImport(path, text, site, candidate, compile = ::compile) ?: return@compileLibrary
             response = KotlinDraftAssistResult.Ready(
                 action,
                 KotlinDraftAssist.hash(listOf(context.view.contextHash, overlay.baseSnapshotHash, overlay.overlayHash,
@@ -705,15 +2426,23 @@ internal object KotlinDownstreamPublicTypeRename {
         compiler: KotlinCompilerDiagnosticsResult.Available,
         cursor: SourceLocation,
         classes: Set<String>,
+        consumer: ProjectSnapshot? = null,
     ): JdtJavaJvmIdentity? {
         fun contains(location: SourceLocation) = location.path == cursor.path &&
             cursor.range.start >= location.range.start && cursor.range.start < location.range.end
-        val constructors = compiler.externalCallableUsages.filter {
-            it.callableName == "<init>" && contains(it.location)
+        val calls = compiler.externalCallableUsages.filter {
+            contains(it.location) && (consumer != null || it.callableName == "<init>")
         }.distinct()
-        if (constructors.isNotEmpty()) {
-            val call = constructors.singleOrNull()?.takeIf { it.jvmOwner in classes && it.jvmDescriptor == CONSTRUCTOR }
-                ?: return null
+        if (calls.isNotEmpty()) {
+            val call = calls.singleOrNull()?.takeIf { it.jvmOwner in classes } ?: return null
+            if (call.callableName == "<init>") {
+                if (consumer == null && call.jvmDescriptor != CONSTRUCTOR) return null
+            } else {
+                val source = consumer?.files?.singleOrNull { it.path == cursor.path && it.languageId == "kotlin" } ?: return null
+                if (!KotlinJavaPublicTypeRenamePlanner(KotlinLanguageAdapter()).directFunctionCall(
+                        source.content, call.location, call.callableName,
+                    )) return null
+            }
             return JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, call.jvmOwner, call.callableName, call.jvmDescriptor)
         }
 
@@ -721,6 +2450,52 @@ internal object KotlinDownstreamPublicTypeRename {
             .distinct().singleOrNull()?.takeIf { it in classes } ?: return null
         return JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.TYPE, owner, "", "L${owner.replace('.', '/')};")
     }
+
+    private fun upstreamDeclaration(
+        catalogue: KotlinCompilerDiagnosticsResult.Available,
+        identity: JdtJavaJvmIdentity,
+    ): SourceLocation? = if (isFunctionDefinition(identity)) ownedTopLevelFunction(catalogue, identity)?.location
+        else ownedClassDefinition(catalogue, identity.ownerBinaryName)?.location
+
+    internal fun ownedTopLevelFunction(
+        catalogue: KotlinCompilerDiagnosticsResult.Available,
+        identity: JdtJavaJvmIdentity,
+    ): Symbol? = catalogue.symbols?.symbols.orEmpty().singleOrNull { symbol ->
+        val declaration = catalogue.declarations[symbol.id] ?: return@singleOrNull false
+        symbol.kind == Symbol.Kind.FUNCTION && symbol.name == identity.memberName &&
+            declaration.isTopLevelFunction && declaration.visibility == KotlinDeclarationVisibility.PUBLIC &&
+            !declaration.hasExtensionReceiver && !declaration.isSuspendFunction && !declaration.hasJvmNameEffect &&
+            declaration.jvmOwner == identity.ownerBinaryName && declaration.jvmName == identity.memberName &&
+            declaration.jvmDescriptor == identity.descriptor
+    }
+
+    private fun isFunctionDefinition(identity: JdtJavaJvmIdentity): Boolean =
+        identity.kind == JdtJavaJvmIdentityKind.CALLABLE && identity.memberName != "<init>"
+
+    private fun verifyVisibleDefinition(
+        outputs: List<Path>,
+        jar: Path,
+        identity: JdtJavaJvmIdentity,
+    ): MixedKotlinReadResult.Refused? =
+        when {
+            isFunctionDefinition(identity) -> verifyVisibleCallable(outputs, jar, identity, publicStaticRequired = true)
+            identity.kind == JdtJavaJvmIdentityKind.CALLABLE ->
+                verifyVisibleCallable(outputs, jar, identity, publicConstructorRequired = true)
+            // A type use selects the class, so compare every initializer without selecting an overload.
+            else -> verifyVisibleCallable(outputs, jar, JdtJavaJvmIdentity(
+                JdtJavaJvmIdentityKind.CALLABLE, identity.ownerBinaryName, "<init>", CONSTRUCTOR,
+            ))
+        }
+
+    private fun kotlinDefinition(
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        location: SourceLocation,
+        identity: JdtJavaJvmIdentity,
+        scope: KotlinDownstreamMainReferenceScope? = null,
+    ) = MixedKotlinReadResult.Available(
+        compiler, emptySet(), null, MixedKotlinJavaEvidence.NO_JAVA_SOURCES,
+        upstreamDefinition = KotlinUpstreamDefinition.Available(location, identity, KotlinUpstreamDefinitionOrigin.KOTLIN_SOURCE, scope),
+    )
 
     private fun KotlinCompilerDiagnostics.compileLibrary(
         library: ProjectSnapshot,
@@ -734,7 +2509,7 @@ internal object KotlinDownstreamPublicTypeRename {
         }
     }.clean()
 
-    private fun ownedClass(compiler: KotlinCompilerDiagnosticsResult.Available, owner: String): SourceLocation? {
+    private fun ownedClassDefinition(compiler: KotlinCompilerDiagnosticsResult.Available, owner: String): Symbol? {
         val symbols = compiler.symbols?.symbols ?: return null
         val type = symbols.singleOrNull {
             it.kind == Symbol.Kind.CLASS && compiler.declarations[it.id]?.jvmIdentity == owner
@@ -743,12 +2518,18 @@ internal object KotlinDownstreamPublicTypeRename {
         if (!declaration.isTopLevelDeclaration || declaration.visibility != KotlinDeclarationVisibility.PUBLIC ||
             declaration.isDataClass || declaration.isValueClass || declaration.isSealedClass
         ) return null
+        return type
+    }
+
+    private fun ownedClass(compiler: KotlinCompilerDiagnosticsResult.Available, owner: String): Symbol? {
+        val type = ownedClassDefinition(compiler, owner) ?: return null
+        val symbols = compiler.symbols?.symbols ?: return null
         val constructor = symbols.filter { it.kind == Symbol.Kind.CONSTRUCTOR }.mapNotNull { compiler.declarations[it.id] }
             .singleOrNull { it.jvmOwner == owner } ?: return null
         if (constructor.visibility != KotlinDeclarationVisibility.PUBLIC || constructor.jvmName != "<init>" ||
             constructor.jvmDescriptor != CONSTRUCTOR
         ) return null
-        return type.location
+        return type
     }
 
     private fun verifyVisibleCallable(
@@ -756,14 +2537,22 @@ internal object KotlinDownstreamPublicTypeRename {
         jar: Path,
         identity: JdtJavaJvmIdentity,
         publicStaticRequired: Boolean = false,
+        publicConstructorRequired: Boolean = false,
     ): MixedKotlinReadResult.Refused? {
         val entry = identity.ownerBinaryName.replace('.', '/') + ".class"
         fun stale() = MixedKotlinReadResult.Refused(
             "kotlin.upstreamKotlinDefinitionStale", "The visible upstream binary disagrees with the saved Kotlin callable signatures",
         )
+        fun unqualified() = MixedKotlinReadResult.Refused(
+            "kotlin.draftDefinitionUnavailable", "The rebuilt Kotlin class does not prove the selected declaration",
+        )
+        val fresh = runCatching { KotlinUpstreamJavaDefinition.signatures(jar, entry, identity) }.getOrNull()
+            ?: return unqualified()
+        if (publicStaticRequired && fresh.none { it.descriptor == identity.descriptor && it.isPublicStatic }) return unqualified()
+        if (publicConstructorRequired && fresh.none {
+                it.descriptor == identity.descriptor && java.lang.reflect.Modifier.isPublic(it.modifiers)
+            }) return unqualified()
         return try {
-            val fresh = KotlinUpstreamJavaDefinition.signatures(jar, entry, identity) ?: return stale()
-            if (publicStaticRequired && fresh.none { it.descriptor == identity.descriptor && it.isPublicStatic }) return stale()
             val observed = outputs.mapNotNull { output ->
                 val signatures = KotlinUpstreamJavaDefinition.signatures(output, entry, identity)
                 if (signatures == null && Files.isRegularFile(output, NOFOLLOW_LINKS)) return stale()
@@ -838,15 +2627,7 @@ internal object KotlinDownstreamPublicTypeRename {
         val libraryOutputs = library.outputs().map { root.resolve(it).normalize() }.toSet()
         val appJava = environment(context, provider, application.module, application.java) ?: return null
         val appKotlin = environment(context, provider, application.module, application.baseKotlin) ?: return null
-        if (listOf(appJava, appKotlin).any { environment ->
-                val ownedOutputs = environment.compileClasspath.filter { root.resolve(it.path).normalize() in libraryOutputs }
-                if (ownedOutputs.isNotEmpty()) {
-                    ownedOutputs.none { it.moduleId == library.module.id && it.dependencyScope in compileScopes }
-                } else {
-                    // Effective Maven exposes the reactor source roots before its first build.
-                    provider != "maven-effective-v1" || !environment.sourceRoots.containsAll(library.kotlin.sourceRoots)
-                }
-            }) return null
+        if (listOf(appJava, appKotlin).any { !seesLibrary(it, provider, root, library, libraryOutputs) }) return null
         val librarySnapshot = project(context, snapshot, model, kotlinModel, library, emptySet()) ?: return null
         val appSnapshot = project(context, snapshot, model, kotlinModel, application, libraryOutputs) ?: return null
         if (librarySnapshot.files.any { it.languageId == "java" } ||
@@ -860,6 +2641,192 @@ internal object KotlinDownstreamPublicTypeRename {
             provider, library.module.id, library.baseKotlin.id, application.module.id,
             application.java.id, application.baseKotlin.id,
         ))
+    }
+
+    private data class ConstructorConsumer(
+        val project: ProjectSnapshot,
+        val scope: KotlinSavedConstructorJavaCallers.DownstreamScope,
+        val usesOwnMainFriend: Boolean = false,
+    )
+
+    private data class ConstructorModule(
+        val module: BuildModule,
+        val java: BuildSourceSet,
+        val kotlin: List<MainScope>,
+    ) {
+        val outputs: List<Path> get() = java.outputDirectories + kotlin.flatMap { it.outputs() } +
+            listOfNotNull(module.attributes["gradle.mainArtifact"]?.takeIf(String::isNotBlank)?.let(Path::of))
+    }
+
+    private fun constructorDownstream(
+        context: JavaBoundContext,
+        snapshot: ProjectSnapshot,
+        path: Path,
+        consumerPath: Path? = null,
+        javaLibrary: Boolean = false,
+    ): Pair<ProjectSnapshot, List<ConstructorConsumer>>? {
+        val kotlinModel = snapshot.buildModels.singleOrNull {
+            it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && it.status == BuildModelStatus.AVAILABLE
+        } ?: return null
+        val owner = snapshot.owningBuildSourceRoots(path).singleOrNull {
+            !it.generated && if (javaLibrary) it.providerId in setOf("maven-effective-v1", "gradle-effective-v1") &&
+                it.sourceSet.kind == SourceSetKind.MAIN else it.providerId == kotlinModel.providerId
+        } ?: return null
+        val provider = if (javaLibrary) owner.providerId else owner.module.attributes["baseModelProvider"] ?: return null
+        val model = snapshot.buildModels.singleOrNull {
+            it.providerId == provider && it.status == BuildModelStatus.AVAILABLE &&
+                it.providerId in setOf("maven-effective-v1", "gradle-effective-v1")
+        } ?: return null
+        val root = snapshot.workspace.root
+        val modules = constructorModules(model, kotlinModel)
+        val ownerModuleId = if (javaLibrary) owner.module.id else owner.module.attributes["baseModuleId"] ?: return null
+        val ownerModule = modules.singleOrNull { it.module.id == ownerModuleId } ?: return null
+        val ownerSourceSetId: String
+        val librarySnapshot = if (javaLibrary) {
+            if (ownerModule.kotlin.isNotEmpty() || ownerModule.java.moduleDependencies.any { it.scope in compileScopes }) return null
+            val java = ownerModule.java
+            ownerSourceSetId = java.id
+            val env = environment(context, provider, ownerModule.module, java) ?: return null
+            projectJavaConstructorConsumer(snapshot, model, ownerModule.module, java, env, emptySet(),
+                snapshot.files.filter { file -> java.sourceRoots.any(file.path::startsWith) })
+        } else {
+            val library = mainScope(model, owner.module, owner.sourceSet) ?: return null
+            if (library.compileDependencies().isNotEmpty()) return null
+            ownerSourceSetId = library.baseKotlin.id
+            project(context, snapshot, model, kotlinModel, library, emptySet())
+        } ?: return null
+        val visibility = ProductionCompileVisibility(context, model, modules, root)
+        val selected = consumerPath?.let { pathInConsumer ->
+            modules.singleOrNull { module ->
+                module.java.sourceRoots.any(pathInConsumer::startsWith) ||
+                    module.kotlin.any { it.kotlin.sourceRoots.any(pathInConsumer::startsWith) }
+            } ?: return null
+        }
+        if (selected == ownerModule) return null
+        val selectedEnvironment = selected?.let { environment(context, provider, it.module, it.java) ?: return null }
+        val consumers = mutableListOf<ConstructorConsumer>()
+        for (candidate in modules - ownerModule) {
+            if (selected != null && selectedEnvironment != null && candidate != selected &&
+                !visibility.visible(selectedEnvironment, selected, candidate)
+            ) continue
+            val (module, java, kotlin) = candidate
+            val appJava = environment(context, provider, module, java) ?: continue
+            if (!visibility.visible(appJava, candidate, ownerModule)) continue
+            val dependencies = visibility.dependencies(candidate) ?: return null
+            val dependencyIds = dependencies.map { it.module.id }
+            val sources = snapshot.files.filter { file -> java.sourceRoots.any(file.path::startsWith) }
+            if (sources.none { it.languageId == "java" } && kotlin.isEmpty()) continue
+            val app = kotlin.singleOrNull()
+            val application = projectCompileConsumer(context, snapshot, model, kotlinModel, candidate, dependencies) ?: return null
+            val scope = KotlinSavedConstructorJavaCallers.DownstreamScope(provider, ownerModuleId, ownerSourceSetId,
+                module.id, java.id, app?.baseKotlin?.id, dependencyIds)
+            consumers += ConstructorConsumer(application, scope)
+        }
+        if (consumers.isEmpty()) return null
+        return librarySnapshot to consumers
+    }
+
+    private fun constructorModules(model: BuildModel, kotlinModel: BuildModel): List<ConstructorModule> =
+        model.modules.mapNotNull { module ->
+            val java = module.sourceSets.singleOrNull { it.kind == SourceSetKind.MAIN } ?: return@mapNotNull null
+            val kotlin = kotlinModel.modules.filter {
+                it.attributes["baseModelProvider"] == model.providerId && it.attributes["baseModuleId"] == module.id
+            }.flatMap { projected -> projected.sourceSets.mapNotNull { mainScope(model, projected, it) } }
+            ConstructorModule(module, java, kotlin)
+        }.sortedBy { it.module.id }
+
+    private class ProductionCompileVisibility(
+        private val context: JavaBoundContext,
+        model: BuildModel,
+        private val modules: List<ConstructorModule>,
+        private val root: Path,
+        private val allowUnbuiltMavenOutputs: Boolean = false,
+    ) {
+        private val provider = model.providerId
+        private val mavenVisibility = if (provider == "maven-effective-v1") modules.associate { module ->
+            module.module.id to KotlinUpstreamJavaDefinition.mavenCompileModules(model, module.module, module.java)
+        } else emptyMap()
+        fun visible(env: JavaBuildSourceSetContext, consumer: ConstructorModule, module: ConstructorModule): Boolean {
+            if (provider == "maven-effective-v1" && module.module.id !in mavenVisibility.getValue(consumer.module.id)) return false
+            val outputs = module.outputs.map { root.resolve(it).normalize() }.toSet()
+            val observed = env.compileClasspath.filter { root.resolve(it.path).normalize() in outputs }
+            if (observed.isNotEmpty()) return observed.any {
+                it.moduleId == module.module.id && it.dependencyScope in compileScopes
+            }
+            val roots = module.kotlin.flatMap { it.kotlin.sourceRoots }.ifEmpty { module.java.sourceRoots }
+            return provider == "maven-effective-v1" && roots.isNotEmpty() &&
+                (env.sourceRoots.containsAll(roots) || allowUnbuiltMavenOutputs && outputs.none(Files::exists))
+        }
+
+        fun dependencies(candidate: ConstructorModule): List<ConstructorModule>? {
+            val (module, java, kotlin) = candidate
+            val appJava = environment(context, provider, module, java) ?: return null
+            val dependencies = modules.filter { it != candidate && visible(appJava, candidate, it) }
+            val ids = dependencies.map { it.module.id }.toSet()
+            if (java.moduleDependencies.any { it.scope in compileScopes && it.targetModuleId !in ids }) return null
+            if (kotlin.isNotEmpty()) {
+                val app = kotlin.singleOrNull { it.java.id == java.id } ?: return null
+                val appKotlin = environment(context, provider, module, app.baseKotlin) ?: return null
+                if (modules.filter { it != candidate && visible(appKotlin, candidate, it) } != dependencies ||
+                    app.compileDependencies().any { it !in ids }) return null
+            }
+            return dependencies
+        }
+    }
+
+    private fun projectCompileConsumer(
+        context: JavaBoundContext,
+        snapshot: ProjectSnapshot,
+        model: BuildModel,
+        kotlinModel: BuildModel,
+        candidate: ConstructorModule,
+        dependencies: List<ConstructorModule>,
+    ): ProjectSnapshot? {
+        val (module, java, kotlin) = candidate
+        val replaced = dependencies.flatMap { it.outputs }.map { snapshot.workspace.root.resolve(it).normalize() }.toSet()
+        if (kotlin.isEmpty()) {
+            val env = environment(context, model.providerId, module, java) ?: return null
+            val sources = snapshot.files.filter { file -> java.sourceRoots.any(file.path::startsWith) }
+            return projectJavaConstructorConsumer(snapshot, model, module, java, env, replaced, sources)
+        }
+        val main = kotlin.singleOrNull { it.java.id == java.id } ?: return null
+        return project(context, snapshot, model, kotlinModel, main, replaced)
+    }
+
+    private fun projectJavaConstructorConsumer(
+        snapshot: ProjectSnapshot,
+        model: BuildModel,
+        module: BuildModule,
+        java: BuildSourceSet,
+        environment: JavaBuildSourceSetContext,
+        libraryOutputs: Set<Path>,
+        files: List<SourceFile>,
+    ): ProjectSnapshot? {
+        if (files.any { file ->
+                file.languageId == "kotlin" || file.path.fileName.toString() == "module-info.java" ||
+                    java.generatedSourceRoots.any(file.path::startsWith)
+            }) return null
+        val root = snapshot.workspace.root
+        val replaced = libraryOutputs + java.outputDirectories.map { root.resolve(it).normalize() }
+        val external = environment.classpathEntries.filterNot { root.resolve(it).normalize() in replaced }.distinct()
+        if (external.any { root.resolve(it).normalize().startsWith(root) }) return null
+        val projected = java.copy(classpathEntries = external, moduleDependencies = emptyList(),
+            resolvedArtifacts = java.resolvedArtifacts.filter { it.path in external })
+        return snapshot.copy(files = files.filter { it.languageId == "java" },
+            buildModels = listOf(model.copy(modules = listOf(module.copy(sourceSets = listOf(projected))))))
+    }
+
+    private fun seesLibrary(
+        environment: JavaBuildSourceSetContext,
+        provider: String,
+        root: Path,
+        library: MainScope,
+        outputs: Set<Path>,
+    ): Boolean {
+        val owned = environment.compileClasspath.filter { root.resolve(it.path).normalize() in outputs }
+        if (owned.isNotEmpty()) return owned.any { it.moduleId == library.module.id && it.dependencyScope in compileScopes }
+        // Effective Maven exposes reactor source roots before its first build.
+        return provider == "maven-effective-v1" && environment.sourceRoots.containsAll(library.kotlin.sourceRoots)
     }
 
     private data class ConsumerBindings(
@@ -883,6 +2850,14 @@ internal object KotlinDownstreamPublicTypeRename {
             }
         }.clean() ?: return null
         val javaBindings = java?.takeIf { it.warnings.isEmpty() } ?: return null
+        return consumerTypeBindings(kotlin, javaBindings, type)
+    }
+
+    private fun consumerTypeBindings(
+        kotlin: KotlinCompilerDiagnosticsResult.Available,
+        javaBindings: JdtJavaSemanticAnalysisResult,
+        type: JdtJavaJvmIdentity,
+    ): ConsumerBindings? {
         val constructor = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, type.ownerBinaryName, "<init>", CONSTRUCTOR)
         val kotlinConstructors = kotlin.externalCallableUsages.filter {
             it.jvmOwner == constructor.ownerBinaryName && it.callableName == constructor.memberName &&
@@ -949,9 +2924,11 @@ internal object KotlinDownstreamPublicTypeRename {
         ))
     }
 
-    private fun environment(context: JavaBoundContext, provider: String, module: BuildModule, set: BuildSourceSet): JavaBuildSourceSetContext? =
+    private fun environment(
+        context: JavaBoundContext, provider: String, module: BuildModule, set: BuildSourceSet, testSource: Boolean = false,
+    ): JavaBuildSourceSetContext? =
         context.view.environments[JavaEffectiveProjectContextProvider.key(provider, module.id, set.id)]
-            ?.takeIf { !it.testSource && it.sourceLevel in 8..21 }
+            ?.takeIf { it.testSource == testSource && it.sourceLevel in 8..21 }
 
     private data class MainScope(
         val module: BuildModule,

@@ -92,7 +92,7 @@ Feature: Kotlin script semantics fail closed by host context
   Scenario: Standalone script finds local overload usages
     Given a saved standalone Kotlin script with local overloads and a body sentinel
     When the daemon finds usages of a standalone script overload
-    Then script usages attest only direct same-script calls without evaluation
+    Then script usages attest same-script calls and callable references without evaluation
 
   @cli-script-query @REQ-KOTLIN-MATRIX-001#standalone-script-groups-local-call-sites
   Scenario: Standalone script groups local call sites

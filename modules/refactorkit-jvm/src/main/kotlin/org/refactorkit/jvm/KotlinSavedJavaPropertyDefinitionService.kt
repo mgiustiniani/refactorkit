@@ -22,6 +22,40 @@ sealed interface KotlinSavedJavaPropertyDefinition {
 
 /** Join an exact saved Java invocation to the source property that generated its accessor. */
 object KotlinSavedJavaPropertyDefinitionService {
+    data class Local(
+        val location: SourceLocation,
+        val ownerBinaryName: String,
+        val propertyName: String,
+        val symbolId: String,
+        val mutable: Boolean,
+        val role: KotlinPublicJvmAccessorRole,
+        val provenanceHash: String,
+    )
+
+    fun resolveLocal(
+        context: JavaBoundContext,
+        cursor: SourceLocation,
+        request: KotlinToolchainRequest,
+        cancellation: SemanticCancellationToken,
+    ): Local? {
+        if (cancellation.isCancellationRequested()) return null
+        val discovered = KotlinToolchainDiscoverer().discover(request) as? KotlinToolchainDiscovery.Available ?: return null
+        val toolchain = discovered.toolchain
+        if (context.view.sdk.none { it.platformHome == toolchain.jdkHome }) return null
+        val snapshot = KotlinJvmBuildModelIntegration.attach(context.snapshot, toolchain)
+        val proof = KotlinSavedPublicJvmRename.withLocalJavaRenameScope(context, snapshot, cursor, toolchain, cancellation) { scoped, planner ->
+            planner.savedPropertyAtJavaCall(snapshot, scoped, cursor)
+        } ?: return null
+        if (cancellation.isCancellationRequested()) return null
+        val facts = listOf(context.view.contextHash, snapshot.hash, toolchain.provenance.projectionHash,
+            cursor, proof.identity, proof.bindings)
+        val provenance = MessageDigest.getInstance("SHA-256")
+            .digest(facts.joinToString("\u0000").toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return Local(proof.target.location, proof.identity.ownerBinaryName, proof.target.name, proof.target.id.value,
+            proof.kind.isMutable, proof.role, provenance)
+    }
+
     fun resolve(
         context: JavaBoundContext,
         cursor: SourceLocation,

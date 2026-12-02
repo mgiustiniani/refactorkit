@@ -13,7 +13,6 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.regex.Pattern;
-import org.jetbrains.kotlin.cli.common.ExitCode;
 import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity;
 import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSourceLocation;
 import org.jetbrains.kotlin.cli.common.messages.MessageRenderer;
@@ -24,6 +23,7 @@ public final class KotlinCompilerBridgeMain {
     private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern MODULE_NAME = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}");
     private static final long MAX_XML_BYTES = 6L * 1024L * 1024L;
+    private static final String FRIEND_PATH = "-Xfriend-paths=";
     private static final String NAMED_DIAGNOSTICS = "-Xrender-internal-diagnostic-names";
     private static final int MAX_JAVA_SOURCE_FILES = 256;
     private static final Set<String> VALUE_OPTIONS = immutableSet(
@@ -45,18 +45,18 @@ public final class KotlinCompilerBridgeMain {
             BridgeInputs inputs = validateCompilerArguments(overlay, compilerArguments);
 
             BoundedOutputStream bounded = new BoundedOutputStream(MAX_XML_BYTES);
-            ExitCode exitCode;
+            String exitName;
             try (PrintStream output = new PrintStream(bounded, false, "UTF-8")) {
-                exitCode = new K2JVMCompiler().exec(output, XML_WITH_RANGES, compilerArguments);
+                exitName = CompilerInvocation.run(output, compilerArguments);
             }
-            String xmlBase64 = Base64.getEncoder().encodeToString(bounded.toByteArray());
-            String exitName = exitCode.name();
+            byte[] diagnosticXml = bounded.toByteArray();
+            String xmlBase64 = Base64.getEncoder().encodeToString(diagnosticXml);
             String symbolPayload = "\"symbolsComplete\":false,\"symbolFailure\":\"kotlin.symbolCompilationFailed\"";
             if ("OK".equals(exitName)) {
                 try {
                     java.util.Map<String, KotlinCompilerCallableSignatureExtractor.ExtractedCallableSignature> signatures =
                         KotlinCompilerCallableSignatureExtractor.extract(
-                            inputs.sources, inputs.jdkHome, inputs.classpath, inputs.jvmTarget
+                            inputs.sources, inputs.jdkHome, inputs.classpath, inputs.jvmTarget, inputs.friendPath
                         );
                     java.util.List<KotlinCompilerSymbolExtractor.ExtractedSymbol> symbols =
                         KotlinCompilerSymbolExtractor.extract(inputs.sources, inputs.outputDirectory, signatures);
@@ -64,7 +64,7 @@ public final class KotlinCompilerBridgeMain {
                         symbols,
                         KotlinCompilerSymbolExtractor.verifiedJvmStaticBridgeOwners(symbols, inputs.outputDirectory),
                         KotlinCompilerUsageExtractor.extract(
-                            inputs.sources, inputs.jdkHome, inputs.classpath, inputs.jvmTarget, symbols
+                            inputs.sources, inputs.jdkHome, inputs.classpath, inputs.jvmTarget, inputs.friendPath, symbols
                         )
                     );
                 } catch (KotlinCompilerSymbolExtractor.SymbolExtractionException failure) {
@@ -73,9 +73,37 @@ public final class KotlinCompilerBridgeMain {
                     symbolPayload = "\"symbolsComplete\":false,\"symbolFailure\":\"kotlin.symbolExtractionFailed\"";
                 }
             }
-            System.out.print("{\"schema\":1,\"complete\":true,\"snapshotHash\":\"" + args[0] +
+            if ("COMPILATION_ERROR".equals(exitName) &&
+                "signatureHelp".equals(System.getProperty("refactorkit.kotlin.savedNavigation"))) {
+                String diagnostics = new String(diagnosticXml, java.nio.charset.StandardCharsets.UTF_8);
+                boolean javaAmbiguity = diagnostics.contains("[OVERLOAD_RESOLUTION_AMBIGUITY]");
+                try {
+                    boolean incompleteKotlin = diagnostics.contains(KotlinCompilerUsageExtractor.ARGUMENT_LABEL_PROBE);
+                    if (!incompleteKotlin && (javaAmbiguity || diagnostics.contains("[NONE_APPLICABLE]"))) {
+                        for (Path input : inputs.sources) {
+                            String content = new String(Files.readAllBytes(input), java.nio.charset.StandardCharsets.UTF_8);
+                            if (!content.contains(KotlinCompilerUsageExtractor.ARGUMENT_LABEL_PROBE)) continue;
+                            incompleteKotlin = true;
+                            break;
+                        }
+                    }
+                    if (javaAmbiguity || incompleteKotlin) {
+                        KotlinCompilerUsageExtractor.FailedCallEvidence calls = KotlinCompilerUsageExtractor.failedCallEvidence(
+                            inputs.sources, inputs.javaSources, inputs.jdkHome, inputs.classpath, inputs.jvmTarget,
+                            inputs.friendPath, javaAmbiguity, incompleteKotlin);
+                        StringBuilder evidence = new StringBuilder();
+                        renderAmbiguousJavaCalls(evidence, calls.javaCalls);
+                        renderIncompleteKotlinCalls(evidence, calls.kotlinCalls);
+                        symbolPayload += evidence;
+                    }
+                } catch (Exception ignored) {
+                    // The existing diagnostic and compiler failure remain authoritative.
+                }
+            }
+            byte[] response = ("{\"schema\":1,\"complete\":true,\"snapshotHash\":\"" + args[0] +
                 "\",\"exitCode\":\"" + escape(exitName) + "\",\"xmlBase64\":\"" + xmlBase64 + "\"," +
-                symbolPayload + "}");
+                symbolPayload + "}").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            System.out.write(response, 0, response.length);
         } catch (IllegalArgumentException failure) {
             fail("kotlin.bridgeArgumentsInvalid");
         } catch (OutputLimitException failure) {
@@ -85,32 +113,39 @@ public final class KotlinCompilerBridgeMain {
         }
     }
 
-    // The compiler supplies range endpoints that its standard XML renderer omits.
-    private static final MessageRenderer XML_WITH_RANGES = new MessageRenderer() {
-        @Override public String renderPreamble() { return XML.renderPreamble(); }
-        @Override public String renderConclusion() { return XML.renderConclusion(); }
-        @Override public String getName() { return XML.getName(); }
-        @Override public String renderUsage(String usage) { return XML.renderUsage(usage); }
-
-        @Override
-        public String render(CompilerMessageSeverity severity, String message, CompilerMessageSourceLocation location) {
-            String rendered = XML.render(severity, message, location);
-            if (location == null || location.getLineEnd() <= 0 || location.getColumnEnd() <= 0) return rendered;
-            int tagEnd = rendered.indexOf('>');
-            if (tagEnd < 0) return rendered;
-            return rendered.substring(0, tagEnd) + " lineEnd=\"" + location.getLineEnd()
-                + "\" columnEnd=\"" + location.getColumnEnd() + "\"" + rendered.substring(tagEnd);
+    private static final class CompilerInvocation {
+        private static String run(PrintStream output, String[] arguments) {
+            return new K2JVMCompiler().exec(output, XML_WITH_RANGES, arguments).name();
         }
-    };
+
+        // The compiler supplies range endpoints that its standard XML renderer omits.
+        private static final MessageRenderer XML_WITH_RANGES = new MessageRenderer() {
+            @Override public String renderPreamble() { return XML.renderPreamble(); }
+            @Override public String renderConclusion() { return XML.renderConclusion(); }
+            @Override public String getName() { return XML.getName(); }
+            @Override public String renderUsage(String usage) { return XML.renderUsage(usage); }
+
+            @Override
+            public String render(CompilerMessageSeverity severity, String message, CompilerMessageSourceLocation location) {
+                String rendered = XML.render(severity, message, location);
+                if (location == null || location.getLineEnd() <= 0 || location.getColumnEnd() <= 0) return rendered;
+                int tagEnd = rendered.indexOf('>');
+                if (tagEnd < 0) return rendered;
+                return rendered.substring(0, tagEnd) + " lineEnd=\"" + location.getLineEnd()
+                    + "\" columnEnd=\"" + location.getColumnEnd() + "\"" + rendered.substring(tagEnd);
+            }
+        };
+    }
 
     private static BridgeInputs validateCompilerArguments(Path overlay, String[] arguments) throws IOException {
         if (arguments.length == 0 || arguments.length > 4096) throw new IllegalArgumentException();
         Set<String> seen = new HashSet<>();
         java.util.List<Path> sources = new java.util.ArrayList<Path>();
         Path outputDirectory = null;
-        int javaFiles = 0;
+        java.util.List<Path> javaSources = new java.util.ArrayList<>();
         Path jdkHome = null;
         java.util.List<Path> classpath = Collections.emptyList();
+        Path friendPath = null;
         String jvmTarget = null;
         String languageVersion = null;
         String apiVersion = null;
@@ -130,6 +165,12 @@ public final class KotlinCompilerBridgeMain {
                 }
                 if ("-language-version".equals(value)) languageVersion = optionValue;
                 if ("-api-version".equals(value)) apiVersion = optionValue;
+            } else if (value.startsWith(FRIEND_PATH)) {
+                if (!seen.add(FRIEND_PATH)) throw new IllegalArgumentException();
+                String path = value.substring(FRIEND_PATH.length());
+                java.util.List<Path> validated = validateClasspath(path);
+                if (validated.size() != 1 || !Paths.get(path).equals(validated.get(0))) throw new IllegalArgumentException();
+                friendPath = validated.get(0);
             } else if (FLAG_OPTIONS.contains(value)) {
                 if (!seen.add(value)) throw new IllegalArgumentException();
             } else if (value.startsWith("-")) {
@@ -139,13 +180,15 @@ public final class KotlinCompilerBridgeMain {
                 String fileName = source.getFileName().toString();
                 if (fileName.endsWith(".kt")) {
                     sources.add(source);
-                } else if (!fileName.endsWith(".java") || ++javaFiles > MAX_JAVA_SOURCE_FILES ||
+                } else if (!fileName.endsWith(".java") || javaSources.size() >= MAX_JAVA_SOURCE_FILES ||
                     !seen.add("java-source:" + source)) {
                     throw new IllegalArgumentException();
+                } else {
+                    javaSources.add(source);
                 }
             }
         }
-        if (javaFiles > 0 && !seen.contains(NAMED_DIAGNOSTICS)) throw new IllegalArgumentException();
+        if (!javaSources.isEmpty() && !seen.contains(NAMED_DIAGNOSTICS)) throw new IllegalArgumentException();
         if (sources.isEmpty() || outputDirectory == null || !seen.contains("-d") || !seen.contains("-jdk-home") ||
             !seen.contains("-jvm-target") || !seen.contains("-language-version") ||
             !seen.contains("-api-version") || !seen.contains("-no-stdlib") || !seen.contains("-no-reflect")) {
@@ -154,9 +197,10 @@ public final class KotlinCompilerBridgeMain {
         if (jdkHome == null || jvmTarget == null || !"2.0".equals(languageVersion) || !"2.0".equals(apiVersion)) {
             throw new IllegalArgumentException();
         }
+        if (friendPath != null && !classpath.contains(friendPath)) throw new IllegalArgumentException();
         return new BridgeInputs(
-            Collections.unmodifiableList(sources), outputDirectory, jdkHome,
-            Collections.unmodifiableList(classpath), jvmTarget
+            Collections.unmodifiableList(sources), Collections.unmodifiableList(javaSources), outputDirectory, jdkHome,
+            Collections.unmodifiableList(classpath), jvmTarget, friendPath
         );
     }
 
@@ -197,22 +241,228 @@ public final class KotlinCompilerBridgeMain {
                 .append(",\"sealedClass\":").append(symbol.isSealedClass())
                 .append(",\"valueClass\":").append(symbol.isValueClass())
                 .append(",\"delegatedProperty\":").append(symbol.isDelegatedProperty())
+                .append(",\"mutableDelegatedProperty\":").append(symbol.isMutableDelegatedProperty())
                 .append(",\"plainPropertyKind\":\"").append(symbol.plainPropertyKind().name()).append('"')
                 .append(",\"jvmNameEffect\":").append(symbol.hasJvmNameEffect())
                 .append(",\"externalHierarchyBoundary\":").append(symbol.hasExternalHierarchyBoundary())
                 .append(",\"startOffset\":").append(symbol.startOffset())
                 .append(",\"endOffset\":").append(symbol.endOffset());
+            if (symbol.isMangledInternalMember()) json.append(",\"mangledInternalMember\":true");
+            if (symbol.hasStandardLazyDelegate()) json.append(",\"standardLazyDelegate\":true");
+            if (symbol.getIntegerExpressionParameterReads() >= 0) {
+                json.append(",\"integerExpressionParameterReads\":").append(symbol.getIntegerExpressionParameterReads());
+            }
+            if (symbol.parameterSyntax() != null) {
+                json.append(",\"parameterSyntax\":").append(java.util.Arrays.toString(symbol.parameterSyntax()));
+            }
+            if (symbol.safeDeleteEndOffset() >= 0) {
+                json.append(",\"safeDeleteEndOffset\":").append(symbol.safeDeleteEndOffset());
+            }
+            if (symbol.safeDeleteExtensionHeaderOffset() >= 0) {
+                json.append(",\"safeDeleteExtensionHeaderOffset\":").append(symbol.safeDeleteExtensionHeaderOffset());
+            }
+            if (symbol.safeDeleteKDocOffsets() != null) {
+                json.append(",\"safeDeleteKDocOffsets\":").append(java.util.Arrays.toString(symbol.safeDeleteKDocOffsets()));
+            }
+            if (symbol.isSafeDeleteMemberProperty()) json.append(",\"safeDeleteMemberProperty\":true");
+            if (symbol.hasSafeDeleteConstantInitializer()) json.append(",\"safeDeleteConstantInitializer\":true");
+            if (symbol.isTopLevelConstant()) json.append(",\"topLevelConstant\":true");
             String bridgeOwner = jvmStaticBridgeOwners.get(symbol.identity());
             if (bridgeOwner != null) json.append(",\"jvmStaticBridgeOwner\":\"").append(escape(bridgeOwner)).append('"');
             json.append('}');
         }
         json.append("],\"usagesComplete\":true,\"usages\":");
         renderUsages(json, proof.usages);
+        renderSourceRanges(json, "ordinaryComments", proof.ordinaryComments);
+        renderSourceRanges(json, "importDirectives", proof.importDirectives);
         if (proof.callableReferences != null) {
             json.append(",\"callableReferences\":");
             renderUsages(json, proof.callableReferences);
         }
+        if (proof.signatureCalls != null) {
+            json.append(",\"signatureCalls\":[");
+            for (int index = 0; index < proof.signatureCalls.size(); index++) {
+                if (index > 0) json.append(',');
+                KotlinCompilerUsageExtractor.SignatureCall call = proof.signatureCalls.get(index);
+                json.append("{\"path\":\"").append(escape(call.path))
+                    .append("\",\"identity\":\"").append(escape(call.identity))
+                    .append("\",\"label\":\"").append(escape(call.label))
+                    .append("\",\"start\":").append(call.start).append(",\"end\":").append(call.end)
+                    .append(",\"parenthesizedEnd\":").append(call.parenthesizedEnd)
+                    .append(",\"lambdaStart\":").append(call.lambdaStart)
+                    .append(",\"variadicParameter\":").append(call.variadicParameter)
+                    .append(",\"arguments\":");
+                renderOffsets(json, call.arguments);
+                if (call.trailingPositionalSlot != null) {
+                    json.append(",\"trailingPositionalSlot\":");
+                    json.append('[').append(call.trailingPositionalSlot[0]).append(',')
+                        .append(call.trailingPositionalSlot[1]).append(']');
+                }
+                json.append(",\"parameters\":");
+                renderOffsets(json, call.parameters);
+                if (call.origin == KotlinCompilerUsageExtractor.SignatureOrigin.KOTLIN_SOURCE) {
+                    json.append(",\"kotlinSourceCallee\":").append(java.util.Arrays.toString(call.calleeRange));
+                }
+                if (call.origin == KotlinCompilerUsageExtractor.SignatureOrigin.KOTLIN_BINARY) {
+                    json.append(",\"kotlinBinaryCallee\":").append(java.util.Arrays.toString(call.calleeRange));
+                    if (call.kotlinBinaryContinuation >= 0) {
+                        json.append(",\"kotlinBinaryContinuation\":").append(call.kotlinBinaryContinuation);
+                    }
+                }
+                if (call.origin == KotlinCompilerUsageExtractor.SignatureOrigin.JAVA) {
+                    json.append(",\"javaCallee\":").append(java.util.Arrays.toString(call.calleeRange));
+                    if (!call.javaContinuation.neutralOrdinals.isEmpty()) {
+                        json.append(",\"javaContinuationOrdinals\":").append(call.javaContinuation.neutralOrdinals);
+                    }
+                    if (!call.javaContinuation.probes.isEmpty()) {
+                        json.append(",\"javaContinuationProbes\":");
+                        renderJavaContinuationProbes(json, call.javaContinuation.probes);
+                    }
+                }
+                json.append('}');
+            }
+            json.append(']');
+        }
+        if (proof.declarationSignatures != null) {
+            json.append(",\"declarationSignatures\":{");
+            boolean first = true;
+            for (java.util.Map.Entry<String, String> signature : proof.declarationSignatures.entrySet()) {
+                if (!first) json.append(',');
+                first = false;
+                json.append('"').append(escape(signature.getKey())).append("\":\"")
+                    .append(escape(signature.getValue())).append('"');
+            }
+            json.append('}');
+        }
+        if (proof.valueHover != null) {
+            KotlinCompilerUsageExtractor.ValueHover hover = proof.valueHover;
+            json.append(",\"valueHover\":{\"start\":").append(hover.start)
+                .append(",\"end\":").append(hover.end)
+                .append(",\"name\":\"").append(escape(hover.name))
+                .append("\",\"prefix\":\"").append(hover.prefix)
+                .append("\",\"type\":\"").append(escape(hover.type))
+                .append("\",\"kind\":\"").append(hover.kind).append("\"}");
+        }
+        renderCompletionCandidates(json, "receiverCandidates", proof.receiverCandidates);
+        renderCompletionCandidates(json, "lexicalFunctions", proof.lexicalFunctions);
+        if (proof.lexicalCall != null) {
+            KotlinCompilerUsageExtractor.LexicalCall call = proof.lexicalCall;
+            json.append(",\"lexicalCall\":{\"start\":").append(call.start).append(",\"end\":").append(call.end)
+                .append(",\"name\":\"").append(escape(call.name)).append("\",\"label\":\"")
+                .append(escape(call.label)).append("\"}");
+        }
+        if (proof.lexicalCandidates != null) {
+            json.append(",\"lexicalCandidates\":[");
+            for (int index = 0; index < proof.lexicalCandidates.size(); index++) {
+                if (index > 0) json.append(',');
+                json.append('"').append(escape(proof.lexicalCandidates.get(index))).append('"');
+            }
+            json.append(']');
+        }
         return json.toString();
+    }
+
+    private static void renderCompletionCandidates(
+        StringBuilder json, String key, java.util.List<KotlinCompilerUsageExtractor.ReceiverCandidate> candidates
+    ) {
+        if (candidates == null) return;
+        json.append(",\"").append(key).append("\":[");
+        for (int index = 0; index < candidates.size(); index++) {
+            if (index > 0) json.append(',');
+            KotlinCompilerUsageExtractor.ReceiverCandidate candidate = candidates.get(index);
+            json.append("{\"name\":\"").append(escape(candidate.name)).append("\",\"property\":")
+                .append(candidate.property).append(",\"argumentTypes\":[");
+            for (int parameter = 0; parameter < candidate.argumentTypes.size(); parameter++) {
+                if (parameter > 0) json.append(',');
+                json.append('"').append(escape(candidate.argumentTypes.get(parameter))).append('"');
+            }
+            json.append("]}");
+        }
+        json.append(']');
+    }
+
+    private static void renderIncompleteKotlinCalls(
+        StringBuilder json, java.util.List<KotlinCompilerUsageExtractor.IncompleteKotlinCall> calls
+    ) {
+        if (calls.isEmpty()) return;
+        json.append(",\"incompleteKotlinCalls\":[");
+        for (int index = 0; index < calls.size(); index++) {
+            if (index > 0) json.append(',');
+            KotlinCompilerUsageExtractor.IncompleteKotlinCall call = calls.get(index);
+            json.append("{\"path\":\"").append(escape(call.path)).append("\",\"start\":").append(call.start)
+                .append(",\"candidates\":[");
+            for (int candidateIndex = 0; candidateIndex < call.candidates.size(); candidateIndex++) {
+                if (candidateIndex > 0) json.append(',');
+                KotlinCompilerUsageExtractor.IncompleteKotlinCandidate candidate = call.candidates.get(candidateIndex);
+                json.append("{\"identity\":\"").append(escape(candidate.identity)).append("\",\"parameters\":[");
+                for (int ordinal = 0; ordinal < candidate.parameters.size(); ordinal++) {
+                    if (ordinal > 0) json.append(',');
+                    json.append('"').append(escape(candidate.parameters.get(ordinal))).append('"');
+                }
+                json.append("],\"occupied\":").append(candidate.occupied).append(",\"required\":").append(candidate.required)
+                    .append(",\"variadic\":").append(candidate.variadic).append('}');
+            }
+            json.append("]}");
+        }
+        json.append(']');
+    }
+
+    private static void renderAmbiguousJavaCalls(
+        StringBuilder json, java.util.List<KotlinCompilerUsageExtractor.AmbiguousJavaCall> calls
+    ) {
+        if (calls.isEmpty()) return;
+        json.append(",\"ambiguousJavaCalls\":[");
+        for (int index = 0; index < calls.size(); index++) {
+            if (index > 0) json.append(',');
+            KotlinCompilerUsageExtractor.AmbiguousJavaCall call = calls.get(index);
+            json.append("{\"path\":\"").append(escape(call.path))
+                .append("\",\"argumentStart\":").append(call.argumentStart)
+                .append(",\"argumentEnd\":").append(call.argumentEnd)
+                .append(",\"probes\":");
+            renderJavaContinuationProbes(json, call.probes);
+            json.append('}');
+        }
+        json.append(']');
+    }
+
+    private static void renderJavaContinuationProbes(
+        StringBuilder json, java.util.List<KotlinCompilerUsageExtractor.JavaContinuationProbe> probes
+    ) {
+        json.append('[');
+        for (int index = 0; index < probes.size(); index++) {
+            if (index > 0) json.append(',');
+            KotlinCompilerUsageExtractor.JavaContinuationProbe probe = probes.get(index);
+            json.append("{\"ordinal\":").append(probe.ordinal)
+                .append(",\"type\":\"").append(escape(probe.type))
+                .append("\",\"identity\":\"").append(escape(probe.identity)).append("\"}");
+        }
+        json.append(']');
+    }
+
+    private static void renderOffsets(StringBuilder json, java.util.List<int[]> rows) {
+        json.append('[');
+        for (int index = 0; index < rows.size(); index++) {
+            if (index > 0) json.append(',');
+            json.append(java.util.Arrays.toString(rows.get(index)));
+        }
+        json.append(']');
+    }
+
+    private static void renderSourceRanges(StringBuilder json, String key, java.util.Map<String, java.util.List<int[]>> ranges) {
+        if (ranges == null) return;
+        json.append(",\"").append(key).append("\":{");
+        boolean separated = false;
+        for (java.util.Map.Entry<String, java.util.List<int[]>> file : ranges.entrySet()) {
+            if (separated) json.append(',');
+            json.append('"').append(escape(file.getKey())).append("\":[");
+            for (int index = 0; index < file.getValue().size(); index++) {
+                if (index > 0) json.append(',');
+                json.append(java.util.Arrays.toString(file.getValue().get(index)));
+            }
+            json.append(']');
+            separated = true;
+        }
+        json.append('}');
     }
 
     private static void renderUsages(StringBuilder json, java.util.List<KotlinCompilerUsageExtractor.ExtractedUsage> usages) {
@@ -225,7 +475,33 @@ public final class KotlinCompilerBridgeMain {
                 .append("\",\"selectionText\":\"").append(escape(usage.selectionText()))
                 .append("\",\"startOffset\":").append(usage.startOffset())
                 .append(",\"endOffset\":").append(usage.endOffset())
-                .append(",\"propertyAccess\":\"").append(usage.propertyAccess().name()).append("\"}");
+                .append(",\"propertyAccess\":\"").append(usage.propertyAccess().name()).append('"');
+            if (usage.objectMemberAlias()) json.append(",\"objectMemberAlias\":true");
+            if (usage.kotlinImportName() != null) {
+                json.append(",\"kotlinImportName\":\"").append(escape(usage.kotlinImportName()))
+                    .append("\",\"kotlinImportHasReceiver\":").append(usage.kotlinImportHasReceiver());
+            }
+            renderIntegerCall(json, "integerInlineCall", usage.integerInlineCall());
+            renderIntegerCall(json, "parameterReorderCall", usage.parameterReorderCall());
+            if (usage.constructorPropertyOperand() != null) {
+                json.append(",\"constructorPropertyOperand\":").append(java.util.Arrays.toString(usage.constructorPropertyOperand()));
+            }
+            if (usage.constructorPropertyUpdate() != null) {
+                json.append(",\"constructorPropertyUpdate\":").append(java.util.Arrays.toString(usage.constructorPropertyUpdate()));
+            }
+            json.append('}');
+        }
+        json.append(']');
+    }
+
+    private static void renderIntegerCall(StringBuilder json, String key, int[][] call) {
+        if (call == null) return;
+        json.append(",\"").append(key).append("\":[").append(call[0][0]);
+        for (int argument = 1; argument < call.length; argument++) {
+            int[] proof = call[argument];
+            json.append(",[").append(proof[0]);
+            for (int field = 1; field < proof.length; field++) json.append(',').append(proof[field]);
+            json.append(']');
         }
         json.append(']');
     }
@@ -293,23 +569,29 @@ public final class KotlinCompilerBridgeMain {
 
     private static final class BridgeInputs {
         private final java.util.List<Path> sources;
+        private final java.util.List<Path> javaSources;
         private final Path outputDirectory;
         private final Path jdkHome;
         private final java.util.List<Path> classpath;
         private final String jvmTarget;
+        private final Path friendPath;
 
         private BridgeInputs(
             java.util.List<Path> sources,
+            java.util.List<Path> javaSources,
             Path outputDirectory,
             Path jdkHome,
             java.util.List<Path> classpath,
-            String jvmTarget
+            String jvmTarget,
+            Path friendPath
         ) {
             this.sources = sources;
+            this.javaSources = javaSources;
             this.outputDirectory = outputDirectory;
             this.jdkHome = jdkHome;
             this.classpath = classpath;
             this.jvmTarget = jvmTarget;
+            this.friendPath = friendPath;
         }
     }
 

@@ -1,5 +1,6 @@
 package org.refactorkit.java
 
+import org.refactorkit.core.BuildSourceRootOwnership
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourceFile
@@ -61,14 +62,26 @@ class JavaDependencySourceDeclarations {
         val read = if (initial.content != null) initial else sources.readInContext(context, guarded, cancellation)
         if (read !is JavaDependencySourceResult.Available) return JavaDependencySourceDeclarationResult(read)
         val association = read.association
-        if (!sources.binaryDeclaresIdentity(association)) return JavaDependencySourceDeclarationResult(
-            JavaDependencySourceResult.Refused("java.sources.binaryIdentityMismatch", "Classfile has no exact bound JVM member descriptor; synthetic constructor forms are not inferred"))
-        val environment = context.view.environments.getValue(JavaEffectiveProjectContextProvider.key(
-            association.providerId, association.moduleId, association.sourceSetId))
         val owner = context.snapshot.owningJavaBuildSourceRoots(request.path).singleOrNull()
             ?.takeIf { it.providerId == association.providerId && it.module.id == association.moduleId && it.sourceSet.id == association.sourceSetId }
             ?: return JavaDependencySourceDeclarationResult(JavaDependencySourceResult.Refused(
                 "java.sources.ownerAmbiguous", "Source declaration has no unique matching Java source-set owner"))
+        val result = resolveBound(context, owner, read, cancellation, semanticSourceRoot) {
+            sources.readInContext(context, guarded, cancellation)
+        }
+        val available = result.source as? JavaDependencySourceResult.Available ?: return result
+        return result.copy(source = available.copy(content = null))
+    }
+
+    fun resolveBound(context: JavaBoundContext, owner: BuildSourceRootOwnership, read: JavaDependencySourceResult.Available,
+                     cancellation: SemanticCancellationToken, semanticSourceRoot: Path = context.snapshot.workspace.root,
+                     guardedRead: () -> JavaDependencySourceResult): JavaDependencySourceDeclarationResult {
+        val sources = JavaDependencySources()
+        val association = read.association
+        if (!sources.binaryDeclaresIdentity(association)) return JavaDependencySourceDeclarationResult(
+            JavaDependencySourceResult.Refused("java.sources.binaryIdentityMismatch", "Classfile has no exact bound JVM member descriptor; synthetic constructor forms are not inferred"))
+        val environment = context.view.environments.getValue(JavaEffectiveProjectContextProvider.key(
+            association.providerId, association.moduleId, association.sourceSetId))
         val apiProfile = JavaSourceSetPlatformContext.profile(owner.sourceSet, context.authority.platforms)
         val platform = context.authority.platforms.getValue(apiProfile)
         val root = context.snapshot.workspace.root
@@ -77,9 +90,8 @@ class JavaDependencySourceDeclarations {
             environment.sourceRoots.map { semanticSourceRoot.resolve(it).normalize() },
             environment.compileClasspath.map { root.resolve(it.path).normalize() }, platform, cancellation)
         // Bracket every semantic outcome, including unavailable/ambiguous source evidence.
-        val after = sources.readInContext(context, guarded, cancellation)
+        val after = guardedRead()
         if (after !is JavaDependencySourceResult.Available) return JavaDependencySourceDeclarationResult(after)
-        val metadata = after.copy(content = null)
         if (declarations.status == JdtJavaSourceDeclarationStatus.AMBIGUOUS) return JavaDependencySourceDeclarationResult(
             JavaDependencySourceResult.Ambiguous("java.sources.declarationAmbiguous", "JDT reports duplicate/clashing source declarations; no range is qualified", emptyList()))
         if (declarations.status == JdtJavaSourceDeclarationStatus.UNAVAILABLE) return JavaDependencySourceDeclarationResult(
@@ -94,7 +106,7 @@ class JavaDependencySourceDeclarations {
         if (exact != null) {
             if (!sources.binaryDeclaresIdentity(association, exact.modifiers)) return JavaDependencySourceDeclarationResult(
                 JavaDependencySourceResult.Refused("java.sources.declarationMismatch", "Source declaration modifiers differ from the exact binary member"))
-            return JavaDependencySourceDeclarationResult(metadata, exact)
+            return JavaDependencySourceDeclarationResult(after, exact)
         }
         if (association.identity.ownerBinaryName !in declarations.completeOwners)
             return JavaDependencySourceDeclarationResult(JavaDependencySourceResult.Unavailable(

@@ -1,11 +1,16 @@
 package org.refactorkit.jvm
 
+import org.refactorkit.core.ClasspathEvidence
+import org.refactorkit.core.ClasspathEvidenceKind
 import org.refactorkit.core.ExternalSemanticProcessManager
 import org.refactorkit.core.ProjectSnapshot
+import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SemanticProcessLimits
 import org.refactorkit.core.SemanticProcessSpec
 import org.refactorkit.core.SemanticWorkspaceOverlay
+import org.refactorkit.core.SourceFile
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -21,11 +26,55 @@ sealed interface JavaEphemeralCompilationResult {
 /** Bounded, annotation-processing-free ECJ compilation into a disposable overlay. */
 class JavaEphemeralCompiler(
     private val timeoutMillis: Long = 30_000,
+    private val cancellation: SemanticCancellationToken? = null,
 ) {
-    fun compile(
+    internal data class ClassImageInput(
+        val workspace: Path,
+        val sources: List<SourceFile>,
+        val sourceLevel: Int,
+        val classpath: List<ClasspathEvidence>,
+    )
+
+    internal sealed interface ClassImage {
+        val input: ClassImageInput
+
+        data class Compiled(override val input: ClassImageInput, val jar: Path, val hash: String) : ClassImage
+        data class Rejected(override val input: ClassImageInput) : ClassImage
+    }
+
+    /** Holds one independently compiled Java image for the duration of an editor query. */
+    internal class ClassImageLease : AutoCloseable {
+        private var directory: Path? = null
+        var image: ClassImage? = null
+            private set
+
+        fun retain(input: ClassImageInput, source: Path, hash: String) {
+            if (image != null) return
+            val scratch = directory ?: Files.createTempDirectory("refactorkit-java-draft-").also { directory = it }
+            val jar = Files.copy(source, scratch.resolve("classes.jar"))
+            image = ClassImage.Compiled(input, jar, hash)
+        }
+
+        fun retainRejection(input: ClassImageInput) {
+            if (image == null) image = ClassImage.Rejected(input)
+        }
+
+        override fun close() {
+            directory?.toFile()?.deleteRecursively()
+            directory = null
+            image = null
+        }
+    }
+
+    fun compile(snapshot: ProjectSnapshot, consumer: (Path) -> Unit): JavaEphemeralCompilationResult =
+        compile(snapshot, null, consumer)
+
+    internal fun compile(
         snapshot: ProjectSnapshot,
+        imageLease: ClassImageLease?,
         consumer: (Path) -> Unit,
     ): JavaEphemeralCompilationResult {
+        if (cancellation?.isCancellationRequested() == true) return cancelled()
         val sources = snapshot.files.filter { it.languageId == "java" && it.path.fileName.toString().endsWith(".java") }
             .sortedBy { it.path.toString() }
         if (sources.isEmpty() || sources.size > MAX_SOURCES) return refused(
@@ -50,6 +99,25 @@ class JavaEphemeralCompiler(
         val projectClasspath = snapshot.modules.flatMap { it.classpathEntries }.map { entry ->
             snapshot.workspace.root.resolve(entry).toAbsolutePath().normalize()
         }.filter(Files::exists).distinct()
+        fun imageInput(): ClassImageInput? = runCatching {
+            ClassImageInput(snapshot.workspace.root, sources, sourceLevel, projectClasspath.map {
+                ClasspathEvidence.capture(snapshot.workspace.root, it, ClasspathEvidenceKind.ENTRY)
+            })
+        }.getOrNull()
+        val input = imageLease?.let { imageInput() }
+        val previous = imageLease?.image?.takeIf { it.input == input }
+        if (previous is ClassImage.Rejected) return compilationFailed()
+        if (previous is ClassImage.Compiled) {
+            if (!matchesImage(previous)) return staleImage()
+            try {
+                consumer(previous.jar)
+            } catch (_: Exception) {
+                return refused("jvm.javaCompilationConsumerFailed", "Ephemeral Java class consumer failed")
+            }
+            if (cancellation?.isCancellationRequested() == true) return cancelled()
+            if (!matchesImage(previous) || input != imageInput()) return staleImage()
+            return JavaEphemeralCompilationResult.Available(previous.hash)
+        }
         val overlay = runCatching { SemanticWorkspaceOverlay.create(snapshot) }.getOrElse {
             return refused("jvm.javaCompilationOverlayFailed", "Ephemeral Java compilation overlay could not be created")
         }
@@ -73,6 +141,7 @@ class JavaEphemeralCompiler(
                 }
                 addAll(overlaySources.map(Path::toString))
             }
+            if (cancellation?.isCancellationRequested() == true) return cancelled()
             val manager = ExternalSemanticProcessManager(1)
             try {
                 val process = manager.launch(SemanticProcessSpec(
@@ -88,16 +157,24 @@ class JavaEphemeralCompiler(
                     }
                     try {
                         val stdoutFuture = reader.submit<ByteArray> { it.output.readNBytes(MAX_OUTPUT_BYTES.toInt() + 1) }
-                        if (!it.awaitExit(timeoutMillis)) return refused(
+                        val exited = it.awaitExit(timeoutMillis, cancellation)
+                        if (cancellation?.isCancellationRequested() == true) return cancelled()
+                        if (!exited) return refused(
                             "jvm.javaCompilationTimeout", "Ephemeral Java compilation exceeded its deadline",
                         )
                         val stdout = stdoutFuture.get(1, TimeUnit.SECONDS)
                         if (stdout.size > MAX_OUTPUT_BYTES) return refused(
                             "jvm.javaCompilationOutputLimit", "Ephemeral Java compiler output exceeded its bound",
                         )
-                        if (it.exitCode != 0 || it.stderrTruncated()) return refused(
-                            "jvm.javaCompilationFailed", "Ephemeral Java compilation failed without publishing partial evidence",
-                        )
+                        if (it.exitCode != 0 || it.stderrTruncated()) {
+                            if (input != null && it.exitCode in setOf(-1, 255) && !it.stderrTruncated() &&
+                                COMPILER_SOURCE_ERROR.containsMatchIn(it.stderrText()) &&
+                                input == imageInput() && overlay.verifySourcesUnchanged().isEmpty()
+                            ) {
+                                imageLease?.retainRejection(input)
+                            }
+                            return compilationFailed()
+                        }
                     } finally {
                         reader.shutdownNow()
                     }
@@ -124,6 +201,11 @@ class JavaEphemeralCompiler(
                 overlay.verifySourcesUnchanged().isNotEmpty()) return refused(
                 "jvm.javaCompilationEvidenceMutated", "Ephemeral Java class evidence changed during consumption",
             )
+            if (input != null) {
+                if (input != imageInput()) return staleImage()
+                if (cancellation?.isCancellationRequested() == true) return cancelled()
+                runCatching { imageLease?.retain(input, evidenceJar, outputHash) }
+            }
             JavaEphemeralCompilationResult.Available(outputHash)
         } catch (_: Exception) {
             refused("jvm.javaCompilationFailed", "Ephemeral Java compilation failed without publishing partial evidence")
@@ -131,6 +213,18 @@ class JavaEphemeralCompiler(
             overlay.close()
         }
     }
+
+    private fun matchesImage(image: ClassImage.Compiled): Boolean = runCatching {
+        Files.isRegularFile(image.jar, NOFOLLOW_LINKS) && hashFile(image.jar) == image.hash
+    }.getOrDefault(false)
+
+    private fun compilationFailed() =
+        refused("jvm.javaCompilationFailed", "Ephemeral Java compilation failed without publishing partial evidence")
+
+    private fun staleImage() =
+        refused("jvm.javaCompilationEvidenceMutated", "Java class evidence or its compiler inputs changed during the request")
+
+    private fun cancelled() = refused("jvm.javaCompilationCancelled", "Ephemeral Java compilation was cancelled")
 
     private fun createEvidenceJar(classes: Path, target: Path) {
         JarOutputStream(Files.newOutputStream(target)).use { output ->
@@ -190,6 +284,7 @@ class JavaEphemeralCompiler(
     private fun isWindows() = System.getProperty("os.name").startsWith("Windows")
 
     companion object {
+        private val COMPILER_SOURCE_ERROR = Regex("""(?m)^\d+\. ERROR in """)
         private const val MAX_SOURCES = 256
         private const val MAX_CLASSES = 10_000
         private const val MAX_CLASS_BYTES = 128L * 1024L * 1024L

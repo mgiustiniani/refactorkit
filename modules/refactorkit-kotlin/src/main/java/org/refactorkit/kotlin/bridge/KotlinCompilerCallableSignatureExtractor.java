@@ -1,6 +1,5 @@
 package org.refactorkit.kotlin.bridge;
 
-import kotlin.jvm.functions.Function1;
 import org.jetbrains.kotlin.KtPsiSourceElement;
 import org.jetbrains.kotlin.KtSourceElement;
 import org.jetbrains.kotlin.cli.common.CLIConfigurationKeys;
@@ -26,15 +25,15 @@ import org.jetbrains.kotlin.fileClasses.JvmFileClassUtil;
 import org.jetbrains.kotlin.fir.FirElement;
 import org.jetbrains.kotlin.fir.declarations.FirConstructor;
 import org.jetbrains.kotlin.fir.declarations.FirFunction;
-import org.jetbrains.kotlin.fir.declarations.FirReceiverParameter;
 import org.jetbrains.kotlin.fir.declarations.FirRegularClass;
+import org.jetbrains.kotlin.fir.declarations.FirProperty;
+import org.jetbrains.kotlin.load.java.JvmAbi;
+import org.jetbrains.kotlin.psi.KtProperty;
 import org.jetbrains.kotlin.fir.declarations.FirSimpleFunction;
 import org.jetbrains.kotlin.fir.pipeline.FirResult;
 import org.jetbrains.kotlin.fir.pipeline.ModuleCompilerAnalyzedOutput;
 import org.jetbrains.kotlin.fir.scopes.FirOverrideChecker;
 import org.jetbrains.kotlin.fir.scopes.FirOverrideCheckerKt;
-import org.jetbrains.kotlin.fir.scopes.jvm.SignatureUtilsKt;
-import org.jetbrains.kotlin.fir.types.ConeKotlinType;
 import org.jetbrains.kotlin.fir.types.FirResolvedTypeRef;
 import org.jetbrains.kotlin.fir.types.FirTypeRef;
 import org.jetbrains.kotlin.fir.visitors.FirVisitorVoid;
@@ -64,10 +63,8 @@ import java.util.regex.Pattern;
 final class KotlinCompilerCallableSignatureExtractor {
     private static final int MAX_CALLABLES = 500;
     private static final int MAX_DESCRIPTOR_CHARS = 1_024;
-    private static final Pattern JVM_NAME = Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*");
-    private static final Pattern JVM_BINARY_NAME = Pattern.compile(
-        "[A-Za-z_][A-Za-z0-9_]*(?:[.$][A-Za-z_][A-Za-z0-9_]*)*"
-    );
+    private static final Pattern JVM_NAME = Pattern.compile(KotlinJvmNames.RAW_MEMBER_NAME);
+    private static final Pattern JVM_BINARY_NAME = Pattern.compile(KotlinJvmNames.BINARY_NAME);
 
     private KotlinCompilerCallableSignatureExtractor() {}
 
@@ -75,7 +72,8 @@ final class KotlinCompilerCallableSignatureExtractor {
         List<Path> sources,
         Path jdkHome,
         List<Path> classpath,
-        String jvmTarget
+        String jvmTarget,
+        Path friendPath
     ) {
         Disposable disposable = Disposer.newDisposable("refactorkit-kotlin-callable-signatures");
         try {
@@ -97,7 +95,7 @@ final class KotlinCompilerCallableSignatureExtractor {
                 environment.getSourceFiles(),
                 FirKotlinToJvmBytecodeCompiler.INSTANCE.createPendingReporter(MessageCollector.Companion.getNONE()),
                 "refactorkit-callable-signatures",
-                Collections.<String>emptyList()
+                friendPath == null ? Collections.emptyList() : Collections.singletonList(friendPath.toString())
             );
             if (result == null) throw failure("kotlin.symbolCallableFirResolutionFailed");
 
@@ -117,6 +115,12 @@ final class KotlinCompilerCallableSignatureExtractor {
                         sourceFunctions.add(function);
                     }
                     function.acceptChildren(this);
+                }
+                @Override public void visitProperty(FirProperty property) {
+                    if (Boolean.getBoolean("refactorkit.kotlin.captureImportBindings")) {
+                        collectExtensionProperty(property, signatures);
+                    }
+                    property.acceptChildren(this);
                 }
                 @Override public void visitConstructor(FirConstructor constructor) {
                     collectConstructor(constructor, signatures);
@@ -320,6 +324,8 @@ final class KotlinCompilerCallableSignatureExtractor {
         KtNamedFunction declaration = sourceDeclaration(function.getSource(), KtNamedFunction.class);
         if (declaration == null || declaration.getNameIdentifier() == null || declaration.getName() == null) return;
         ClassId classId = function.getSymbol().getCallableId().getClassId();
+        // Keep visiting the bodies. They can still refer to declarations in the workspace index.
+        if (classId != null && (classId.isLocal() || KotlinCompilerSymbolExtractor.hasLocalOrAnonymousOwner(declaration))) return;
         String owner = classId == null
             ? binaryOwner(JvmFileClassUtil.getFileClassInternalName(declaration.getContainingKtFile()))
             : binaryName(classId);
@@ -334,6 +340,25 @@ final class KotlinCompilerCallableSignatureExtractor {
         );
     }
 
+    private static void collectExtensionProperty(
+        FirProperty property,
+        Map<String, ExtractedCallableSignature> signatures
+    ) {
+        if (property.getReceiverParameter() == null || !property.getContextReceivers().isEmpty() ||
+            property.getGetter() == null || property.getSymbol().getCallableId().getClassId() != null ||
+            KotlinCompilerUsageExtractor.hasJvmName(property.getGetter()) ||
+            KotlinCompilerUsageExtractor.hasJvmName(property.getSetter())) return;
+        KtProperty declaration = sourceDeclaration(property.getSource(), KtProperty.class);
+        if (declaration == null || !(declaration.getParent() instanceof KtFile) || declaration.hasDelegate() ||
+            declaration.getNameIdentifier() == null || declaration.getName() == null) return;
+        String descriptor = KotlinJvmDescriptors.propertyGetter(property);
+        if (descriptor == null || descriptor.endsWith(")V")) return;
+        String owner = binaryOwner(JvmFileClassUtil.getFileClassInternalName(declaration.getContainingKtFile()));
+        String name = declaration.getName();
+        add(declaration.getContainingKtFile(), declaration.getNameIdentifier(), name, "PROPERTY", owner,
+            JvmAbi.getterName(name) + descriptor, signatures);
+    }
+
     private static void collectConstructor(
         FirConstructor constructor,
         Map<String, ExtractedCallableSignature> signatures
@@ -346,15 +371,14 @@ final class KotlinCompilerCallableSignatureExtractor {
         if (classId == null || classId.isLocal() || name == null) return;
         PsiElement identifier = constructorIdentifier(declaration);
         if (identifier == null) return;
-        add(
-            declaration.getContainingKtFile(),
-            identifier,
-            name,
-            "CONSTRUCTOR",
-            binaryName(classId),
-            jvmSignature(constructor, "<init>"),
-            signatures
-        );
+        String signature = jvmSignature(constructor, "<init>");
+        if (type.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.INNER_KEYWORD)) {
+            ClassId outer = classId.getOuterClassId();
+            if (outer == null) throw failure("kotlin.symbolCallableOwnerMismatch");
+            // FIR models source parameters; the JVM constructor also receives the enclosing instance.
+            signature = "<init>(L" + binaryName(outer).replace('.', '/') + ";" + signature.substring("<init>(".length());
+        }
+        add(declaration.getContainingKtFile(), identifier, name, "CONSTRUCTOR", binaryName(classId), signature, signatures);
     }
 
     private static void add(
@@ -384,32 +408,10 @@ final class KotlinCompilerCallableSignatureExtractor {
     }
 
     private static String jvmSignature(FirFunction function, String jvmName) {
-        Function1<FirTypeRef, ConeKotlinType> resolver = typeRef ->
-            typeRef instanceof FirResolvedTypeRef ? ((FirResolvedTypeRef) typeRef).getType() : null;
-        String signature = SignatureUtilsKt.computeJvmDescriptor(function, jvmName, true, resolver);
+        String signature = KotlinJvmDescriptors.method(function, jvmName);
         if (signature == null) throw failure("kotlin.symbolCallableEvidenceMissing");
-        // FIR scope signatures spell nested class segments with '.', while class-file descriptors use '$'.
-        signature = signature.replace('.', '$');
-        int parametersStart = signature.indexOf('(');
-        int parametersEnd = signature.indexOf(')', parametersStart + 1);
-        if (parametersStart < 0 || parametersEnd < 0) throw failure("kotlin.symbolCallableEvidenceMissing");
-        FirReceiverParameter receiverParameter = function.getReceiverParameter();
-        if (receiverParameter != null) {
-            ConeKotlinType receiver = resolver.invoke(receiverParameter.getTypeRef());
-            if (receiver == null) throw failure("kotlin.symbolCallableEvidenceMissing");
-            String receiverDescriptor = SignatureUtilsKt.computeJvmDescriptorRepresentation(receiver, resolver);
-            if (receiverDescriptor == null || receiverDescriptor.isEmpty()) {
-                throw failure("kotlin.symbolCallableEvidenceMissing");
-            }
-            signature = signature.substring(0, parametersStart + 1) + receiverDescriptor +
-                signature.substring(parametersStart + 1);
-            parametersEnd += receiverDescriptor.length();
-        }
         if (!function.getContextReceivers().isEmpty()) {
             throw failure("kotlin.symbolCallableShapeUnsupported");
-        }
-        if (function.getStatus().isSuspend()) {
-            signature = signature.substring(0, parametersEnd) + "Lkotlin/coroutines/Continuation;)Ljava/lang/Object;";
         }
         if (signature.length() > MAX_DESCRIPTOR_CHARS + 512) {
             throw failure("kotlin.symbolCallableEvidenceMissing");
@@ -454,8 +456,9 @@ final class KotlinCompilerCallableSignatureExtractor {
             ? (KtConstructor<?>) psi
             : parent(psi, KtConstructor.class);
         if (constructor != null) return constructor;
-        KtClass klass = psi instanceof KtClass ? (KtClass) psi : parent(psi, KtClass.class);
-        return klass == null ? null : klass.getPrimaryConstructor();
+        KtClassOrObject owner = psi instanceof KtClassOrObject
+            ? (KtClassOrObject) psi : parent(psi, KtClassOrObject.class);
+        return owner instanceof KtClass ? ((KtClass) owner).getPrimaryConstructor() : null;
     }
 
     private static <T extends PsiElement> T sourceDeclaration(KtSourceElement source, Class<T> type) {

@@ -1,6 +1,7 @@
 package org.refactorkit.jvm
 
 import org.refactorkit.core.Diagnostic
+import org.refactorkit.core.DiagnosticLocationPrecision
 import org.refactorkit.core.ImmutableEditorOverlay
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.SemanticCancellationToken
@@ -11,6 +12,7 @@ import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceRange
 import org.refactorkit.core.Symbol
+import org.refactorkit.core.SymbolId
 import org.refactorkit.core.TextEdit
 import org.refactorkit.core.TextEdits
 import org.refactorkit.java.JavaBoundContext
@@ -23,9 +25,17 @@ import org.refactorkit.java.JdtJavaSemanticEvidence
 import org.refactorkit.java.JdtJavaSemanticSymbolKind
 import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
+import org.refactorkit.kotlin.KotlinCompilerSavedNavigation
+import org.refactorkit.kotlin.KOTLIN_ARGUMENT_LABEL_PROBE
 import org.refactorkit.kotlin.KotlinCompilerDeclarationEvidence
+import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
+import org.refactorkit.kotlin.KotlinCompilerExternalCallableUsage
+import org.refactorkit.kotlin.KotlinCompilerCursorProbe
+import org.refactorkit.kotlin.KotlinCompilerReceiverCandidate
 import org.refactorkit.kotlin.KotlinCompilerPropertyAccess
+import org.refactorkit.kotlin.KotlinCompilerJavaContinuationProbe
+import org.refactorkit.kotlin.KotlinCompilerSignatureCall
 import org.refactorkit.kotlin.KotlinDeclarationVisibility
 import org.refactorkit.kotlin.KotlinJvmBuildModelIntegration
 import org.refactorkit.kotlin.KotlinPlainPropertyKind
@@ -43,6 +53,7 @@ enum class KotlinDraftDefinitionOrigin(val protocolId: String) {
     UPSTREAM_KOTLIN_SAVED("upstream-kotlin-saved"),
     UPSTREAM_JAVA_SAVED("upstream-java-saved"),
     LOCAL_JAVA_SAVED("local-java-saved"),
+    TEST_MAIN_KOTLIN_SAVED("test-main-kotlin-saved"),
     LOCAL_JAVA_DRAFT("local-java-draft"),
 }
 
@@ -58,6 +69,7 @@ enum class KotlinDraftPropertyReferenceAccess(val protocolId: String) {
     READ("read"),
     WRITE("write"),
     READ_WRITE("read-write"),
+    CALLABLE_REFERENCE("callable-reference"),
     DECLARATION("declaration"),
 }
 
@@ -67,11 +79,18 @@ data class KotlinDraftMutablePropertyReferences(
 )
 
 sealed interface KotlinDraftAssistPayload {
+    data class Format(val path: Path, val text: String) : KotlinDraftAssistPayload
     data class Diagnostics(val path: Path, val items: List<Diagnostic>, val total: Int) : KotlinDraftAssistPayload
     data class AddMissingImport(val path: Path, val qualifiedName: String, val edit: TextEdit) : KotlinDraftAssistPayload
     data class Completion(val items: List<SemanticCompletionItem>) : KotlinDraftAssistPayload
     data class Hover(val range: SourceRange, val signature: String) : KotlinDraftAssistPayload
-    data class SignatureHelp(val signature: SemanticSignature, val activeParameter: Int?) : KotlinDraftAssistPayload
+    data class SignatureHelp(
+        val signatures: List<SemanticSignature>,
+        val activeParameter: Int?,
+        val parameterOrdinals: List<Int>? = null,
+    ) : KotlinDraftAssistPayload {
+        constructor(signature: SemanticSignature, activeParameter: Int?) : this(listOf(signature), activeParameter)
+    }
     data class References(
         val locations: List<SourceLocation>,
         val contentSha256: Map<Path, String>,
@@ -84,6 +103,10 @@ sealed interface KotlinDraftAssistPayload {
         val sameModuleMixedDraftCallersAnalyzed: Boolean = false,
         val javaMethodIdentity: JdtJavaJvmIdentity? = null,
         val javaMethodSourceNames: Map<SourceLocation, String> = emptyMap(),
+        val namedIdentity: JdtJavaJvmIdentity? = null,
+        val kotlinSourceName: String? = null,
+        val downstreamTypeIdentity: JdtJavaJvmIdentity? = null,
+        val testMainDeclarationAnalyzed: Boolean = false,
     ) : KotlinDraftAssistPayload
     data class Definition(
         val location: SourceLocation,
@@ -94,6 +117,7 @@ sealed interface KotlinDraftAssistPayload {
         val isReadWritePropertyAccess: Boolean = false,
         val isCompanionFunction: Boolean = false,
         val jvmStaticBridgeIdentity: JdtJavaJvmIdentity? = null,
+        val sourceName: String? = null,
     ) : KotlinDraftAssistPayload {
         init {
             require((identity == null) != (propertyIdentity == null)) { "A definition requires exactly one semantic identity" }
@@ -107,6 +131,8 @@ sealed interface KotlinDraftAssistResult {
         val provenanceHash: String,
         val testJavaEvidence: MixedKotlinJavaEvidence?,
         val mainDependencyScope: KotlinDownstreamMainReferenceScope? = null,
+        val mainDependencyScopes: List<KotlinDownstreamReferenceGraphScope> = emptyList(),
+        val testLocalJavaNavigation: Boolean = false,
     ) : KotlinDraftAssistResult
     data class Refused(val code: String, val message: String) : KotlinDraftAssistResult
 }
@@ -123,12 +149,22 @@ object KotlinDraftAssist {
     private val callSlot = """($IDENTIFIER)[ \t]*\(([ \t]*(?:${argument.pattern}(?:[ \t]*,[ \t]*${argument.pattern}){0,7})?[ \t]*)\)"""
     private val openCallSlot = """($IDENTIFIER)[ \t]*\(([ \t]*(?:${argument.pattern}[ \t]*,[ \t]*){0,7})$"""
     private val call = Regex("""(?<![\w.@])$callSlot""")
-    private val openCall = Regex("""(?<![\w.@])$openCallSlot""")
     private val memberCall = Regex("""(?<![\w.@])$IDENTIFIER\.$callSlot""")
     private val openMemberCall = Regex("""(?<![\w.@])$IDENTIFIER\.$openCallSlot""")
+    private val namedArgumentStart = Regex("""(?<![\w.])($IDENTIFIER)[ \t]*=(?![=>])[ \t]*""")
+    private val draftCallCallee = Regex("""(?<![\w.@])(?:$IDENTIFIER[ \t]*\.[ \t]*)*($IDENTIFIER)[ \t]*$""")
+    private val receiverCallCallee = Regex("""\.[ \t]*($IDENTIFIER)[ \t]*$""")
+    private val argumentDelimiters = Regex(
+        "\"\"\".*?\"\"\"|" + """"(?:[^"\\]|\\.)*+"|'(?:[^'\\]|\\.)*+'|`[^`\r\n]+`|//[^\r\n]*|/\*.*?\*/|[(){}\[\],]""",
+        RegexOption.DOT_MATCHES_ALL,
+    )
+    private val importTypeArgumentTokens = Regex("->|[<>]|${argumentDelimiters.pattern}", RegexOption.DOT_MATCHES_ALL)
+    private val receiverCompletionSlot = Regex("""\.[ \t]*($IDENTIFIER|)$""")
+    private val classLikeReceiverSuffix = Regex("""(?<![\w$])[A-Z][A-Za-z_0-9]*[ \t]*$""")
+    private val stringLiteralAddition = Regex("[ \t]*\\+[ \t]*\"")
     private val receiverSlot = Regex("""(?<![\w.@])$IDENTIFIER\.($IDENTIFIER|)$""")
     private val identifier = Regex(IDENTIFIER)
-    private val missingImportProperty = Regex("""[ 	]*(?:private[ 	]+)?(?:val|var)[ 	]+$IDENTIFIER[ 	]*:[ 	]*($IDENTIFIER)\??[ 	]*(?:=.*)?""")
+    private val lexicalCompletionSlot = Regex("""(?<![\w.@])($IDENTIFIER)$""")
     private val packageDirective = Regex("""package[ 	]+$IDENTIFIER(?:\.$IDENTIFIER)*[ 	]*""")
     private val parameter = Regex("""$IDENTIFIER[ \t]*:[ \t]*$TYPE""")
     private val plainCompanionFunctionHeader = Regex("""(?:public\s+)?fun\s+(?:/\*(?:[^*]|\*(?!/))*\*/\s*)*""")
@@ -219,6 +255,67 @@ object KotlinDraftAssist {
         )
     }
 
+    fun workspaceDependencyDraftAssist(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        kind: KotlinDraftAssistKind,
+        path: Path,
+        point: SourcePosition,
+        limit: Int,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        includeDeclaration: Boolean = true,
+        includeNamedFunction: Boolean = false,
+        includePropertyCallableReferences: Boolean = false,
+    ): KotlinDraftAssistResult? {
+        val navigation = kind == KotlinDraftAssistKind.DEFINITION || kind == KotlinDraftAssistKind.REFERENCES
+        if (navigation && (MixedKotlinReadService.isOwnedTestSource(overlay.providerSnapshot, path) ||
+                scopeRefusal(overlay, path) != null)
+        ) return null
+        val cursorProbe = when (kind) {
+            KotlinDraftAssistKind.HOVER ->
+                KotlinCompilerCursorProbe(SourceLocation(path, SourceRange(point, point)))
+            KotlinDraftAssistKind.COMPLETION -> completionProbe(overlay, path, point)
+            KotlinDraftAssistKind.DEFINITION, KotlinDraftAssistKind.REFERENCES ->
+                KotlinCompilerCursorProbe(SourceLocation(path, SourceRange(point, point)), objectAliasNavigation = true)
+            else -> null
+        }
+        val missingImport = kind == KotlinDraftAssistKind.ADD_MISSING_IMPORT
+        val importSite = if (missingImport) {
+            val text = overlay.document(path)?.content ?: return null
+            val line = text.lineSequence().elementAtOrNull(point.line)?.removeSuffix("\r") ?: return null
+            missingImportSite(line, point, text) ?: return null
+        } else null
+        val compiler = KotlinCompilerDiagnostics(toolchain).let {
+            when {
+                navigation -> it.withPropertyNavigation()
+                missingImport -> it.withDraftDiagnosticRanges().withImportBindings()
+                else -> it.withSavedNavigation(KotlinCompilerSavedNavigation.SIGNATURE_HELP)
+            }
+        }.let {
+            if (importSite?.javaMemberQuery?.kind == JdtJavaJvmIdentityKind.FIELD) it.withExternalJavaFieldBindings() else it
+        }.let { cursorProbe?.let(it::withCursorProbe) ?: it }
+        return KotlinDownstreamPublicTypeRename.withWorkspaceDependencyAnalyzer(
+            context, overlay.providerSnapshot, path, overlay.documents.map { it.path }.toSet(), toolchain,
+            cancellation, compiler, includeJavaOnlySaved = true,
+            unavailableCode = when (kind) {
+                KotlinDraftAssistKind.DEFINITION -> "kotlin.draftDefinitionUnavailable"
+                KotlinDraftAssistKind.REFERENCES -> "kotlin.draftCompilationUnavailable"
+                KotlinDraftAssistKind.ADD_MISSING_IMPORT -> "kotlin.missingImportUnavailable"
+                else -> "kotlin.workspaceDependencyCallAssistanceUnavailable"
+            },
+            captureImportScope = missingImport,
+            importMember = importSite?.kotlinMemberQuery,
+            javaImportMember = importSite?.javaMemberQuery,
+            allowUnbuiltMavenOutputs = navigation,
+            refuse = { refused(it.code, it.message) },
+        ) { analyzer ->
+            query(overlay, kind, path, point, limit, context.view.contextHash, cancellation, context, toolchain,
+                analyze = analyzer, includeDeclaration = includeDeclaration, includeNamedFunction = includeNamedFunction,
+                includePropertyCallableReferences = includePropertyCallableReferences, verifiedWorkspaceDependencyScope = !navigation)
+        }
+    }
+
     internal data class MemberCallSlot(
         val name: String,
         val nameRange: SourceRange,
@@ -261,18 +358,26 @@ object KotlinDraftAssist {
         cancellation: SemanticCancellationToken,
         includeDeclaration: Boolean,
         limit: Int,
+        includeNamedFunction: Boolean = false,
     ): KotlinDraftAssistResult {
         var javaMethod: KotlinDraftAssistResult.Ready? = null
         val result = KotlinSavedJavaJvmStaticDefinitionService.kotlinJavaDraftReferences(
-            context, overlay, cursor, toolchain, cancellation,
+            context, overlay, cursor, toolchain, cancellation, includeNamedFunction,
         ) { snapshot, compiler, analysis, javaOutputHash ->
             javaMethod = localJavaMethodReferences(context, overlay, cursor, snapshot, compiler, analysis, javaOutputHash,
                 includeDeclaration, limit)
         }
         if (cancellation.isCancellationRequested()) return cancelled()
-        val proof = when (result) {
-            is KotlinSavedJavaJvmStaticDefinition.Ready -> result
-            is KotlinSavedJavaJvmStaticDefinition.Refused -> return refused(result.code, result.message)
+        result.namedFunction?.let { return namedDraftReferences(overlay, it, includeDeclaration, limit) }
+        val proof = when (val companion = result.companionOrRefusal) {
+            is KotlinSavedJavaJvmStaticDefinition.Ready -> companion
+            is KotlinSavedJavaJvmStaticDefinition.Refused -> {
+                if (companion.code == "java.overlay.jvmStaticScopeUnavailable") {
+                    workspaceLocalJavaReferences(context, overlay, cursor, toolchain, cancellation, includeDeclaration, limit)
+                        ?.let { return it }
+                }
+                return refused(companion.code, companion.message)
+            }
             null -> return javaMethod ?: draftReferencesUnavailable()
         }
         val snapshot = overlay.providerSnapshot
@@ -290,6 +395,24 @@ object KotlinDraftAssist {
         ), proof.provenanceHash, null)
     }
 
+    private fun namedDraftReferences(
+        overlay: ImmutableEditorOverlay, proof: KotlinSavedJavaJvmStaticDefinitionService.NamedFunctionDefinition,
+        includeDeclaration: Boolean, limit: Int,
+    ): KotlinDraftAssistResult {
+        val snapshot = overlay.providerSnapshot
+        val javaPaths = snapshot.files.filter { it.languageId == "java" }.map { it.path }.toSet()
+        val locations = proof.references + listOfNotNull(proof.location.takeIf { includeDeclaration })
+        val references = referencePayload(snapshot, locations, limit, javaPaths) ?: return draftReferencesUnavailable()
+        return KotlinDraftAssistResult.Ready(references.copy(namedIdentity = proof.identity, kotlinSourceName = proof.sourceName),
+            proof.provenanceHash, null)
+    }
+
+    fun selectsJavaMethodCall(compiler: KotlinCompilerDiagnosticsResult.Available, cursor: SourceLocation): Boolean =
+        compiler.externalCallableUsages.any { use ->
+            use.propertyAccess == null && use.callableName != "<init>" && use.jvmDescriptor.startsWith("(") &&
+                contains(use.location, cursor.path, cursor.range.start)
+        }
+
     internal fun localJavaMethodReferences(
         context: JavaBoundContext,
         overlay: ImmutableEditorOverlay?,
@@ -302,7 +425,38 @@ object KotlinDraftAssist {
         limit: Int,
         javaCursor: Boolean = false,
     ): KotlinDraftAssistResult.Ready? {
+        val bindings = localJavaMethodBindings(cursor, snapshot, compiler, analysis, javaCursor) ?: return null
+        val locations = bindings.kotlinUses + bindings.javaUses + listOfNotNull(bindings.declaration.takeIf { includeDeclaration })
+        val references = referencePayload(snapshot, locations, limit, bindings.javaPaths) ?: return null
+        val provenance = hash(listOf(context.view.contextHash, overlay?.overlayHash ?: context.snapshot.hash,
+            compiler.attestation.snapshotHash, compiler.attestation.buildProjectionHash, compiler.attestation.toolchainProjectionHash,
+            compiler.attestation.ephemeralClasspathHash, javaOutputHash,
+            bindings.identity.toString(), bindings.declaration.toString()) + locations.map { it.toString() })
+        return KotlinDraftAssistResult.Ready(
+            references.copy(javaMethodIdentity = bindings.identity, javaMethodSourceNames = bindings.sourceNames), provenance, null,
+        )
+    }
+
+    internal data class LocalJavaMethodBindings(
+        val identity: JdtJavaJvmIdentity,
+        val declaration: SourceLocation,
+        val kotlinUses: List<SourceLocation>,
+        val javaUses: List<SourceLocation>,
+        val javaPaths: Set<Path>,
+        val sourceNames: Map<SourceLocation, String>,
+    )
+
+    internal fun localJavaMethodBindings(
+        cursor: SourceLocation,
+        snapshot: ProjectSnapshot,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        analysis: JdtJavaSemanticAnalysisResult,
+        javaCursor: Boolean = false,
+    ): LocalJavaMethodBindings? {
         val javaPaths = snapshot.files.filter { it.languageId == "java" }.mapTo(mutableSetOf()) { it.path }
+        val sources = snapshot.files.associateBy { it.path }
+        fun sourceLine(location: SourceLocation): String? =
+            sources[location.path]?.content?.lineSequence()?.drop(location.range.start.line)?.firstOrNull()
         fun selected(location: SourceLocation) = contains(location, cursor.path, cursor.range.start)
         val jdtCalls = analysis.invocations.filter { use ->
             use.path in javaPaths && !use.methodBindingRecovered && use.evidence == JdtJavaSemanticEvidence.JDT_BINDING
@@ -316,17 +470,14 @@ object KotlinDraftAssist {
                 .mapNotNull { it.methodJvmIdentity }
         } else compiler.externalCallableUsages.asSequence().filter { use ->
             use.propertyAccess == null && use.jvmDescriptor.startsWith("(") && use.callableName != "<init>" &&
-                selected(use.location) && overlay?.let { draftCallAt(it, use.location) } == true
+                selected(use.location) && sourceLine(use.location)?.let { callAt(it, use.location.range, receiverRequired = false) } == true
         }.map { use ->
             JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, use.jvmOwner, use.callableName, use.jvmDescriptor)
         }
         val candidates = identities.distinct().mapNotNull { identity ->
-            MixedKotlinReadService.localJavaStaticMethod(analysis, javaPaths, identity)?.let { identity to it }
+            MixedKotlinReadService.localJavaMethod(analysis, javaPaths, identity)?.let { identity to it }
         }.toList()
         val (identity, declaration) = candidates.singleOrNull() ?: return null
-        val sources = snapshot.files.associateBy { it.path }
-        fun sourceLine(location: SourceLocation): String? =
-            sources[location.path]?.content?.lineSequence()?.drop(location.range.start.line)?.firstOrNull()
         fun sourceToken(line: String, range: SourceRange): String? =
             if (range.start.line == range.end.line && range.end.character <= line.length) {
                 line.substring(range.start.character, range.end.character)
@@ -373,14 +524,56 @@ object KotlinDraftAssist {
             .mapNotNull { use -> SourceLocation(use.path, use.nameRange).takeIf(::exactMember) }
         val selectedUse = if (javaCursor) selected(declaration) || javaUses.any(::selected) else kotlinUses.any(::selected)
         if (!selectedUse) return null
-        val locations = kotlinUses + javaUses + listOfNotNull(declaration.takeIf { includeDeclaration })
-        val references = referencePayload(snapshot, locations, limit, javaPaths) ?: return null
-        val provenance = hash(listOf(context.view.contextHash, overlay?.overlayHash ?: context.snapshot.hash,
-            compiler.attestation.snapshotHash, compiler.attestation.buildProjectionHash, compiler.attestation.toolchainProjectionHash, javaOutputHash,
-            identity.toString(), declaration.toString()) + locations.map { it.toString() })
-        return KotlinDraftAssistResult.Ready(
-            references.copy(javaMethodIdentity = identity, javaMethodSourceNames = sourceNames), provenance, null,
-        )
+        return LocalJavaMethodBindings(identity, declaration, kotlinUses, javaUses, javaPaths, sourceNames)
+    }
+
+    internal fun testLocalJavaNavigation(
+        context: JavaBoundContext,
+        view: ProjectSnapshot,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        analysis: JdtJavaSemanticAnalysisResult,
+        javaOutputHash: String,
+        query: MixedKotlinReadService.TestLocalJavaNavigation,
+        evidence: MixedKotlinJavaEvidence,
+    ): KotlinDraftAssistResult.Ready? {
+        val javaCursor = view.files.any { it.path == query.cursor.path && it.languageId == "java" }
+        if (query.references) return localJavaMethodReferences(
+            context, query.overlay, query.cursor, view, compiler, analysis, javaOutputHash, query.includeDeclaration, query.limit,
+            javaCursor = javaCursor,
+        )?.copy(testJavaEvidence = evidence, testLocalJavaNavigation = true)
+
+        if (javaCursor) {
+            val identity = KotlinSavedJavaJvmStaticDefinitionService.testKotlinDefinitionIdentity(query.cursor, analysis)
+                ?: return null
+            val target = KotlinDownstreamPublicTypeRename.ownedTopLevelFunction(compiler, identity)?.location ?: return null
+            val source = view.files.singleOrNull { it.path == target.path && it.languageId == "kotlin" } ?: return null
+            if (KotlinJavaPublicTypeRenamePlanner.hasCompetingClass(view, identity.ownerBinaryName)) {
+                throw org.refactorkit.java.JavaContextAuthorityException("java.definitionKotlinBinaryAmbiguous",
+                    "More than one binary origin can supply the Kotlin TEST function")
+            }
+            val captured = query.overlay?.authority(target.path)
+            val digest = captured?.contentSha256 ?: hash(listOf(source.content))
+            val origin = if (captured == null) KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_SAVED
+                else KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_DRAFT
+            val attested = compiler.attestation
+            val provenance = hash(listOf(context.view.contextHash, query.overlay?.overlayHash ?: context.snapshot.hash,
+                attested.snapshotHash, attested.toolchainProjectionHash, attested.buildProjectionHash,
+                attested.ephemeralClasspathHash, javaOutputHash, identity.toString(), target.toString(), digest))
+            return KotlinDraftAssistResult.Ready(KotlinDraftAssistPayload.Definition(target, identity, digest, origin),
+                provenance, evidence, testLocalJavaNavigation = true)
+        }
+
+        val method = localJavaMethodBindings(query.cursor, view, compiler, analysis) ?: return null
+        val target = view.files.singleOrNull { it.path == method.declaration.path && it.languageId == "java" } ?: return null
+        val captured = query.overlay?.authority(target.path)
+        val digest = captured?.contentSha256 ?: hash(listOf(target.content))
+        val origin = if (captured == null) KotlinDraftDefinitionOrigin.LOCAL_JAVA_SAVED else KotlinDraftDefinitionOrigin.LOCAL_JAVA_DRAFT
+        val attested = compiler.attestation
+        val provenance = hash(listOf(context.view.contextHash, query.overlay?.overlayHash ?: context.snapshot.hash,
+            attested.snapshotHash, attested.toolchainProjectionHash, attested.buildProjectionHash,
+            attested.ephemeralClasspathHash, javaOutputHash, method.identity.toString(), method.declaration.toString(), digest))
+        return KotlinDraftAssistResult.Ready(KotlinDraftAssistPayload.Definition(method.declaration, method.identity, digest, origin),
+            provenance, evidence, testLocalJavaNavigation = true)
     }
 
     fun localJavaOverlayDefinition(
@@ -394,11 +587,70 @@ object KotlinDraftAssist {
         val scopeRefusal = refused("kotlin.draftSourceSetScopeUnavailable",
             "Every captured document must belong to the selected evaluated Kotlin and Java MAIN")
         val snapshot = KotlinJvmBuildModelIntegration.attach(overlay.providerSnapshot, toolchain)
-        val scoped = KotlinSavedPublicJvmRename.scopedMain(snapshot, path) ?: return scopeRefusal
-        val scopedPaths = scoped.files.mapTo(mutableSetOf()) { it.path }
-        val javaPaths = scoped.files.filter { it.languageId == "java" }.mapTo(mutableSetOf()) { it.path }
-        if (path !in scopedPaths || path in javaPaths || overlay.documents.any { it.path !in scopedPaths }) return scopeRefusal
+        val scoped = KotlinSavedPublicJvmRename.scopedMain(snapshot, path)
+        if (scoped != null) {
+            if (!ownsLocalJavaCapture(scoped, overlay, path)) return scopeRefusal
+            return readLocalJavaNavigation(context, path, toolchain, cancellation, scoped) {
+                    sourceView, compiler, analysis, javaOutputHash ->
+                localJavaDefinitionFromProof(context, overlay, path, point, sourceView, compiler, analysis, javaOutputHash)
+            } ?: draftDefinitionUnavailable()
+        }
+        return readWorkspaceLocalJavaNavigation(context, overlay, path, toolchain, cancellation) {
+                sourceView, compiler, analysis, javaOutputHash ->
+            localJavaDefinitionFromProof(context, overlay, path, point, sourceView, compiler, analysis, javaOutputHash)
+        } ?: scopeRefusal
+    }
 
+    private fun ownsLocalJavaCapture(scoped: ProjectSnapshot, overlay: ImmutableEditorOverlay, path: Path): Boolean {
+        val scopedPaths = scoped.files.associate { it.path to it.languageId }
+        return scopedPaths[path] == "kotlin" && overlay.documents.all { it.path in scopedPaths }
+    }
+
+    private fun workspaceLocalJavaReferences(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        cursor: SourceLocation,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        includeDeclaration: Boolean,
+        limit: Int,
+    ): KotlinDraftAssistResult? {
+        return readWorkspaceLocalJavaNavigation(context, overlay, cursor.path, toolchain, cancellation) {
+                sourceView, compiler, analysis, javaOutputHash ->
+            localJavaMethodReferences(context, overlay, cursor, sourceView, compiler, analysis, javaOutputHash,
+                includeDeclaration, limit)
+        }
+    }
+
+    private fun readWorkspaceLocalJavaNavigation(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        path: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        use: (ProjectSnapshot, KotlinCompilerDiagnosticsResult.Available, JdtJavaSemanticAnalysisResult, String) -> KotlinDraftAssistResult?,
+    ): KotlinDraftAssistResult? {
+        return try {
+            KotlinDownstreamPublicTypeRename.withProductionLocalJavaNavigation(
+                context, overlay.providerSnapshot, path, overlay.documents.map { it.path }.toSet(),
+                toolchain, cancellation, use,
+            )
+        } catch (failure: JavaContextAuthorityException) {
+            if (failure.code !in setOf("intelligence.cancelled", "kotlin.mixedJavaBinaryAmbiguous")) throw failure
+            refused(failure.code, failure.message.orEmpty())
+        } catch (_: JdtJavaAnalysisCancelledException) {
+            cancelled()
+        }
+    }
+
+    private fun readLocalJavaNavigation(
+        context: JavaBoundContext,
+        path: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        scoped: ProjectSnapshot,
+        use: (ProjectSnapshot, KotlinCompilerDiagnosticsResult.Available, JdtJavaSemanticAnalysisResult, String) -> KotlinDraftAssistResult?,
+    ): KotlinDraftAssistResult? {
         var javaAnalysis: JdtJavaSemanticAnalysisResult? = null
         val evaluation = try {
             KotlinSavedJvmCompiler.evaluate(context, scoped, path, toolchain, cancellation) { kotlin ->
@@ -413,30 +665,47 @@ object KotlinDraftAssist {
                 return refused(failure.code, failure.message.orEmpty())
             }
             context.authority.requireCurrent()
-            return draftDefinitionUnavailable()
+            return null
         } catch (_: JdtJavaAnalysisCancelledException) {
             return cancelled()
         } catch (_: IOException) {
-            return draftDefinitionUnavailable()
+            return null
         } catch (_: IllegalArgumentException) {
-            return draftDefinitionUnavailable()
+            return null
         }
         if (cancellation.isCancellationRequested()) return cancelled()
-        val compiler = evaluation.value as? KotlinCompilerDiagnosticsResult.Available ?: return draftDefinitionUnavailable()
+        val compiler = evaluation.value as? KotlinCompilerDiagnosticsResult.Available ?: return null
         val attested = compiler.attestation
-        val javaOutputHash = evaluation.javaOutputHash ?: return draftDefinitionUnavailable()
+        val javaOutputHash = evaluation.javaOutputHash ?: return null
         if (compiler.symbolFailure != null || attested.process == null || attested.snapshotHash != scoped.hash ||
             compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }
-        ) return draftDefinitionUnavailable()
+        ) return null
+        val java = javaAnalysis ?: return null
+        return use(scoped, compiler, java, javaOutputHash)
+    }
+
+    private fun localJavaDefinitionFromProof(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        path: Path,
+        point: SourcePosition,
+        scoped: ProjectSnapshot,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        analysis: JdtJavaSemanticAnalysisResult,
+        javaOutputHash: String,
+    ): KotlinDraftAssistResult {
         val identity = externalJavaCall(overlay, path, point, compiler) ?: return draftDefinitionUnavailable()
-        val target = javaAnalysis?.let { MixedKotlinReadService.localJavaStaticMethod(it, javaPaths, identity) }
+        val javaPaths = scoped.files.filter { it.languageId == "java" }.mapTo(mutableSetOf()) { it.path }
+        val target = MixedKotlinReadService.localJavaMethod(analysis, javaPaths, identity)
             ?: return draftDefinitionUnavailable()
         val source = scoped.files.singleOrNull { it.path == target.path } ?: return draftDefinitionUnavailable()
         val captured = overlay.authority(target.path)
         val digest = captured?.contentSha256 ?: hash(listOf(source.content))
         val origin = if (captured == null) KotlinDraftDefinitionOrigin.LOCAL_JAVA_SAVED else KotlinDraftDefinitionOrigin.LOCAL_JAVA_DRAFT
+        val attested = compiler.attestation
         val provenance = hash(listOf(context.view.contextHash, overlay.overlayHash, attested.snapshotHash,
-            attested.toolchainProjectionHash, attested.buildProjectionHash, javaOutputHash, identity.toString(), target.toString(), digest))
+            attested.toolchainProjectionHash, attested.buildProjectionHash, attested.ephemeralClasspathHash, javaOutputHash,
+            identity.toString(), target.toString(), digest))
         return KotlinDraftAssistResult.Ready(KotlinDraftAssistPayload.Definition(target, identity, digest, origin), provenance, null)
     }
 
@@ -452,9 +721,14 @@ object KotlinDraftAssist {
         toolchain: KotlinSemanticToolchain,
         analyze: (ProjectSnapshot) -> MixedKotlinReadResult,
         includeDeclaration: Boolean = true,
+        includeNamedFunction: Boolean = false,
+        includePropertyCallableReferences: Boolean = false,
+        includeJavaDrafts: Boolean = false,
+        verifiedWorkspaceDependencyScope: Boolean = false,
+        analyzeClean: (ProjectSnapshot) -> MixedKotlinReadResult = analyze,
     ): KotlinDraftAssistResult {
         val document = overlay.document(path) ?: return refused("kotlin.draftDocumentMissing", "The selected Kotlin buffer is required")
-        scopeRefusal(overlay, path)?.let { return it }
+        if (!verifiedWorkspaceDependencyScope) scopeRefusal(overlay, path, includeJavaDrafts)?.let { return it }
         val text = document.content
         val line = text.splitToSequence('\n').drop(point.line).firstOrNull()?.removeSuffix("\r")
             ?: return shapeUnavailable()
@@ -466,33 +740,79 @@ object KotlinDraftAssist {
         if (cancellation.isCancellationRequested()) return cancelled()
         val proofs = mutableListOf<String>()
         var testJavaEvidence: MixedKotlinJavaEvidence? = null
-        fun provenCompiler(mixed: MixedKotlinReadResult.Available): KotlinCompilerDiagnosticsResult.Available? {
-            val result = mixed.compiler as? KotlinCompilerDiagnosticsResult.Available ?: return null
-            if (result.symbolFailure != null || result.diagnostics.any { it.severity == Diagnostic.Severity.ERROR } ||
-                result.attestation.process == null
-            ) return null
-            if (mixed.testMainClasses != null) testJavaEvidence = mixed.javaEvidence
+        fun recordProof(result: KotlinCompilerDiagnosticsResult.Available) {
             proofs += listOf(result.attestation.snapshotHash, result.attestation.toolchainProjectionHash,
                 result.attestation.buildProjectionHash, result.attestation.ephemeralClasspathHash).joinToString("\u0000")
+        }
+
+        fun provenCompiler(
+            mixed: MixedKotlinReadResult.Available,
+            allowAmbiguousJavaCall: Boolean = false,
+            allowIncompleteKotlinCall: Boolean = false,
+        ): KotlinCompilerDiagnosticsResult.Available? {
+            val result = mixed.compiler as? KotlinCompilerDiagnosticsResult.Available ?: return null
+            val errors = result.diagnostics.filter { it.severity == Diagnostic.Severity.ERROR }
+            val hasAmbiguity = allowAmbiguousJavaCall && result.ambiguousJavaCalls.isNotEmpty() &&
+                errors.isNotEmpty() && errors.all { it.code == "KOTLIN_OVERLOAD_RESOLUTION_AMBIGUITY" }
+            val hasIncompleteCall = allowIncompleteKotlinCall && result.incompleteKotlinCalls.isNotEmpty() && errors.isNotEmpty()
+            if (result.attestation.process == null ||
+                (!hasAmbiguity && !hasIncompleteCall && (result.symbolFailure != null || errors.isNotEmpty()))
+            ) {
+                return null
+            }
+            if (mixed.testMainClasses != null) testJavaEvidence = mixed.javaEvidence
+            recordProof(result)
             return result
         }
         fun compile(snapshot: ProjectSnapshot): KotlinCompilerDiagnosticsResult.Available? {
             if (cancellation.isCancellationRequested()) return null
-            val mixed = analyze(snapshot) as? MixedKotlinReadResult.Available ?: return null
+            val mixed = analyzeClean(snapshot) as? MixedKotlinReadResult.Available ?: return null
             return provenCompiler(mixed)
+        }
+        fun compileSignaturePlaceholder(snapshot: ProjectSnapshot): KotlinCompilerDiagnosticsResult.Available? {
+            if (cancellation.isCancellationRequested()) return null
+            val mixed = analyze(snapshot) as? MixedKotlinReadResult.Available ?: return null
+            return provenCompiler(mixed, allowAmbiguousJavaCall = true)
+        }
+        fun compileIncompleteKotlinCall(snapshot: ProjectSnapshot): KotlinCompilerDiagnosticsResult.Available? {
+            if (cancellation.isCancellationRequested()) return null
+            val mixed = analyze(snapshot) as? MixedKotlinReadResult.Available ?: return null
+            return provenCompiler(mixed, allowIncompleteKotlinCall = true)
         }
         val project = overlay.providerSnapshot
         val payload = when (kind) {
             KotlinDraftAssistKind.REFERENCES -> {
-                val compiler = compile(project)
+                val mixed = analyze(project) as? MixedKotlinReadResult.Available
+                val compiler = mixed?.let(::provenCompiler)
                     ?: return if (cancellation.isCancellationRequested()) cancelled() else compilationUnavailable()
                 val testScope = MixedKotlinReadService.isOwnedTestSource(project, path)
                 if (testScope && testJavaEvidence == null) return draftReferencesUnavailable()
-                sameSourceSetReferences(overlay, path, point, compiler, includeDeclaration, limit, allowJvmStatic = !testScope) {
+                val cursor = SourceLocation(path, SourceRange(point, point))
+                if (!testScope && includeNamedFunction && KotlinSavedJavaJvmStaticDefinitionService.selectsNamedFunction(compiler, cursor)) {
+                    val joined = KotlinSavedJavaJvmStaticDefinitionService.kotlinJavaDraftReferences(
+                        boundContext, overlay, cursor, toolchain, cancellation, includeNamedFunction = true,
+                    ) { _, _, _, _ -> }
+                    joined.namedFunction?.let { return namedDraftReferences(overlay, it, includeDeclaration, limit) }
+                    (joined.companionOrRefusal as? KotlinSavedJavaJvmStaticDefinition.Refused)?.let {
+                        return refused(it.code, it.message)
+                    }
+                }
+                if (!testScope && selectsJavaMethodCall(compiler, cursor)) {
+                    KotlinSavedJavaJvmStaticDefinitionService.kotlinLocalJavaMethodReferences(
+                        boundContext, cursor, toolchain, cancellation, includeDeclaration, limit, kotlinDraft = overlay,
+                    )?.let { return it }
+                    workspaceLocalJavaReferences(boundContext, overlay, cursor, toolchain, cancellation, includeDeclaration, limit)
+                        ?.let { return it }
+                }
+                sameSourceSetReferences(overlay, path, point, compiler, includeDeclaration, limit,
+                    allowJvmStatic = !testScope, includePropertyCallableReferences = includePropertyCallableReferences) {
                     declaration, identity, bridge ->
                     KotlinSavedJavaJvmStaticDefinitionService.draftJavaCallers(
                         boundContext, overlay, declaration, identity, bridge, toolchain, cancellation,
                     )?.also { proofs += it.provenanceHash }
+                } ?: mixed.testMainReferences?.let { proof ->
+                    val locations = proof.uses + listOfNotNull(proof.declaration.takeIf { includeDeclaration })
+                    referencePayload(project, locations, limit)?.copy(testMainDeclarationAnalyzed = true)
                 } ?: return draftReferencesUnavailable()
             }
             KotlinDraftAssistKind.DEFINITION -> {
@@ -503,6 +823,7 @@ object KotlinDraftAssist {
                 val local = if (mixed != null && compiler != null && (!testScope || testJavaEvidence != null)) {
                     localDefinition(overlay, path, point, compiler, allowJvmStatic = !testScope)
                         ?: localJavaDefinition(boundContext, overlay, path, point, mixed, compiler)
+                        ?: mixed.testMainDefinition?.takeIf { overlay.document(it.location.path) == null }
                 } else null
                 if (local == null) {
                     if (testScope) return draftDefinitionUnavailable()
@@ -520,7 +841,7 @@ object KotlinDraftAssist {
             KotlinDraftAssistKind.ADD_MISSING_IMPORT -> {
                 try {
                     missingImport(
-                        overlay, path, point, line, text, boundContext, cancellation, analyze, ::compile,
+                        overlay, path, point, line, text, boundContext, cancellation, analyze, ::compile, ::recordProof,
                     )
                         ?: return if (cancellation.isCancellationRequested()) cancelled()
                         else refused("kotlin.missingImportUnavailable", "A single compiler-proven import cannot be proposed for this draft")
@@ -528,35 +849,61 @@ object KotlinDraftAssist {
                     return refused(refusal.code, refusal.message.orEmpty())
                 }
             }
-            KotlinDraftAssistKind.COMPLETION -> {
-                val slot = call.findAll(line).singleOrNull { match ->
-                    val name = requireNotNull(match.groups[1])
-                    point.character == name.range.last + 1 && name.value.isNotEmpty()
-                }
+            KotlinDraftAssistKind.COMPLETION -> kotlinArgumentNameCompletion(
+                project, path, point, text, offset, line, limit, ::compile, ::compileIncompleteKotlinCall,
+            )?.let { KotlinDraftAssistPayload.Completion(it) } ?: run {
                 val lineStart = offset - point.character
-                if (slot == null) {
+                val beforeCursor = line.take(point.character)
+                val receiver = receiverCallCallee.find(beforeCursor)?.groups?.get(1)
+                val name = receiver ?: lexicalPrefix(beforeCursor)
+                val nameEnd = completionNameEnd(line, point.character)
+                val argumentStart = text.indexOfFirstFrom(lineStart + nameEnd) { !it.isWhitespace() }
+                val callEnd = name?.let { callEnd(text, argumentStart) }
+                if (name == null || callEnd == null) {
                     KotlinDraftAssistPayload.Completion(receiverCompletion(project, path, point, line, lineStart, text, limit, ::compile)
+                        ?: lexicalCompletion(project, path, point, line, lineStart, text, limit, ::compile)
                         ?: return shapeUnavailable())
                 } else {
-                    val name = requireNotNull(slot.groups[1])
-                    val repaired = text.replaceRange(lineStart + slot.range.first, lineStart + slot.range.last + 1, "kotlin.TODO()")
-                    val catalogue = compile(withSource(project, path, repaired)) ?: return compilationUnavailable()
+                    val nameStart = lineStart + name.range.first
+                    val callableSource = withRecoveredCallParenthesis(text, callEnd)
+                    fun catalogue(placeholder: String) =
+                        compile(withSource(project, path, text.replaceRange(nameStart, callEnd.offset, placeholder)))
+                    val catalogue = if (receiver != null) {
+                        receiverCatalogue(project, path, text, nameStart, callEnd.offset, ::compile)
+                    } else {
+                        // An infix operator outside the call may need a concrete String operand.
+                        catalogue("kotlin.TODO()") ?: catalogue("0") ?: catalogue("\"\"")
+                    } ?: return compilationUnavailable()
                     val functions = catalogue.symbols?.symbols.orEmpty().filter {
                         it.kind == Symbol.Kind.FUNCTION && it.name.startsWith(name.value) && it.name.matches(identifier) &&
-                            overlay.document(it.location.path) != null
+                            (receiver != null || overlay.document(it.location.path) != null)
                     }.groupBy(Symbol::name)
-                    val replacement = SourceRange(SourcePosition(point.line, name.range.first), point)
+                    val scopedFunctions = if (receiver != null) catalogue.receiverCandidates else catalogue.lexicalFunctions
+                    val scopedNames = scopedFunctions.orEmpty().filterNot { it.property }.map { it.name }
+                    val candidates = (scopedNames + functions.keys).distinct().filter { it.matches(identifier) }
+                    val replacement = SourceRange(SourcePosition(point.line, name.range.first), SourcePosition(point.line, nameEnd))
                     val entries = buildList {
-                        for ((candidate, declarations) in functions.toSortedMap().entries.take(minOf(limit, MAX_PROBES))) {
+                        for (candidate in candidates.take(minOf(limit, MAX_PROBES))) {
                             if (cancellation.isCancellationRequested()) return cancelled()
-                            val changed = text.replaceRange(lineStart + name.range.first, offset, candidate)
+                            val changed = callableSource.replaceRange(nameStart, lineStart + nameEnd, candidate)
                             val probed = withSource(project, path, changed)
                             val compiler = compile(probed) ?: continue
                             val range = SourceRange(replacement.start, SourcePosition(point.line, name.range.first + candidate.length))
-                            val target = functionAt(compiler, path, range) ?: continue
-                            if (declarations.none { it.id == target.id }) continue
-                            val signature = signature(probed, target) ?: continue
-                            add(SemanticCompletionItem(candidate, Symbol.Kind.FUNCTION, detail = signature.label,
+                            val target = functionAt(compiler, path, range)?.takeIf { bound ->
+                                functions[candidate].orEmpty().any { it.id == bound.id }
+                            }
+                            val detail = if (receiver != null) {
+                                val shift = candidate.length - (nameEnd - name.range.first)
+                                val location = SourceLocation(path, range)
+                                compiler.signatureCalls.singleOrNull {
+                                    (it.kotlinCallee ?: it.javaCallee) == location
+                                }?.signature?.label
+                                    ?: target?.let { completionSignature(compiler, path, changed, it, argumentStart + shift + 1)?.label }
+                            } else {
+                                target?.let { signature(probed, it)?.label }
+                                    ?: compiler.lexicalCall?.takeIf { it.location == SourceLocation(path, range) }?.label
+                            } ?: continue
+                            add(SemanticCompletionItem(candidate, Symbol.Kind.FUNCTION, detail = detail,
                                 insertText = candidate, replacementRange = replacement))
                         }
                     }
@@ -565,18 +912,32 @@ object KotlinDraftAssist {
             }
             KotlinDraftAssistKind.HOVER -> {
                 val compiler = compile(project) ?: return compilationUnavailable()
-                val usages = compiler.usages.filter { contains(it.location, path, point) }.distinct()
-                if (usages.size > 1) return shapeUnavailable()
-                val usage = usages.singleOrNull()
-                val target = compiler.symbols?.symbols.orEmpty().singleOrNull {
-                    it.kind == Symbol.Kind.FUNCTION &&
-                        if (usage == null) contains(it.location, path, point) else it.id == usage.targetId
+                val value = compiler.valueHover?.takeIf { contains(it.location, path, point) }
+                val calls = compiler.signatureCalls.filter { call ->
+                    call.kotlinCallee?.let { contains(it, path, point) } == true
                 }
-                if (target == null) {
-                    jvmHover(compiler, path, point) ?: return shapeUnavailable()
+                if (calls.size > 1) return shapeUnavailable()
+                val call = calls.singleOrNull()
+                if (value != null) {
+                    if (call != null) return shapeUnavailable()
+                    KotlinDraftAssistPayload.Hover(value.location.range, value.label)
+                } else if (call != null) {
+                    KotlinDraftAssistPayload.Hover(requireNotNull(call.kotlinCallee).range, call.signature.label)
                 } else {
-                    val signature = signature(project, target) ?: return shapeUnavailable()
-                    KotlinDraftAssistPayload.Hover(usage?.location?.range ?: target.location.range, signature.label)
+                    val usages = compiler.usages.filter { contains(it.location, path, point) }.distinct()
+                    if (usages.size > 1) return shapeUnavailable()
+                    val usage = usages.singleOrNull()
+                    val target = compiler.symbols?.symbols.orEmpty().singleOrNull {
+                        it.kind == Symbol.Kind.FUNCTION &&
+                            if (usage == null) contains(it.location, path, point) else it.id == usage.targetId
+                    }
+                    if (target == null) {
+                        jvmHover(compiler, path, point) ?: return shapeUnavailable()
+                    } else {
+                        val label = compiler.declarationSignatures[target.id]?.takeIf { usage == null }
+                            ?: signature(project, target)?.label ?: return shapeUnavailable()
+                        KotlinDraftAssistPayload.Hover(usage?.location?.range ?: target.location.range, label)
+                    }
                 }
             }
             KotlinDraftAssistKind.SIGNATURE_HELP -> {
@@ -584,10 +945,25 @@ object KotlinDraftAssist {
                     val args = requireNotNull(match.groups[2])
                     point.character in args.range.first..(args.range.last + 1)
                 }
-                val compiler = slot?.let { compile(project) }
-                val closed = if (slot != null && compiler != null) closedSignature(project, path, point, slot, compiler) else null
-                closed ?: openSignature(project, path, point, line, offset, text, ::compile)
-                    ?: return if (cancellation.isCancellationRequested()) cancelled()
+                val frame by lazy { draftCallFrame(text, offset) }
+                val next = text.indexOfFirstFrom(offset) { !it.isWhitespace() }
+                val reachesEndInsideCall = next == text.length && frame != null
+                val missingBeforeDelimiter = when (text.getOrNull(next)) {
+                    ',' -> frame != null
+                    '}', ']' -> frame?.let { callEnd(text, it.openOffset) }
+                        ?.let { it.needsParenthesis && it.offset <= offset } == true
+                    else -> false
+                }
+                val compiler by lazy { if (reachesEndInsideCall) null else compile(project) }
+                fun closed() = compiler?.let {
+                    resolvedSignature(it, path, point) ?: slot?.let { match -> closedSignature(project, path, point, match, it) }
+                }
+                fun repaired() = openNamedSignature(project, path, point, line, offset, text, ::compile)
+                    ?: frame?.let {
+                        openSignature(project, path, point, line, offset, text, it, next, ::compile, ::compileSignaturePlaceholder)
+                    }
+                val signature = if (missingBeforeDelimiter) repaired() ?: closed() else closed() ?: repaired()
+                signature ?: return if (cancellation.isCancellationRequested()) cancelled()
                     else if (slot != null && compiler == null) compilationUnavailable() else shapeUnavailable()
             }
         }
@@ -596,9 +972,15 @@ object KotlinDraftAssist {
         return KotlinDraftAssistResult.Ready(payload, provenance, testJavaEvidence)
     }
 
-    private fun scopeRefusal(overlay: ImmutableEditorOverlay, selected: Path): KotlinDraftAssistResult.Refused? =
-        MixedKotlinReadService.draftScopeRefusal(overlay.providerSnapshot, selected, overlay.documents.map { it.path }.toSet())
+    private fun scopeRefusal(
+        overlay: ImmutableEditorOverlay, selected: Path, includeJavaDrafts: Boolean = false,
+    ): KotlinDraftAssistResult.Refused? {
+        val documents = overlay.documents.map { it.path }.toSet()
+        val kotlinDocuments = if (includeJavaDrafts) documents.filterNot { it.toString().endsWith(".java") }.toSet()
+            else documents
+        return MixedKotlinReadService.draftScopeRefusal(overlay.providerSnapshot, selected, kotlinDocuments)
             ?.let { refused(it.code, it.message) }
+    }
 
     internal fun hash(values: List<String>): String = MessageDigest.getInstance("SHA-256")
         .digest(values.joinToString("\u0000").toByteArray(Charsets.UTF_8))
@@ -614,48 +996,306 @@ object KotlinDraftAssist {
         cancellation: SemanticCancellationToken,
         analyze: (ProjectSnapshot) -> MixedKotlinReadResult,
         compile: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult.Available?,
+        recordProof: (KotlinCompilerDiagnosticsResult.Available) -> Unit,
     ): KotlinDraftAssistPayload.AddMissingImport? {
         val site = missingImportSite(line, point, text) ?: return null
         val project = overlay.providerSnapshot
         val initial = analyze(project)
-        if (initial is MixedKotlinReadResult.Refused && initial.code == "kotlin.mixedJavaBinaryAmbiguous") {
-            throw MissingImportRefusal("kotlin.missingImportAmbiguous", "The selected source set has competing Java class origins")
+        if (initial is MixedKotlinReadResult.Refused) {
+            when (initial.code) {
+                "kotlin.mixedJavaBinaryAmbiguous" ->
+                    throw MissingImportRefusal("kotlin.missingImportAmbiguous", "The selected source set has competing Java class origins")
+                "kotlin.draftSourceSetScopeUnavailable", "kotlin.testDraftScopeUnavailable" ->
+                    throw MissingImportRefusal(initial.code, initial.message)
+            }
         }
         val evidence = initial as? MixedKotlinReadResult.Available ?: return null
         val observed = evidence.compiler as? KotlinCompilerDiagnosticsResult.Available ?: return null
-        val scope = evidence.importScope ?: return null
         if (!unresolvedImportType(observed, path, site)) return null
+        val scope = evidence.importScope ?: run {
+            if (evidence.testMainClasses == null || evidence.javaOutputHash != null || site.receiverQualified) return null
+            val placeholders = if (site.call == null) listOf(KotlinImportCatalog.NEUTRAL_TYPE)
+                else listOf(KotlinImportCatalog.NEUTRAL_TYPE, "kotlin.TODO")
+            placeholders.firstNotNullOfOrNull { placeholder ->
+                val draft = withSource(project, path, site.neutralize(text, placeholder))
+                val attempt = analyze(draft)
+                if (attempt is MixedKotlinReadResult.Refused && attempt.code == "kotlin.mixedJavaBinaryAmbiguous") {
+                    throw ambiguousMissingImport()
+                }
+                val neutral = attempt as? MixedKotlinReadResult.Available ?: return@firstNotNullOfOrNull null
+                val compiler = neutral.compiler as? KotlinCompilerDiagnosticsResult.Available ?: return@firstNotNullOfOrNull null
+                neutral.importScope?.takeIf {
+                    neutral.javaOutputHash != null && compiler.attestation.process != null &&
+                        compiler.symbolFailure == null && compiler.diagnostics.none { it.severity == Diagnostic.Severity.ERROR }
+                }
+            } ?: return null
+        }
 
         val companionDraftPaths = overlay.documents.map { it.path }.toSet() - path
-        val found = KotlinImportCatalog.find(project, path, site.offset, site.name, context, scope, companionDraftPaths, cancellation) {
-            compile(withSource(project, path, site.replaceType(text, KotlinImportCatalog.NEUTRAL_TYPE)))
+        fun compileText(draft: String) = compile(withSource(project, path, draft))
+        val neutral by lazy { compileText(site.neutralize(text)) }
+        val typeImport = if (site.receiverQualified) null else {
+            val found = KotlinImportCatalog.find(project, path, site.offset, site.name, context, scope,
+                companionDraftPaths, cancellation, upstreamTypes = scope.workspaceDependencyTypes) {
+                // A following brace can also be the body of a declaration with a return type.
+                if (site.call?.open?.let(text::getOrNull) == '{')
+                    compileText(site.replaceType(text, KotlinImportCatalog.NEUTRAL_TYPE)) ?: neutral
+                else neutral
+            }
+            when (found) {
+                is KotlinImportCandidateResult.Unique -> proveImport(path, text, site, found.candidate, compile = ::compileText)
+                KotlinImportCandidateResult.Ambiguous -> throw ambiguousMissingImport()
+                KotlinImportCandidateResult.Unavailable -> null
+            }
         }
-        val candidate = when (found) {
-            is KotlinImportCandidateResult.Unique -> found.candidate
-            KotlinImportCandidateResult.Ambiguous ->
-                throw MissingImportRefusal("kotlin.missingImportAmbiguous", "The selected name has multiple qualified JVM candidates")
-            KotlinImportCandidateResult.Unavailable -> return null
+        val memberQuery = site.kotlinMemberQuery
+
+        val possibleLocalMember = project.files.any { file ->
+            if (file.path !in scope.kotlinPaths) false
+            else if (file.path == path) {
+                text.lastIndexOf(site.name) != site.offset || text.indexOf(site.name) != site.offset
+            } else site.name in file.content
         }
-        return proveImport(path, text, site, candidate) { draft -> compile(withSource(project, path, draft)) }
+        val localMembers = if (memberQuery != null && possibleLocalMember) {
+            val catalogue = if (memberQuery.kind == KotlinImportKind.EXTENSION_PROPERTY) {
+                val placeholder = generateSequence("refactorKitNeutralExtension") { it + "_" }.take(MAX_PROBES)
+                    .firstOrNull { name -> project.files.none { name in it.content } } ?: return null
+                val neutralized = site.replaceType(text, placeholder)
+                val probes = if (memberQuery.writable) sequenceOf(
+                    "private var Any?.$placeholder: Any? get() = null; set(value) {}",
+                ) else sequenceOf(
+                    "private val Any?.$placeholder: Any? get() = null",
+                    "private var Any?.$placeholder: Int get() = 0; set(value) {}",
+                ) + sequenceOf("String", "Boolean", "Nothing").map {
+                    "private val Any?.$placeholder: $it get() = kotlin.TODO()"
+                }
+                val neutralProbes = site.assignmentOperator?.let { operator ->
+                    val receiver = "${placeholder}Receiver"
+                    val property = "private val Any?.$placeholder: $receiver get() = $receiver()"
+                    val operatorDeclaration = "private class $receiver { operator fun $operator(value: Any?) {} }"
+                    sequenceOf("$property${site.eol}$operatorDeclaration") + probes
+                } ?: probes
+                neutralProbes.firstNotNullOfOrNull { declaration ->
+                    compileText("$neutralized${site.eol}$declaration${site.eol}")?.takeIf { it.symbols != null }
+                } ?: return null
+            } else if (memberQuery.kind == KotlinImportKind.PROPERTY) {
+                observed.takeIf { it.symbols != null }
+                    ?: if (site.assignmentEnd != null) {
+                        compileText(site.neutralizeAssignment(text))
+                    } else {
+                        val constantDeclaration = Regex("""\bconst\s+val\s+${Regex.escape(site.name)}\b""")
+                        val hasConstant = project.files.any {
+                            it.path in scope.kotlinPaths && constantDeclaration.containsMatchIn(it.content)
+                        }
+                        val ordinary = sequenceOf("kotlin.Unit", "kotlin.TODO()")
+                        val literal = if (hasConstant) {
+                            val annotation = line.trimStart().startsWith('@')
+                            val first = if (annotation) listOf("\"\"", "0") else listOf("0", "\"\"")
+                            first.asSequence() + sequenceOf("0L", "false", "'a'", "0.0F", "0.0")
+                        } else emptySequence()
+                        val probes = if (line.trimStart().startsWith('@') || "const " in line) literal + ordinary
+                            else ordinary + literal
+                        probes.firstNotNullOfOrNull { compileText(site.replaceType(text, it)) }
+                    }
+            } else neutral ?: compileText(site.neutralize(text, "kotlin.TODO")) ?: return typeImport
+            catalogue?.let { KotlinImportCatalog.importableMembers(it, memberQuery, includeInternal = true) }.orEmpty()
+        } else emptyMap()
+        val javaQuery = site.javaMemberQuery
+        val property = memberQuery?.takeIf { it.kind in setOf(KotlinImportKind.PROPERTY, KotlinImportKind.EXTENSION_PROPERTY) }
+        val binaryMembers = if (javaQuery == null && property == null) emptyMap() else
+            KotlinImportCatalog.binaryStaticMembers(context, scope.externalClasspath, javaQuery, cancellation, property) ?: return null
+        val sourceMembers = KotlinImportCatalog.mergeImportableMembers(
+            listOf(scope.workspaceDependencyMembers, scope.javaStaticMembers, localMembers),
+        )
+        if (sourceMembers.keys.any(binaryMembers::containsKey)) throw ambiguousMissingImport()
+        val members = sourceMembers + binaryMembers
+        if (members.size > MAX_PROBES) throw MissingImportRefusal(
+            "kotlin.missingImportSearchLimit", "Too many member imports require compiler verification",
+        )
+        val binaryExtensionGetters = if (property?.kind == KotlinImportKind.EXTENSION_PROPERTY) {
+            binaryMembers.values.flatten().toSet()
+        } else emptySet()
+        val binaryExtensionSetters by lazy {
+            KotlinImportCatalog.binaryStaticMembers(context, scope.externalClasspath, null, cancellation,
+                checkNotNull(property).copy(writable = true),
+            ).orEmpty().values.flatten().toSet()
+        }
+        var action = typeImport
+        for ((qualifiedName, bindings) in members.toSortedMap()) {
+            if (cancellation.isCancellationRequested()) return null
+            val candidate = KotlinImportCandidate(qualifiedName)
+            val savedMainProbe = scope.savedMainExtensionProbe?.takeIf { qualifiedName in scope.workspaceDependencyMembers }
+            val replay = savedMainProbe?.let { probe ->
+                { draft: String -> probe(path, draft)?.also(recordProof) }
+            }
+            val testMainGetters = scope.workspaceDependencyMembers[qualifiedName].orEmpty()
+            fun verifiedSetter(binding: JdtJavaJvmIdentity): Boolean =
+                (binding !in binaryExtensionGetters || binding in binaryExtensionSetters) &&
+                    (binding !in testMainGetters || scope.testMainExtensionSetterBindings?.contains(binding) != false)
+            val proven = proveImport(path, text, site, candidate, memberBindings = bindings,
+                savedMainCompile = replay, readWriteSetter = ::verifiedSetter, compile = ::compileText)
+                ?: continue
+            if (action != null && action.qualifiedName != qualifiedName) throw ambiguousMissingImport()
+            action = proven
+        }
+        return action
     }
+
+    private fun ambiguousMissingImport() = MissingImportRefusal(
+        "kotlin.missingImportAmbiguous", "The selected name has multiple qualified JVM candidates",
+    )
+
+    fun unqualifiedJavaImportMember(overlay: ImmutableEditorOverlay, path: Path, point: SourcePosition): KotlinJavaImportQuery? {
+        val text = overlay.document(path)?.content ?: return null
+        val line = text.lineSequence().elementAtOrNull(point.line)?.removeSuffix("\r") ?: return null
+        return missingImportSite(line, point, text)?.javaMemberQuery
+    }
+
+    fun kotlinPropertyImport(overlay: ImmutableEditorOverlay, path: Path, point: SourcePosition): KotlinPropertyImportQuery? {
+        val text = overlay.document(path)?.content ?: return null
+        val line = text.lineSequence().elementAtOrNull(point.line)?.removeSuffix("\r") ?: return null
+        val member = missingImportSite(line, point, text)?.kotlinMemberQuery
+            ?.takeIf { it.kind in setOf(KotlinImportKind.PROPERTY, KotlinImportKind.EXTENSION_PROPERTY) } ?: return null
+        return KotlinPropertyImportQuery(member.name, member.writable, member.kind == KotlinImportKind.EXTENSION_PROPERTY)
+    }
+
+    internal data class ImportCall(
+        val open: Int,
+        val end: Int,
+        val argumentRanges: List<SourceRange>,
+    )
 
     internal data class MissingImportSite(
         val name: String,
         val start: SourcePosition,
         val offset: Int,
         val eol: String,
+        val call: ImportCall?,
+        val receiverQualified: Boolean,
+        val assignmentEnd: Int? = null,
+        val postfixOperatorRange: SourceRange? = null,
+        val assignmentOperator: String? = null,
     ) {
+        val kotlinMemberQuery: KotlinImportQuery?
+            get() = when {
+                call == null && !receiverQualified -> KotlinImportQuery(
+                    name, KotlinImportKind.PROPERTY, writable = assignmentEnd != null,
+                )
+                call == null -> KotlinImportQuery(name, KotlinImportKind.EXTENSION_PROPERTY, writable = assignmentEnd != null)
+                receiverQualified -> KotlinImportQuery(name, KotlinImportKind.EXTENSION)
+                else -> KotlinImportQuery(name, KotlinImportKind.FUNCTION)
+            }
+
+        val javaMemberQuery: KotlinJavaImportQuery?
+            get() = if (receiverQualified) null else KotlinJavaImportQuery(
+                name, if (call == null) JdtJavaJvmIdentityKind.FIELD else JdtJavaJvmIdentityKind.CALLABLE,
+            )
+
         fun replaceType(text: String, replacement: String): String = text.replaceRange(offset, offset + name.length, replacement)
+
+        fun neutralizeAssignment(text: String): String {
+            val end = checkNotNull(assignmentEnd)
+            val trivia = text.substring(offset, end).map { if (it == '\n' || it == '\r') it else ' ' }
+            return text.replaceRange(offset, end, trivia.joinToString(""))
+        }
+
+        fun neutralize(text: String, placeholder: String = KotlinImportCatalog.NEUTRAL_TYPE): String {
+            val call = call ?: return replaceType(text, placeholder)
+            if (receiverQualified) return text.replaceRange(offset, call.end, "let { $placeholder() }")
+
+            val suffixStart = offset + name.length
+            // Keep the line and column of every source occurrence outside this call.
+            val suffix = text.substring(suffixStart, call.end).map { character ->
+                if (character == '\r' || character == '\n') character else ' '
+            }.toCharArray()
+            suffix[call.open - suffixStart] = '('
+            suffix[suffix.lastIndex] = ')'
+            return text.replaceRange(offset, call.end, placeholder + suffix.concatToString())
+        }
+    }
+
+    private fun importCall(text: String, nameEnd: Int, allowTrailingOnly: Boolean): ImportCall? {
+        var open = skipArgumentTrivia(text, nameEnd)
+        if (text.getOrNull(open) == '<') {
+            val limit = (open + MAX_LINE_LENGTH).coerceAtMost(text.length)
+            var depth = 0
+            val close = importTypeArgumentTokens.findAll(text.substring(open, limit)).firstOrNull { token ->
+                when (token.value) {
+                    "<" -> { depth++; false }
+                    ">" -> --depth == 0
+                    else -> false
+                }
+            } ?: return null
+            open = skipArgumentTrivia(text, open + close.range.last + 1)
+        }
+
+        val positional = if (text.getOrNull(open) == '(') {
+            callEnd(text, open)?.takeUnless { it.needsParenthesis } ?: return null
+        } else null
+        if (positional == null && !allowTrailingOnly) return null
+        val lambdaStart = positional?.let { skipArgumentTrivia(text, it.offset) } ?: open
+        val trailing = if (text.getOrNull(lambdaStart) == '{') {
+            callEnd(text, lambdaStart, '{')?.takeUnless { it.needsParenthesis } ?: return null
+        } else null
+        val end = trailing?.offset ?: positional?.offset ?: return null
+        fun argumentRange(start: Int, end: CallEnd) = SourceRange(
+            TextEdits.positionForOffset(text, start),
+            TextEdits.positionForOffset(text, end.offset),
+        )
+        val arguments = listOfNotNull(positional?.let { argumentRange(open, it) },
+            trailing?.let { argumentRange(lambdaStart, it) })
+        return ImportCall(open, end, arguments)
     }
 
     private fun missingImportSite(line: String, point: SourcePosition, text: String): MissingImportSite? {
-        val type = missingImportProperty.matchEntire(line)?.groups?.get(1) ?: return null
-        if (point.character !in type.range.first..(type.range.last + 1)) return null
+        val token = identifier.findAll(line).firstOrNull { point.character in it.range.first..(it.range.last + 1) }
+            ?: return null
+        fun identifierNeighbor(character: Char?) =
+            character != null && (character.isLetterOrDigit() || character in "_$" || character == '`')
+        if (identifierNeighbor(line.getOrNull(token.range.first - 1)) ||
+            identifierNeighbor(line.getOrNull(token.range.last + 1))
+        ) return null
         val headerEnd = text.indexOf('\n')
         if (headerEnd < 0 || !packageDirective.matches(text.substring(0, headerEnd).removeSuffix("\r"))) return null
         val eol = if (text[headerEnd - 1] == '\r') "\r\n" else "\n"
-        val start = SourcePosition(point.line, type.range.first)
-        return MissingImportSite(type.value, start, TextEdits.offsetOf(text, start), eol)
+        val start = SourcePosition(point.line, token.range.first)
+        val offset = TextEdits.offsetOf(text, start)
+        val call = importCall(text, offset + token.value.length,
+            allowTrailingOnly = !line.take(token.range.first).trimEnd().endsWith(':'))
+        val receiverQualified = hasMemberReceiver(text, offset)
+        val operator = skipArgumentTrivia(text, offset + token.value.length)
+        val assignmentEnd = (operator + 1).takeIf {
+            call == null && text.getOrNull(operator) == '=' && text.getOrNull(it) != '='
+        }
+        val postfix = if (receiverQualified && call == null &&
+            (text.startsWith("++", operator) || text.startsWith("--", operator))
+        ) SourceRange(TextEdits.positionForOffset(text, operator), TextEdits.positionForOffset(text, operator + 2))
+        else null
+        val assignmentOperator = if (receiverQualified && call == null) {
+            when (text.substring(operator.coerceAtMost(text.length), (operator + 2).coerceAtMost(text.length))) {
+                "+=" -> "plusAssign"
+                "-=" -> "minusAssign"
+                "*=" -> "timesAssign"
+                "/=" -> "divAssign"
+                "%=" -> "remAssign"
+                else -> null
+            }
+        } else null
+        return MissingImportSite(token.value, start, offset, eol, call, receiverQualified, assignmentEnd, postfix,
+            assignmentOperator)
+    }
+
+    private fun hasMemberReceiver(text: String, offset: Int): Boolean {
+        val prefix = text.substring((offset - MAX_LINE_LENGTH).coerceAtLeast(0), offset)
+        var end = prefix.indexOfLast { !it.isWhitespace() } + 1
+        if (prefix.getOrNull(end - 1) == '.') return true
+        val comments = argumentDelimiters.findAll(prefix).filter { isArgumentComment(it.value) }
+            .associateBy { it.range.last + 1 }
+        while (true) {
+            val comment = comments[end] ?: return prefix.getOrNull(end - 1) == '.'
+            end = comment.range.first
+            while (end > 0 && prefix[end - 1].isWhitespace()) end--
+        }
     }
 
     internal fun unresolvedImportType(
@@ -663,10 +1303,25 @@ object KotlinDraftAssist {
         path: Path,
         site: MissingImportSite,
     ): Boolean {
-        val error = observed.diagnostics.filter { it.severity == Diagnostic.Severity.ERROR }.singleOrNull() ?: return false
-        val location = error.location ?: return false
-        return observed.attestation.process != null && error.code == "KOTLIN_UNRESOLVED_REFERENCE" &&
-            location.path == path && location.range.start == site.start
+        if (observed.attestation.process == null) return false
+        val errors = observed.diagnostics.filter { it.severity == Diagnostic.Severity.ERROR }
+        val unresolved = errors.singleOrNull { error ->
+            val location = error.location
+            val unresolvedName = error.code == "KOTLIN_UNRESOLVED_REFERENCE" ||
+                site.receiverQualified && error.code == "KOTLIN_UNRESOLVED_REFERENCE_WRONG_RECEIVER"
+            unresolvedName && location?.path == path && location.range.start == site.start
+        } ?: return false
+        return errors.all { error ->
+            if (error === unresolved) true
+            else {
+                val location = error.location
+                location?.path == path && error.locationPrecision == DiagnosticLocationPrecision.EXACT_RANGE &&
+                    ((location.range == site.postfixOperatorRange && error.code == unresolved.code &&
+                        error.message == unresolved.message) || site.call?.argumentRanges.orEmpty().any { range ->
+                        location.range.start >= range.start && location.range.end <= range.end
+                    })
+            }
+        }
     }
 
     internal fun proveImport(
@@ -674,40 +1329,159 @@ object KotlinDraftAssist {
         text: String,
         site: MissingImportSite,
         candidate: KotlinImportCandidate,
+        memberBindings: Set<JdtJavaJvmIdentity> = emptySet(),
+        savedMainCompile: ((String) -> KotlinCompilerDiagnosticsResult.Available?)? = null,
+        readWriteSetter: ((JdtJavaJvmIdentity) -> Boolean)? = null,
         compile: (String) -> KotlinCompilerDiagnosticsResult.Available?,
     ): KotlinDraftAssistPayload.AddMissingImport? {
         val owner = candidate.qualifiedName
         val insertion = SourcePosition(1, 0)
         val edit = TextEdit(SourceRange(insertion, insertion), "${site.eol}import $owner${site.eol}")
         val corrected = TextEdits.apply(text, listOf(edit))
-        val qualified = site.replaceType(text, owner)
+        val importsProperty = site.kotlinMemberQuery?.kind in setOf(KotlinImportKind.PROPERTY, KotlinImportKind.EXTENSION_PROPERTY) &&
+            memberBindings.isNotEmpty()
+        val importsOwnerMember = memberBindings.any { "${it.ownerBinaryName.replace('$', '.')}.${it.memberName}" == owner }
+        val alias = if (site.receiverQualified || importsOwnerMember || importsProperty) {
+            if (memberBindings.isEmpty()) return null
+            generateSequence("refactorKitImportProbe") { it + "_" }.take(MAX_PROBES)
+                .firstOrNull { it !in text } ?: return null
+        } else null
+        val controlText = if (alias == null) site.replaceType(text, owner) else {
+            val aliasEdit = edit.copy(newText = "${site.eol}import $owner as $alias${site.eol}")
+            TextEdits.apply(site.replaceType(text, alias), listOf(aliasEdit))
+        }
         val repaired = compile(corrected) ?: return null
-        val control = compile(qualified) ?: return null
+        val control = compile(controlText) ?: return null
         val repairedLocation = site.start.copy(line = site.start.line + 2)
-        val controlLocation = site.start.copy(character = site.start.character + owner.length - site.name.length)
-        fun binds(result: KotlinCompilerDiagnosticsResult.Available, location: SourcePosition): Boolean =
-            candidate.kotlinSymbol?.let { id ->
-                result.usages.any { it.location.path == path && it.location.range.start == location && it.targetId == id }
-            } ?: result.externalTypeUsages.any {
-                it.location.path == path && it.location.range.start == location && it.jvmBinaryName == owner
+        val controlLocation = if (alias != null) repairedLocation
+            else site.start.copy(character = site.start.character + owner.length - site.name.length)
+        fun binding(result: KotlinCompilerDiagnosticsResult.Available, point: SourcePosition, length: Int): JdtJavaJvmIdentity? {
+            val location = SourceLocation(path, SourceRange(point, point.copy(character = point.character + length)))
+            val calls = result.externalCallableUsages.filter { it.location == location }
+                .map { JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, it.jvmOwner, it.callableName, it.jvmDescriptor) }
+            val localUses = result.usages.filter { it.location == location }
+            if (importsProperty) {
+                val fields = result.externalFieldUsages.filter { it.location == location }.map {
+                    JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.FIELD, it.jvmOwner, it.fieldName, it.jvmDescriptor)
+                }
+                val constDeclarations = localUses.mapNotNull { usage ->
+                    result.declarations[usage.targetId]?.let(KotlinImportCatalog::constantField)
+                }
+                val write = site.assignmentEnd != null
+                val extension = site.kotlinMemberQuery?.kind == KotlinImportKind.EXTENSION_PROPERTY
+                fun eligibleAccess(access: KotlinCompilerPropertyAccess?) = when {
+                    write -> access == KotlinCompilerPropertyAccess.WRITE
+                    access == KotlinCompilerPropertyAccess.READ -> true
+                    else -> extension && access == KotlinCompilerPropertyAccess.READ_WRITE
+                }
+                val binaryGetters = result.externalCallableUsages.mapNotNull {
+                    if (it.location != location || !eligibleAccess(it.propertyAccess)) return@mapNotNull null
+                    val binding = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, it.jvmOwner, it.callableName, it.jvmDescriptor)
+                    binding.takeIf { identity ->
+                        it.propertyAccess != KotlinCompilerPropertyAccess.READ_WRITE || readWriteSetter?.invoke(identity) != false
+                    }
+                }
+                val sourceGetters = localUses.mapNotNull { usage ->
+                    if (!eligibleAccess(usage.propertyAccess) && (write || usage.propertyAccess != null)) return@mapNotNull null
+                    val declaration = result.declarations[usage.targetId] ?: return@mapNotNull null
+                    KotlinImportCatalog.propertyGetter(site.name, declaration)
+                }
+                return (fields + constDeclarations + binaryGetters + sourceGetters).distinct().singleOrNull()?.takeIf { it in memberBindings }
             }
-        if (!binds(repaired, repairedLocation) || !binds(control, controlLocation)) return null
-        // The qualified control resolves the same reference without changing import scope.
-        val repairedTypes = repaired.externalTypeUsages.filterNot {
-            it.location.path == path && it.location.range.start.line == 2 && it.jvmBinaryName == owner
+            if (memberBindings.isNotEmpty()) {
+                val localFunctions = localUses.mapNotNull { usage ->
+                    result.declarations[usage.targetId]?.let {
+                        JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, it.jvmOwner, it.jvmName, it.jvmDescriptor)
+                    }
+                }
+                return (calls + localFunctions).distinct().singleOrNull()?.takeIf { it in memberBindings }
+            }
+            val constructors = localUses.mapNotNull { usage ->
+                result.declarations[usage.targetId]?.takeIf { it.jvmName == "<init>" }?.let {
+                    JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, it.jvmOwner, it.jvmName, it.jvmDescriptor)
+                }
+            }
+            val constructorCalls = calls.filter { it.memberName == "<init>" }
+            if (constructorCalls.isNotEmpty() || constructors.isNotEmpty()) {
+                return (constructorCalls + constructors).distinct().singleOrNull()?.takeIf {
+                    it.ownerBinaryName == owner && it.descriptor.isNotEmpty() &&
+                        (candidate.verifiedConstructors?.contains(it.descriptor) != false)
+                }
+            }
+            val boundType = if (candidate.kotlinSymbol != null) localUses.any { it.targetId == candidate.kotlinSymbol }
+                else result.externalTypeUsages.any { it.location == location && it.jvmBinaryName == owner }
+            return if (boundType) JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.TYPE, owner, "", "L${owner.replace('.', '/')};") else null
         }
-        val repairedUsages = repaired.usages.filterNot {
-            it.location.path == path && it.location.range.start.line == 2 && it.targetId == candidate.kotlinSymbol
+        val binding = binding(repaired, repairedLocation, site.name.length) ?: return null
+        if (binding != binding(control, controlLocation, alias?.length ?: site.name.length)) return null
+
+        fun SourceLocation.isInsertedImport() = this.path == path && range.start.line == insertion.line + 1
+        fun types(result: KotlinCompilerDiagnosticsResult.Available, importsInserted: Boolean) =
+            result.externalTypeUsages.filterNot { importsInserted && it.location.isInsertedImport() }
+                .map { it.location.path to it.jvmBinaryName }
+        fun usages(result: KotlinCompilerDiagnosticsResult.Available, importsInserted: Boolean) =
+            result.usages.filterNot { importsInserted && it.location.isInsertedImport() }
+                .map { Triple(it.location.path, it.targetId, it.propertyAccess) }
+        fun callables(result: KotlinCompilerDiagnosticsResult.Available) = result.externalCallableUsages.map {
+            listOf(it.location.path, it.jvmOwner, it.callableName, it.jvmDescriptor, it.propertyAccess)
         }
-        if (repairedTypes.map { it.location.path to it.jvmBinaryName } != control.externalTypeUsages.map { it.location.path to it.jvmBinaryName } ||
-            repairedUsages.map { it.location.path to it.targetId } != control.usages.map { it.location.path to it.targetId } ||
-            repaired.externalCallableUsages.map { listOf(it.location.path, it.jvmOwner, it.callableName, it.jvmDescriptor) } !=
-            control.externalCallableUsages.map { listOf(it.location.path, it.jvmOwner, it.callableName, it.jvmDescriptor) }
-        ) return null
+        fun fields(result: KotlinCompilerDiagnosticsResult.Available) = result.externalFieldUsages.map {
+            listOf(it.location.path, it.jvmOwner, it.fieldName, it.jvmDescriptor)
+        }
+        fun sameBindings(left: KotlinCompilerDiagnosticsResult.Available, right: KotlinCompilerDiagnosticsResult.Available) =
+            fields(left) == fields(right) && types(left, true) == types(right, alias != null) &&
+                usages(left, true) == usages(right, alias != null) && callables(left) == callables(right)
+        if (!sameBindings(repaired, control)) return null
+        if (savedMainCompile != null) {
+            // The same getter can return an object whose overload set has changed since MAIN was built.
+            val propertyLocation = SourceLocation(path, SourceRange(repairedLocation,
+                repairedLocation.copy(character = repairedLocation.character + site.name.length)))
+            fun operatorBindings(result: KotlinCompilerDiagnosticsResult.Available): Set<JdtJavaJvmIdentity> {
+                val external = result.externalCallableUsages.filter {
+                    it.location == propertyLocation && it.propertyAccess == null
+                }.map { JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, it.jvmOwner, it.callableName, it.jvmDescriptor) }
+                val local = result.usages.filter { it.location == propertyLocation && it.propertyAccess == null }.mapNotNull { use ->
+                    val declaration = result.declarations[use.targetId] ?: return@mapNotNull null
+                    if (!declaration.jvmDescriptor.startsWith("(") || "#property:" in declaration.jvmIdentity) {
+                        return@mapNotNull null
+                    }
+                    JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, declaration.jvmOwner,
+                        declaration.jvmName, declaration.jvmDescriptor)
+                }
+                return (external + local).toSet()
+            }
+            val savedImport = savedMainCompile(corrected) ?: return null
+            val savedAlias = savedMainCompile(controlText) ?: return null
+            if (binding != binding(savedImport, repairedLocation, site.name.length) ||
+                binding != binding(savedAlias, controlLocation, alias?.length ?: site.name.length) ||
+                operatorBindings(repaired) != operatorBindings(savedImport) ||
+                !sameBindings(savedImport, savedAlias)
+            ) return null
+        }
         return KotlinDraftAssistPayload.AddMissingImport(path, owner, edit)
     }
 
     private class MissingImportRefusal(val code: String, message: String) : RuntimeException(message)
+
+    private fun resolvedSignature(
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        path: Path,
+        point: SourcePosition,
+    ): KotlinDraftAssistPayload.SignatureHelp? {
+        val candidates = compiler.signatureCalls.filter { call ->
+            call.location.path == path && point >= call.location.range.start && point <= call.location.range.end
+        }
+        val selected = candidates.singleOrNull { call ->
+            candidates.all { other -> call.location.range.start >= other.location.range.start &&
+                call.location.range.end <= other.location.range.end }
+        } ?: return null
+        val active = selected.arguments.firstOrNull { point <= it.range.end } ?: selected.arguments.lastOrNull()
+        return KotlinDraftAssistPayload.SignatureHelp(
+            selected.signature,
+            selected.trailingPositionalSlot?.takeIf { point >= it.range.start && point <= it.range.end }?.ordinal
+                ?: active?.ordinal ?: selected.signature.parameters.indices.firstOrNull(),
+        )
+    }
 
     private fun closedSignature(
         project: ProjectSnapshot,
@@ -728,7 +1502,205 @@ object KotlinDraftAssist {
         return KotlinDraftAssistPayload.SignatureHelp(signature, active)
     }
 
-    private fun openSignature(
+    private val argumentNamePrefix = Regex("""[a-zA-Z_][a-zA-Z_0-9]*$""")
+    private val argumentEquals = Regex("""^[ \t]*=(?![=>])[ \t]*""")
+
+    private data class ArgumentNameProbe(
+        val value: String,
+        val remainingArguments: List<String> = emptyList(),
+    )
+
+    private data class BinaryParameterBinding(
+        val callable: KotlinCompilerExternalCallableUsage,
+        val ordinal: Int,
+        val detail: String,
+    )
+
+    private fun kotlinArgumentNameCompletion(
+        project: ProjectSnapshot,
+        path: Path,
+        point: SourcePosition,
+        text: String,
+        offset: Int,
+        line: String,
+        limit: Int,
+        compile: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult.Available?,
+        compileIncomplete: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult.Available?,
+    ): List<SemanticCompletionItem>? {
+        val prefix = argumentNamePrefix.find(line.take(point.character))?.value.orEmpty()
+        val start = offset - prefix.length
+        val frame = draftCallFrame(text, start) ?: return null
+        val nameEnd = offset - point.character + completionNameEnd(line, point.character)
+        if (prefix.isEmpty() && nameEnd != offset) return null
+        val equals = argumentEquals.find(text.substring(nameEnd))
+        val valueStart = nameEnd + (equals?.value?.length ?: 0)
+        val next = skipArgumentTrivia(text, valueStart)
+        val missingValue = next == text.length || text[next] in ",)};"
+        if (equals == null && !missingValue) return null
+
+        val end = callEnd(text, frame.openOffset) ?: return null
+        val closeOffset = if (end.needsParenthesis) maxOf(end.offset, valueStart) else end.offset
+        val source = if (end.needsParenthesis) text.replaceRange(closeOffset, closeOffset, ")") else text
+        val argumentContentEnd = maxOf(end.contentEnd, valueStart)
+        val replacement = SourceRange(SourcePosition(point.line, point.character - prefix.length),
+            SourcePosition(point.line, point.character + nameEnd - offset))
+
+        fun completeArguments(insertion: String, remaining: List<String>): String {
+            val updated = source.replaceRange(start, valueStart, insertion)
+            if (remaining.isEmpty()) return updated
+
+            // Append to the last argument token, before any comment on the closing delimiter.
+            val endOfArguments = argumentContentEnd + insertion.length - (valueStart - start)
+            val separator = if (updated.getOrNull(endOfArguments - 1) == ',') " " else ", "
+            return updated.replaceRange(endOfArguments, endOfArguments, remaining.joinToString(", ", prefix = separator))
+        }
+
+        fun binaryArguments(): List<SemanticCompletionItem>? {
+            val callee = SourceLocation(path, TextEdits.rangeForOffset(source, frame.nameStart, frame.callee.length))
+            fun probe(insertion: String, missing: List<String> = emptyList()): BinaryParameterBinding? {
+                val completed = completeArguments(insertion, missing.map { "$it = kotlin.TODO()" })
+                val compiler = compile(withSource(project, path, completed)) ?: return null
+                val call = compiler.signatureCalls.singleOrNull {
+                    it.calleeId == null && it.kotlinCallee == callee
+                } ?: return null
+                val argument = call.arguments.singleOrNull { it.range.start == replacement.start } ?: return null
+                if (call.variadicParameter == argument.ordinal) return null
+                val identity = compiler.externalCallableUsages.singleOrNull {
+                    it.location == callee && it.propertyAccess == null
+                } ?: return null
+                val parameter = call.signature.parameters[argument.ordinal]
+                val detail = call.signature.label.substring(parameter.labelStart, parameter.labelEnd)
+                return BinaryParameterBinding(identity, argument.ordinal, detail)
+            }
+
+            val value = if (missingValue) "kotlin.TODO()" else ""
+            fun insertion(name: String) = if (equals == null) "$name = " else name
+            fun named(name: String) = insertion(name) + source.substring(nameEnd, valueStart) + value
+            fun parameterDetail(binding: BinaryParameterBinding) = binding.detail.substringBefore(": ")
+            val positional = probe(value)
+            val name = positional?.let(::parameterDetail)
+            val labels = linkedMapOf<String, LinkedHashSet<String>>()
+            if (positional != null && name != null && name.matches(identifier) && name.startsWith(prefix) &&
+                probe(named(name)) == positional
+            ) {
+                labels.getOrPut(name) { linkedSetOf() }.add(positional.detail)
+            } else {
+                // An unknown label leaves the other arguments available to FIR even when their
+                // order or missing values prevent a positional call from binding.
+                val incomplete = source.replaceRange(start, valueStart, named(KOTLIN_ARGUMENT_LABEL_PROBE))
+                val evidence = compileIncomplete(withSource(project, path, incomplete))
+                val location = SourceLocation(path, TextEdits.rangeForOffset(incomplete, start, KOTLIN_ARGUMENT_LABEL_PROBE.length))
+                val call = evidence?.incompleteKotlinCalls?.singleOrNull { it.location == location } ?: return null
+                var attempts = 0
+                for (candidate in call.candidates) {
+                    for ((ordinal, parameter) in candidate.parameters.withIndex()) {
+                        if (attempts >= MAX_PROBES || labels.size >= limit) break
+                        if (!parameter.startsWith(prefix) || ordinal in candidate.occupied || ordinal == candidate.variadic) continue
+                        attempts++
+                        val missing = (candidate.required - candidate.occupied - ordinal).sorted().map(candidate.parameters::get)
+                        val binding = probe(named(parameter), missing) ?: continue
+                        val identity = binding.callable
+                        if ("${identity.jvmOwner}#${identity.callableName}${identity.jvmDescriptor}" != candidate.identity ||
+                            binding.ordinal != ordinal || parameterDetail(binding) != parameter
+                        ) continue
+                        labels.getOrPut(parameter) { linkedSetOf() }.add(binding.detail)
+                    }
+                }
+            }
+            if (labels.isEmpty()) return null
+            val items = labels.map { (label, details) ->
+                SemanticCompletionItem(label, Symbol.Kind.PARAMETER, detail = details.joinToString(" | "),
+                    insertText = insertion(label), replacementRange = replacement)
+            }
+            val values = if (equals == null && prefix.isNotEmpty() && items.size < limit) {
+                lexicalCompletion(project, path, point, line, offset - point.character, text, limit - items.size, compile).orEmpty()
+            } else emptyList()
+            return items + values
+        }
+
+        val constructorType = chainedConstructorType(text, frame, closeOffset)
+        val typedTargets = constructorType?.let { type ->
+            val castPrefix = "(kotlin.TODO() as "
+            val probeText = text.replaceRange(frame.calleeStart, closeOffset, "$castPrefix$type)")
+            val catalogue = compile(withSource(project, path, probeText)) ?: return@let null
+            val typeName = type.removeTrailingTypeArguments().trimEnd()
+            val nameStart = frame.calleeStart + castPrefix.length + typeName.length - frame.callee.length
+            val location = SourceLocation(path, TextEdits.rangeForOffset(probeText, nameStart, frame.callee.length))
+            val constructors = constructorsAtProbeType(catalogue, location)
+            catalogue to (localSignatureCandidates(catalogue, frame.callee) + constructors).distinctBy(Symbol::id)
+        }
+        val targets = typedTargets ?: run {
+            // The original call is probed again with its complete chain, so Kotlin infers its actual type there.
+            val catalogueEnd = if (constructorType == null) closeOffset else memberChainEnd(text, closeOffset)
+            signatureCatalogue(project, path, text, frame, catalogueEnd, compile)?.let { (snapshot, catalogue) ->
+                val constructors = constructorsAtAlias(snapshot, catalogue, path, frame.callee)
+                catalogue to (localSignatureCandidates(catalogue, frame.callee) + constructors).distinctBy(Symbol::id)
+            }
+        }
+        val (compilerCatalogue, candidates) = targets ?: return binaryArguments()
+        val parameters = candidates.flatMap { target ->
+            val names = namedParameters(compilerCatalogue, target) ?: return@flatMap emptyList()
+            val values = callProbeArguments(compilerCatalogue, target) ?: return@flatMap emptyList()
+            val arguments = names.zip(values).toMap()
+            names.mapIndexedNotNull { ordinal, name ->
+                if (!name.startsWith(prefix)) return@mapIndexedNotNull null
+                val value = if (missingValue) values[ordinal] else ""
+                val supplied = ArgumentNameProbe(value)
+                val remaining = missingNamedParameters(names, frame, name).orEmpty().map {
+                    "$it = ${arguments.getValue(it)}"
+                }
+                val continued = supplied.copy(remainingArguments = remaining)
+                Triple(name, target.id, listOf(supplied, continued).distinct())
+            }
+        }.groupBy { it.first }
+        if (parameters.isEmpty()) return binaryArguments() ?: if (equals != null) emptyList() else null
+
+        // With no later argument text, try filling the remaining parameters before probing the unfinished call.
+        val preferContinuation = missingValue && next >= argumentContentEnd
+        var trials = 0
+        val proposals = buildList {
+            for ((name, declarations) in parameters) {
+                if (size >= limit || trials >= MAX_PROBES) break
+                val insertion = if (equals == null) "$name = " else name
+                val nameRange = SourceRange(replacement.start,
+                    SourcePosition(point.line, replacement.start.character + name.length))
+                val details = linkedSetOf<String>()
+                val plans = declarations.flatMap { (_, id, probes) -> probes.map { it to id } }
+                    .groupBy({ it.first }, { it.second })
+                var resolvedPreferredPlan = false
+                for ((probe, targets) in plans.entries.sortedBy {
+                    it.key.remainingArguments.isNotEmpty() != preferContinuation
+                }) {
+                    if (trials >= MAX_PROBES) break
+                    val preferred = probe.remainingArguments.isNotEmpty() == preferContinuation
+                    if (resolvedPreferredPlan && !preferred) break
+                    trials++
+                    val inserted = insertion + source.substring(nameEnd, valueStart) + probe.value
+                    val repaired = completeArguments(inserted, probe.remainingArguments)
+                    val compiler = compile(withSource(project, path, repaired)) ?: continue
+                    val value = compiler.signatureCalls.filter { it.location.path == path }.flatMap { it.arguments }
+                        .singleOrNull { it.range.start == replacement.start } ?: continue
+                    val proof = proveNamedSignature(compiler, path, name, nameRange, value.range.end, targets.toSet())
+                        ?: continue
+                    val signature = proof.signatures.single()
+                    val label = signature.parameters[requireNotNull(proof.activeParameter)]
+                    details += signature.label.substring(label.labelStart, label.labelEnd)
+                    resolvedPreferredPlan = preferred
+                }
+                if (details.isNotEmpty()) {
+                    add(SemanticCompletionItem(name, Symbol.Kind.PARAMETER, detail = details.joinToString(" | "),
+                        insertText = insertion, replacementRange = replacement))
+                }
+            }
+        }
+        if (proposals.isEmpty()) return binaryArguments() ?: proposals.takeIf { equals != null }
+        if (equals != null || prefix.isEmpty() || proposals.size >= limit) return proposals
+        val values = lexicalCompletion(project, path, point, line, offset - point.character, text,
+            limit - proposals.size, compile).orEmpty()
+        return proposals + values
+    }
+
+    private fun openNamedSignature(
         project: ProjectSnapshot,
         path: Path,
         point: SourcePosition,
@@ -737,33 +1709,673 @@ object KotlinDraftAssist {
         text: String,
         compile: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult.Available?,
     ): KotlinDraftAssistPayload.SignatureHelp? {
-        val tail = line.substring(point.character).trim(' ', '\t')
-        if (tail.isNotEmpty() && tail != ")") return null
-        val end = offset + (line.length - point.character)
-        val slot = openCall.find(line.substring(0, point.character)) ?: return null
-        val name = requireNotNull(slot.groups[1])
-        val precedingArguments = argument.findAll(slot.groupValues[2]).count()
-        val callStart = offset - point.character + slot.range.first
-        // A bare TODO may make an unannotated property infer the unsupported type Nothing.
-        // Unit is only a catalogue placeholder. The real call must compile again below.
-        val (repaired, catalogue) = listOf("kotlin.TODO()", "kotlin.Unit").firstNotNullOfOrNull { placeholder ->
-            val candidate = withSource(project, path, text.replaceRange(callStart, end, placeholder))
-            compile(candidate)?.let { candidate to it }
+        val name = namedArgumentStart.findAll(line.substring(0, point.character))
+            .lastOrNull()?.takeIf { it.range.last + 1 == point.character }?.groups?.get(1) ?: return null
+        val labelStart = SourcePosition(point.line, name.range.first)
+        val labelRange = SourceRange(labelStart, SourcePosition(point.line, name.range.last + 1))
+        val next = text.indexOfFirstFrom(offset) { !it.isWhitespace() }
+        val delimiter = text.getOrNull(next)
+        val lineTail = line.substring(point.character).trimStart()
+        if (lineTail.isNotEmpty() && lineTail.first() !in setOf(')', ',')) return null
+        val frame by lazy(LazyThreadSafetyMode.NONE) { draftCallFrame(text, offset - point.character + name.range.first) }
+        val followingEnd = if (delimiter == ',') {
+            callEnd(text, frame?.openOffset ?: return null)?.takeIf { it.offset > next } ?: return null
+        } else null
+        val source = withRecoveredCallParenthesis(text, followingEnd)
+        val value = "kotlin.TODO()"
+        val read = { argument: String, suffix: String, expected: Set<SymbolId>? ->
+            val probe = withSource(project, path, source.replaceRange(offset, offset, argument + suffix))
+            val compiler = compile(probe)
+            if (compiler == null) null else proveNamedSignature(
+                compiler, path, name.value, labelRange,
+                SourcePosition(point.line, point.character + argument.length),
+                expected,
+            )
+        }
+        val close = if (delimiter == ')' || delimiter == ',') "" else ")"
+        read(value, close, null)?.let { return it }
+        val call = frame ?: return null
+        val end = followingEnd?.offset ?: if (delimiter == ')') next + 1 else offset
+        // Keep the actual values in the final probes. This pass recovers the declaration catalogue.
+        val (_, catalogue) = signatureCatalogue(project, path, text, call, end, compile) ?: return null
+        val candidates = localSignatureCandidates(catalogue, call.callee)
+        val target = candidates.singleOrNull()
+        if (target != null && delimiter != ',') {
+            val parameters = namedParameters(catalogue, target) ?: return null
+            val missing = missingNamedParameters(parameters, call, name.value) ?: return null
+            if (missing.isEmpty()) return null
+            val rest = missing.joinToString(separator = ", ", prefix = ", ") { "$it = kotlin.TODO()" }
+            return read(value, rest + close, setOf(target.id))
+        }
+        val plans = candidates.mapNotNull { candidate ->
+            val names = namedParameters(catalogue, candidate) ?: return@mapNotNull null
+            val values = callProbeArguments(catalogue, candidate) ?: return@mapNotNull null
+            val missing = missingNamedParameters(names, call, name.value) ?: return@mapNotNull null
+            val arguments = names.zip(values).toMap()
+            val rest = if (delimiter == ',') "" else missing.joinToString(separator = "") { ", $it = ${arguments.getValue(it)}" }
+            (arguments.getValue(name.value) to (rest + close)) to candidate.id
+        }.groupBy({ it.first }, { it.second })
+        val verified = plans.entries.take(MAX_PROBES).mapNotNull { (plan, expected) ->
+            val (argument, suffix) = plan
+            read(argument, suffix, expected.toSet())
+        }.distinct().sortedBy { it.signatures.single().label }
+        if (verified.size <= 1) return verified.singleOrNull()
+        val ordinals = verified.map { requireNotNull(it.activeParameter) }
+        return KotlinDraftAssistPayload.SignatureHelp(
+            verified.map { it.signatures.single() },
+            ordinals.first(),
+            ordinals.takeIf { it.distinct().size > 1 },
+        )
+    }
+
+    private fun proveNamedSignature(
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        path: Path,
+        name: String,
+        label: SourceRange,
+        valueEnd: SourcePosition,
+        expected: Set<SymbolId>?,
+    ): KotlinDraftAssistPayload.SignatureHelp? {
+        val call = compiler.signatureCalls.singleOrNull { it.location.path == path &&
+            it.arguments.any { argument -> argument.range.start == label.start && argument.range.end == valueEnd }
         } ?: return null
-        // The inserted arguments prove a single continuation. Refuse a same-name overload instead
-        // of letting speculative Nothing arguments select one branch on the user's behalf.
-        val declaration = catalogue.symbols?.symbols.orEmpty().singleOrNull {
-            it.kind == Symbol.Kind.FUNCTION && it.name == name.value
-        } ?: return null
-        val signature = signature(repaired, declaration) ?: return null
-        val missing = signature.parameters.size - precedingArguments
-        if (missing <= 0) return null
-        val suffix = (1..missing).joinToString(", ") { "kotlin.TODO()" } + ")"
-        val probe = withSource(project, path, text.replaceRange(offset, end, suffix))
-        val compiler = compile(probe) ?: return null
-        val range = SourceRange(SourcePosition(point.line, name.range.first), SourcePosition(point.line, name.range.last + 1))
-        if (functionAt(compiler, path, range)?.id != declaration.id) return null
-        return KotlinDraftAssistPayload.SignatureHelp(signature, precedingArguments)
+        val argument = call.arguments.single { it.range.start == label.start }
+        if (expected == null && call.kotlinBinaryContinuation == argument.ordinal) {
+            val parameter = call.signature.parameters[argument.ordinal]
+            val declared = call.signature.label.substring(parameter.labelStart, parameter.labelEnd)
+            if (declared.startsWith("$name: ")) {
+                return KotlinDraftAssistPayload.SignatureHelp(call.signature, argument.ordinal)
+            }
+        }
+        val symbols = compiler.symbols?.symbols ?: return null
+        val target = symbols.singleOrNull { it.id == call.calleeId && it.kind in signatureCallableKinds } ?: return null
+        if (expected != null) {
+            if (target.id !in expected) return null
+        } else if (localSignatureCandidates(compiler, target.name).size != 1) return null
+        val parameter = compiler.usages.singleOrNull { it.location == SourceLocation(path, label) } ?: return null
+        val declaration = symbols.singleOrNull { it.id == parameter.targetId && it.kind == Symbol.Kind.PARAMETER } ?: return null
+        val identity = compiler.declarations[target.id] ?: return null
+        val parameterIdentity = compiler.declarations[declaration.id] ?: return null
+        if (declaration.name != name || parameterIdentity.jvmIdentity != "${parameterFamily(identity)}${argument.ordinal}") {
+            return null
+        }
+        return KotlinDraftAssistPayload.SignatureHelp(call.signature, argument.ordinal)
+    }
+
+    private fun parameterFamily(function: org.refactorkit.kotlin.KotlinCompilerDeclarationEvidence) =
+        "${function.jvmOwner}#parameter:${function.jvmName}${function.jvmDescriptor}@"
+
+    private fun namedParameters(compiler: KotlinCompilerDiagnosticsResult.Available, target: Symbol): List<String>? =
+        signatureParameterSymbols(compiler, target)?.map { it.name }
+
+    private fun signatureParameterSymbols(compiler: KotlinCompilerDiagnosticsResult.Available, target: Symbol): List<Symbol>? {
+        val function = compiler.declarations[target.id] ?: return null
+        val family = parameterFamily(function)
+        val parameters = compiler.symbols?.symbols.orEmpty().filter { it.kind == Symbol.Kind.PARAMETER }.mapNotNull { symbol ->
+            val identity = compiler.declarations[symbol.id]?.jvmIdentity ?: return@mapNotNull null
+            if (!identity.startsWith(family)) return@mapNotNull null
+            val ordinal = identity.removePrefix(family).toIntOrNull() ?: return null
+            ordinal to symbol
+        }.sortedBy { it.first }
+        if (parameters.size !in 1..32 || parameters.withIndex().any { (ordinal, parameter) ->
+                parameter.first != ordinal || !parameter.second.name.matches(identifier)
+            }) return null
+        return parameters.map { it.second }
+    }
+
+    private fun missingNamedParameters(parameters: List<String>, frame: DraftCallFrame, name: String): List<String>? {
+        if (name !in parameters || frame.preceding.size >= parameters.size) return null
+        val supplied = frame.preceding.mapIndexed { ordinal, label -> label ?: parameters[ordinal] } + name
+        if (supplied.distinct().size != supplied.size || supplied.any { it !in parameters }) return null
+        return parameters.filterNot { it in supplied }
+    }
+
+    private val memberSelector = Regex("""\s*(?:!!\.|\?\.|\.)(?!\.)\s*$IDENTIFIER""")
+
+    private fun chainedConstructorType(text: String, frame: DraftCallFrame, end: Int): String? {
+        if (frame.keepReceiver || memberSelector.matchAt(text, end) == null) return null
+        val type = text.substring(frame.calleeStart, frame.openOffset).trim()
+        return type.takeIf { draftCallCallee.matches(it.removeTrailingTypeArguments().trimEnd()) }
+    }
+
+    private fun memberChainEnd(text: String, start: Int): Int {
+        var end = start
+        while (end - start < MAX_LINE_LENGTH) {
+            val selector = memberSelector.matchAt(text, end) ?: return end
+            end = selector.range.last + 1
+            val afterSelector = text.indexOfFirstFrom(end) { !it.isWhitespace() }
+            if (text.getOrNull(afterSelector) == '(') {
+                end = callEnd(text, afterSelector)?.takeUnless { it.needsParenthesis }?.offset ?: return end
+            }
+        }
+        return end
+    }
+
+    private fun constructorsAtProbeType(
+        catalogue: KotlinCompilerDiagnosticsResult.Available,
+        location: SourceLocation,
+    ): List<Symbol> {
+        val target = catalogue.usages.singleOrNull { it.location == location } ?: return emptyList()
+        val owner = catalogue.declarations[target.targetId]?.jvmOwner ?: return emptyList()
+        return constructorsOf(catalogue, setOf(owner))
+    }
+
+    private fun constructorsAtAlias(
+        snapshot: ProjectSnapshot,
+        catalogue: KotlinCompilerDiagnosticsResult.Available,
+        path: Path,
+        name: String,
+    ): List<Symbol> {
+        // The token must match an expanded class recorded by K2 at the declaration or import.
+        val escaped = Regex.escape(name)
+        val declaration = Regex("""\btypealias\s+($escaped)(?=\s*[<=])""")
+        val import = Regex("""(?m)^\h*import\h+[^\r\n;]+?\h+as\h+($escaped)(?![\w])""")
+        val locations = snapshot.files.asSequence().filter { it.path.toString().endsWith(".kt") }.flatMap { source ->
+            val declarations = declaration.findAll(source.content)
+            val imports = if (source.path == path) import.findAll(source.content) else emptySequence()
+            (declarations + imports).map {
+                val selection = requireNotNull(it.groups[1])
+                SourceLocation(source.path, TextEdits.rangeForOffset(source.content, selection.range.first, selection.value.length))
+            }
+        }.toSet()
+        val owners = catalogue.usages.asSequence().filter { it.location in locations }
+            .mapNotNull { catalogue.declarations[it.targetId]?.jvmOwner }.toSet()
+        return constructorsOf(catalogue, owners)
+    }
+
+    private fun constructorsOf(catalogue: KotlinCompilerDiagnosticsResult.Available, owners: Set<String>): List<Symbol> =
+        catalogue.symbols?.symbols.orEmpty().filter {
+            it.kind == Symbol.Kind.CONSTRUCTOR && catalogue.declarations[it.id]?.jvmOwner in owners
+        }
+
+    private fun signatureCatalogue(
+        project: ProjectSnapshot,
+        path: Path,
+        text: String,
+        frame: DraftCallFrame,
+        end: Int,
+        compile: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult.Available?,
+    ): Pair<ProjectSnapshot, KotlinCompilerDiagnosticsResult.Available>? =
+        listOf("kotlin.TODO()", "kotlin.Unit").firstNotNullOfOrNull { placeholder ->
+            val replacement = if (frame.keepReceiver) "let { $placeholder }" else placeholder
+            val repaired = withSource(project, path, text.replaceRange(frame.calleeStart, end, replacement))
+            compile(repaired)?.let { repaired to it }
+        }
+
+    private val signatureCallableKinds = setOf(Symbol.Kind.FUNCTION, Symbol.Kind.CONSTRUCTOR)
+
+    private fun localSignatureCandidates(compiler: KotlinCompilerDiagnosticsResult.Available, name: String) =
+        compiler.symbols?.symbols.orEmpty().filter { it.kind in signatureCallableKinds && it.name == name }
+
+    private val concreteParameterDescriptors = mapOf(
+        "Boolean" to "Z", "Byte" to "B", "Char" to "C", "Short" to "S", "Int" to "I",
+        "Long" to "J", "Float" to "F", "Double" to "D", "String" to "Ljava/lang/String;",
+    )
+
+    private fun typedArgument(type: String) = "(kotlin.TODO() as kotlin.$type)"
+
+    private fun overloadParameters(
+        project: ProjectSnapshot,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        candidates: List<Symbol>,
+    ): List<Pair<Symbol, Map<String, String>>>? {
+        if (candidates.size !in 2..MAX_PROBES) return null
+        return candidates.map { candidate ->
+            val declaration = compiler.declarations[candidate.id] ?: return null
+            val parameters = if (candidate.kind == Symbol.Kind.CONSTRUCTOR) {
+                constructorParameterTypes(project, compiler, candidate) ?: return null
+            } else {
+                if (declaration.hasExtensionReceiver || declaration.isSuspendFunction ||
+                    (!declaration.isTopLevelFunction && !isOwnedClassMember(compiler, candidate))
+                ) return null
+                val signature = signature(project, candidate) ?: return null
+                signature.parameters.associate { span ->
+                    val (name, type) = signature.label.substring(span.labelStart, span.labelEnd).split(':', limit = 2)
+                    name.trim() to type.trim().removePrefix("kotlin.")
+                }.takeIf { it.size == signature.parameters.size } ?: return null
+            }
+            val descriptor = parameters.values.map { concreteParameterDescriptors[it] ?: return null }.joinToString("")
+            if (!declaration.jvmDescriptor.startsWith("($descriptor)")) return null
+            candidate to parameters
+        }
+    }
+
+    private val constructorParameterType = Regex("""^\s*:\s*($TYPE)\s*(?=[,)=])""")
+
+    private fun constructorParameterTypes(
+        project: ProjectSnapshot,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        constructor: Symbol,
+    ): Map<String, String>? {
+        val parameters = signatureParameterSymbols(compiler, constructor) ?: return null
+        val text = project.files.singleOrNull { it.path == constructor.location.path }?.content ?: return null
+        return parameters.associate { parameter ->
+            if (parameter.location.path != constructor.location.path) return null
+            val start = runCatching { TextEdits.offsetOf(text, parameter.location.range.end) }.getOrNull() ?: return null
+            val source = text.substring(start, (start + MAX_HEADER_LENGTH).coerceAtMost(text.length))
+            val type = constructorParameterType.find(source)?.groupValues?.get(1)?.removePrefix("kotlin.") ?: return null
+            parameter.name to type
+        }.takeIf { it.size == parameters.size }
+    }
+
+    private data class DraftCallFrame(
+        val calleeStart: Int,
+        val nameStart: Int,
+        val openOffset: Int,
+        val callee: String,
+        val preceding: List<String?>,
+        val keepReceiver: Boolean,
+        val qualified: Boolean,
+    )
+
+    private class ArgumentFrame(val delimiter: Char, val offset: Int, val commas: MutableList<Int> = mutableListOf())
+
+    private fun draftCallFrame(text: String, argumentStart: Int): DraftCallFrame? {
+        val start = (argumentStart - MAX_LINE_LENGTH).coerceAtLeast(0)
+        val fragment = text.substring(start, argumentStart)
+        val stack = ArrayDeque<ArgumentFrame>()
+        for (token in argumentDelimiters.findAll(fragment)) {
+            when (val delimiter = token.value.singleOrNull()) {
+                '(', '[', '{' -> stack.addLast(ArgumentFrame(delimiter, token.range.first))
+                ')', ']', '}' -> {
+                    val frame = stack.removeLastOrNull() ?: continue
+                    if ("([{".indexOf(frame.delimiter) != ")]}".indexOf(delimiter)) return null
+                }
+                ',' -> stack.lastOrNull()?.takeIf { it.delimiter == '(' }?.commas?.add(token.range.first)
+                else -> Unit
+            }
+        }
+        val frame = stack.lastOrNull()?.takeIf { it.delimiter == '(' } ?: return null
+        val slotStart = (frame.commas.lastOrNull() ?: frame.offset) + 1
+        if (frame.commas.size > 31 || skipArgumentTrivia(fragment, slotStart) != fragment.length) return null
+        val beforeArguments = fragment.substring(0, frame.offset)
+        val calleeText = beforeArguments.removeTrailingTypeArguments()
+        val ordinaryCallee = draftCallCallee.find(calleeText)
+        val callee = ordinaryCallee ?: receiverCallCallee.find(calleeText) ?: return null
+        val preceding = (listOf(frame.offset) + frame.commas).zipWithNext { left, right ->
+            val argument = fragment.substring(left + 1, right)
+            val startOfArgument = skipArgumentTrivia(argument, 0)
+            if (startOfArgument == argument.length) return null
+            namedArgumentStart.matchAt(argument, startOfArgument)?.groups?.get(1)?.value
+        }
+        val keepReceiver = ordinaryCallee == null || beforeArguments.substring(0, callee.range.first).trimEnd().endsWith('.')
+        val name = requireNotNull(callee.groups[1])
+        val replaceFrom = if (keepReceiver) name.range.first else callee.range.first
+        return DraftCallFrame(start + replaceFrom, start + name.range.first, start + frame.offset, name.value, preceding, keepReceiver,
+            keepReceiver || callee.value.contains('.'))
+    }
+
+    private fun String.removeTrailingTypeArguments(): String {
+        val end = indexOfLast { !it.isWhitespace() }
+        if (end < 0 || this[end] != '>') return this
+        var depth = 0
+        for (index in end downTo 0) {
+            when (this[index]) {
+                '>' -> if (getOrNull(index - 1) != '-') depth++
+                '<' -> {
+                    depth--
+                    if (depth == 0) return substring(0, index)
+                }
+                ';', '=', '{', '}' -> return this
+            }
+        }
+        return this
+    }
+
+    private fun String.indexOfFirstFrom(start: Int, predicate: (Char) -> Boolean): Int {
+        for (index in start until length) if (predicate(this[index])) return index
+        return length
+    }
+
+    private data class SignatureProbe(
+        val snapshot: ProjectSnapshot,
+        val compiler: KotlinCompilerDiagnosticsResult.Available,
+        val call: KotlinCompilerSignatureCall?,
+    )
+
+    private fun openSignature(
+        project: ProjectSnapshot,
+        path: Path,
+        point: SourcePosition,
+        line: String,
+        offset: Int,
+        text: String,
+        frame: DraftCallFrame,
+        next: Int,
+        compile: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult.Available?,
+        compilePlaceholder: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult.Available?,
+    ): KotlinDraftAssistPayload.SignatureHelp? {
+        val tail = line.substring(point.character).trimStart()
+        if (tail.isNotEmpty() && tail.first() !in setOf(')', ',')) return null
+        if (frame.preceding.any { it != null }) return null
+        val followingEnd = if (text.getOrNull(next) == ',') {
+            callEnd(text, frame.openOffset)?.takeIf { it.offset > next } ?: return null
+        } else null
+        val hasFollowingArguments = followingEnd != null
+        val hasClosingParenthesis = hasFollowingArguments || text.getOrNull(next) == ')'
+        val end = followingEnd?.offset ?: if (hasClosingParenthesis) next + 1 else offset
+        val source = withRecoveredCallParenthesis(text, followingEnd)
+        val close = if (hasClosingParenthesis) "" else ")"
+        val placeholder = listOf("kotlin.TODO()")
+
+        fun probe(values: List<String>): SignatureProbe? {
+            val insertion = values.joinToString(", ") + close
+            val repaired = withSource(project, path, source.replaceRange(offset, offset, insertion))
+            val compiler = (if (values == placeholder) compilePlaceholder(repaired) else compile(repaired)) ?: return null
+            val inserted = SourceRange(point, SourcePosition(point.line, point.character + values.first().length))
+            val call = compiler.signatureCalls.singleOrNull { candidate ->
+                candidate.location.path == path && candidate.arguments.any { it.range == inserted }
+            }
+            return SignatureProbe(repaired, compiler, call)
+        }
+
+        fun activeOrdinal(call: KotlinCompilerSignatureCall, values: List<String>): Int {
+            val endOfValue = SourcePosition(point.line, point.character + values.first().length)
+            return call.arguments.single { it.range.start == point && it.range.end == endOfValue }.ordinal
+        }
+
+        fun isQualifiedJavaCall(compiler: KotlinCompilerDiagnosticsResult.Available, call: KotlinCompilerSignatureCall): Boolean {
+            if (call.javaIdentity == null) return false
+            return if (call.signature.label.startsWith("constructor ")) localSignatureCandidates(compiler, frame.callee).isEmpty()
+                else frame.qualified
+        }
+
+        fun provenJavaContinuation(compiler: KotlinCompilerDiagnosticsResult.Available, call: KotlinCompilerSignatureCall): Boolean =
+            isQualifiedJavaCall(compiler, call) && activeOrdinal(call, placeholder) in call.javaContinuationOrdinals
+
+        fun singleContinuation(
+            compiler: KotlinCompilerDiagnosticsResult.Available,
+            call: KotlinCompilerSignatureCall,
+        ): Boolean {
+            if (provenJavaContinuation(compiler, call) ||
+                activeOrdinal(call, placeholder) == call.kotlinBinaryContinuation) return true
+            val candidate = localSignatureCandidates(compiler, frame.callee).singleOrNull()?.takeIf { it.id == call.calleeId }
+                ?: return false
+            val ordinal = call.arguments.lastOrNull()?.ordinal ?: return false
+            if (call.variadicParameter == ordinal) return true
+            return namedParameters(compiler, candidate)?.size == frame.preceding.size + 1
+        }
+
+        fun result(call: KotlinCompilerSignatureCall, values: List<String>) =
+            KotlinDraftAssistPayload.SignatureHelp(call.signature, activeOrdinal(call, values))
+
+        val probes = mutableMapOf<List<String>, SignatureProbe?>()
+        fun cachedProbe(arguments: List<String>): SignatureProbe? {
+            if (!probes.containsKey(arguments)) probes[arguments] = probe(arguments)
+            return probes[arguments]
+        }
+
+        fun verifiedRepair(
+            snapshot: ProjectSnapshot,
+            compiler: KotlinCompilerDiagnosticsResult.Available,
+        ): KotlinDraftAssistPayload.SignatureHelp? {
+            val repairs = positionalRepairs(snapshot, compiler, frame) ?: return null
+            val arguments = repairs.map { it.second }.distinct().singleOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+            val call = cachedProbe(arguments)?.call ?: return null
+            return if (repairs.any { it.first == call.calleeId }) result(call, arguments) else null
+        }
+
+        fun verifiedJavaAlternatives(
+            candidates: List<KotlinCompilerJavaContinuationProbe>,
+            ordinal: Int,
+        ): List<Pair<String, SemanticSignature>> {
+            val plans = candidates.filter { it.ordinal == ordinal }.groupBy { it.type }
+            if (plans.size > MAX_PROBES) return emptyList()
+            return plans.mapNotNull { (type, expected) ->
+                val values = listOf(typedArgument(type))
+                val attempted = cachedProbe(values)?.call ?: return@mapNotNull null
+                val identity = attempted.javaIdentity ?: return@mapNotNull null
+                if (activeOrdinal(attempted, values) != ordinal || expected.none { it.identity == identity }) {
+                    return@mapNotNull null
+                }
+                identity to attempted.signature
+            }
+        }
+
+        fun javaContinuation(call: KotlinCompilerSignatureCall): KotlinDraftAssistPayload.SignatureHelp? {
+            val ordinal = activeOrdinal(call, placeholder)
+            if (ordinal in call.javaContinuationOrdinals) return result(call, placeholder)
+            val alternatives = verifiedJavaAlternatives(call.javaContinuationProbes, ordinal)
+                .map { it.second }.distinct().sortedBy { it.label }
+            return alternatives.takeIf { it.isNotEmpty() }?.let { KotlinDraftAssistPayload.SignatureHelp(it, ordinal) }
+        }
+
+        val missingClosingParenthesis = !hasClosingParenthesis && (frame.preceding.isNotEmpty() || frame.qualified)
+        if (hasFollowingArguments || missingClosingParenthesis) {
+            cachedProbe(placeholder)?.let { single ->
+                val call = single.call
+                if (call != null) {
+                    if (activeOrdinal(call, placeholder) == call.kotlinBinaryContinuation ||
+                        (missingClosingParenthesis && singleContinuation(single.compiler, call))) return result(call, placeholder)
+                    // A successful probe already contains the Kotlin declarations in the owning scope.
+                    if (isQualifiedJavaCall(single.compiler, call) && localSignatureCandidates(single.compiler, frame.callee).isEmpty()) {
+                        javaContinuation(call)?.let { return it }
+                    }
+                }
+                if (missingClosingParenthesis) verifiedRepair(single.snapshot, single.compiler)?.let { return it }
+            }
+        }
+
+        val catalogue = signatureCatalogue(project, path, text, frame, end, compile)
+        catalogue?.let { (catalogueSnapshot, catalogue) ->
+            if (!hasFollowingArguments) verifiedRepair(catalogueSnapshot, catalogue)?.let { return it }
+            val nextOrdinal = frame.preceding.size
+            val plans = localSignatureCandidates(catalogue, frame.callee).mapNotNull { target ->
+                val arguments = callProbeArguments(catalogue, target) ?: return@mapNotNull null
+                val inserted = if (hasFollowingArguments) arguments.getOrNull(nextOrdinal)?.let(::listOf)
+                    else arguments.drop(nextOrdinal).takeIf { it.isNotEmpty() }
+                inserted?.let { it to target.id }
+            }.groupBy({ it.first }, { it.second })
+            if (hasFollowingArguments || plans.size > 1) {
+                val alternatives = plans.entries.take(MAX_PROBES).mapNotNull { (arguments, expected) ->
+                    val call = cachedProbe(arguments)?.call ?: return@mapNotNull null
+                    if (call.calleeId !in expected || activeOrdinal(call, arguments) != nextOrdinal) return@mapNotNull null
+                    call.signature
+                }.distinct().sortedBy { it.label }
+                val minimum = if (hasFollowingArguments) 1 else 2
+                if (alternatives.size >= minimum) return KotlinDraftAssistPayload.SignatureHelp(alternatives, nextOrdinal)
+            }
+        }
+        val single = cachedProbe(placeholder) ?: return null
+        val call = single.call
+        if (call == null) {
+            val inserted = SourceLocation(path, SourceRange(point, SourcePosition(point.line, point.character + placeholder.single().length)))
+            val candidates = single.compiler.ambiguousJavaCalls.singleOrNull { it.argument == inserted }?.probes ?: return null
+            val constructor = candidates.first().identity.substringAfter('#').startsWith("<init>(")
+            if (constructor) {
+                val declarations = catalogue?.second ?: return null
+                if (localSignatureCandidates(declarations, frame.callee).isNotEmpty()) return null
+            } else if (!frame.qualified) return null
+            val ordinal = frame.preceding.size
+            if (candidates.any { it.ordinal != ordinal } || candidates.map { it.type }.distinct().size != candidates.size) return null
+            val verified = verifiedJavaAlternatives(candidates, ordinal)
+            if (verified.map { it.first }.toSet() != candidates.map { it.identity }.toSet()) return null
+            return KotlinDraftAssistPayload.SignatureHelp(verified.map { it.second }.sortedBy { it.label }, ordinal)
+        }
+        if (!hasFollowingArguments && singleContinuation(single.compiler, call)) return result(call, placeholder)
+        if (!isQualifiedJavaCall(single.compiler, call)) return null
+        return javaContinuation(call)
+    }
+
+    private fun positionalRepairs(
+        snapshot: ProjectSnapshot,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        frame: DraftCallFrame,
+    ): List<Pair<SymbolId, List<String>>>? {
+        val candidates = localSignatureCandidates(compiler, frame.callee)
+        val declaration = candidates.singleOrNull()
+        if (declaration != null) {
+            val parameterCount = namedParameters(compiler, declaration)?.size ?: return null
+            val missing = parameterCount - frame.preceding.size
+            if (missing <= 0) return null
+            return listOf(declaration.id to List(missing) { "kotlin.TODO()" })
+        }
+        val family = overloadParameters(snapshot, compiler, candidates) ?: return null
+        if (family.map { it.second.size }.distinct().size != 1) return null
+        return family.map { (candidate, types) ->
+            candidate.id to types.values.drop(frame.preceding.size).map(::typedArgument)
+        }
+    }
+
+    private data class CallEnd(val offset: Int, val needsParenthesis: Boolean, val contentEnd: Int)
+
+    private fun skipArgumentTrivia(text: String, start: Int): Int {
+        var offset = start
+        while (true) {
+            offset = text.indexOfFirstFrom(offset) { !it.isWhitespace() }
+            val comment = argumentDelimiters.matchAt(text, offset)
+            if (comment == null || !isArgumentComment(comment.value)) return offset
+            offset = comment.range.last + 1
+        }
+    }
+
+    private fun isArgumentComment(token: String): Boolean = token.startsWith("//") || token.startsWith("/*")
+
+    private fun withRecoveredCallParenthesis(text: String, end: CallEnd?): String =
+        if (end?.needsParenthesis == true) text.replaceRange(end.offset, end.offset, ")") else text
+
+    private fun callEnd(text: String, open: Int, opening: Char = '('): CallEnd? {
+        if (text.getOrNull(open) != opening) return null
+        val limit = (open + MAX_LINE_LENGTH).coerceAtMost(text.length)
+        val suffix = text.substring(open, limit)
+        val delimiters = ArrayDeque<Char>()
+        var unscanned = 0
+        var contentEnd = 0
+        fun includeText(end: Int) {
+            val last = suffix.substring(unscanned, end).indexOfLast { !it.isWhitespace() }
+            if (last >= 0) contentEnd = unscanned + last + 1
+        }
+
+        for (token in argumentDelimiters.findAll(suffix)) {
+            includeText(token.range.first)
+            unscanned = token.range.last + 1
+            when (val delimiter = token.value.singleOrNull()) {
+                '(', '[', '{' -> delimiters.addLast(delimiter)
+                ')', ']', '}' -> {
+                    val opener = delimiters.lastOrNull() ?: return null
+                    if ("([{".indexOf(opener) != ")]}".indexOf(delimiter)) {
+                        return if (delimiters.size == 1) CallEnd(open + contentEnd, true, open + contentEnd) else null
+                    }
+                    delimiters.removeLast()
+                    if (delimiters.isEmpty()) return CallEnd(open + unscanned, false, open + contentEnd)
+                }
+            }
+            if (!isArgumentComment(token.value)) contentEnd = unscanned
+        }
+        if (limit != text.length || delimiters.size != 1) return null
+        includeText(suffix.length)
+        return CallEnd(open + contentEnd, true, open + contentEnd)
+    }
+
+    fun completionProbe(overlay: ImmutableEditorOverlay, path: Path, point: SourcePosition): KotlinCompilerCursorProbe? {
+        val line = overlay.document(path)?.content?.lineSequence()?.elementAtOrNull(point.line) ?: return null
+        val before = line.getOrNull(point.character - 1) ?: return null
+        if (!before.isLetterOrDigit() && before !in "._ \t") return null
+        if (point.character > line.length) return null
+        val beforeCursor = line.take(point.character)
+        val receiver = receiverCompletionSlot.find(beforeCursor)?.groups?.get(1)
+        val prefix = receiver ?: lexicalPrefix(beforeCursor) ?: return null
+        val start = SourcePosition(point.line, prefix.range.first)
+        val anchor = SourceLocation(path, SourceRange(start, start))
+        return if (receiver == null) KotlinCompilerCursorProbe(anchor, lexicalPrefix = prefix.value)
+        else KotlinCompilerCursorProbe(anchor, receiverPrefix = prefix.value)
+    }
+
+    private fun completionNameEnd(line: String, cursor: Int): Int =
+        cursor + line.drop(cursor).takeWhile { it == '_' || it.isLetterOrDigit() }.length
+
+    private fun lexicalPrefix(beforeCursor: String): MatchGroup? =
+        lexicalCompletionSlot.find(beforeCursor)?.groups?.get(1)?.takeUnless {
+            beforeCursor.substring(0, it.range.first).trimEnd().endsWith('.')
+        }
+
+    private fun lexicalCompletion(
+        project: ProjectSnapshot,
+        path: Path,
+        point: SourcePosition,
+        line: String,
+        lineStart: Int,
+        text: String,
+        limit: Int,
+        compile: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult.Available?,
+    ): List<SemanticCompletionItem>? {
+        val prefix = lexicalPrefix(line.take(point.character)) ?: return null
+        val end = completionNameEnd(line, point.character)
+        if (line.drop(end).trimStart().startsWith('(')) return null
+        val start = prefix.range.first
+        val replacement = SourceRange(SourcePosition(point.line, start), SourcePosition(point.line, end))
+        fun probe(insertion: String) =
+            compile(withSource(project, path, text.replaceRange(lineStart + start, lineStart + end, insertion)))
+        val catalogue = probe("kotlin.TODO()") ?: probe("0") ?: probe("\"\"") ?: return null
+        val values = catalogue.lexicalCandidates ?: return null
+        val candidates = values.map { KotlinCompilerReceiverCandidate(it, property = true, emptyList()) } +
+            catalogue.lexicalFunctions.orEmpty()
+        return candidates.asSequence().take(MAX_PROBES).mapNotNull { candidate ->
+            val name = candidate.name
+            if (!name.matches(identifier)) return@mapNotNull null
+            val token = SourceLocation(path, SourceRange(replacement.start, SourcePosition(point.line, start + name.length)))
+            if (candidate.property) {
+                val binding = probe(name)?.valueHover?.takeIf { it.location == token } ?: return@mapNotNull null
+                SemanticCompletionItem(name, binding.kind, detail = binding.label, insertText = name, replacementRange = replacement)
+            } else {
+                val args = candidate.argumentTypes.map { if (it.isEmpty()) "kotlin.TODO()" else typedArgument(it) }
+                val invocation = args.joinToString(", ", "$name(", ")")
+                val binding = probe(invocation)?.lexicalCall?.takeIf { it.location == token } ?: return@mapNotNull null
+                SemanticCompletionItem(name, Symbol.Kind.FUNCTION, detail = binding.label,
+                    insertText = if (args.isEmpty()) "$name()" else name, replacementRange = replacement)
+            }
+        }.distinct().take(limit).toList()
+    }
+
+    private fun receiverCatalogue(
+        project: ProjectSnapshot,
+        path: Path,
+        text: String,
+        start: Int,
+        end: Int,
+        compile: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult.Available?,
+    ): KotlinCompilerDiagnosticsResult.Available? {
+        fun probe(source: String, member: String) = compile(withSource(project, path, source.replaceRange(start, end, member)))
+
+        val dot = text.lastIndexOf('.', start - 1)
+        val qualifier = if (dot >= 0 && text.getOrNull(dot - 1) != '?' &&
+            text.substring(dot + 1, start).all { it == ' ' || it == '\t' }
+        ) text.replaceRange(dot, dot + 1, " ") else null
+
+        // These source shapes only affect probe order. K2 still has to resolve
+        // the receiver and compile the final completion in the original context.
+        val stringLiteral = "\"\""
+        val stringFirst = stringLiteralAddition.matchAt(text, end) != null
+        val operands = if (stringFirst) {
+            listOf(stringLiteral, "kotlin.TODO()", "it")
+        } else {
+            listOf("kotlin.TODO()", "it", stringLiteral)
+        }
+        fun staticProbe(operand: String) =
+            qualifier?.let { probe(it, "::class.let { $operand }") }?.takeIf { it.receiverCandidates != null }
+
+        val preferEarlyStaticProbe = qualifier != null && classLikeReceiverSuffix.containsMatchIn(
+            text.subSequence(text.lastIndexOf('\n', dot - 1) + 1, dot),
+        )
+        var stringFallback: KotlinCompilerDiagnosticsResult.Available? = null
+        for ((index, operand) in operands.withIndex()) {
+            val result = probe(text, "let { $operand }")
+            if (result != null) {
+                if (!stringFirst || operand != stringLiteral || result.receiverCandidates != null) return result
+                // A compiled early string probe without receiver evidence retains
+                // its original precedence as the last ordinary fallback.
+                stringFallback = result
+            }
+            // Even an uppercase identifier can be a value. Give the ordinary
+            // receiver its first probe before prioritizing the class literal.
+            if (index == 0 && preferEarlyStaticProbe) staticProbe(operand)?.let { return it }
+        }
+        stringFallback?.let { return it }
+        // Keep the remaining class-literal probes for aliases and unusual names.
+        for (operand in if (preferEarlyStaticProbe) operands.drop(1) else operands) {
+            staticProbe(operand)?.let { return it }
+        }
+        return null
     }
 
     private fun receiverCompletion(
@@ -776,29 +2388,97 @@ object KotlinDraftAssist {
         limit: Int,
         compile: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult.Available?,
     ): List<SemanticCompletionItem>? {
-        if (point.character != line.length) return null
-        val slot = receiverSlot.find(line) ?: return null
-        val prefix = slot.groupValues[1]
-        val start = line.length - prefix.length
-        val endOffset = lineStart + line.length
-        val repaired = withSource(project, path, text.replaceRange(lineStart + slot.range.first, endOffset, "kotlin.TODO()"))
-        val catalogue = compile(repaired) ?: return null
-        val candidates = catalogue.symbols?.symbols.orEmpty().asSequence()
-            .filter { it.kind == Symbol.Kind.FUNCTION && it.name.startsWith(prefix) && it.name.matches(identifier) }
-            .filter { signature(repaired, it)?.parameters?.isEmpty() == true }
-            .groupBy(Symbol::name)
-        val replacement = SourceRange(SourcePosition(point.line, start), point)
-        return candidates.toSortedMap().entries.take(minOf(limit, MAX_PROBES)).mapNotNull { (name, declarations) ->
-            val insertion = "$name()"
-            val probe = withSource(project, path, text.replaceRange(lineStart + start, endOffset, insertion))
-            val compiler = compile(probe) ?: return@mapNotNull null
-            val range = SourceRange(replacement.start, SourcePosition(point.line, start + name.length))
-            val bound = functionAt(compiler, path, range)?.takeIf { symbol -> declarations.any { it.id == symbol.id } }
-                ?: return@mapNotNull null
-            val signature = signature(probe, bound) ?: return@mapNotNull null
-            SemanticCompletionItem(name, Symbol.Kind.FUNCTION, detail = signature.label, insertText = insertion, replacementRange = replacement)
+        val prefix = receiverCompletionSlot.find(line.take(point.character))?.groups?.get(1) ?: return null
+        val start = prefix.range.first
+        val endColumn = completionNameEnd(line, point.character)
+        val endOffset = lineStart + endColumn
+        val replacement = SourceRange(SourcePosition(point.line, start), SourcePosition(point.line, endColumn))
+        val catalogue = receiverCatalogue(project, path, text, lineStart + start, endOffset, compile)
+        val receiver = catalogue?.receiverCandidates
+        if (!receiver.isNullOrEmpty()) {
+            val verified = receiver.asSequence().take(MAX_PROBES).mapNotNull { candidate ->
+                if (!candidate.name.matches(identifier)) return@mapNotNull null
+                val args = candidate.argumentTypes.map { if (it.isEmpty()) "kotlin.TODO()" else typedArgument(it) }
+                val expression = if (candidate.property) candidate.name else args.joinToString(", ", "${candidate.name}(", ")")
+                val changed = text.replaceRange(lineStart + start, endOffset, expression)
+                val compiler = compile(withSource(project, path, changed)) ?: return@mapNotNull null
+                val token = SourceRange(replacement.start, SourcePosition(point.line, start + candidate.name.length))
+                if (candidate.property) {
+                    val evidence = compiler.valueHover?.takeIf { it.location == SourceLocation(path, token) } ?: return@mapNotNull null
+                    SemanticCompletionItem(candidate.name, Symbol.Kind.PROPERTY, detail = evidence.label,
+                        insertText = candidate.name, replacementRange = replacement)
+                } else {
+                    val location = SourceLocation(path, token)
+                    val call = compiler.signatureCalls.singleOrNull { (it.kotlinCallee ?: it.javaCallee) == location }
+                        ?: return@mapNotNull null
+                    val insertion = if (args.isEmpty() && call.signature.parameters.isEmpty()) "${candidate.name}()" else candidate.name
+                    SemanticCompletionItem(candidate.name, Symbol.Kind.FUNCTION, detail = call.signature.label,
+                        insertText = insertion, replacementRange = replacement)
+                }
+            }.distinct().take(limit).toList()
+            if (verified.isNotEmpty()) return verified
         }
+        if (point.character != line.length) return null
+        val ordinaryReceiver = receiverSlot.find(line)
+        val legacyCatalogue = if (ordinaryReceiver == null) {
+            catalogue
+        } else {
+            val repaired = text.replaceRange(lineStart + ordinaryReceiver.range.first, endOffset, "kotlin.TODO()")
+            compile(withSource(project, path, repaired))
+        } ?: return null
+        val candidates = legacyCatalogue.symbols?.symbols.orEmpty().asSequence()
+            .filter { it.kind == Symbol.Kind.FUNCTION && it.name.startsWith(prefix.value) && it.name.matches(identifier) }
+            .groupBy(Symbol::name)
+        val groups = candidates.toSortedMap().asSequence()
+        val withoutArguments = groups.filter { (_, declarations) ->
+            declarations.any { legacyCatalogue.declarations[it.id]?.jvmDescriptor?.startsWith("()") == true }
+        }.map { (name, _) -> name to emptyList<String>() }
+        val withArguments = groups.flatMap { (name, declarations) ->
+            declarations.mapNotNull { callProbeArguments(legacyCatalogue, it) }.distinct()
+                .sortedWith(compareBy<List<String>> { it.size }.thenBy { it.joinToString() })
+                .map { arguments -> name to arguments }
+        }
+        return (withoutArguments + withArguments).take(MAX_PROBES).mapNotNull { (name, arguments) ->
+            val invocation = arguments.joinToString(", ", "$name(", ")")
+            val changed = text.replaceRange(lineStart + start, endOffset, invocation)
+            val compiler = compile(withSource(project, path, changed)) ?: return@mapNotNull null
+            val range = SourceRange(replacement.start, SourcePosition(point.line, start + name.length))
+            val bound = functionAt(compiler, path, range)?.takeIf { bound -> candidates.getValue(name).any { declaration -> declaration.id == bound.id } }
+                ?: return@mapNotNull null
+            val signature = completionSignature(compiler, path, changed, bound, lineStart + start + name.length + 1)
+                ?: return@mapNotNull null
+            val insertion = if (signature.parameters.isEmpty()) "$name()" else name
+            SemanticCompletionItem(name, Symbol.Kind.FUNCTION, detail = signature.label, insertText = insertion, replacementRange = replacement)
+        }.distinct().take(limit).toList()
     }
+
+    private val concreteParameterTypes = concreteParameterDescriptors.entries.associate { (type, descriptor) -> descriptor to type }
+    private val concreteParameterDescriptor = Regex("Ljava/lang/String;|[ZBCSIJFD]")
+
+    private fun callProbeArguments(
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        function: Symbol,
+    ): List<String>? {
+        val declaration = compiler.declarations[function.id] ?: return null
+        val descriptor = declaration.jvmDescriptor.substringBefore(')').removePrefix("(")
+        if (descriptor.isEmpty()) return null
+        val parameters = namedParameters(compiler, function) ?: return null
+        val descriptors = concreteParameterDescriptor.findAll(descriptor).map { it.value }.toList()
+        if (descriptors.size == parameters.size && descriptors.joinToString("") == descriptor) {
+            return descriptors.map { typedArgument(concreteParameterTypes.getValue(it)) }
+        }
+        return parameters.map { "kotlin.TODO()" }
+    }
+
+    private fun completionSignature(
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        path: Path,
+        text: String,
+        target: Symbol,
+        argumentStart: Int,
+    ): SemanticSignature? = compiler.signatureCalls.singleOrNull {
+        it.calleeId == target.id && it.location.path == path && TextEdits.offsetOf(text, it.location.range.start) == argumentStart
+    }?.signature
 
     private fun jvmHover(
         compiler: KotlinCompilerDiagnosticsResult.Available,
@@ -835,6 +2515,7 @@ object KotlinDraftAssist {
         includeDeclaration: Boolean,
         limit: Int,
         allowJvmStatic: Boolean,
+        includePropertyCallableReferences: Boolean,
         savedJavaCallers: (SourceLocation, JdtJavaJvmIdentity, JdtJavaJvmIdentity) ->
             KotlinSavedJavaJvmStaticDefinitionService.DraftJavaCallers?,
     ): KotlinDraftAssistPayload.References? {
@@ -852,7 +2533,9 @@ object KotlinDraftAssist {
             }
         }.distinctBy { it.id }.singleOrNull() ?: return null
         val declaration = compiler.declarations[target.id] ?: return null
-        val mutableKind = declaration.plainPropertyKind?.takeIf { it.isMutable }
+        val mutableKind = navigablePropertyKind(declaration)?.takeIf { it.isMutable }
+        val objectMember = compiler.usages.any { it.targetId == target.id && it.objectMemberAlias } &&
+            isOwnedObjectMember(compiler, target, declaration)
         val companionIdentity = if (target.kind == Symbol.Kind.FUNCTION &&
             !declaration.isTopLevelFunction && isOwnedCompanionFunction(snapshot, compiler, target, declaration, allowJvmStatic)
         ) callableIdentity(declaration) else null
@@ -860,43 +2543,55 @@ object KotlinDraftAssist {
             Symbol.Kind.FUNCTION -> {
                 if (companionIdentity != null) {
                     if (!contains(target.location, path, point) && selectedUsages.none {
-                            it.targetId == target.id && draftCallAt(overlay, it.location, receiverRequired = true)
+                            it.targetId == target.id && draftCallAt(overlay, it.location, receiverRequired = !it.objectMemberAlias)
                         }
                     ) return null
                 } else if (!declaration.isTopLevelFunction &&
-                    (!declaration.jvmDescriptor.startsWith("(") || !isOwnedClassMember(compiler, target))
+                    (!declaration.jvmDescriptor.startsWith("(") ||
+                        !(objectMember || isOwnedClassMember(compiler, target, allowInternalFunction = true)))
                 ) return null
                 setOf(target.id)
             }
             Symbol.Kind.PROPERTY -> {
-                if (declaration.plainPropertyKind == null) return null
+                if (navigablePropertyKind(declaration) == null) return null
                 if (mutableKind != null && selectedUsages.any {
-                    it.targetId == target.id && it.propertyAccess.toDraftAccess() == null
+                    it.targetId == target.id && it.propertyAccess != KotlinCompilerPropertyAccess.IMPORT &&
+                        it.propertyAccess.toDraftAccess() == null
                 }) return null
                 if (!declaration.isTopLevelDeclaration) {
-                    if (!isOwnedClassMember(compiler, target)) return null
-                    if (!contains(target.location, path, point) &&
-                        selectedUsages.none { it.targetId == target.id && draftPropertyReceiverAt(overlay, it.location) }
+                    if (!(objectMember || isOwnedClassMember(compiler, target))) return null
+                    if (!declaration.isDelegatedProperty && !contains(target.location, path, point) &&
+                        selectedUsages.none { it.targetId == target.id &&
+                            (it.objectMemberAlias || it.propertyAccess == KotlinCompilerPropertyAccess.CALLABLE_REFERENCE ||
+                                draftPropertyReceiverAt(overlay, it.location))
+                        }
                     ) return null
                 }
                 setOf(target.id)
             }
             Symbol.Kind.CLASS -> {
                 if (!declaration.isTopLevelDeclaration) return null
-                val constructor = symbols.singleOrNull {
-                    it.kind == Symbol.Kind.CONSTRUCTOR && it.location.path == target.location.path &&
-                        compiler.declarations[it.id]?.jvmOwner == declaration.jvmOwner
-                } ?: return null
-                val evidence = compiler.declarations[constructor.id] ?: return null
-                if (evidence.jvmName != "<init>" || evidence.jvmDescriptor != "(I)V" ||
-                    !explicitPrimaryConstructor(snapshot, target.location, constructor.location)
-                ) return null
-                setOf(target.id, constructor.id)
+                if (declaration.isValueClass) {
+                    setOf(target.id)
+                } else {
+                    val constructor = symbols.singleOrNull {
+                        it.kind == Symbol.Kind.CONSTRUCTOR && it.location.path == target.location.path &&
+                            compiler.declarations[it.id]?.jvmOwner == declaration.jvmOwner
+                    } ?: return null
+                    val evidence = compiler.declarations[constructor.id] ?: return null
+                    if (evidence.jvmName != "<init>" || evidence.jvmDescriptor != "(I)V" ||
+                        !explicitPrimaryConstructor(snapshot, target.location, constructor.location)
+                    ) return null
+                    setOf(target.id, constructor.id)
+                }
             }
             else -> return null
         }
 
-        val uses = compiler.usages.filter { it.targetId in ids }.let { targetUses ->
+        val uses = compiler.usages.filter {
+            it.targetId in ids && it.propertyAccess != KotlinCompilerPropertyAccess.IMPORT &&
+                (includePropertyCallableReferences || it.propertyAccess != KotlinCompilerPropertyAccess.CALLABLE_REFERENCE)
+        }.let { targetUses ->
             if (companionIdentity == null) targetUses else {
                 val sources = snapshot.files.associateBy { it.path }
                 val lines = mutableMapOf<Path, List<String>>()
@@ -904,7 +2599,7 @@ object KotlinDraftAssist {
                     val pathLines = lines.getOrPut(use.location.path) { sources[use.location.path]?.content?.lines().orEmpty() }
                     val range = use.location.range
                     val line = pathLines.getOrNull(range.start.line) ?: return@filter false
-                    callAt(line, range, receiverRequired = true)
+                    callAt(line, range, receiverRequired = !use.objectMemberAlias)
                 }
             }
         }
@@ -935,7 +2630,8 @@ object KotlinDraftAssist {
         KotlinCompilerPropertyAccess.READ -> KotlinDraftPropertyReferenceAccess.READ
         KotlinCompilerPropertyAccess.WRITE -> KotlinDraftPropertyReferenceAccess.WRITE
         KotlinCompilerPropertyAccess.READ_WRITE -> KotlinDraftPropertyReferenceAccess.READ_WRITE
-        KotlinCompilerPropertyAccess.UNSUPPORTED, null -> null
+        KotlinCompilerPropertyAccess.CALLABLE_REFERENCE -> KotlinDraftPropertyReferenceAccess.CALLABLE_REFERENCE
+        KotlinCompilerPropertyAccess.UNSUPPORTED, KotlinCompilerPropertyAccess.IMPORT, null -> null
     }
 
     private fun constructorPropertyDeclaration(
@@ -989,11 +2685,12 @@ object KotlinDraftAssist {
         val usage = usages.singleOrNull { it.targetId == target.id } ?: return null
         val declaration = compiler.declarations[target.id]?.takeIf { it.jvmOwner.isNotBlank() } ?: return null
         val owner = declaration.jvmOwner
+        val objectAlias = usage.objectMemberAlias && isOwnedObjectMember(compiler, target, declaration)
         val isCompanionFunction = target.kind == Symbol.Kind.FUNCTION && !declaration.isTopLevelFunction &&
             isOwnedCompanionFunction(overlay.providerSnapshot, compiler, target, declaration, allowJvmStatic)
         val (location, identity) = when (target.kind) {
             Symbol.Kind.CLASS -> {
-                if (!declaration.isTopLevelDeclaration || draftCallAt(overlay, usage.location) ||
+                if (!declaration.isTopLevelDeclaration || (!declaration.isValueClass && draftCallAt(overlay, usage.location)) ||
                     compiler.externalCallableUsages.any {
                         it.callableName == "<init>" && it.jvmOwner == owner && contains(it.location, path, point)
                     }
@@ -1011,18 +2708,20 @@ object KotlinDraftAssist {
             Symbol.Kind.FUNCTION -> {
                 if (declaration.jvmName.isBlank() || !declaration.jvmDescriptor.startsWith("(")) return null
                 if (!declaration.isTopLevelFunction &&
-                    (!(isCompanionFunction || isOwnedClassMember(compiler, target)) ||
-                        !draftCallAt(overlay, usage.location, receiverRequired = true))
+                    (!(objectAlias || isCompanionFunction || isOwnedClassMember(compiler, target, allowInternalFunction = true)) ||
+                        !draftCallAt(overlay, usage.location, receiverRequired = !objectAlias))
                 ) return null
                 target.location to callableIdentity(declaration)
             }
             Symbol.Kind.PROPERTY -> {
-                val kind = declaration.plainPropertyKind ?: return null
+                val kind = navigablePropertyKind(declaration) ?: return null
                 if (kind.isMutable &&
                     (usage.propertyAccess == null || usage.propertyAccess == KotlinCompilerPropertyAccess.UNSUPPORTED)
                 ) return null
-                if (!declaration.isTopLevelDeclaration &&
-                    (!isOwnedClassMember(compiler, target) || !draftPropertyReceiverAt(overlay, usage.location))
+                if (!declaration.isTopLevelDeclaration && !objectAlias &&
+                    (!isOwnedClassMember(compiler, target) ||
+                        (!declaration.isDelegatedProperty && usage.propertyAccess != KotlinCompilerPropertyAccess.CALLABLE_REFERENCE &&
+                            !draftPropertyReceiverAt(overlay, usage.location)))
                 ) return null
                 target.location to null
             }
@@ -1038,13 +2737,26 @@ object KotlinDraftAssist {
         val origin = if (savedDigest == null) KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_DRAFT
             else KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_SAVED
         val property = if (identity == null) KotlinDraftPropertyIdentity(
-            owner, target.name, declaration.jvmDescriptor, target.id.value, requireNotNull(declaration.plainPropertyKind),
+            owner, target.name, declaration.jvmDescriptor, target.id.value, requireNotNull(navigablePropertyKind(declaration)),
         ) else null
         return KotlinDraftAssistPayload.Definition(location, identity, savedDigest, origin, property,
             isReadWritePropertyAccess = usage.propertyAccess == KotlinCompilerPropertyAccess.READ_WRITE,
             isCompanionFunction = isCompanionFunction,
-            jvmStaticBridgeIdentity = if (isCompanionFunction) jvmStaticBridgeIdentity(declaration) else null)
+            jvmStaticBridgeIdentity = if (isCompanionFunction) jvmStaticBridgeIdentity(declaration) else null,
+            sourceName = target.name.takeIf {
+                target.kind == Symbol.Kind.FUNCTION && (declaration.isTopLevelFunction && declaration.hasJvmNameEffect ||
+                    declaration.isMangledInternalMember)
+            })
     }
+
+    private fun navigablePropertyKind(declaration: KotlinCompilerDeclarationEvidence): KotlinPlainPropertyKind? =
+        declaration.plainPropertyKind ?: when {
+            !declaration.isDelegatedProperty -> null
+            declaration.isTopLevelDeclaration && declaration.isMutableDelegatedProperty -> KotlinPlainPropertyKind.MUTABLE_TOP_LEVEL
+            declaration.isTopLevelDeclaration -> KotlinPlainPropertyKind.TOP_LEVEL
+            declaration.isMutableDelegatedProperty -> KotlinPlainPropertyKind.MUTABLE_MEMBER
+            else -> KotlinPlainPropertyKind.MEMBER
+        }
 
     private fun upstreamJavaDefinition(
         context: JavaBoundContext,
@@ -1091,7 +2803,7 @@ object KotlinDraftAssist {
         compiler: KotlinCompilerDiagnosticsResult.Available,
     ): KotlinDraftAssistPayload.Definition? {
         val identity = externalJavaCall(overlay, path, point, compiler) ?: return null
-        val target = MixedKotlinReadService.localDraftJavaStaticMethod(context, mixed, identity) ?: return null
+        val target = MixedKotlinReadService.localDraftJavaMethod(context, mixed, identity) ?: return null
         val source = context.snapshot.files.singleOrNull { it.path == target.path && it.languageId == "java" } ?: return null
         return KotlinDraftAssistPayload.Definition(target, identity, hash(listOf(source.content)),
             KotlinDraftDefinitionOrigin.LOCAL_JAVA_SAVED)
@@ -1123,10 +2835,30 @@ object KotlinDraftAssist {
         return constructor.takeIf { targets.size == 2 && type in targets }
     }
 
-    private fun isOwnedClassMember(compiler: KotlinCompilerDiagnosticsResult.Available, target: Symbol): Boolean {
+    private fun isOwnedClassMember(
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        target: Symbol,
+        allowInternalFunction: Boolean = false,
+    ): Boolean {
         val declaration = compiler.declarations[target.id] ?: return false
-        if (declaration.isCompanion || declaration.hasExtensionReceiver || declaration.jvmName != target.name) return false
+        if (declaration.isCompanion || declaration.hasExtensionReceiver ||
+            declaration.jvmName != target.name && !(allowInternalFunction && declaration.isMangledInternalMember)
+        ) return false
         val owner = localClassOwner(compiler, target.location.path, declaration.jvmOwner) ?: return false
+        val ownerRange = compiler.declarations[owner.id]?.declarationRange ?: return false
+        return target.location.range.start >= ownerRange.start && target.location.range.end <= ownerRange.end
+    }
+
+    private fun isOwnedObjectMember(
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        target: Symbol,
+        declaration: KotlinCompilerDeclarationEvidence,
+    ): Boolean {
+        if (declaration.hasExtensionReceiver || declaration.jvmName != target.name) return false
+        val owner = compiler.symbols?.symbols.orEmpty().singleOrNull {
+            it.kind == Symbol.Kind.OBJECT && it.location.path == target.location.path &&
+                compiler.declarations[it.id]?.jvmOwner == declaration.jvmOwner
+        } ?: return false
         val ownerRange = compiler.declarations[owner.id]?.declarationRange ?: return false
         return target.location.range.start >= ownerRange.start && target.location.range.end <= ownerRange.end
     }
@@ -1238,7 +2970,7 @@ object KotlinDraftAssist {
         refused("kotlin.draftDefinitionUnavailable", "The call has no compiler-proven declaration in the qualified Kotlin source set")
     private fun draftReferencesUnavailable() =
         refused("kotlin.draftReferencesUnavailable", "The position does not select a supported compiler-proven Kotlin declaration in the owning source set")
-    private fun shapeUnavailable() = refused("kotlin.draftShapeUnsupported", "The selected position has no supported Kotlin function or positional call")
+    private fun shapeUnavailable() = refused("kotlin.draftShapeUnsupported", "The selected position has no supported Kotlin function or call")
     private fun cancelled() = refused("intelligence.cancelled", "Interactive semantic query was cancelled")
     private fun refused(code: String, message: String) = KotlinDraftAssistResult.Refused(code, message)
 }

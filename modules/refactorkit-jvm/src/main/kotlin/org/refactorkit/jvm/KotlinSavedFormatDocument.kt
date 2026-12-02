@@ -9,6 +9,7 @@ import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.DiagnosticsGate
 import org.refactorkit.core.ExternalSemanticProcessManager
 import org.refactorkit.core.FileEdit
+import org.refactorkit.core.ImmutableEditorOverlay
 import org.refactorkit.core.OperationAuthorityLease
 import org.refactorkit.core.PatchPlan
 import org.refactorkit.core.PatchStatus
@@ -28,6 +29,7 @@ import org.refactorkit.core.owningBuildSourceRoots
 import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinSemanticToolchain
+import org.refactorkit.kotlin.KotlinStandaloneScriptQuery.FormatOutcome
 import org.refactorkit.kotlin.bridge.KotlinFormatAstProof
 import java.io.File
 import java.nio.file.Files
@@ -38,6 +40,8 @@ import java.util.UUID
 
 /** KtLint proposes layout in a disposable directory. A separate Kotlin parser proves preserved content. */
 object KotlinSavedFormatDocument {
+    const val DRAFT_CAPABILITY = "kotlinImmutableEditorOverlayFormat"
+    const val DRAFT_PROVIDER_ID = "kotlin-ktlint-draft-format-v1"
     const val PREVIEW_CAPABILITY = "kotlinSavedFormatDocument"
     const val REBIND_CAPABILITY = "kotlinSavedFormatDocumentLeaseRebind"
     const val APPLY_CAPABILITY = "kotlinSavedFormatDocumentVerifiedApply"
@@ -151,6 +155,73 @@ object KotlinSavedFormatDocument {
         ) to gate
     }
 
+    fun formatDraft(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        path: Path,
+        formatterJar: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): KotlinDraftAssistResult {
+        val selected = overlay.documents.singleOrNull()?.takeIf { it.path == path }
+        val source = overlay.providerSnapshot.files.singleOrNull { it.path == path && it.languageId == "kotlin" }
+        val owners = context.snapshot.owningBuildSourceRoots(path)
+        if (selected == null || source == null || !path.toString().endsWith(".kt") ||
+            owners.map { it.root.normalize() }.distinct().size != 1 ||
+            owners.any { it.generated || it.modelStatus != BuildModelStatus.AVAILABLE } ||
+            '\r' in source.content || source.content.toByteArray(Charsets.UTF_8).size > MAX_SOURCE_BYTES
+        ) return KotlinDraftAssistResult.Refused(
+            "kotlin.formatDocumentSourceUnsupported", "Format Document requires one bounded LF Kotlin buffer in a non-generated source root",
+        )
+        val style = style(context.snapshot, path) ?: return KotlinDraftAssistResult.Refused(
+            "kotlin.formatDocumentStyleUnsupported", "Provide one captured ancestor .editorconfig with a supported Kotlin layout",
+        )
+        if (!verifiedFormatter(formatterJar)) return KotlinDraftAssistResult.Refused(
+            "kotlin.formatDocumentFormatterUnverified", "Provide the qualified KtLint 1.5.0 JAR with the expected SHA-256",
+        )
+        context.authority.requireCurrent()
+        val formatted = try {
+            format(source.content, style, formatterJar, toolchain, cancellation)
+        } catch (failure: FormatRefusal) {
+            return KotlinDraftAssistResult.Refused(failure.code, failure.message.orEmpty())
+        }
+        context.authority.requireCurrent()
+        if (style(context.snapshot, path) != style || !verifiedFormatter(formatterJar))
+            return KotlinDraftAssistResult.Refused("kotlin.formatDocumentEvidenceChanged", "The Kotlin style or formatter changed during formatting")
+        val provenance = hash(listOf(context.view.contextHash, overlay.overlayHash, style.digest, FORMATTER_SHA256,
+            hash(formatted.toByteArray(Charsets.UTF_8))).joinToString("\u0000").toByteArray(Charsets.UTF_8))
+        return KotlinDraftAssistResult.Ready(KotlinDraftAssistPayload.Format(path, formatted), provenance, null)
+    }
+
+    fun formatScript(
+        snapshot: ProjectSnapshot,
+        path: Path,
+        source: String,
+        formatterJar: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): FormatOutcome {
+        if ('\r' in source) return FormatOutcome.Refused(
+            "kotlin.formatDocumentSourceUnsupported", "Script formatting requires LF line endings",
+        )
+        val style = style(snapshot, path, script = true) ?: return FormatOutcome.Refused(
+            "kotlin.formatDocumentStyleUnsupported", "Provide one captured ancestor .editorconfig with a supported Kotlin script layout",
+        )
+        if (!verifiedFormatter(formatterJar)) return FormatOutcome.Refused(
+            "kotlin.formatDocumentFormatterUnverified", "Provide the qualified KtLint 1.5.0 JAR with the expected SHA-256",
+        )
+        val formatted = try {
+            format(source, style, formatterJar, toolchain, cancellation, script = true)
+        } catch (failure: FormatRefusal) {
+            return FormatOutcome.Refused(failure.code, failure.message.orEmpty())
+        }
+        if (style(snapshot, path, script = true) != style || !verifiedFormatter(formatterJar)) return FormatOutcome.Refused(
+            "kotlin.formatDocumentEvidenceChanged", "The Kotlin style or formatter changed during formatting",
+        )
+        return FormatOutcome.Verified(formatted, hash(listOf(style.digest, FORMATTER_SHA256,
+            hash(formatted.toByteArray(Charsets.UTF_8))).joinToString("\u0000").toByteArray(Charsets.UTF_8)))
+    }
+
     private data class Compilation(
         val compiler: KotlinCompilerDiagnosticsResult.Available,
         val testEvidence: MixedKotlinJavaEvidence?,
@@ -162,7 +233,7 @@ object KotlinSavedFormatDocument {
 
     private data class Style(val path: Path, val digest: String, val indentSize: Int, val finalNewline: Boolean)
 
-    private fun style(snapshot: ProjectSnapshot, path: Path): Style? {
+    private fun style(snapshot: ProjectSnapshot, path: Path, script: Boolean = false): Style? {
         val root = snapshot.workspace.root.toAbsolutePath().normalize()
         val directory = root.resolve(path).normalize().parent
         val file = generateSequence(directory) { it.parent }.takeWhile { it.startsWith(root) }
@@ -179,11 +250,12 @@ object KotlinSavedFormatDocument {
         val content = bytes.toString(Charsets.UTF_8)
         if (!content.toByteArray(Charsets.UTF_8).contentEquals(bytes)) return null
         val settings = mutableMapOf<String, String>()
+        val sections = if (script) setOf("[*.kts]", "[*.{kt,kts}]") else setOf("[*.kt]", "[*.{kt,kts}]")
         var inKotlinSection = false
         for (line in content.lineSequence().map(String::trim)) {
             if (line.isEmpty() || line.startsWith('#') || line.startsWith(';')) continue
             if (!inKotlinSection && line == "root = true") continue
-            if (!inKotlinSection && line == "[*.kt]") {
+            if (!inKotlinSection && line in sections) {
                 inKotlinSection = true
                 continue
             }
@@ -208,17 +280,19 @@ object KotlinSavedFormatDocument {
         formatter: Path,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
+        script: Boolean = false,
     ): String {
+        val extension = if (script) "kts" else "kt"
         val scratch = Files.createTempDirectory("rk-kotlin-format-")
         try {
-            val input = scratch.resolve("before.kt")
-            val document = scratch.resolve("document.kt")
+            val input = scratch.resolve("before.$extension")
+            val document = scratch.resolve("document.$extension")
             val snapshotJar = scratch.resolve("ktlint.jar")
             Files.writeString(input, source)
             Files.writeString(document, source)
             Files.writeString(scratch.resolve(".editorconfig"), buildString {
                 appendLine("root = true")
-                appendLine("[*.kt]")
+                appendLine("[*.$extension]")
                 appendLine("ktlint_code_style = ktlint_official")
                 appendLine("indent_style = space")
                 appendLine("indent_size = ${style.indentSize}")
@@ -245,7 +319,7 @@ object KotlinSavedFormatDocument {
             if (!verifiedFormatter(snapshotJar)) throw FormatRefusal(
                 "kotlin.formatDocumentFormatterUnverified", "The copied KtLint JAR does not match the expected checksum",
             )
-            if (run(toolchain, scratch, listOf("-jar", snapshotJar.toString(), "--format", "document.kt"), cancellation) == null) {
+            if (run(toolchain, scratch, listOf("-jar", snapshotJar.toString(), "--format", document.fileName.toString()), cancellation) == null) {
                 throw FormatRefusal("kotlin.formatDocumentFormatterFailed", "KtLint could not format the isolated Kotlin file")
             }
             if (!Files.isRegularFile(document, LinkOption.NOFOLLOW_LINKS) ||
@@ -254,7 +328,8 @@ object KotlinSavedFormatDocument {
             val parser = KotlinFormatAstProof::class.java
             val bridge = Path.of(parser.protectionDomain.codeSource.location.toURI())
             val parserClasspath = (listOf(bridge) + toolchain.compilerClasspath).distinct().joinToString(File.pathSeparator)
-            if (run(toolchain, scratch, listOf("-cp", parserClasspath, parser.name), cancellation)?.trim() != "verified") {
+            val parserArgs = listOf("-cp", parserClasspath, parser.name) + if (script) listOf("--script") else emptyList()
+            if (run(toolchain, scratch, parserArgs, cancellation)?.trim() != "verified") {
                 throw FormatRefusal("kotlin.formatDocumentContentChanged", "Kotlin parser could not prove identical structure, comments and literals")
             }
             return Files.readString(document)

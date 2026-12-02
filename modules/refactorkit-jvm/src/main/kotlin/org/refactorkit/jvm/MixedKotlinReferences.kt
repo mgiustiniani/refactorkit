@@ -17,6 +17,8 @@ import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.java.JdtJavaSemanticEvidence
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
+import org.refactorkit.kotlin.KotlinPlainPropertyKind
+import org.refactorkit.kotlin.KotlinCompilerPropertyAccess
 import org.refactorkit.kotlin.KotlinSemanticToolchain
 import org.refactorkit.kotlin.KotlinDeclarationVisibility
 import java.io.InputStream
@@ -43,6 +45,9 @@ data class MixedKotlinReferenceResult(
     val property: KotlinSavedUpstreamProperty? = null,
     val propertyAccesses: Map<SourceLocation, KotlinSavedPropertyAccess> = emptyMap(),
     val refusal: KotlinUpstreamDefinition.Refused? = null,
+    val objectAliasPropertyAccesses: Map<SourceLocation, KotlinCompilerPropertyAccess>? = null,
+    val downstreamMainScopes: List<KotlinDownstreamReferenceGraphScope> = emptyList(),
+    val testMainDeclarationAnalyzed: Boolean = false,
 )
 
 /** Reuse only compiler-resolved locations and require binary origin before adding a Java consumer. */
@@ -82,10 +87,31 @@ object MixedKotlinReferences {
             cursor.range.start >= location.range.start && cursor.range.start < location.range.end
         val selectedUses = compiler.usages.filter { contains(it.location) }.map { it.targetId }.toSet()
         val target = compiler.symbols?.symbols.orEmpty().singleOrNull { it.id in selectedUses || contains(it.location) }
-            ?: return null
-        val kotlinUses = compiler.usages.filter { it.targetId == target.id }.map { it.location }
+            ?: return evidence.testMainReferences
+        val targetUses = compiler.usages.filter {
+            it.targetId == target.id && it.propertyAccess != KotlinCompilerPropertyAccess.IMPORT
+        }
+        val kotlinUses = targetUses.map { it.location }
+        if (target.kind == Symbol.Kind.PROPERTY && targetUses.any { it.objectMemberAlias } &&
+            compiler.declarations[target.id]?.plainPropertyKind == KotlinPlainPropertyKind.MUTABLE_MEMBER
+        ) {
+            val accesses = buildMap {
+                for (use in targetUses) {
+                    when (val access = use.propertyAccess) {
+                        KotlinCompilerPropertyAccess.READ, KotlinCompilerPropertyAccess.WRITE,
+                        KotlinCompilerPropertyAccess.READ_WRITE -> put(use.location, access)
+                        else -> Unit
+                    }
+                }
+            }
+            return MixedKotlinReferenceResult(target.location, kotlinUses.distinct(),
+                sameModuleKotlinTestsAnalyzed = false, objectAliasPropertyAccesses = accesses)
+        }
         if (evidence.testMainClasses != null) {
-            if (target.kind != Symbol.Kind.FUNCTION) return null
+            val declaration = compiler.declarations[target.id]
+            val property = target.kind == Symbol.Kind.PROPERTY &&
+                (declaration?.isDelegatedProperty == true || declaration?.plainPropertyKind != null)
+            if (target.kind != Symbol.Kind.FUNCTION && !property) return null
             return MixedKotlinReferenceResult(target.location, kotlinUses.distinct(), sameModuleKotlinTestsAnalyzed = false)
         }
         if (target.kind == Symbol.Kind.PROPERTY && contains(target.location)) {
@@ -104,21 +130,55 @@ object MixedKotlinReferences {
         }
         val javaUses = javaConsumers(context, target, compiler, evidence.kotlinBinaries, cancellation)
         val tests = testConsumers(target, compiler, evidence.testReferenceEvidence)
-        val downstream = compiler.declarations[target.id]?.takeIf {
+        val typeIdentity = compiler.declarations[target.id]?.takeIf {
             target.kind == Symbol.Kind.CLASS && contains(target.location) && it.isTopLevelDeclaration &&
                 it.visibility == KotlinDeclarationVisibility.PUBLIC && it.jvmIdentity == it.jvmOwner
         }?.let { declaration ->
             val owner = declaration.jvmOwner
-            val identity = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.TYPE, owner, "", "L${owner.replace('.', '/')};")
-            KotlinDownstreamPublicTypeRename.prove(context, context.snapshot, target.location.path, identity, toolchain, cancellation)
-                ?.takeIf { it.bindings.declaration == target.location }
+            JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.TYPE, owner, "", "L${owner.replace('.', '/')};")
         }
+        val graph = typeIdentity?.let {
+            KotlinDownstreamPublicTypeRename.graphTypeReferences(context, target.location.path, it, toolchain, cancellation)
+                ?.takeIf { proof -> proof.declaration == target.location }
+        }
+        val downstream = if (graph == null) typeIdentity?.let {
+            KotlinDownstreamPublicTypeRename.prove(context, context.snapshot, target.location.path, it, toolchain, cancellation)
+                ?.takeIf { proof -> proof.bindings.declaration == target.location }
+        } else null
+        val dependentUses = graph?.uses ?: downstream?.bindings?.locations.orEmpty()
         return MixedKotlinReferenceResult(
             target.location,
-            (kotlinUses + javaUses + tests.orEmpty() + downstream?.bindings?.locations.orEmpty().filterNot { it == target.location }).distinct(),
+            (kotlinUses + javaUses + tests.orEmpty() + dependentUses.filterNot { it == target.location }).distinct(),
             tests != null,
             downstream?.scope,
+            downstreamMainScopes = graph?.scopes.orEmpty(),
         )
+    }
+
+    internal fun fromOwnedTest(
+        declaration: SourceLocation,
+        production: KotlinCompilerDiagnosticsResult.Available,
+        tests: KotlinTestReferenceEvidence,
+    ): MixedKotlinReferenceResult? {
+        val symbols = production.symbols?.symbols ?: return null
+        val target = symbols.singleOrNull { it.location == declaration && it.kind != Symbol.Kind.CONSTRUCTOR }
+            ?: return null
+        val binding = production.declarations[target.id] ?: return null
+        val testUses = testConsumers(target, production, tests) ?: return null
+        val ids = if (target.kind == Symbol.Kind.CLASS) {
+            symbols.filter { symbol ->
+                symbol.kind == Symbol.Kind.CONSTRUCTOR &&
+                    production.declarations[symbol.id]?.jvmOwner == binding.jvmOwner
+            }.mapTo(mutableSetOf(target.id)) { it.id }
+        } else setOf(target.id)
+        val mainUses = production.usages.filter {
+            it.targetId in ids && it.propertyAccess != KotlinCompilerPropertyAccess.IMPORT
+        }.map { it.location }
+        val callableReferences = production.callableReferences.orEmpty().filter {
+            it.targetId in ids
+        }.map { it.location }
+        return MixedKotlinReferenceResult(declaration, (mainUses + callableReferences + testUses).distinct(),
+            sameModuleKotlinTestsAnalyzed = true, testMainDeclarationAnalyzed = true)
     }
 
     private fun testConsumers(
@@ -126,14 +186,31 @@ object MixedKotlinReferences {
         compiler: KotlinCompilerDiagnosticsResult.Available,
         evidence: KotlinTestReferenceEvidence?,
     ): List<SourceLocation>? {
-        if (target.kind != Symbol.Kind.FUNCTION || evidence == null) return null
+        evidence ?: return null
         val declaration = compiler.declarations[target.id] ?: return null
-        if (declaration.visibility != KotlinDeclarationVisibility.PUBLIC ||
-            declaration.jvmOwner !in evidence.mainKotlinClasses ||
-            declaration.jvmName.isEmpty() || declaration.jvmDescriptor.isEmpty()
-        ) return null
-        return evidence.calls.filter { it.jvmOwner == declaration.jvmOwner &&
-            it.callableName == declaration.jvmName && it.jvmDescriptor == declaration.jvmDescriptor }.map { it.location }
+        if (declaration.jvmOwner !in evidence.mainKotlinClasses) return null
+        val internalFriend = declaration.visibility == KotlinDeclarationVisibility.INTERNAL && evidence.usesMainFriend
+        if (!internalFriend && declaration.visibility != KotlinDeclarationVisibility.PUBLIC) return null
+        val owner = declaration.jvmOwner
+        fun calls(name: String, descriptor: String) = evidence.calls.filter {
+            it.jvmOwner == owner && it.callableName == name && it.jvmDescriptor == descriptor
+        }.map { it.location }
+        return when (target.kind) {
+            Symbol.Kind.FUNCTION -> if (declaration.jvmName.isNotEmpty() && declaration.jvmDescriptor.isNotEmpty()) {
+                calls(declaration.jvmName, declaration.jvmDescriptor)
+            } else null
+            Symbol.Kind.CLASS, Symbol.Kind.INTERFACE, Symbol.Kind.OBJECT ->
+                if (internalFriend && declaration.jvmIdentity == owner && !declaration.isValueClass) {
+                    val types = evidence.types.filter { it.jvmBinaryName == owner }.map { it.location }
+                    val constructors = evidence.calls.filter { it.jvmOwner == owner && it.callableName == "<init>" }
+                        .map { it.location }
+                    (types + constructors).distinct()
+                } else null
+            Symbol.Kind.PROPERTY -> if (internalFriend && declaration.plainPropertyKind == KotlinPlainPropertyKind.TOP_LEVEL) {
+                calls(KotlinTestSourceReads.topLevelGetterName(target.name), "()${declaration.jvmDescriptor}")
+            } else null
+            else -> null
+        }
     }
 
     private fun javaConsumers(

@@ -282,16 +282,67 @@ class KotlinStandaloneScriptSteps {
         val prefixScript = completed.replace("render(seed, 1)", "ren(seed, 1)")
         Files.writeString(root.resolve("Demo.kts"), completed)
         Files.writeString(root.resolve("Completion.kts"), prefixScript)
+        val named = completed.replace("render(seed, 1)", "render(add = 1, value = seed)")
+        Files.writeString(root.resolve("Named.kts"), named)
+        val lambda = completed.replace("render(seed, 1)", "only { it + 1 }")
+            .replace("fun render(value: Int, add: Int): Int = value + add", "fun only(body: (Int) -> Int): Int = body(41)")
+        Files.writeString(root.resolve("Lambda.kts"), lambda)
+        val lambdaPrefix = lambda.replace("only { it + 1 }", "onl { it + 1 }")
+        Files.writeString(root.resolve("LambdaPrefix.kts"), lambdaPrefix)
+        val open = completed.replace("render(seed, 1)", "single(seed, // keep this comment")
+            .replace("fun render(value: Int, add: Int): Int = value + add", "fun single(value: Int, add: Int): Int = value + add")
+        Files.writeString(root.resolve("Open.kts"), open)
+        val overloaded = open.replace("fun render(text: String, count: Int): Int = text.length * count",
+            "fun single(text: String, suffix: String): Int = (text + suffix).length")
+        Files.writeString(root.resolve("Overloaded.kts"), overloaded)
+        val closed = overloaded.replace("single(seed, // keep this comment", "single(seed, )")
+        Files.writeString(root.resolve("Closed.kts"), closed)
+        val member = completed.replace("fun render(value: Int, add: Int): Int = value + add",
+            "class Writer { fun format(value: Int, add: Int): Int = value + add }")
+            .replace("render(seed, 1)", "Writer().format(seed, )")
+        Files.writeString(root.resolve("Member.kts"), member)
+        val variadic = completed.replace("fun render(value: Int, add: Int): Int = value + add",
+            "fun render(value: Int, vararg add: Int): Int = value + add.sum()")
+            .replace("render(seed, 1)", "render(seed, 1, )")
+        Files.writeString(root.resolve("Variadic.kts"), variadic)
+        val qualified = completed.replace("fun render(value: Int, add: Int): Int = value + add",
+            "class Printer { fun format(value: Int, add: Int): Int = value + add }")
+            .replace("render(seed, 1)", "Printer().form(add = 1, value = seed)")
+        Files.writeString(root.resolve("Qualified.kts"), qualified)
+        val qualifiedOpen = qualified.replace("form(add = 1, value = seed)", "form(add = 1, value = seed // keep")
+        Files.writeString(root.resolve("QualifiedOpen.kts"), qualifiedOpen)
+        val constructor = completed.replace("fun render(value: Int, add: Int): Int = value + add",
+            "class Ticket(val value: Int, val add: Int)")
+            .replace("val result: Int = /* 😀 */ render(seed, 1)", "val result = /* 😀 */ Tick(seed, 1).value")
+        Files.writeString(root.resolve("Constructor.kts"), constructor)
+        val property = completed.replace("fun render(value: Int, add: Int): Int = value + add",
+            "class Box(val amount: Int)")
+            .replace("render(seed, 1)", "Box(41).am /* keep */")
+        Files.writeString(root.resolve("Property.kts"), property)
+        val emptyReceiver = property.replace(".am /* keep */", ". /* keep */")
+        Files.writeString(root.resolve("EmptyReceiver.kts"), emptyReceiver)
+        val argument = completed.replace("render(seed, 1)", "render(seed, ad)")
+        Files.writeString(root.resolve("Argument.kts"), argument)
+        val emptyArgument = argument.replace("render(seed, ad)", "render(seed, )")
+        Files.writeString(root.resolve("EmptyArgument.kts"), emptyArgument)
+        val alternatives = completed.replace("render(seed, 1)", "option(tag = \"x\", value = )")
+            .replace("fun render(value: Int, add: Int): Int = value + add",
+                "fun option(value: Int, tag: String): Int = value + tag.length")
+            .replace("fun render(text: String, count: Int): Int = text.length * count",
+                "fun option(tag: String, value: String): Int = tag.length + value.length")
+        Files.writeString(root.resolve("Alternatives.kts"), alternatives)
         DaemonSession().use { daemon ->
             val snapshot = daemon.dispatch("project.open", buildJsonObject {
                 put("root", root.toString()); put("resolveDependencies", false)
             }).jsonObject.getValue("snapshotHash")
-            fun assist(kind: String, path: String, base: String, draft: String? = null, stale: Boolean = false): JsonObject {
+            fun assist(kind: String, path: String, base: String, draft: String? = null, stale: Boolean = false, token: String? = null, includeOverloads: Boolean = false): JsonObject {
                 val line = (draft ?: base).lineSequence().elementAt(5)
-                val column = if (kind == "completion") line.indexOf("ren") + 3 else line.lastIndexOf('1')
+                val column = if (token != null) line.indexOf(token)
+                    else if (kind == "completion") line.indexOf("ren") + 3 else line.lastIndexOf('1')
                 return daemon.dispatch("kotlin.script.query", buildJsonObject {
                     put("requestId", "$kind-${draft != null}-$stale"); put("kind", kind); put("host", "standalone"); put("path", path)
                     put("expectedSnapshotHash", snapshot); put("toolchain", toolchain); put("position", position(5, column))
+                    if (includeOverloads) put("includeOverloads", true)
                     if (draft != null) {
                         val buffer = ImmutableEditorOverlayDocument(Path.of(path), 12, draft)
                         put("expectedBaseContentSha256", hash(base)); put("expectedDocumentSha256", hash(draft))
@@ -318,6 +369,25 @@ class KotlinStandaloneScriptSteps {
                 "stale" to assist("completion", "Completion.kts", prefixScript, prefixDraft, stale = true),
                 "signature-saved" to assist("signatureHelp", "Demo.kts", completed),
                 "signature-draft" to assist("signatureHelp", "Demo.kts", completed, completedDraft),
+                "named-first" to assist("signatureHelp", "Named.kts", named, token = "add ="),
+                "named-second" to assist("signatureHelp", "Named.kts", named, token = "value ="),
+                "named-definition" to assist("definition", "Named.kts", named, token = "add ="),
+                "signature-lambda" to assist("signatureHelp", "Lambda.kts", lambda, token = "it +"),
+                "completion-lambda" to assist("completion", "LambdaPrefix.kts", lambdaPrefix, token = " { it"),
+                "signature-open" to assist("signatureHelp", "Open.kts", open, token = "// keep"),
+                "signature-overloaded" to assist("signatureHelp", "Overloaded.kts", overloaded, token = "// keep"),
+                "signature-closed-slot" to assist("signatureHelp", "Closed.kts", closed, token = ")"),
+                "signature-member-slot" to assist("signatureHelp", "Member.kts", member, token = " )"),
+                "signature-vararg-slot" to assist("signatureHelp", "Variadic.kts", variadic, token = " )"),
+                "completion-qualified" to assist("completion", "Qualified.kts", qualified, token = "(add ="),
+                "completion-open-qualified" to assist("completion", "QualifiedOpen.kts", qualifiedOpen, token = "(add ="),
+                "completion-constructor" to assist("completion", "Constructor.kts", constructor, token = "(seed, 1)"),
+                "completion-property" to assist("completion", "Property.kts", property, token = " /* keep"),
+                "completion-empty-receiver" to assist("completion", "EmptyReceiver.kts", emptyReceiver, token = " /* keep"),
+                "completion-argument" to assist("completion", "Argument.kts", argument, token = ")"),
+                "completion-empty-argument" to assist("completion", "EmptyArgument.kts", emptyArgument, token = ")"),
+                "signature-alternatives" to assist("signatureHelp", "Alternatives.kts", alternatives,
+                    token = ")", includeOverloads = true),
             )
         }
     }
@@ -346,6 +416,59 @@ class KotlinStandaloneScriptSteps {
                 expected.substring(bounds.getValue("labelStart").toString().toInt(), bounds.getValue("labelEnd").toString().toInt())
             })
         }
+        assertEquals(JsonPrimitive(1), ready("named-first")["activeParameter"])
+        assertEquals(JsonPrimitive(0), ready("named-second")["activeParameter"])
+        assertEquals(JsonPrimitive(0), ready("signature-lambda")["activeParameter"])
+        assertEquals(JsonPrimitive(1), ready("signature-open")["activeParameter"])
+        val alternatives = ready("signature-alternatives")
+        assertEquals(listOf(JsonPrimitive(0), JsonPrimitive(1)),
+            alternatives.getValue("signatures").jsonArray.map { it.jsonObject["activeParameter"] })
+        assertEquals(JsonPrimitive(0), alternatives["activeParameter"])
+        assertEquals(JsonPrimitive(1), ready("signature-closed-slot")["activeParameter"])
+        assertEquals(JsonPrimitive(1), ready("signature-member-slot")["activeParameter"])
+        val qualified = ready("completion-qualified").getValue("items").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("format"), qualified["insertText"])
+        assertEquals(JsonPrimitive("fun format(value: kotlin.Int, add: kotlin.Int): kotlin.Int"), qualified["detail"])
+        val openQualified = ready("completion-open-qualified").getValue("items").jsonArray.single().jsonObject
+        assertEquals(qualified, openQualified)
+        val constructor = ready("completion-constructor").getValue("items").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("Ticket"), constructor["insertText"])
+        assertEquals(JsonPrimitive("constructor"), constructor["symbolKind"])
+        assertEquals(JsonPrimitive("Ticket(value: kotlin.Int, add: kotlin.Int)"), constructor["detail"])
+        val property = ready("completion-property").getValue("items").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("amount"), property["insertText"])
+        assertEquals(JsonPrimitive("property"), property["symbolKind"])
+        assertEquals(JsonPrimitive("val amount: kotlin.Int"), property["detail"])
+        val emptyReceiver = ready("completion-empty-receiver").getValue("items").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("amount"), emptyReceiver["insertText"])
+        val zero = emptyReceiver.getValue("replacementRange").jsonObject
+        assertEquals(zero["start"], zero["end"])
+        val argument = ready("completion-argument").getValue("items").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("add = "), argument["insertText"])
+        assertEquals(JsonPrimitive("parameter"), argument["symbolKind"])
+        assertEquals(JsonPrimitive("add: kotlin.Int"), argument["detail"])
+        val emptyArgument = ready("completion-empty-argument").getValue("items").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("add = "), emptyArgument["insertText"])
+        val emptyRange = emptyArgument.getValue("replacementRange").jsonObject
+        assertEquals(emptyRange["start"], emptyRange["end"])
+        val variadic = ready("signature-vararg-slot")
+        assertEquals(JsonPrimitive(1), variadic["activeParameter"])
+        assertEquals(JsonPrimitive("fun render(value: kotlin.Int, vararg add: kotlin.Int): kotlin.Int"),
+            variadic.getValue("signatures").jsonArray.single().jsonObject["label"])
+        val overload = ready("signature-overloaded")
+        assertEquals(JsonPrimitive(1), overload["activeParameter"])
+        assertEquals(JsonPrimitive("fun single(value: kotlin.Int, add: kotlin.Int): kotlin.Int"),
+            overload.getValue("signatures").jsonArray.single().jsonObject["label"])
+        val lambdaCompletion = ready("completion-lambda").getValue("items").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("only"), lambdaCompletion["insertText"])
+        val lambdaRange = lambdaCompletion.getValue("replacementRange").jsonObject
+        val start = valid.lineSequence().elementAt(5).indexOf("render")
+        assertEquals(position(5, start), lambdaRange["start"])
+        assertEquals(position(5, start + 3), lambdaRange["end"])
+        val destination = ready("named-definition").getValue("locations").jsonArray.single().jsonObject
+        val declaration = valid.lineSequence().elementAt(2)
+        assertEquals(JsonPrimitive("Named.kts"), destination["path"])
+        assertEquals(position(2, declaration.indexOf("add")), destination.getValue("range").jsonObject["start"])
         assertEquals(JsonPrimitive("kotlin.scriptOverlayStale"), draftReads["stale"]?.get("error")?.jsonObject?.get("code"))
         assertEquals(valid, Files.readString(root.resolve("Demo.kts")))
         assertFalse(Files.exists(root.resolve("body-executed")))
@@ -359,6 +482,10 @@ class KotlinStandaloneScriptSteps {
             val other = answer("x")
             val alias: (Int) -> Int = ::answer
             fun unused(): Int = 0
+            data class Owner(var count: Int)
+            val owner = Owner(count = 7)
+            val current = /* 😀 */ owner.count
+            val property = owner::count
         """.trimIndent() + "\n"
         Files.writeString(root.resolve(path), valid)
         Files.writeString(root.resolve("Peer.kts"), "fun answer(value: Int) = value\nval decoy = answer(41)\n")
@@ -396,12 +523,14 @@ class KotlinStandaloneScriptSteps {
                 "draft" to query(call, true, draft = true),
                 "capped" to query(call, false, limit = 1),
                 "empty" to query(position(8, 4), false),
+                "constructor-property" to query(position(9, valid.lineSequence().elementAt(9).indexOf("count")), false),
+                "argument-label" to query(position(10, valid.lineSequence().elementAt(10).indexOf("count")), false),
                 "callable-reference" to query(position(7, valid.lineSequence().elementAt(7).indexOf("answer")), false),
             )
         }
     }
 
-    @Then("script usages attest only direct same-script calls without evaluation")
+    @Then("script usages attest same-script calls and callable references without evaluation")
     fun attestScriptUsages() {
         fun ready(key: String) = draftReads.getValue(key).also {
             assertEquals(JsonPrimitive("ready"), it["status"], it.toString())
@@ -412,22 +541,36 @@ class KotlinStandaloneScriptSteps {
         val draft = ready("draft")
         val capped = ready("capped")
         val empty = ready("empty")
-        fun reference(row: Int, source: String) = buildJsonObject {
+        val callable = ready("callable-reference")
+        fun reference(row: Int, source: String, callableReference: Boolean = false) = buildJsonObject {
             val column = source.lineSequence().elementAt(row).indexOf("answer")
             put("path", "Demo.kts")
+            if (callableReference) put("accessKind", "callable-reference")
             put("range", buildJsonObject { put("start", position(row, column)); put("end", position(row, column + 6)) })
         }
-        assertEquals(listOf(reference(3, valid), reference(5, valid)), saved.getValue("references").jsonArray.map { it.jsonObject })
-        assertEquals(listOf(reference(0, draftText), reference(3, draftText)), draft.getValue("references").jsonArray.map { it.jsonObject })
+        assertEquals(listOf(reference(3, valid), reference(5, valid), reference(7, valid, true)), saved.getValue("references").jsonArray.map { it.jsonObject })
+        assertEquals(listOf(reference(0, draftText), reference(3, draftText), reference(7, draftText, true)), draft.getValue("references").jsonArray.map { it.jsonObject })
         assertEquals(buildJsonObject { put("Demo.kts", hash(valid)) }, saved["referenceContentSha256"])
         assertEquals(buildJsonObject { put("Demo.kts", hash(draftText)) }, draft["referenceContentSha256"])
-        assertEquals(JsonPrimitive(2), capped["total"])
+        assertEquals(JsonPrimitive(3), capped["total"])
         assertEquals(JsonPrimitive(1), capped["returned"])
         assertEquals(JsonPrimitive(true), capped["truncated"])
         assertEquals(buildJsonObject {}, empty["referenceContentSha256"])
         assertEquals(0, empty.getValue("references").jsonArray.size)
+        assertEquals(JsonPrimitive(true), callable["includesCallableReferences"])
+        assertEquals(listOf(reference(3, valid), reference(5, valid), reference(7, valid, true)),
+            callable.getValue("references").jsonArray.map { it.jsonObject })
+        val property = draftReads.getValue("constructor-property")
+        assertEquals(JsonPrimitive("ready"), property["status"], property.toString())
+        assertEquals(JsonPrimitive("same-script-kotlin-property-accesses"), property["coverage"])
+        val locations = property.getValue("references").jsonArray.map { it.jsonObject }
+        assertEquals(listOf(JsonPrimitive("callable-reference")), locations.mapNotNull { it["accessKind"] })
+        val offsets = listOf(11, 12).map { line ->
+            position(line, valid.lineSequence().elementAt(line).indexOf("count"))
+        }
+        assertEquals(offsets, locations.map { it.getValue("range").jsonObject["start"] })
         assertEquals(JsonPrimitive("kotlin.scriptReferencesUnavailable"),
-            draftReads["callable-reference"]?.get("error")?.jsonObject?.get("code"))
+            draftReads.getValue("argument-label")["error"]?.jsonObject?.get("code"))
         assertEquals(valid, Files.readString(root.resolve("Demo.kts")))
         assertFalse(Files.exists(root.resolve("body-executed")))
     }
@@ -440,6 +583,10 @@ class KotlinStandaloneScriptSteps {
             fun entry(): Int = /* 😀 */ answer(41) + answer(21) + answer("x")
             fun second(): Int = answer(3)
             fun opaque(): () -> Int = { answer(5) }
+            object Owner { fun method(): Int = 7 }
+            object Other { fun method(): Int = 9 }
+            fun memberEntry(): Int = /* 😀 */ Owner.method()
+            val bound: () -> Int = Owner::method
         """.trimIndent() + "\n"
         draftText = valid.replace("answer(21)", "answer(\"y\")")
         Files.writeString(root.resolve(path), valid)
@@ -476,6 +623,8 @@ class KotlinStandaloneScriptSteps {
                 "draft-in" to query("incoming", call, draftText),
                 "draft-out" to query("outgoing", call, draftText),
                 "truncated" to query("incoming", declaration, limit = 1),
+                "member-in" to query("incoming", position(11, valid.lineSequence().elementAt(11).indexOf("method"))),
+                "member-out" to query("outgoing", position(11, 4)),
             )
         }
     }
@@ -505,6 +654,17 @@ class KotlinStandaloneScriptSteps {
             assertEquals(JsonPrimitive("helper"), callee.getValue("method").jsonObject["name"])
             assertEquals(2, callee.getValue("callSites").jsonArray.size)
         }
+        val incomingMember = ready("member-in")
+        val outgoingMember = ready("member-out")
+        val caller = incomingMember.getValue("items").jsonArray.single().jsonObject
+        val callee = outgoingMember.getValue("items").jsonArray.single().jsonObject
+        assertEquals(outgoingMember["root"], caller["method"])
+        assertEquals(incomingMember["root"], callee["method"])
+        assertEquals(JsonPrimitive("method"), callee.getValue("method").jsonObject["name"])
+        val ownerColumn = valid.lineSequence().elementAt(9).indexOf("method")
+        val nameRange = callee.getValue("method").jsonObject.getValue("location").jsonObject.getValue("range").jsonObject
+        assertEquals(position(9, ownerColumn), nameRange["start"])
+        assertEquals(caller.getValue("callSites").jsonArray.single(), callee.getValue("callSites").jsonArray.single())
         val limited = ready("truncated")
         assertEquals(JsonPrimitive(false), limited["scopeComplete"])
         assertEquals(JsonPrimitive(2), limited["total"])
@@ -524,6 +684,10 @@ class KotlinStandaloneScriptSteps {
             abstract class Abstract : Root
             class Concrete : Abstract()
             interface Isolated
+            class Owner { interface Socket; class Actual : Socket; object Shared : Socket }
+            class Decoy { interface Socket; class Actual : Socket }
+            val nested: Owner.Socket = /* 😀 */ Owner.Actual()
+            val singleton: Owner.Socket = /* 😀 */ Owner.Shared
         """.trimIndent() + "\n"
         draftText = valid.replace("class Leaf : Branch", "class Leaf : Root")
         Files.writeString(root.resolve(path), valid)
@@ -562,6 +726,9 @@ class KotlinStandaloneScriptSteps {
                 "class-supers" to query("typeHierarchy", 10, "Concrete", direction = "supertypes"),
                 "empty" to query("implementations", 11, "Isolated"),
                 "class-refused" to query("implementations", 9, "Abstract"),
+                "nested-annotation" to query("implementations", 14, "Socket", draftText),
+                "nested-construction" to query("typeHierarchy", 14, "Actual", direction = "supertypes"),
+                "nested-object" to query("typeHierarchy", 15, "Shared", draftText, "supertypes"),
             )
         }
     }
@@ -588,6 +755,13 @@ class KotlinStandaloneScriptSteps {
         related("hierarchy-draft", listOf("supertype" to "Root"), draftText)
         related("class-supers", listOf("supertype" to "Root", "supertype" to "Abstract"))
         related("empty", emptyList())
+        related("nested-annotation", listOf("concreteType" to "Actual", "concreteType" to "Shared"), draftText)
+        related("nested-object", listOf("supertype" to "Socket"), draftText)
+        related("nested-construction", listOf("supertype" to "Socket"))
+        val nested = draftReads.getValue("nested-annotation").getValue("items").jsonArray.first().jsonObject
+        val location = nested.getValue("symbol").jsonObject.getValue("location").jsonObject
+        val ownerLine = draftText.lineSequence().elementAt(12)
+        assertEquals(position(12, ownerLine.indexOf("Actual")), location.getValue("range").jsonObject["start"])
         assertEquals(JsonPrimitive("kotlin.scriptImplementationsUnavailable"),
             draftReads["class-refused"]?.get("error")?.jsonObject?.get("code"))
         assertEquals(valid, Files.readString(root.resolve("Demo.kts")))
@@ -599,9 +773,10 @@ class KotlinStandaloneScriptSteps {
         val path = "Demo.kts"
         valid += """
             interface Root
-            class /* 😀 */ Local(val n: Int) : Root
+            class /* 😀 */ Local(val n: Int) : Root { class Leaf }
             val item: Local = /* 😀 */ Local(7)
             val external: java.io.Serializable? = null
+            val leaf: Local.Leaf = /* 😀 */ Local.Leaf()
         """.trimIndent() + "\n"
         draftText = valid.replace("class /*", "\n\nclass /*")
             .replace("n: Int", "n: String").replace("Local(7)", "Local(\"7\")")
@@ -610,12 +785,14 @@ class KotlinStandaloneScriptSteps {
             val snapshot = daemon.dispatch("project.open", buildJsonObject {
                 put("root", root.toString()); put("resolveDependencies", false)
             }).jsonObject.getValue("snapshotHash")
-            fun query(kind: String, point: JsonObject? = null, text: String? = null, includeTypes: Boolean? = null) =
+            fun query(kind: String, point: JsonObject? = null, text: String? = null, includeTypes: Boolean? = null, nested: Boolean = false) =
                 daemon.dispatch("kotlin.script.query", buildJsonObject {
                     put("requestId", "$kind-${text != null}-$includeTypes"); put("kind", kind); put("path", path); put("host", "standalone")
                     put("expectedSnapshotHash", snapshot); put("toolchain", toolchain)
                     point?.let { put("position", it) }
                     includeTypes?.let { put("includeTypes", it) }
+                    if (nested) put("includeNestedTypes", true)
+                    if (kind == "references") put("includeDeclaration", false)
                     if (text == null) {
                         put("sourceAuthority", buildJsonObject {
                             put("kind", "saved-snapshot"); put("path", path); put("contentSha256", hash(valid))
@@ -640,12 +817,17 @@ class KotlinStandaloneScriptSteps {
                 "without-types" to query("outline"),
                 "saved-outline" to query("outline", includeTypes = true),
                 "draft-outline" to query("outline", text = draftText, includeTypes = true),
+                "saved-nested-outline" to query("outline", includeTypes = true, nested = true),
+                "draft-nested-outline" to query("outline", text = draftText, includeTypes = true, nested = true),
                 "supertype" to query("definition", token(valid, 6, "Root")),
                 "type" to query("definition", token(valid, 7, "Local")),
                 "saved-constructor" to query("definition", token(valid, 7, "Local", last = true)),
                 "draft-constructor" to query("definition", token(draftText, 9, "Local", last = true), draftText),
                 "legacy-function" to query("definition", token(valid, 3, "answer")),
                 "external" to query("definition", token(valid, 8, "Serializable")),
+                "saved-leaf" to query("definition", token(valid, 9, "Leaf", last = true)),
+                "draft-leaf" to query("definition", token(draftText, 11, "Leaf", last = true), draftText),
+                "draft-leaf-usages" to query("references", token(draftText, 11, "Leaf"), draftText),
             )
         }
     }
@@ -668,7 +850,22 @@ class KotlinStandaloneScriptSteps {
             assertEquals(JsonPrimitive("class"), definition["definitionTargetKind"])
             assertEquals(declaration(text, row, "Local"), definition.getValue("locations").jsonArray.single().jsonObject["range"])
             assertEquals(buildJsonObject { put("Demo.kts", hash(text)) }, definition["definitionContentSha256"])
+            val nested = ready("$mode-nested-outline").getValue("symbols").jsonArray
+                .map { it.jsonObject }.single { it["name"] == JsonPrimitive("Leaf") }
+            assertEquals(declaration(text, row, "Leaf"), nested["range"])
+            assertEquals(declaration(text, row, "Local"), nested["containerRange"])
+            val leaf = ready("$mode-leaf")
+            assertEquals(JsonPrimitive("class"), leaf["definitionTargetKind"])
+            assertEquals(declaration(text, row, "Leaf"), leaf.getValue("locations").jsonArray.single().jsonObject["range"])
+            assertEquals(buildJsonObject { put("Demo.kts", hash(text)) }, leaf["definitionContentSha256"])
         }
+        val leafUsages = ready("draft-leaf-usages")
+        val line = draftText.lineSequence().elementAt(11)
+        val leafRanges = listOf(line.indexOf("Leaf"), line.lastIndexOf("Leaf")).map { start ->
+            buildJsonObject { put("start", position(11, start)); put("end", position(11, start + "Leaf".length)) }
+        }
+        assertEquals(leafRanges, leafUsages.getValue("references").jsonArray.map { it.jsonObject["range"] })
+        assertEquals(buildJsonObject { put("Demo.kts", hash(draftText)) }, leafUsages["referenceContentSha256"])
         assertEquals(JsonPrimitive("interface"), ready("supertype")["definitionTargetKind"])
         assertEquals(ready("saved-constructor")["locations"], ready("type")["locations"])
         assertFalse("definitionTargetKind" in ready("legacy-function"))

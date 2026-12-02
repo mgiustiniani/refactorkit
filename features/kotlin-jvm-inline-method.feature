@@ -1,6 +1,6 @@
 @functional-requirement @partial
-Feature: Inline a private Kotlin integer expression at its only saved direct call
-  K2 must prove the selected private helper, its only same-file call and the
+Feature: Inline a private Kotlin integer expression at all saved direct calls
+  K2 must prove the selected private helper, all its same-file calls and the
   retained JVM bindings before managing Apply and rollback.
 
   @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-verifies-a-private-integer-expression
@@ -13,10 +13,16 @@ Feature: Inline a private Kotlin integer expression at its only saved direct cal
       | build        | scope     |
       | Maven        | eligible  |
       | Gradle multi | eligible  |
-      | Maven        | multiple  |
+      | Maven        | multiple       |
+      | Gradle multi | multiple       |
+      | Maven        | unused         |
       | Gradle multi | callable  |
       | Maven        | drift     |
-      | Gradle multi | drift     |
+      | Gradle multi | drift          |
+      | Maven        | inputs         |
+      | Gradle multi | inputs         |
+      | Maven        | inputs-comment |
+      | Gradle multi | inputs-comment |
 
   @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-inline-method-uses-the-owning-test-classpath
   Scenario Outline: Saved Kotlin TEST Inline Method uses the owning TEST classpath
@@ -31,7 +37,11 @@ Feature: Inline a private Kotlin integer expression at its only saved direct cal
       | Maven        | test-inline-method-warm |
       | Gradle multi | test-inline-method-warm |
       | Maven        | test-inline-method-refused |
-      | Gradle multi | test-inline-method-refused |
+      | Gradle multi | test-inline-method-refused     |
+      | Maven        | test-inline-method-inputs-cold |
+      | Gradle multi | test-inline-method-inputs-cold |
+      | Maven        | test-inline-method-inputs-warm |
+      | Gradle multi | test-inline-method-inputs-warm |
 
   @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-preserves-other-callable-bindings
   Scenario Outline: Saved Kotlin Inline Method preserves other callable bindings

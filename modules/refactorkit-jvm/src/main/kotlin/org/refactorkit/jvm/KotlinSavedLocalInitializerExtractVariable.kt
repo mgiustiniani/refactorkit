@@ -22,12 +22,13 @@ import org.refactorkit.core.WorkspaceEditSimulator
 import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JavaContextAuthorityException
 import org.refactorkit.java.JdtJavaSemanticAnalyzer
+import org.refactorkit.java.JdtJavaSemanticAnalysisResult
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Path
 import java.security.MessageDigest
 
-/** Extracts primitive Int addition on an eager left operand path in a saved local initializer. */
+/** Extracts K2-proven Int expressions into a saved local variable. */
 object KotlinSavedLocalInitializerExtractVariable {
     const val PREVIEW_CAPABILITY = "kotlinSavedExtractVariableLocalInitializer"
     const val REBIND_CAPABILITY = "kotlinSavedExtractVariableLocalInitializerLeaseRebind"
@@ -60,7 +61,7 @@ object KotlinSavedLocalInitializerExtractVariable {
             confidence = 0.0, summary = message, affectedFiles = emptySet(), workspaceEdit = WorkspaceEdit(),
             refusalCode = "kotlin.extractVariable$code",
         ) to null
-        fun unsupported() = refuse("SelectionUnsupported", "Select one complete expression in a saved Kotlin local initializer")
+        fun unsupported() = refuse("SelectionUnsupported", "Select one complete expression in a saved Kotlin local initializer, return statement or call argument")
         fun unproven() = refuse("EvaluationOrderUnproven", "The compiler could not prove extraction preserves evaluation and binding")
         if (context.view.sdk.none { it.platformHome == toolchain.jdkHome }) return unproven()
         val source = saved.files.singleOrNull { it.path == path && it.languageId == "kotlin" && path.toString().endsWith(".kt") }
@@ -79,8 +80,14 @@ object KotlinSavedLocalInitializerExtractVariable {
         val before = binding.previewEvidence(saved) ?: return unproven()
         val original = before.value ?: return unproven()
         val location = SourceLocation(path, range)
-        val proof = original.initializerExpressions.singleOrNull { !it.isEagerReference && it.location == location } ?: return unsupported()
-        val insertion = proof.insertionPoint ?: return unproven()
+        val legacyProof = original.initializerExpressions.singleOrNull { !it.isEagerReference && it.location == location }
+        val statementProof = original.pureIntExpressions.singleOrNull {
+            it.location == location && it.insertionPoint != null
+        }
+        val proof = legacyProof?.takeIf { it.insertionPoint != null } ?: statementProof
+            ?: if (legacyProof == null) return unsupported() else return unproven()
+        val usesStatementProof = proof === statementProof
+        val insertion = checkNotNull(proof.insertionPoint)
         val offset = TextEdits.offsetOf(source.content, insertion)
         val indent = source.content.substring(offset - insertion.character, offset)
         if (indent.any { it != ' ' && it != '\t' }) return unproven()
@@ -94,6 +101,10 @@ object KotlinSavedLocalInitializerExtractVariable {
         ))))
         val staged = WorkspaceEditSimulator.apply(saved, edit)
         val stagedText = staged.files.single { it.path == path }.content
+        val projection = KotlinLocalBindingProjection(path, source.content, stagedText, listOf(
+            KotlinLocalTextChange(offset, offset, inserted),
+            KotlinLocalTextChange(start, end, newName),
+        ))
         val namePosition = SourceLocation(path, TextEdits.rangeForOffset(stagedText, offset + "val ".length, newName.length))
         val initializer = SourceLocation(path, TextEdits.rangeForOffset(stagedText, offset + declarationPrefix.length, expression.length))
         val replacement = SourceLocation(path, TextEdits.rangeForOffset(stagedText, start + inserted.length, newName.length))
@@ -101,8 +112,12 @@ object KotlinSavedLocalInitializerExtractVariable {
             val created = compiled.symbols?.symbols?.singleOrNull {
                 it.kind == Symbol.Kind.VARIABLE && it.name == newName && it.location == namePosition
             } ?: return false
-            return compiled.initializerExpressions.singleOrNull { !it.isEagerReference && it.location == initializer }?.insertionPoint == insertion &&
-                compiled.usages.singleOrNull { it.location == replacement }?.targetId == created.id
+            val initializerProofs = if (usesStatementProof) compiled.pureIntExpressions else compiled.initializerExpressions
+            if (initializerProofs.singleOrNull { !it.isEagerReference && it.location == initializer }?.insertionPoint != insertion ||
+                compiled.usages.singleOrNull { it.targetId == created.id }?.location != replacement
+            ) return false
+            return !usesStatementProof ||
+                projection.preservesBindings(original, compiled, setOf(location), setOf(initializer), added = created.id)
         }
 
         val after = binding.previewEvidence(staged) ?: return unproven()
@@ -112,9 +127,14 @@ object KotlinSavedLocalInitializerExtractVariable {
         val (lease, gate) = binding.authorize(
             "extractVariable", LEASE_KIND, TOOLCHAIN_ATTRIBUTE, staged, edit, before,
             verifiesBefore = { compiler ->
-                compiler.initializerExpressions.singleOrNull { !it.isEagerReference && it.location == location } == proof
+                val expressions = if (usesStatementProof) compiler.pureIntExpressions else compiler.initializerExpressions
+                expressions.singleOrNull { !it.isEagerReference && it.location == location } == proof &&
+                    (!usesStatementProof || KotlinSavedMethodAuthority.sameCompilerEvidence(compiler, original))
             },
             verifiesAfter = ::verifiesExtraction,
+            additionalAttributes = if (usesStatementProof && before.testEvidence == null) {
+                KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved, original.diagnostics.isEmpty())
+            } else emptyMap(),
         )
         return PatchPlan(
             operation = "extractVariable", status = PatchStatus.PREVIEW, snapshotHash = saved.hash, confidence = 1.0,
@@ -133,6 +153,7 @@ internal class KotlinSavedLocalInitializerAuthority(
     private val toolchain: KotlinSemanticToolchain,
     private val cancellation: SemanticCancellationToken,
     private val captureInitializerExpressions: Boolean = true,
+    private val captureJavaBindings: Boolean = false,
 ) {
     private val testScope = MixedKotlinReadService.isOwnedTestSource(context.snapshot, path)
 
@@ -140,9 +161,13 @@ internal class KotlinSavedLocalInitializerAuthority(
         val value: KotlinCompilerDiagnosticsResult.Available?,
         val javaOutputHash: String?,
         val testEvidence: MixedKotlinJavaEvidence? = null,
+        val java: List<JdtJavaSemanticAnalysisResult> = emptyList(),
+        val localJavaPaths: Set<Path> = emptySet(),
+        val downstreamScopes: List<KotlinSavedConstructorJavaCallers.DownstreamScope> = emptyList(),
     ) {
         fun sameClasspath(other: Compilation): Boolean =
-            javaOutputHash == other.javaOutputHash && testEvidence == other.testEvidence
+            javaOutputHash == other.javaOutputHash && testEvidence == other.testEvidence &&
+                downstreamScopes == other.downstreamScopes
     }
 
     private fun analyze(snapshot: ProjectSnapshot, token: SemanticCancellationToken): Compilation {
@@ -157,17 +182,29 @@ internal class KotlinSavedLocalInitializerAuthority(
             val classpath = compiler?.attestation?.ephemeralClasspathHash?.takeIf(String::isNotBlank)
             return Compilation(compiler?.takeIf { classpath != null }, classpath, bound?.javaEvidence)
         }
-        val projected = KotlinSavedJvmCompiler.withoutOwnOutputs(snapshot)
+        if (captureJavaBindings) {
+            context.authority.requireCurrent()
+            KotlinDownstreamPublicTypeRename.compileConstructorCallers(context, snapshot, path, toolchain, token)?.let {
+                context.authority.requireCurrent()
+                return it
+            }
+        }
+        val projected = KotlinSavedJvmCompiler.withoutOwnOutputs(snapshot, path.takeIf { captureJavaBindings })
+        var jdt: JdtJavaSemanticAnalysisResult? = null
         val main = KotlinSavedJvmCompiler.evaluate(context, projected, path, toolchain, token,
             captureInitializerExpressions = captureInitializerExpressions,
         ) { adapter ->
             var javaQualified = false
             val result = adapter.compilerDiagnosticsWithOutput(projected) { kotlinOutput ->
-                javaQualified = JdtJavaSemanticAnalyzer().analyze(projected, token, listOf(kotlinOutput)).warnings.isEmpty()
+                val analyzed = JdtJavaSemanticAnalyzer().analyze(projected, token, listOf(kotlinOutput))
+                javaQualified = analyzed.warnings.isEmpty()
+                if (captureJavaBindings && javaQualified) jdt = analyzed
             } as? KotlinCompilerDiagnosticsResult.Available
             result?.takeIf { javaQualified && it.attestation.snapshotHash == projected.hash && isComplete(it) }
         }
-        return Compilation(main.value, main.javaOutputHash)
+        val localPaths = if (jdt == null) emptySet() else
+            KotlinSavedJvmCompiler.localJavaSnapshot(context, projected, path).files.map { it.path }.toSet()
+        return Compilation(main.value, main.javaOutputHash, java = listOfNotNull(jdt), localJavaPaths = localPaths)
     }
 
     private fun isComplete(compiler: KotlinCompilerDiagnosticsResult.Available): Boolean =
@@ -191,6 +228,7 @@ internal class KotlinSavedLocalInitializerAuthority(
         verifiesBefore: (KotlinCompilerDiagnosticsResult.Available) -> Boolean,
         verifiesAfter: (KotlinCompilerDiagnosticsResult.Available) -> Boolean,
         additionalAttributes: Map<String, String> = emptyMap(),
+        verifiedJavaChange: KotlinSavedConstructorJavaCallers.Review? = null,
     ): Pair<OperationAuthorityLease, DiagnosticsGate> {
         val saved = context.snapshot
         val editHash = WorkspaceEditIdentity.sha256(edit)
@@ -198,7 +236,7 @@ internal class KotlinSavedLocalInitializerAuthority(
         val evidenceHash = MessageDigest.getInstance("SHA-256").digest(listOf(
             context.view.contextHash, saved.hash, staged.hash, toolchain.provenance.projectionHash,
             before.javaOutputHash.orEmpty(), editHash,
-        ).joinToString("\u0000").toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        ).let { fields -> verifiedJavaChange?.let { fields + it.afterOutputHash } ?: fields }.joinToString("\u0000").toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         val lease = OperationAuthorityLease(
             kind = leaseKind, operation = operation, snapshotHash = saved.hash,
             evidenceHash = evidenceHash, workspaceEditSha256 = editHash,
@@ -221,7 +259,9 @@ internal class KotlinSavedLocalInitializerAuthority(
                 staged.hash -> verifiesAfter(compiled)
                 else -> false
             }
-            check(verified && replay.sameClasspath(before)) {
+            val bindings = verifiedJavaChange?.matches(candidate.hash == staged.hash, replay)
+                ?: replay.sameClasspath(before)
+            check(verified && bindings) {
                 "$changed: the Kotlin initializer differs from the reviewed evidence"
             }
             AuthoritativeDiagnosticsEvaluation(candidate, compiled.diagnostics)

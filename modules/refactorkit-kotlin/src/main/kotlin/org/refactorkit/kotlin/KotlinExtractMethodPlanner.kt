@@ -9,6 +9,8 @@ import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.RefactoringEvidence
 import org.refactorkit.core.RiskLevel
 import org.refactorkit.core.SourceRange
+import org.refactorkit.core.Symbol
+import org.refactorkit.core.SymbolId
 import org.refactorkit.core.TextEdit
 import org.refactorkit.core.TextEdits
 import org.refactorkit.core.WorkspaceEdit
@@ -16,10 +18,7 @@ import org.refactorkit.core.WorkspaceEditSimulator
 import org.refactorkit.core.owningBuildSourceRoots
 import java.nio.file.Path
 
-/**
- * Extracts one compiler-PSI-proven, top-level, zero-argument integer expression body.
- * The deliberately narrow shape has no inputs, writes, jumps, receivers, or inferred free variables.
- */
+/** Extracts a complete top-level Int expression body using compiler-proven parameter bindings. */
 class KotlinExtractMethodPlanner(
     private val kotlin: KotlinLanguageAdapter,
 ) {
@@ -39,7 +38,7 @@ class KotlinExtractMethodPlanner(
         bodyRange: SourceRange,
         methodName: String,
         analyze: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult?,
-    ): PatchPlan = plan(snapshot, filePath, methodName, analyze) { declaration, body ->
+    ): PatchPlan = plan(snapshot, filePath, methodName, analyze, allowParameters = true) { declaration, body ->
         body == bodyRange && declaration.isTopLevelFunction && declaration.visibility == KotlinDeclarationVisibility.PRIVATE
     }
 
@@ -49,6 +48,7 @@ class KotlinExtractMethodPlanner(
         methodName: String,
         analyze: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult?,
         invalidLineRange: Boolean = false,
+        allowParameters: Boolean = false,
         selected: (KotlinCompilerDeclarationEvidence, SourceRange) -> Boolean,
     ): PatchPlan {
         val normalized = filePath.normalize()
@@ -77,14 +77,15 @@ class KotlinExtractMethodPlanner(
         val candidates = before.symbols.symbols.mapNotNull { symbol ->
             val evidence = before.declarations[symbol.id] ?: return@mapNotNull null
             val body = evidence.bodyRange ?: return@mapNotNull null
-            if (symbol.location.path.normalize() == normalized && evidence.isSimpleIntegerExpressionBody &&
+            if (symbol.location.path.normalize() == normalized &&
+                (evidence.isSimpleIntegerExpressionBody || allowParameters && evidence.integerExpressionParameterReads != null) &&
                 selected(evidence, body)) {
                 symbol to evidence
             } else null
         }
         if (candidates.size != 1) return refused(
             snapshot, "kotlin.extractSelectionUnsupported",
-            "Kotlin extract accepts exactly one K2-proven top-level zero-argument integer expression body",
+            "Kotlin extract requires one complete supported top-level Int expression body",
         )
         if (before.symbols.symbols.any { it.name == methodName }) return refused(
             snapshot, "kotlin.extractNameConflict", "A Kotlin declaration already uses helper name '$methodName'",
@@ -102,10 +103,22 @@ class KotlinExtractMethodPlanner(
             snapshot, "kotlin.extractRangeUnavailable", "K2 returned an invalid extraction range",
         )
         val expression = source.content.substring(bodyStart, bodyEnd)
+        val originalReads = usagesIn(before, source.path, bodyRange)
+        val inputs = if (evidence.integerExpressionParameterReads != null) {
+            val used = originalReads.map { it.targetId }.toSet()
+            val declared = parameters(before, evidence)
+            if (originalReads.size != evidence.integerExpressionParameterReads || !declared.map { it.id }.containsAll(used)) {
+                return refused(snapshot, "kotlin.extractBindingChanged", "K2 could not bind every selected parameter read")
+            }
+            declared.filter { it.id in used }
+        } else emptyList()
+        val arguments = inputs.joinToString(", ") { it.name }
+        val helperParameters = inputs.joinToString(", ") { "${it.name}: Int" }
+        val invocation = "$methodName($arguments)"
         val newline = if ("\r\n" in source.content) "\r\n" else "\n"
-        val helper = "$newline${newline}private fun $methodName() = $expression"
+        val helper = "$newline${newline}private fun $methodName($helperParameters) = $expression"
         val workspaceEdit = WorkspaceEdit(listOf(FileEdit.Modify(source.path, listOf(
-            TextEdit(bodyRange, "$methodName()"),
+            TextEdit(bodyRange, invocation),
             TextEdit(SourceRange(declarationRange.end, declarationRange.end), helper),
         ))))
         val staged = runCatching { WorkspaceEditSimulator.apply(snapshot, workspaceEdit) }.getOrElse {
@@ -117,37 +130,67 @@ class KotlinExtractMethodPlanner(
         )
         val targetAfter = after.declarations.values.singleOrNull { it.jvmIdentity == evidence.jvmIdentity }
         val helperAfter = after.symbols.symbols.singleOrNull { symbol ->
-            symbol.name == methodName && symbol.location.path.normalize() == normalized &&
-                after.declarations[symbol.id]?.isSimpleIntegerExpressionBody == true
+            symbol.kind == Symbol.Kind.FUNCTION && symbol.name == methodName && symbol.location.path.normalize() == normalized
         }
-        if (targetAfter == null || helperAfter == null ||
-            after.declarations.keys - helperAfter.id != before.declarations.keys) return refused(
+        val helperEvidence = helperAfter?.let { after.declarations[it.id] }
+        if (targetAfter == null || helperAfter == null || helperEvidence == null ||
+            helperEvidence.jvmOwner != evidence.jvmOwner || helperEvidence.jvmDescriptor != "(${"I".repeat(inputs.size)})I" ||
+            helperEvidence.visibility != KotlinDeclarationVisibility.PRIVATE ||
+            !(helperEvidence.isSimpleIntegerExpressionBody || helperEvidence.integerExpressionParameterReads != null)) return refused(
             snapshot, "kotlin.extractPostImageIdentityMissing",
-            "K2 did not prove exact retention of every old identity plus one new bounded helper",
+            "K2 did not prove retention of the original function and the new private helper",
+        )
+        val newParameters = parameters(after, helperEvidence)
+        if (newParameters.map { it.name } != inputs.map { it.name } ||
+            after.declarations.keys - helperAfter.id - newParameters.map { it.id }.toSet() != before.declarations.keys) return refused(
+            snapshot, "kotlin.extractPostImageIdentityMissing",
+            "K2 did not prove exact retention of old identities plus the helper and its inputs",
         )
         val targetBodyAfter = targetAfter.bodyRange ?: return refused(
             snapshot, "kotlin.extractPostImageIdentityMissing", "K2 omitted the extracted target call range",
         )
-        val stagedSource = staged.files.singleOrNull { it.path.normalize() == normalized } ?: return refused(
-            snapshot, "kotlin.extractPostImageIdentityMissing", "Extracted post-image source is absent",
+        val helperBody = helperEvidence.bodyRange ?: return refused(
+            snapshot, "kotlin.extractPostImageIdentityMissing", "K2 omitted the extracted expression range",
         )
+        val stagedSource = staged.files.single { it.path.normalize() == normalized }
         val targetBodyStart = TextEdits.offsetOf(stagedSource.content, targetBodyAfter.start)
-        val targetBodyEnd = TextEdits.offsetOf(stagedSource.content, targetBodyAfter.end)
-        val helperCalls = after.usages.filter { usage ->
-            if (usage.targetId != helperAfter.id || usage.location.path.normalize() != normalized) return@filter false
-            val start = TextEdits.offsetOf(stagedSource.content, usage.location.range.start)
-            val end = TextEdits.offsetOf(stagedSource.content, usage.location.range.end)
-            start >= targetBodyStart && end <= targetBodyEnd &&
-                stagedSource.content.substring(start, end) == methodName
+        val callUsages = usagesIn(after, source.path, targetBodyAfter)
+            .sortedBy { it.location.range.start }
+        if (sourceText(stagedSource.content, targetBodyAfter) != invocation ||
+            callUsages.map { it.targetId } != listOf(helperAfter.id) + inputs.map { it.id } ||
+            callUsages.first().location.range.start != targetBodyAfter.start ||
+            TextEdits.offsetOf(stagedSource.content, callUsages.first().location.range.end) != targetBodyStart + methodName.length) {
+            return refused(
+                snapshot, "kotlin.extractCallBindingChanged",
+                "The new call does not bind the helper and its arguments in the verified order",
+            )
         }
-        if (helperCalls.size != 1) return refused(
-            snapshot, "kotlin.extractCallBindingChanged",
-            "The inserted extraction call does not resolve exactly once to the new private helper",
+        val helperStart = helperEvidence.declarationRange?.start ?: return refused(
+            snapshot, "kotlin.extractPostImageIdentityMissing", "K2 omitted the new helper declaration range",
         )
-        if (usageFingerprint(before, snapshot, null) != usageFingerprint(after, staged, helperCalls.single())) {
+        val helperHeader = SourceRange(helperStart, helperBody.start)
+        val introducedTypes = after.externalTypes.filter {
+            it.location.path.normalize() == normalized &&
+                it.location.range.start >= helperHeader.start && it.location.range.end <= helperHeader.end
+        }
+        val parameterTypes = introducedTypes.sortedBy { it.location.range.start }
+        if (parameterTypes.size != newParameters.size || parameterTypes.zip(newParameters).any { (type, parameter) ->
+                type.jvmBinaryName != "kotlin.Int" || type.location.range.start < parameter.location.range.end ||
+                    sourceText(stagedSource.content, type.location.range) != "Int"
+            }) return refused(
+            snapshot, "kotlin.extractBindingChanged", "K2 did not prove the introduced helper parameter types",
+        )
+        val helperReads = usagesIn(after, source.path, helperBody)
+        val movedBindings = inputs.map { it.id }.zip(newParameters.map { it.id }).toMap()
+        val expectedReads = if (evidence.integerExpressionParameterReads != null) originalReads else emptyList()
+        if (sourceText(stagedSource.content, helperBody) != expression ||
+            relativeBindings(source.content, bodyRange, expectedReads, movedBindings) !=
+                relativeBindings(stagedSource.content, helperBody, helperReads, emptyMap()) ||
+            usageFingerprint(before, snapshot, expectedReads.toSet()) !=
+                usageFingerprint(after, staged, (callUsages + helperReads).toSet(), introducedTypes.toSet())) {
             return refused(
                 snapshot, "kotlin.extractBindingChanged",
-                "Extracting changes a non-target compiler-resolved binding",
+                "Extracting changes a retained binding or a binding moved into the helper",
             )
         }
         return PatchPlan(
@@ -162,17 +205,48 @@ class KotlinExtractMethodPlanner(
             diagnosticsBefore = before.diagnostics,
             diagnosticsAfterPreview = after.diagnostics,
             warnings = listOf(
-                "Bounded extraction accepts only a compiler-PSI-proven zero-input integer expression body.",
+                "The helper receives the original Int parameters read by the selected expression.",
             ),
             riskLevel = RiskLevel.LOW,
             evidence = RefactoringEvidence.NATIVE_AST,
         )
     }
 
+    private fun parameters(evidence: Evidence, function: KotlinCompilerDeclarationEvidence): List<Symbol> {
+        val parameterPrefix = "${function.jvmOwner}#parameter:${function.jvmName}${function.jvmDescriptor}@"
+        return evidence.symbols.symbols.filter {
+            it.kind == Symbol.Kind.PARAMETER && evidence.declarations[it.id]?.jvmIdentity?.startsWith(parameterPrefix) == true
+        }.sortedBy { evidence.declarations.getValue(it.id).jvmIdentity.removePrefix(parameterPrefix).toInt() }
+    }
+
+    private fun usagesIn(evidence: Evidence, path: Path, range: SourceRange) = evidence.usages.filter {
+        it.location.path.normalize() == path.normalize() &&
+            it.location.range.start >= range.start && it.location.range.end <= range.end
+    }
+
+    private fun sourceText(content: String, range: SourceRange) =
+        content.substring(TextEdits.offsetOf(content, range.start), TextEdits.offsetOf(content, range.end))
+
+    private fun relativeBindings(
+        content: String,
+        body: SourceRange,
+        reads: List<KotlinCompilerResolvedUsage>,
+        replacements: Map<SymbolId, SymbolId>,
+    ): List<Pair<IntRange, SymbolId>> {
+        val base = TextEdits.offsetOf(content, body.start)
+        return reads.sortedBy { it.location.range.start }.map { read ->
+            val range = read.location.range
+            val start = TextEdits.offsetOf(content, range.start) - base
+            val end = TextEdits.offsetOf(content, range.end) - base
+            (start until end) to (replacements[read.targetId] ?: read.targetId)
+        }
+    }
+
     private fun usageFingerprint(
         evidence: Evidence,
         snapshot: ProjectSnapshot,
-        excluded: KotlinCompilerResolvedUsage?,
+        excluded: Set<KotlinCompilerResolvedUsage>,
+        introducedTypes: Set<KotlinCompilerExternalTypeUsage> = emptySet(),
     ): List<String> {
         val sources = snapshot.files.associateBy { it.path.normalize() }
         fun selected(path: Path, range: SourceRange): String {
@@ -182,10 +256,10 @@ class KotlinExtractMethodPlanner(
             )
         }
         return buildList {
-            evidence.usages.filterNot { it == excluded }.forEach {
+            evidence.usages.filterNot { it in excluded }.forEach {
                 add("I\u0000${it.location.path.normalize()}\u0000${it.targetId.value}\u0000${selected(it.location.path, it.location.range)}")
             }
-            evidence.externalTypes.forEach {
+            evidence.externalTypes.filterNot { it in introducedTypes }.forEach {
                 add("T\u0000${it.location.path.normalize()}\u0000${it.jvmBinaryName}\u0000${selected(it.location.path, it.location.range)}")
             }
             evidence.externalCallables.forEach {

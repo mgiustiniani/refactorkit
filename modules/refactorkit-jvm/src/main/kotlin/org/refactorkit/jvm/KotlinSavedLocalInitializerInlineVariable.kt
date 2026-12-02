@@ -19,7 +19,7 @@ import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinSemanticToolchain
 import java.nio.file.Path
 
-/** Inlines one saved local literal addition into the next eager local initializer. */
+/** Inlines proven pure Int arithmetic at all verified reads of a saved local val. */
 object KotlinSavedLocalInitializerInlineVariable {
     const val PREVIEW_CAPABILITY = "kotlinSavedInlineVariableLocalInitializer"
     const val REBIND_CAPABILITY = "kotlinSavedInlineVariableLocalInitializerLeaseRebind"
@@ -58,16 +58,13 @@ object KotlinSavedLocalInitializerInlineVariable {
         val local = original.symbols?.symbols?.singleOrNull {
             it.kind == Symbol.Kind.VARIABLE && it.location.path == path && (isSelected(it.location) || it.id == targetUse)
         } ?: return refuse("SelectionUnsupported", "Select a saved Kotlin local declaration or read")
-        val read = original.usages.filter { it.targetId == local.id }.singleOrNull()
-            ?: return refuse("UsageCountUnsupported", "Inline Variable requires exactly one compiler-proven local read")
-        if (read.location.path != path) return unproven()
+        val reads = original.usages.filter { it.targetId == local.id }.sortedBy { it.location.range.start }
+        if (reads.isEmpty()) return refuse("UsageCountUnsupported", "Inline Variable requires at least one compiler-proven local read")
+        if (reads.any { it.location.path != path }) return unproven()
 
         val declarationLine = local.location.range.start.line
-        val consumer = original.initializerExpressions.singleOrNull {
-            it.isEagerReference && it.location == read.location && it.insertionPoint?.line == declarationLine + 1
-        } ?: return unproven()
-        val initializer = original.initializerExpressions.singleOrNull {
-            !it.isEagerReference && it.location.path == path && it.insertionPoint?.line == declarationLine
+        val initializer = original.pureIntExpressions.singleOrNull {
+            it.location.path == path && it.insertionPoint?.line == declarationLine
         } ?: return unproven()
         val keyword = initializer.insertionPoint ?: return unproven()
 
@@ -90,40 +87,47 @@ object KotlinSavedLocalInitializerInlineVariable {
         ) return unproven()
 
         val word = Regex("(?<![\\p{L}\\p{M}\\p{N}_])" + Regex.escape(local.name) + "(?![\\p{L}\\p{M}\\p{N}_])")
-        val readStart = TextEdits.offsetOf(content, read.location.range.start)
-        val occurrences = word.findAll(content).take(3).map { it.range.first }.toList()
-        if (occurrences != listOf(nameStart, readStart)) return unproven()
+        val readOffsets = reads.map { TextEdits.offsetOf(content, it.location.range.start) }
+        val occurrences = word.findAll(content).take(reads.size + 2).map { it.range.first }.toList()
+        if (occurrences != listOf(nameStart) + readOffsets || readOffsets.any { it < declarationEnd }) return unproven()
 
         val expression = content.substring(initStart, initEnd)
-        val edit = WorkspaceEdit(listOf(FileEdit.Modify(path, listOf(
-            TextEdit(SourceRange(SourcePosition(declarationLine, 0), SourcePosition(declarationLine + 1, 0)), ""),
-            TextEdit(read.location.range, "($expression)"),
-        ))))
+        val extracted = reads.mapIndexed { index, read ->
+            val start = readOffsets[index]
+            val end = TextEdits.offsetOf(content, read.location.range.end)
+            if (content.substring(start, end) != local.name) return unproven()
+            // A short string-template entry needs braces around the substituted expression.
+            if (content.getOrNull(start - 1) == '$') {
+                KotlinLocalTextChange(start - 1, end, "\${($expression)}", 3)
+            } else KotlinLocalTextChange(start, end, "($expression)", 1)
+        }
+        val changes = listOf(KotlinLocalTextChange(declarationStart, declarationEnd, "")) + extracted
+        val edit = WorkspaceEdit(listOf(FileEdit.Modify(path, changes.map {
+            TextEdit(TextEdits.rangeForOffset(content, it.start, it.end - it.start), it.text)
+        })))
         val staged = WorkspaceEditSimulator.apply(saved, edit)
         val stagedText = staged.files.single { it.path == path }.content
-        val adjustedOffset = readStart - (declarationEnd - declarationStart) + 1
-        val inlined = SourceLocation(path, TextEdits.rangeForOffset(stagedText, adjustedOffset, expression.length))
-        val nextDeclaration = checkNotNull(consumer.insertionPoint)
-        val expectedInsertion = SourcePosition(declarationLine, nextDeclaration.character)
-        fun verifiesInlining(compiled: KotlinCompilerDiagnosticsResult.Available): Boolean =
-            compiled.symbols?.symbols?.none { it.kind == Symbol.Kind.VARIABLE && it.location.path == path && it.name == local.name } == true &&
-                compiled.initializerExpressions.singleOrNull { !it.isEagerReference && it.location == inlined }
-                    ?.insertionPoint == expectedInsertion
-
+        val projection = KotlinLocalBindingProjection(path, content, stagedText, changes)
+        val copies = extracted.mapTo(mutableSetOf()) { projection.expression(it, expression.length) }
         val after = binding.previewEvidence(staged) ?: return unproven()
         val transformed = after.value ?: return unproven()
-        if (!after.sameClasspath(before) || !verifiesInlining(transformed)) return unproven()
+        if (!after.sameClasspath(before) || copies.size != reads.size ||
+            !transformed.pureIntExpressions.map { it.location }.containsAll(copies) ||
+            !projection.preservesBindings(original, transformed, setOf(initializer.location), copies, removed = local.id)) return unproven()
+
+        fun sameEvidence(current: KotlinCompilerDiagnosticsResult.Available, reviewed: KotlinCompilerDiagnosticsResult.Available) =
+            KotlinSavedMethodAuthority.sameCompilerEvidence(current, reviewed) && current.pureIntExpressions == reviewed.pureIntExpressions
         val (lease, gate) = binding.authorize(
             "inlineVariable", LEASE_KIND, TOOLCHAIN_ATTRIBUTE, staged, edit, before,
-            verifiesBefore = {
-                it.symbols?.symbols?.contains(local) == true && it.usages.filter { usage -> usage.targetId == local.id } == listOf(read) &&
-                    initializer in it.initializerExpressions && consumer in it.initializerExpressions
-            },
-            verifiesAfter = ::verifiesInlining,
+            verifiesBefore = { sameEvidence(it, original) },
+            verifiesAfter = { sameEvidence(it, transformed) },
+            additionalAttributes = if (before.testEvidence == null) {
+                KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved, original.diagnostics.isEmpty())
+            } else emptyMap(),
         )
         return PatchPlan(
             operation = "inlineVariable", status = PatchStatus.PREVIEW, snapshotHash = saved.hash, confidence = 1.0,
-            summary = "Inline local Kotlin variable '${local.name}'.",
+            summary = "Inline local Kotlin variable '${local.name}' at ${reads.size} verified ${if (reads.size == 1) "read" else "reads"}.",
             affectedFiles = edit.affectedFiles(), workspaceEdit = edit, authorityLease = lease,
             diagnosticsBefore = original.diagnostics, diagnosticsAfterPreview = transformed.diagnostics,
             evidence = RefactoringEvidence.NATIVE_AST,

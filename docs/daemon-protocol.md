@@ -275,7 +275,7 @@ Out-of-scope documents, divergent declaration bytes and stale authority
 receive typed refusals.
 
 Discover `javaDraftLocalJavaOverlayReferences` for Find JVM Usages
-from the declaration of an ordinary public static Java method or from
+from the declaration of an ordinary public Java method or from
 one of its Java calls. Send `kind: "references"`, `languageId: "java"`,
 `includeSameModuleKotlinCallers: true`, and `kotlinDefinitionToolchain`.
 Use the Java context and immutable overlay authority described above,
@@ -297,7 +297,7 @@ the Java declaration at its effective range. The result is deduplicated
 and sorted before applying `limit`.
 
 An ordinary Java query with the opt-in absent or false keeps the semantic
-Java response. A target outside the qualified public static method
+Java response. A target outside the qualified public method
 shape uses the ordinary Java fallback when JDT can prove it. The existing
 companion route retains its response and takes priority when proven.
 The Java overlay stale and scope refusals still apply. A competing
@@ -321,6 +321,44 @@ the draft operation, based on saved bytes. `includeDeclaration` and
 Ordinary Java fallback and companion priority are preserved. Stale
 snapshot, generation, or context authority is refused. Competing Java
 class origins return `kotlin.mixedJavaBinaryAmbiguous`.
+
+Discover `savedJavaMethodDownstreamReferences` for an ordinary public Java
+method declared in a Java-only production module. The saved Java request
+uses the same toolchain and opt-in as local method references. A saved
+Kotlin request selects a direct call with the existing Kotlin semantic
+lease and Java project context. Discover
+`draftJavaMethodDownstreamReferences` for the Kotlin call in an immutable
+Kotlin editor overlay. The draft captures Kotlin files in the selected
+consumer; Java declarations and callers use saved bytes.
+
+The provider reconstructs the production modules that can see the library
+on their effective Maven or Gradle compile classpath. JDT and K2 resolve
+each returned call to the exact Java owner, member name and descriptor.
+A hidden transitive dependency, competing origins or disagreeing published
+signatures do not qualify for this coverage. The provider retains the
+ordinary response where available when it cannot prove the graph.
+
+A qualified result has the same callable identity, partial completeness
+and returned-path digests as local method references. The additional
+`downstreamMainScopes` field on saved responses, or
+`draftMainDependencyScopes` on Kotlin draft responses, lists the verified
+production consumers and their compile dependencies. It qualifies the
+scope of `sameModuleJavaMethodReferencesAnalyzed`. An included
+declaration occurs once. Truncation preserves the verified scope and
+limits digests to the returned paths.
+
+For saved Java Go to Definition, advertise
+`javaSavedTransitiveKotlinFunctionDefinition` on `intelligence.query`.
+A client requests `includeTransitiveKotlinFunction: true` with
+`kotlinDefinitionToolchain` and the saved Java context. The provider uses
+the selected MAIN compile graph and rebuilt module outputs to match a
+direct Java call to an ordinary public top-level Kotlin function by JVM
+owner, name and descriptor. This distinguishes Kotlin overloads. The
+response includes `transitiveKotlinFunctionDefinition: true`,
+`definitionOrigin: "upstream-kotlin-source"`, `jvmIdentity`, the name
+range and `definitionContentSha256`. It carries no Kotlin rename
+selection. Incompatible published signatures return
+`java.definitionKotlinBinaryDrift`. Java definitions retain priority.
 
 A separate `javaSavedUpstreamKotlinPropertyDefinition` capability qualifies
 a saved direct Java getter or setter invocation in the evaluated direct MAIN
@@ -427,25 +465,59 @@ in temporary overlays. TEST sees both temporary MAIN class images and its
 evaluated dependencies. A ready result from either method reports
 `javaEvidence: "saved-main-source-classes"`. Compiled MAIN uses a fingerprint-checked
 temporary class image and reports `javaEvidence: "attested-main-output"`. Both paths preserve project output
-directories and source bytes.
+directories and source bytes. Saved diagnostics and immutable TEST draft
+diagnostics honor a proven Kotlin friend path for the owning MAIN output.
+The TEST compiler can then resolve internal declarations, including class
+members whose JVM names carry the Kotlin module suffix. The friend evidence
+never makes another module or a TEST output visible to MAIN.
 
-If required MAIN output paths are missing from the evaluated model, the
-methods refuse with `kotlin.testMainOutputsUnavailable`. If temporary MAIN
+If required MAIN class output paths are missing from the evaluated TEST
+classpath, the methods refuse with `kotlin.testMainOutputsUnavailable`. If temporary MAIN
 compilation cannot establish evidence, they refuse with
 `kotlin.testMainBootstrapUnavailable` (`failure.code` on diagnostics and
 `error.code` on definition). The source bootstrap covers Kotlin and
 non-generated Java MAIN in the same source-owning module with regular external
 dependencies and no unqualified upstream workspace binaries.
 
+For F12 from an owned Kotlin TEST source to an internal Kotlin declaration
+in its production module, discover `kotlinTestMainKotlinDefinition` on
+`intelligence.query`. Use the usual saved or immutable TEST draft request.
+A ready result has `definitionOrigin: "test-main-kotlin-saved"`, one saved
+location and its content digest. Type and constructor bindings open the class
+name. A member can include `sourceName` when its verified JVM name has the
+Kotlin module suffix. An ordinary top-level property reports
+`kotlinPropertyIdentity`. Saved and draft requests can select the name in an
+explicit Kotlin callable reference when K2 resolves its constructor, method
+or property and the matching JVM member is present. The bound TEST compiler
+must resolve the use through the verified friend path, and the selected production class must agree with
+an isolated compilation from saved MAIN sources. A modified MAIN editor
+buffer is outside the TEST overlay.
+
 For `intelligence.query` references, discover `mixedJvmMainToTestReferences`.
-On a saved public Kotlin MAIN function with exact JVM identity, the daemon can
-add Kotlin callers from the same module's qualified TEST source set. It compiles
-the test sources against disposable MAIN classes and the evaluated TEST
-classpath, including before the first build. MAIN keeps its own classpath.
-The coverage flag `sameModuleKotlinTestsAnalyzed` is true when this TEST phase
-establishes evidence for the selected function. References remain partial and
-each returned destination has its saved `referenceContentSha256`. Existing
-qualified MAIN Kotlin and Java references remain in the response.
+A search from a saved public Kotlin MAIN function can include direct callers in
+the same module's Kotlin TEST sources. With a verified Kotlin friend path,
+the search also covers direct calls to internal functions, explicit type
+references and constructor calls to internal classes, and reads of ordinary
+internal top-level properties with implicit getters. It also includes explicit
+callable references to those constructors, functions and properties when K2
+and the compiled JVM member agree. RefactorKit resolves these
+occurrences against the exact compiled MAIN identity using the evaluated TEST
+classpath. MAIN keeps its own classpath.
+The coverage flag `sameModuleKotlinTestsAnalyzed` is true when the TEST phase
+establishes evidence for the selected declaration. Results remain partial.
+Every returned file has its saved `referenceContentSha256`. Qualified MAIN
+Kotlin and Java results remain available if TEST evidence cannot be established.
+Ordinary Kotlin identifiers in these queries can use Unicode letters and decimal digits.
+The Linux compiler worker reads and reports UTF-8 source paths.
+
+Discover `kotlinTestMainKotlinReferences` for starting the search from a
+saved Kotlin TEST file or a TEST editor draft. When the selected constructor,
+call or property access resolves to an internal Kotlin declaration in the
+owning MAIN source set, the provider checks the saved production declaration
+against the verified class and returns bound usages in both source sets.
+`testMainDeclarationAnalyzed: true` identifies this result. The source set
+of the selected document remains `test`. Captured TEST ranges and digests
+refer to the draft. MAIN ranges and digests refer to saved sources.
 
 Discover `mixedJvmTestSourceReferences` on `intelligence.query` for
 `kind: "references"` with a saved-snapshot cursor on a Kotlin TEST function
@@ -462,10 +534,10 @@ Project-context and MAIN compilation failures carry their existing refusal codes
 Discover saved Kotlin-to-upstream-Java method definitions through
 `intelligence.query.features.kotlinSavedUpstreamJavaDefinition`. Send the
 same Kotlin `kind: "definition"` query with the saved cursor and evaluated
-`javaContext`. This path covers a public static method in one directly
-declared Java-only workspace dependency. The provider qualifies its visible
-main source roots and compares the FIR JVM callable identity with the saved
-JDT declaration. The daemon can compile the relevant saved sources in
+`javaContext`. This path covers a public static or instance method in a Java-only
+workspace dependency reached directly or through the verified production
+compile classpath. The provider qualifies the visible main source roots
+and compares the FIR JVM callable identity with the saved JDT declaration. The daemon can compile the relevant saved sources in
 disposable overlays before the first Maven or Gradle build. The same clean
 compile projection also supports exact definitions in the caller module,
 including subsequent queries in the same semantic session.
@@ -486,9 +558,13 @@ of a Kotlin MAIN library. Use the same `kind: "definition"` request. The
 ready response reports `definitionOrigin: "upstream-kotlin-source"`,
 a single class declaration in `locations`, and a path-to-digest entry in
 `definitionContentSha256`. Its `jvmIdentity` reports the bound callable
-owner, member `<init>` and descriptor `(I)V`. The provider compiles the
-library into temporary classes before the first build and verifies the
-consumer's Kotlin binding with that image. A competing origin returns
+owner, member `<init>` and the descriptor of the bound overload.
+Discover `kotlinUpstreamKotlinConstructorDefinition` for descriptors beyond
+`(I)V`, in saved queries and in immutable editor overlays. A direct
+construction must bind to a public method with that exact descriptor in the
+temporary Kotlin image. The provider compiles the library into temporary
+classes before the first build and verifies the consumer's Kotlin binding
+with that image. A competing origin returns
 `kotlin.upstreamKotlinDefinitionAmbiguous`. Visible upstream constructor
 signatures that disagree with the saved definition return
 `kotlin.upstreamKotlinDefinitionStale`. Local and upstream Java
@@ -501,7 +577,22 @@ range and digest, with `jvmIdentity.kind: "type"`, an empty `memberName`
 and the class descriptor, for example `Lpkg/PublicAnswer;`. The constructor
 lookup keeps the callable identity. Both paths verify the visible library
 binary against the saved constructor signatures and refuse competing
-classpath origins.
+classpath origins. These capabilities also cover a Kotlin MAIN consumer that
+sees the public class through a verified transitive Maven or Gradle compile
+dependency. RefactorKit rebuilds the intermediate modules in temporary storage
+and checks the type or constructor binding in the consumer. The response
+uses the same declaration range, digest and JVM identity as a direct lookup.
+
+Discover `intelligence.query.features.kotlinSavedUpstreamKotlinFunctionDefinition`
+for direct calls to an ordinary public top-level Kotlin function in a verified
+direct or transitive MAIN compile dependency. For a saved Kotlin cursor on the
+call name, the same definition query returns `upstream-kotlin-source`,
+`functionDeclarationKind: "top-level"`, the single declaration name range and
+its saved file digest. The callable JVM identity specifies the overload's owner,
+name and descriptor. RefactorKit verifies the binding against rebuilt source
+and refuses a competing origin or a visible binary with incompatible
+signatures. Extension calls, suspend functions and callable references are
+outside this capability.
 
 When `intelligence.query.features.mixedJvmReferences` is true, the same
 saved Kotlin cursor and context can use `kind: "references"`. The target
@@ -536,6 +627,18 @@ can still be returned when the downstream compilation cannot be proven,
 with `downstreamMainScope` absent. The operation uses saved authority and
 returns UTF-16 locations with saved content hashes. It requires no consent
 or refactoring plan.
+
+Discover `mixedJvmDownstreamMainTypeReferenceGraph` for the same saved
+class declaration query with multiple evaluated MAIN consumers,
+including consumers that see the class through an intermediate module.
+RefactorKit rebuilds the verified compile dependencies in temporary
+storage and collects exact K2 and JDT bindings to the selected class.
+`downstreamMainScopes` replaces the single scope when this proof succeeds.
+Each row contains the owner and consumer fields above and `compileModuleIds`,
+the workspace compile dependency IDs used for that consumer. A Java-only
+consumer has a null `kotlinSourceSetId`. Truncation preserves the verified
+scope rows and includes content hashes only for returned locations.
+A hidden dependency or stale binary contributes no unverified locations.
 
 This response always reports `completeness: "partial"` and `complete: false`.
 `total` counts the proven locations before the requested limit. Other Kotlin
@@ -602,13 +705,14 @@ Definition gives one exact same-script function, property, or parameter
 location with a `definitionContentSha256` map.
 
 With `standaloneSavedTypeDefinition` or `standaloneDraftTypeDefinition`,
-the same `kind: "definition"` also resolves a bound nominal type token,
-a supertype token, or a direct constructor call to the exact name range
-of a class or interface declared directly in the same script. The ready
-response adds `definitionTargetKind: "class" | "interface"` for those
-destinations. Function, property, and parameter definitions retain their
-existing shape. Nested types, type aliases, and external types are
-outside the qualified scope.
+the same `kind: "definition"` resolves class and interface names in type
+annotations, supertype entries and direct constructions. It also resolves
+named objects used as values, receivers or qualified names. Declarations
+may be at script level or nested within a named type in the same script.
+The ready response adds `definitionTargetKind: "class" | "interface" | "object"`.
+Function, property and parameter definitions have no type discriminator.
+Types declared inside functions, type aliases and external types are
+outside this scope.
 
 The worker stops after Kotlin FIR analysis. The sole semantic classpath
 consists of qualified Kotlin stdlib and script runtime plus the selected
@@ -665,6 +769,15 @@ adds directly declared classes and interfaces with kinds `class` and
 `interface`, in the same source order and under the same limit. Omitting
 `includeTypes` or passing false preserves the function/property outline.
 
+When `standaloneSavedNestedTypeOutline` or `standaloneDraftNestedTypeOutline`
+is advertised for the selected authority, send both `includeTypes: true`
+and `includeNestedTypes: true`. The outline lists nested classes,
+interfaces and named objects in source order. Each nested symbol has a
+`containerRange` equal to the previously listed range of its enclosing
+declaration. The client can derive a qualified label from these ranges.
+The 500-symbol limit applies to the whole list and retains source order,
+so a returned child always has its enclosing declaration in the list.
+
 For hover, discover `standaloneSavedHover` or `standaloneDraftHover`
 and send `kind: "hover"` with a zero-based UTF-16 position. A ready
 response gives `hover: {text, range}`, with plain text derived from
@@ -676,48 +789,109 @@ unique binding return `kotlin.scriptHoverUnavailable`. Both kinds use
 the same source authority, context hash, and standalone host limits.
 
 Use `standaloneSavedCompletion` or `standaloneDraftCompletion` for
-`kind: "completion"` at the end of a same-script function prefix.
-The first scope covers unqualified callees in complete positional call
-syntax and a bare initializer prefix for a zero-argument function.
+`kind: "completion"` at the end of a callable name prefix in the script.
+The scope covers unqualified functions, member functions, script
+extensions and local constructors, including safe calls, named and default
+arguments, variadic arguments, explicit type arguments and trailing
+lambdas. In an initializer, a bare prefix can insert a zero-argument
+call with or without a receiver. In an initializer, a value argument,
+a return expression or a binary operand, a prefix can also complete
+a same-script property. A property edit inserts its name without
+parentheses. K2 verifies the receiver before offering a member property. A completion can
+also start immediately after `.` or `?.` with no typed name. K2
+finds the members of the receiver before verifying individual proposals.
+Each resulting edit has an empty range at the caret. A prefix
+at an argument of a same-script call can also complete its named
+parameter. An existing equals sign and value stay in place. If the
+prefix occupies the whole argument, the edit inserts the name followed
+by ` = ` and leaves the value for the user to enter. An empty argument
+position after `(` or `,` can offer compatible names with an empty
+edit range, including when the closing parenthesis has not been typed.
+A probe preserves the other arguments and may close the call in memory.
+If a call only lacks its closing
+parenthesis, a compiler probe can close the existing argument list
+without changing the proposed edit. The arguments already present must
+be enough to resolve the call.
 K2 checks up to eight distinct matching names in source order using
-temporary in-memory substitutions. Only proven local function bindings
-are returned. A ready response has `incomplete: true` and `items`,
-which may be empty. Each item has `label`, `detail`, `symbolKind:
-"function"`, `insertText`, `insertTextFormat: "plain-text"`,
+temporary in-memory substitutions. Each proposal has a proven binding
+to a declaration in the same script. A ready response has `incomplete: true` and `items`,
+which may be empty. Each item has `label`, `detail`, `symbolKind` (`function`,
+`constructor`, `property` or `parameter`), `insertText`, `insertTextFormat: "plain-text"`,
 `replacementRange`, and empty `additionalTextEdits` and
 `commitCharacters`. The range covers only the prefix. A bare prefix
 inserts the proven zero-argument call. An unsupported position or syntax
 returns `kotlin.scriptCompletionUnavailable`.
 
 Use `standaloneSavedSignatureHelp` or `standaloneDraftSignatureHelp` for
-`kind: "signatureHelp"` inside a complete, unqualified positional call
-to a local script function. The ready result has one entry in
-`signatures`, `activeSignature: 0`, and the zero-based
-`activeParameter` (null for no parameters). Each signature has a
-plain-text `label` and `parameters: [{labelStart, labelEnd}]` with
-UTF-16 offsets in the label. Open or ambiguous calls, named or spread
-arguments, and external bindings return
-`kotlin.scriptSignatureHelpUnavailable`. Both operations take the
-same zero-based UTF-16 `position` and use the existing saved or
-single-buffer authority. The script body is never evaluated or compiled
-to bytecode.
+`kind: "signatureHelp"` inside a complete call to a
+function, member or constructor declared in the script. K2 resolves the
+overload and maps each argument to its declared parameter. The scope
+includes named arguments, default arguments, variadic arguments and a
+trailing lambda with or without call parentheses. A cursor in the
+trailing lambda selects its mapped parameter unless it is in the
+argument list of a nearer call.
+The ready result has one signature, `activeSignature: 0`, and a zero-based
+`activeParameter` corresponding to the declaration order, or null for
+a call without arguments. Signature labels and parameter spans use UTF-16
+offsets. An unfinished argument list can be checked with a temporary
+in-memory closing parenthesis at the caret. The caret in an empty
+argument list or after its trailing comma can also select a new
+argument when the closing parenthesis already exists. When no
+continuation can be verified, a valid completed call retains its
+usual signature. Missing values can be checked for functions, members
+and constructors declared in the same script. K2 verifies the selected
+receiver, overload and mapping to the declared parameter. For a bounded
+set of non-generic overloads, each probe preserves the other arguments
+and must pass K2 analysis. Repeated positional arguments stay on the
+variadic parameter. A named or spread variadic argument is checked with
+an array, while the label displays the element type. Clients can discover `standaloneSignatureOverloads`
+and send `includeOverloads: true` to receive up to eight distinct verified
+signatures. Each row in a result with multiple signatures carries its
+own zero-based `activeParameter`. The result starts at `activeSignature: 0`
+and its `activeParameter` matches that first row. Without the option, the
+query requires one verified signature. Unsupported syntax and external
+bindings return `kotlin.scriptSignatureHelpUnavailable`.
+Both operations use the existing saved or single-buffer authority. The
+script body is never evaluated or compiled to bytecode.
+
+For `kind: "definition"`, a named argument label can select the matching
+parameter of the K2-resolved function, member or constructor. The result
+uses the normal definition location and content digest. Property searches
+continue to select property accesses independently of argument labels.
 
 Discover `standaloneSavedReferences` or `standaloneDraftReferences` for
 `kind: "references"` with the same source authority and a zero-based
-UTF-16 `position`. Select the name in a direct script function declaration
-or its name in an unqualified direct call. The response covers only calls
-bound by K2 to that exact overload in the selected script. Callable
-references, unrelated overloads and other scripts are outside the scope.
+UTF-16 `position`. Select the name in a directly declared script
+function or property, including a member declared in a named script type,
+or a class, interface or named object. A resolved use can also select the
+declaration. K2 identifies direct calls to the exact function overload and accesses
+to the exact property, including assignments and compound updates. This includes
+properties declared with `val` or `var` in a primary constructor. Named
+argument labels and ordinary constructor parameters are outside property
+usage results. For a
+local class or interface, the search includes resolved type annotations,
+type arguments, supertypes and direct class constructions. Object references
+include the K2-bound name when an object is used as a value or a receiver. The search also
+covers explicit callable references to those functions, properties and
+constructors. F12 opens the declaration from the reference. For qualified
+type names and constructions, the nested type result applies to the exact
+type name token. Types declared inside a function, type aliases and other
+scripts remain outside this scope.
 Set `includeDeclaration: false` for uses alone. The default includes the
 declaration once. `limit` defaults to 100 and accepts 1 through 500.
 
-A ready result gives `coverage: "same-script-kotlin-direct-calls"`,
+A ready result gives `coverage: "same-script-kotlin-direct-calls"` for
+a function, `"same-script-kotlin-property-accesses"` for a property or
+`"same-script-kotlin-type-references"` for a type. The result also gives
 `complete: false`, `total`, `returned`, `truncated`, and `references`
-in source order as `[{path, range}]`. `referenceContentSha256` maps only
+in source order. A callable reference location includes
+`accessKind: "callable-reference"`. The result includes
+`includesCallableReferences: true` when the search proves any such use,
+even if the limit omits its location. `referenceContentSha256` maps only
 returned paths to the digest of the saved file or the attested overlay.
-A proven function with no matching uses yields a ready empty list and
-empty digest map. Compiler errors or an unproved selection refuse with
-`kotlin.scriptReferencesUnavailable`. Existing host and stale-authority
+A proven declaration with no matching uses yields a ready empty list
+and empty digest map. Compiler errors or an unproved selection refuse
+with `kotlin.scriptReferencesUnavailable`. Existing host and stale-authority
 refusals also apply.
 
 Discover `standaloneSavedCallHierarchy` or `standaloneDraftCallHierarchy`
@@ -734,9 +908,10 @@ Each `items` entry has a `method` with the same shape and a
 name. All digests refer to the effective script bytes. The root ID and
 location agree across both directions under the same authority.
 Items are ordered by declaration range and sites by call range.
-The provider groups K2-bound immediate calls inside named functions directly
-declared by the script. Calls in lambdas, nested functions, classes, default
-arguments, or top-level executable statements do not contribute an edge.
+The provider groups K2-bound direct calls inside script-level functions
+and functions declared in named script types, including qualified member calls.
+Calls in lambdas, local functions, property accessors, default arguments,
+or top-level executable statements do not contribute an edge.
 References through other files, callable references, and external bindings
 are outside the scope. A proven function can have zero edges. A compiler
 error or unproved selection returns `kotlin.scriptCallHierarchyUnavailable`
@@ -744,21 +919,22 @@ without items.
 
 Discover `standaloneSavedImplementations` or
 `standaloneDraftImplementations` for `kind: "implementations"`.
-Select a directly declared script interface name or its bound token in
-an explicit supertype entry. The result scope is
+Select the declaration or a resolved type use of an interface at script
+level or within a named type in the script. The result scope is
 `same-script-kotlin-direct-implementations`, and every item has relation
-`concreteType`. Only directly declared concrete classes with a proven
-direct edge to the interface qualify.
+`concreteType`. A concrete class or named object at script level or within
+a named type qualifies when it has a proven direct edge to the interface.
 
 Discover `standaloneSavedTypeHierarchy` or `standaloneDraftTypeHierarchy`
-for `kind: "typeHierarchy"`. Select a directly declared class or
-interface name or its bound token in an explicit supertype entry.
+for `kind: "typeHierarchy"`. Select a class, interface or named object at
+script level or within a named type, or its resolved name in an annotation,
+supertype entry, construction, or object expression.
 `direction` accepts `supertypes`, `subtypes`, or `both` (the default).
 The result echoes the direction and has scope
 `same-script-kotlin-type-hierarchy`. K2 follows transitive edges between
 the qualified script classes and interfaces, including abstract classes,
-and labels them `supertype` or `subtype`. Nested types, type aliases,
-external types and other scripts are outside this scope.
+and labels them `supertype` or `subtype`. The graph excludes types
+declared inside functions, type aliases, external types and other scripts.
 
 Both kinds take the same UTF-16 `position` and source authority. The
 `root` and each `items: [{relation, symbol}]` symbol have the same
@@ -986,6 +1162,53 @@ Named arguments, general receiver chains and enumeration of binary JVM
 members are outside this qualification. Requests are read-only and carry
 no authority to apply edits.
 
+### Kotlin call assistance with Java drafts
+
+Discover `kotlinDraftLocalJavaOverlayCompletion`,
+`kotlinDraftLocalJavaOverlayHover` and
+`kotlinDraftLocalJavaOverlaySignatureHelp` on `intelligence.query`.
+The `completion`, `hover` and `signatureHelp` queries for a Kotlin file accept an
+`immutable-editor-overlay` with Kotlin and Java source documents in the
+same evaluated production module. The selected Kotlin document must have
+matching `expectedDocumentVersion` and `expectedDocumentSha256`. A current
+`expectedIndexGeneration`, saved snapshot, Java context and Kotlin semantic
+lease are also required. Requests may supply `expectedOverlayHash` to check
+the entire capture.
+
+Successful replies use the existing result formats and add
+`sourceSetKind: "main"`. The authority attests every captured document.
+Completion can propose an instance method on a resolved Java receiver or
+a static method on a resolved Java class, with or without an existing
+argument list. A successful completion probe must resolve the exact
+callee token and JVM callable. Its
+replacement range is limited to the method-name token. Hover can report the resolved Java owner, name and JVM descriptor.
+Signature help reports the compiler-verified call signature and active
+argument. A stale capture, Java outside the selected MAIN scope or a
+failed mixed compilation produces no result. These queries leave
+workspace files and build outputs untouched.
+
+### Kotlin Add Missing Import with Java drafts
+
+Discover `kotlinDraftLocalJavaOverlayAddMissingImport` on `intelligence.query`.
+A Kotlin `quickFix` can use the immutable capture of Java buffers in the
+same evaluated MAIN module. It requires the same snapshot, generation,
+lease, Java context, and selected Kotlin document version and digest as
+call assistance with Java drafts. The result attests every document and
+reports `sourceSetKind: "main"`.
+
+The resolver checks type names in classes compiled from the captured
+Java bytes. It proposes one `kotlin.addMissingImport` action only when
+a public Java type has a unique origin and the import resolves the same
+symbol as a fully qualified reference. A competing origin returns
+`kotlin.missingImportAmbiguous`. The action has `writeAuthority:
+"editor-buffer"` and one insertion in the selected Kotlin buffer.
+Recheck the full capture before applying it.
+
+The provider can reuse an independently compiled Java image, or a
+confirmed Java compiler source error, during one request with the same
+Java inputs. Each Kotlin verification still runs independently. The
+provider deletes the temporary image when the request ends.
+
 ### Kotlin TEST draft assistance
 
 Discover `kotlinTestDraftCompletion`, `kotlinTestDraftHover` and
@@ -1035,6 +1258,274 @@ build outputs stay intact. A compiler error outside the selected draft
 returns `kotlin.draftDiagnosticsScopeIncomplete`.
 
 ### Kotlin drafts in the same source set
+
+Discover `kotlinDraftSavedJavaDependencyDiagnostics` on `intelligence.query`
+and `savedJavaDependencyDiagnostics` on `kotlin.diagnostics`. The ordinary
+context-bound diagnostics requests can check a Kotlin production source
+against saved Java workspace dependencies that are directly or transitively
+visible on its evaluated compile classpath. The Java source sets must be
+qualified at the selected source level. RefactorKit compiles those saved
+sources into temporary classes and keeps captured Kotlin diagnostics bound
+to their existing overlay authority. The response format is unchanged.
+Unsupported workspace compile projections return
+`kotlin.javaDependencyDiagnosticsUnavailable` or an existing typed compiler
+refusal. Dependencies excluded from compile scope cannot supply symbols.
+
+Discover `kotlinDraftWorkspaceDependencyDiagnostics` on `intelligence.query`
+and `workspaceDependencyDiagnostics` on `kotlin.diagnostics` for production
+dependencies containing Kotlin. RefactorKit rebuilds the saved Kotlin and Java
+sources of the evaluated compile graph in dependency order. Each compiler
+receives only the dependency images visible to that module. The selected
+production module uses its saved sources or captured editor documents. An
+invalid upstream module or unsupported projection returns
+`kotlin.workspaceDependencyDiagnosticsUnavailable` instead of reporting
+consumer diagnostics without a qualified classpath.
+
+Discover `kotlinDraftWorkspaceDependencyOverlayDiagnostics` on
+`intelligence.query` for diagnostics with captured Java or Kotlin documents
+in the production compile scope of the selected Kotlin file. The immutable
+overlay can include several visible dependencies, with the selected Kotlin
+document unchanged. The daemon rebuilds each affected module from captured
+and saved sources in the evaluated dependency order. It returns the usual
+overlay attestation for every captured document. A document owned by a
+hidden dependency, a peer or a nonproduction source set is refused with
+`kotlin.draftSourceSetScopeUnavailable` when the production graph is known.
+
+Discover `kotlinDraftWorkspaceDependencyCompletion`,
+`kotlinDraftWorkspaceDependencyHover` and
+`kotlinDraftWorkspaceDependencySignatureHelp` on `intelligence.query` for
+the same evaluated production compile graph. Use `kind: "completion"`,
+`kind: "hover"` or `kind: "signatureHelp"` with the selected Kotlin path,
+UTF-16 position, document version and digest, and the usual snapshot,
+lease and Java context.
+The overlay can include Java and Kotlin documents from visible workspace
+dependencies. Each request reuses the temporary dependency images for its
+selected-module compiler probes. Completion uses the resolved receiver and
+checks each proposed replacement in the selected Kotlin source. It returns
+the existing partial completion result with UTF-16 replacement ranges.
+Responses retain the existing shapes and attest every captured document.
+Signature Help
+requires a resolved call or a uniquely verified supported continuation.
+A graph that cannot be rebuilt returns
+`kotlin.workspaceDependencyCallAssistanceUnavailable`.
+
+Discover `kotlinDraftWorkspaceDependencyAddMissingImport` on
+`intelligence.query` for `kind: "quickFix"` in the evaluated production
+compile graph. Send the usual Kotlin draft request with the cursor on the
+unresolved type. The overlay can include visible Java and Kotlin dependency
+documents. RefactorKit considers the rebuilt dependency classes alongside
+the consumer and its external compile classpath. It verifies both an
+imported spelling and a fully qualified spelling before returning a single
+`kotlin.addMissingImport` action with `writeAuthority: "editor-buffer"`.
+Competing candidates return `kotlin.missingImportAmbiguous` or a refusal
+when the graph has competing binary origins. The response attests the
+entire overlay.
+
+Discover `kotlinDraftImportTypeUsesAndConstructors` for the same quick fix
+at compiler-verified type uses and constructor calls. The cursor identifies
+an unqualified unresolved name. The imported and fully qualified controls
+must bind to the same type or to the same JVM constructor and descriptor,
+with other bindings preserved. They also verify type arguments in generic
+annotations. This capability uses the existing quick-fix response and
+editor-buffer authority.
+
+Discover `kotlinDraftImportTopLevelFunctions` for the same quick fix at a
+direct, unqualified call to a Kotlin top-level function. RefactorKit
+collects compiler declarations from the owning source set and verified
+workspace dependency images. It tests the call with both an import and a
+fully qualified name. Both views must resolve to the same JVM owner,
+method name and descriptor while preserving the other bindings. Overloads
+from one package share an import. Two applicable packages return
+`kotlin.missingImportAmbiguous`. The action uses the existing editor-buffer
+authority and attests the complete capture.
+
+Discover `kotlinDraftImportExtensionFunctions` for the same quick fix at
+a receiver-qualified call to a Kotlin top-level extension, including a
+safe call. RefactorKit checks applicability on the actual receiver and
+compares the ordinary import with a fresh alias on the same call. Both
+must resolve to the same JVM callable and preserve other bindings. Only
+the ordinary import is returned to the editor.
+
+Discover `kotlinDraftImportExplicitTypeArgumentsAndTrailingLambda` for
+direct top-level and receiver-qualified extension calls with explicit
+type arguments, trailing lambdas, or both. Errors caused by the unresolved
+call may appear inside its arguments while K2 lacks the callable's
+parameter types. The provider requires the import and its independent
+control to resolve those errors, select the same callable and preserve
+bindings outside the call. The response still proposes a single import
+in the selected editor buffer.
+
+Discover `kotlinDraftImportNamedObjectFunctions` for the same quick fix
+at calls to accessible functions declared in a named top-level Kotlin
+object. RefactorKit resolves the member against the JVM owner and
+descriptor and compares the result with a call through a fresh import
+alias. Functions from different objects or packages compete with each
+other and with top-level functions. The edit imports the member through
+its object, for example `import example.Answers.render`.
+
+Discover `kotlinDraftImportNestedObjectAndCompanionFunctions` for
+functions that can be imported through an accessible nested object or a
+companion object. The import uses the declared Kotlin owner chain, such as
+`example.Answers.Companion.render` or `example.Answers.Factory.render`.
+The compiler must attest the same JVM owner, name and descriptor with the
+proposed import and with a fresh alias, including for supported functions
+with a `@JvmStatic` bridge. The response uses the same editor-buffer edit.
+
+Discover `kotlinDraftImportWorkspaceJavaStaticMethods` for a direct,
+unqualified Kotlin call to a public static method declared in a public
+top-level Java type. Candidates come from the verified Java class images
+of the owning source set, the MAIN image visible to TEST or an evaluated
+workspace production dependency. A captured Java draft contributes its
+compiled declaration. K2 must resolve the import and a fresh alias to the
+same JVM method and preserve other bindings. Multiple applicable imports
+return `kotlin.missingImportAmbiguous`. The action changes only the
+selected Kotlin editor buffer.
+
+Discover `kotlinDraftImportBinaryJavaStaticMethods` for the same quick fix
+using public static members of public top-level classes from the selected
+JDK's unconditionally exported packages and the evaluated compile
+classpath JARs. RefactorKit verifies the import and its alias against the
+same JVM identity. Competing imports are reported as ambiguous.
+A competing binary origin prevents a proposal. If too many imports
+require compiler verification, the provider returns
+`kotlin.missingImportSearchLimit`.
+
+Discover `kotlinDraftImportMultiReleaseJavaStaticMethods` for compile
+classpath JARs with a multi-release manifest. The selected project JDK
+determines the effective class. The provider compares the public static
+descriptors and the named overload signatures in the base and effective
+classes because the Kotlin compiler can resolve against the base class.
+The import and alias still have to pass K2. Changes in the selected
+overload signatures and competing binary origins prevent a proposal.
+
+Discover `kotlinDraftImportMultiReleaseJavaTypesAndConstructors` for
+importing a public top-level type from the same multi-release classpath
+view. The base and effective class must agree on access, class kind,
+supertypes and generic signature. A constructor call additionally needs
+a matching constructor overload inventory and a public JVM descriptor
+proven by K2. A constructor change can still leave type annotations
+eligible. The action inserts the same single import in the editor buffer.
+
+Discover `kotlinDraftImportTopLevelProperties` for unqualified reads of
+initialized Kotlin `val` and `var` declarations with default accessors.
+Candidates come from the owning source set or an evaluated production
+dependency. A declaration in a captured Kotlin buffer takes precedence
+over the saved file. The provider verifies the property binding with
+the proposed import and with a fresh alias. Competing applicable imports
+return `kotlin.missingImportAmbiguous`. The existing quick-fix action
+inserts one import into the selected Kotlin editor buffer. Extension
+properties and custom accessors are outside this capability.
+
+Discover `kotlinDraftImportTopLevelPropertyAssignments` for an
+unqualified simple `=` assignment to a top-level Kotlin `var` in the
+same scopes. The compiler must resolve the write to the same property
+using the proposed import and a fresh alias. A read-only property or an
+incompatible right-hand side prevents an action. Compound assignments
+and increment or decrement expressions are outside this capability.
+
+Discover `kotlinTestDraftImportMainTopLevelProperties` for reads and
+simple assignments in Kotlin TEST that resolve to public top-level
+properties in saved MAIN sources of the same module. The compiler
+catalogue must identify the saved declaration. A cold request resolves it
+against an isolated image built from MAIN sources. A warm request checks
+the import against the captured build output and requires agreement on
+the JVM property binding. Competing TEST and MAIN imports are ambiguous.
+The action edits only the TEST buffer. A MAIN buffer in the capture is
+outside this TEST scope.
+
+Discover `kotlinDraftImportBinaryTopLevelProperties` for reads and
+simple assignments to accessible top-level Kotlin properties in
+evaluated compile classpath JARs. The provider reads package and method
+evidence from Kotlin file facades, including multifile facades. K2 must
+bind the import and a fresh alias to the same property and access. A
+write also needs the matching JVM setter. Source attachments are optional.
+For a multi-release JAR, the class selected by the project JDK and its
+base class must agree on the relevant accessor signatures and the Kotlin
+metadata. The check covers versioned multifile parts. Competing class
+origins and incompatible variants prevent an action. This capability
+does not cover properties exposed only as fields or extension properties.
+
+Discover `kotlinDraftImportTopLevelExtensionProperties` for reads on an
+explicit receiver and simple assignments to writable Kotlin extension
+properties. Candidates come from evaluated compile classpath JARs or
+from temporary Kotlin images of a MAIN caller's evaluated production
+dependencies. Kotlin TEST uses its isolated compile classpath for binary
+candidates. K2 must prove the receiver, getter or corresponding setter
+and the selected binding in both the ordinary import and the alias probe.
+Competing applicable imports return `kotlin.missingImportAmbiguous`.
+The action uses the same single editor-buffer edit.
+
+Discover `kotlinDraftImportTopLevelExtensionPropertyUpdates` for arithmetic
+assignments `+=`, `-=`, `*=`, `/=` and `%=` and prefix or postfix
+`++` and `--` on top-level Kotlin extension properties of type `Int`.
+K2 must prove a read and write of the same property and the corresponding
+built-in `Int` operator in both the import and alias probes. For a JAR or
+captured build output, the corresponding JVM setter must exist. Operator
+overloads that return a new value use the separate capability below.
+Scope, draft authority and the single editor-buffer edit are unchanged.
+
+Discover `kotlinDraftImportTopLevelExtensionOverloadedUpdates` for the
+same syntax when K2 resolves a Kotlin overload such as `plus` or `inc`
+and assigns the computed value back to the same extension property. The
+import and alias probes must agree on the property and exact overload.
+RefactorKit checks the actual operator and setter for binary dependencies.
+When TEST uses captured MAIN output, the operator overload must also
+agree with the saved MAIN replay.
+
+Discover `kotlinDraftImportTopLevelExtensionAssignmentOperators` for direct
+Kotlin `plusAssign`, `minusAssign`, `timesAssign`, `divAssign` and
+`remAssign` calls whose receiver is the result of reading a top-level
+extension property. K2 must prove the same getter and operator overload
+with the ordinary import and the alias probe. The property can be a
+`val` because the call does not assign to it. RefactorKit checks the
+method in the compiler-resolved Kotlin binary when the operator comes
+from a dependency. With captured MAIN output, TEST requires both the
+getter and the operator overload to agree with the saved MAIN replay.
+
+Discover `kotlinDraftImportOwningTopLevelExtensionProperties` for the
+same access in the selected Kotlin MAIN or TEST source set. RefactorKit
+matches the FIR declaration to the compiled getter in a temporary image.
+A companion buffer takes precedence over its saved Kotlin file.
+Discover `kotlinTestDraftImportMainTopLevelExtensionProperties` for
+a Kotlin TEST caller in a mixed module importing from its own saved
+MAIN. When MAIN output exists, K2 verifies the import and a fresh alias
+against both the captured build output and an image of the saved sources.
+The same getter must resolve in both images, including changes to Kotlin
+generic types with the same JVM descriptor. A write also requires the
+corresponding setter. Both capabilities use the same editor-buffer action
+and ambiguity refusal.
+
+Discover `kotlinDraftImportSourceTopLevelConstants` for unqualified
+uses of Kotlin top-level `const val` declarations in the owning source set
+or an evaluated production dependency. Captured declarations take
+precedence over saved sources. K2 must prove the same declaration and JVM
+constant field with the import and with a fresh alias. Kotlin TEST can
+also import a public constant from its own module's saved MAIN sources.
+If MAIN already has compiled output, the saved declaration and that
+output must agree on the embedded constant value. The action changes
+only the selected editor buffer.
+
+Discover `kotlinDraftImportBinaryTopLevelConstants` for unqualified
+uses of Kotlin top-level `const val` declarations in evaluated
+compile classpath JARs. The file or multifile facade must have an exact
+public static final field with a class-file `ConstantValue`. K2 must
+bind the ordinary import and the alias to the same constant. A
+multi-release JAR must also agree on the embedded value to prevent
+K2 from inlining a different value from the one selected by the JDK.
+The action edits only the active buffer. Ordinary `@JvmField` properties
+are outside this capability.
+
+Discover `kotlinDraftImportJavaStaticFields` for an unqualified Kotlin read
+or simple assignment to a public static Java field. The same
+`intelligence.query` quick fix inserts one import in the selected editor
+buffer. Candidates come from the owning Java source set, a verified MAIN
+image visible to TEST, an evaluated workspace production dependency,
+the selected JDK or a compile classpath JAR. K2 must resolve the proposed
+import and a fresh alias to the same declaring class, field and JVM
+descriptor. For a multi-release JAR, the base and effective class must
+agree on the field descriptor, access flags, generic signature and any
+constant value. Inaccessible and instance fields are ineligible.
+Competing applicable imports return `kotlin.missingImportAmbiguous`.
 
 Discover `intelligence.query.features.kotlinDraftMainDependencyDiagnostics`
 for diagnostics from a Kotlin MAIN consumer with draft documents from one
@@ -1104,15 +1595,30 @@ A stale expected document or overlay returns `kotlin.draftAuthorityStale`.
 An unrelated overlay document returns `kotlin.draftSourceSetScopeUnavailable`.
 
 Discover `kotlinDraftSavedUpstreamKotlinDefinition` for a MAIN consumer
-draft calling a saved public top-level Kotlin function in its direct MAIN
-dependency. The selected buffer can be the only overlay document. K2
-proves the callable against the library image and checks visible upstream
-signatures. A saved target returns `definitionOrigin: "upstream-kotlin-saved"`
-and `definitionContentSha256` keyed by the single library location. The
-result keeps `draftMainDependencyScope` and the JVM callable identity.
+draft calling a saved public top-level Kotlin function through a direct or
+verified transitive MAIN dependency. The selected buffer can be the only
+overlay document. RefactorKit rebuilds the relevant modules in temporary
+storage and K2 proves the callable in the consumer against those outputs.
+A saved target returns `definitionOrigin: "upstream-kotlin-saved"` and
+`definitionContentSha256` keyed by the single library location. Visible
+upstream binaries with incompatible signatures prevent a jump to saved
+source. The result keeps `draftMainDependencyScope` with the endpoint
+modules and source sets, and the JVM callable identity.
 When the library buffer is captured, its declaration and range take
-precedence under `upstream-kotlin-draft`. A captured edit that removes
+precedence under `upstream-kotlin-draft`. Captured Kotlin documents must
+belong to the verified compilation scope. A captured edit that removes
 the target refuses navigation.
+
+Discover `kotlinDraftUpstreamKotlinTypeDefinition` for an explicit import,
+a type annotation or a direct constructor call in a Kotlin MAIN draft.
+RefactorKit uses the same direct or transitive compile scope and destination
+authority as for a top-level function. The supported destination is an
+ordinary public top-level class. An import or type annotation returns
+the JVM type identity independently of the number and visibility of the
+constructors. A construction returns the callable identity of the public
+constructor selected by K2. Both select only the class name in the target.
+A saved destination includes its digest and a captured destination uses
+the version and digest of the library document in the overlay.
 
 Discover `kotlinDraftSameSourceSetReferences` for Find Usages on a top-level
 Kotlin function or a compiler-resolved use in the owning MAIN source set.
@@ -1280,6 +1786,21 @@ saved content for each returned path. A document outside the pair returns
 `kotlin.draftSourceSetScopeUnavailable`. An unproven dependency or class
 image returns `kotlin.draftMainDependencyUnavailable`.
 
+Discover `kotlinDraftDownstreamMainTypeReferenceGraph` to search from a
+public Kotlin class declaration in an immutable Kotlin overlay across
+multiple verified MAIN consumers. The overlay must include the declaring
+file and may capture Kotlin files in the owner and verified consumers,
+including those reached through transitive compile dependencies. RefactorKit
+uses Kotlin compiler bindings from the effective source and JDT bindings
+from saved Java files against the temporary dependency images. In the owner,
+locations identify explicit occurrences of the declared class name. The partial
+result carries `draftMainDependencyScopes`, with the same scope rows as
+saved graph references, and a type `jvmIdentity`. The reference hashes
+cover the effective content of each returned file, and the source authority
+attests every captured document. A capture or graph that cannot be verified
+does not acquire this scope. The direct dependency search remains available
+under its own capability.
+
 Discover `kotlinDraftSameSourceSetPropertyDefinition` in MAIN or
 `kotlinTestDraftSameSourceSetPropertyDefinition` in TEST to navigate from
 a read of an ordinary top-level `val` to its declaration name. The
@@ -1373,13 +1894,15 @@ authority apply.
 See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-draft-mutable-top-level-property-definition).
 
 Discover `kotlinDraftSavedUpstreamJavaDefinition` for a Kotlin MAIN
-draft calling a public static method in its direct Java-only MAIN
-dependency. The response uses `upstream-java-saved` and returns one
-location, the matching JVM callable, `definitionContentSha256` for the
-saved Java file, and `draftMainDependencyScope` for the evaluated
-consumer and owner. A competing class or output that disagrees with the
-saved signatures returns `kotlin.upstreamDefinitionAmbiguous` or
-`kotlin.upstreamDefinitionStale`.
+draft calling a public static or instance method in an evaluated Java-only MAIN
+dependency. The dependency can be direct or reachable through the
+verified production compile classpath. The response uses
+`upstream-java-saved` and returns one location, the matching JVM callable,
+`definitionContentSha256` for the saved Java file, and
+`draftMainDependencyScope` for the consumer and actual declaring module.
+A dependency hidden from the compile classpath is excluded. A competing
+class or output that disagrees with the saved signatures returns
+`kotlin.upstreamDefinitionAmbiguous` or `kotlin.upstreamDefinitionStale`.
 
 Discover `kotlinDraftSameSourceSetDefinition` for calls to a top-level
 Kotlin function in a captured buffer of the same MAIN source set. Send
@@ -1517,7 +2040,7 @@ and the constructor descriptor. The saved or captured origin and authority
 use the same contract as other definitions in that source set.
 
 Discover `kotlinDraftLocalJavaDefinition` to navigate from an explicit
-Kotlin MAIN draft call to a saved public static Java method in the same
+Kotlin MAIN draft call to a saved public static or instance Java method in the same
 module. K2 binds the call against classes compiled from the saved Java
 sources. A single JDT declaration must prove the same JVM callable and
 its modifiers. The result has origin `local-java-saved`, one location,
@@ -1526,7 +2049,7 @@ path. The existing overlay attests the Kotlin buffers. The editor
 verifies the saved Java digest and declines navigation to a dirty Java buffer.
 
 Discover `kotlinDraftLocalJavaOverlayDefinition` for navigation from
-Kotlin to a public static Java method when the immutable editor overlay
+Kotlin to a public static or instance Java method when the immutable editor overlay
 contains both languages in the same evaluated Maven or Gradle MAIN.
 The qualified path uses a bounded, non-generated source scope with no
 workspace module dependencies or extra workspace classpath inputs.
@@ -1554,8 +2077,23 @@ Competing binary origins return `kotlin.mixedJavaBinaryAmbiguous`. A missing
 or unproven declaration returns `kotlin.draftDefinitionUnavailable`.
 Refusals carry no definition location.
 
+Discover `kotlinSavedLocalJavaMethodReferences` for Find Usages from a
+saved Kotlin call to a public static or instance Java method in the same
+evaluated MAIN. Use the Kotlin saved-snapshot references request with the
+semantic lease and the bound Java context. The reply keeps the saved Kotlin
+provider and authority and adds `sameModuleJavaMethodReferencesAnalyzed: true`
+and the exact callable `jvmIdentity`. The same binding and source-digest
+rules apply to the partial result. A call of another overload or another
+declaring type is outside the selected identity.
+
+Discover `kotlinDraftLocalJavaMethodReferences` for a Kotlin-only
+immutable overlay. K2 checks the captured Kotlin files against saved Java
+in the owning production module, and JDT verifies the saved Java method
+and its callers. The same partial usage result attests the Kotlin capture
+and the effective contents of each returned file.
+
 Discover `kotlinDraftLocalJavaOverlayReferences` for Find Usages from a
-Kotlin call to an ordinary public static Java method in the same mixed
+Kotlin call to an ordinary public Java method in the same mixed
 MAIN capture. Use `kind: "references"` with the Kotlin lease, context,
 generation and overlay pins described above. Supply the Kotlin anchor
 even when it matches the saved file, and include at least one Java
@@ -2075,17 +2613,54 @@ this frame.
 The cursor is a zero-based UTF-16 position on the declaration name. The K5
 planner qualifies a public top-level function in a dedicated file, optional
 proven private helpers, and directly resolved Kotlin callers with simple
-explicit imports. It checks old and new JVM identities and refuses known
-Java consumers and callable references. Public JVM identity changes require
-the caller to accept unknown external-consumer risk.
+explicit imports. The managed move can update an exact package-qualified
+call, including alongside calls that use an import. For a caller in the
+original package, it can also insert an explicit import for the new
+package. For a wildcard consumer, the managed move keeps a surviving
+package import and adds an explicit callable import where needed. It
+can replace or remove the wildcard when the original package disappears.
+A file with an unused import of the moved declaration is also included in
+the preview. Explicit imports keep their aliases, and wildcard imports
+are removed when the original package no longer exists. An explicit
+import that still names a class in the original package stays in place.
+Import edits use the parser’s directive ranges, including when a string
+contains text that resembles an import. The moved file gets the same obsolete
+wildcard cleanup. Its imports and fully qualified references to declarations
+that move with it follow the relocated declarations. The moved file
+receives missing explicit imports for supported declarations that stay in
+the original package. This includes direct calls and property reads from
+Kotlin dependency JARs when the compiler supplies the Kotlin import name
+and the JVM binding. The proposal compares the original and staged
+binding at every recorded reference. The moved file can also keep a
+function or extension reference into a dependency JAR. K2 identifies the
+selected overload, and the provider verifies its method in the compiler's
+binary image before adding any missing original-package import.
+It compares all compiler-proven bindings in the edited caller
+before and after the move. An occurrence outside the proven call sites
+and import prevents the qualified edit. The managed
+move also qualifies direct Java invocations
+in the same module's production sources. JDT identifies the old facade
+and method by owner, name and JVM descriptor. The edit can update an exact
+qualified call, an explicit facade import or an explicit static import.
+A Java static method reference can also use the qualified facade or an
+explicit facade import when JDT verifies the same functional interface
+and method signature in both source images. Kotlin callable references
+can use an explicit import from another file or refer to a declaration in
+the moved file. The preview verifies their target identities with K2 and
+checks the corresponding bindings in the staged sources. Unverified
+references to the selected function or inside the moved file and
+serializable Java references are refused. Public JVM identity changes
+require the caller to accept unknown external-consumer risk.
 
 `refactor.preview.features.kotlinSavedTopLevelFunctionMoveLocalJavaSource`
 qualifies an unrelated Kotlin caller of a Java main-source declaration in
 the same evaluated module. The move excludes local build outputs. K2 stages
 the selected Java sources in a read-only overlay so ECJ can compile them
 against fresh Kotlin classes, including when Java also calls Kotlin. The
-planner then runs with those disposable Java classes. Apply regenerates and
-checks the same Java class evidence for the reviewed source images.
+planner then runs with those disposable Java classes. When Java consumers
+change, Preview verifies their staged invocation bindings and builds the
+staged Java sources separately. Apply regenerates and checks the Java class
+evidence for each reviewed source image.
 
 The review carries `managedWriteAuthority: "managed-stable"`.
 `affectedFiles` contains the source, destination, and edited consumer paths.
@@ -2101,10 +2676,102 @@ match. The gate checks the exact relocation and re-evaluates mixed JVM
 diagnostics. Apply reports a `changedFiles` move row with the destination in
 `path` and the source in `previousPath`, together with the modify rows.
 `patch.rollback` takes the transaction ID and returns the inverse move with
-the same path fields. [ARC42](arc42/appendix-requirements.adoc) owns the
+the same path fields. It reports empty diagnostics when the restored
+workspace matches the saved image that had no diagnostics during verified
+Apply. If that evidence is unavailable, the response reports
+`kotlin.rollbackDiagnosticsAuthorityUnavailable` without changing the
+rollback outcome. [ARC42](arc42/appendix-requirements.adoc) owns the
 integrated qualification record for `REQ-KOTLIN-MOVE-FUNCTION-001`.
 
-### Safe Delete a saved Kotlin private function
+### Move a saved Kotlin public type
+
+The saved-cursor Move request also accepts the name of a compiler-proven
+public top-level type. The runtime advertises `kotlinSavedTopLevelTypeMove`
+on preview and `kotlinSavedTopLevelTypeMoveVerifiedApply` on Apply.
+A type preview reports `moveTargetKind: "type"` and uses the same
+destination-package argument, external-consumer consent, lease rebind
+and transaction as the function move. The planner verifies relocated JVM
+type and callable bindings in Kotlin and Java. In the same caller it can
+update a type import and package-qualified uses, including constructor
+calls. Import aliases and comments stay in place. A wildcard survives
+while the original package still supplies declarations. Otherwise a
+required explicit import replaces it. Move also updates qualified type
+references inside the relocated file and removes obsolete wildcard
+imports even from files that only import the former package. Java static
+member imports and static wildcard imports follow the relocated class,
+including imports from a nested Kotlin object. JDT verifies the imported
+members and the bindings of their Java uses before and after the move.
+A conflicting destination or a changed binding prevents preview from
+returning a write plan.
+
+Saved-cursor Move can also keep the file in its owning library and update
+Java and Kotlin callers in downstream production modules. RefactorKit
+compiles the evaluated Maven reactor or Gradle project graph in dependency
+order, using temporary outputs rebuilt from saved sources. The moved type
+retains its bindings to upstream workspace dependencies. RefactorKit checks
+direct and transitive callers and rebuilds the graph during managed Apply.
+Each evaluated Java or Kotlin TEST source set is compiled separately
+against its own classpath and the verified production images it can see.
+The resulting caller edits participate in the same preview, Apply and
+rollback. TEST outputs never enter a production compilation. A source
+outside the verified production and TEST scopes prevents Apply.
+
+When the build proves that the test compilation treats its own MAIN
+output as a Kotlin friend, RefactorKit supplies only the rebuilt output
+of that module as a friend path. The output must also be on the test
+compile classpath. This preserves test access to Kotlin internal
+declarations, including member functions with a module suffix in their
+JVM names. Gradle provides the effective Kotlin task inputs. Maven uses
+the verified Kotlin 2.0.21 test-compile configuration. Other modules
+remain subject to ordinary Kotlin visibility.
+
+### Safe Delete a saved Kotlin private declaration
+
+The preview removes the selected declaration and its adjacent statement
+separator when necessary. RefactorKit uses the last declaration token
+reported by Kotlin PSI so adjacent comments and same-line declarations
+survive the edit. A compiler-proven recursive call entirely inside the
+selected function disappears with its declaration. A call from any
+surviving code still prevents deletion. The preview, Apply and rollback
+retain their existing binding and snapshot checks. The name scan skips
+occurrences fully inside ordinary Kotlin comments identified by the compiler
+on the same saved snapshot. It still checks documentation comments, string
+contents and inputs without compiler comment evidence. If Kotlin attaches
+ordinary leading comments to the declaration, Safe Delete starts the edit
+after those comments and their separating whitespace. The supported header
+is checked from the first remaining token. An attached KDoc immediately
+before a supported private function is removed with it. Occurrences fully
+inside that removed block do not block the edit. KDoc links in surviving
+source still participate in the name scan. A plain private top-level
+extension function is supported when the compiler attests its receiver,
+declaration and exact surviving bindings. The selected receiver overload is
+removed independently of same-named declarations with other receivers.
+A same-named callable reference permits deletion only when Kotlin resolves
+it to a different source declaration. Preview and Apply verify that its
+binding survives the edit. A compiler-proven reference to the selected
+function can be removed with it when the reference lies inside that same
+declaration. References to the selected function in surviving code and
+unproven occurrences still block deletion. Safe Delete also accepts a
+private method in an ordinary top-level Kotlin class when the compiler
+proves its owning class, exact source range and surviving bindings. The
+class and its other overloads remain in the edited source. A private
+property in the body of an ordinary top-level class can also be removed
+when it has default accessors and a proven non-throwing constant
+initializer. Its owning class must survive and accesses to the
+selected property still block the edit. The same checks apply to private
+functions and properties in a named top-level object with an ordinary
+object header or in the companion of an ordinary top-level class. The
+companion, the enclosing class, and all surviving bindings remain in the
+edited source. The provider verifies the enclosing JVM backing field
+for a selected companion property. Safe Delete also accepts private members
+of named nested classes and objects within a chain of ordinary class or
+object declarations. This includes Kotlin inner classes and companions of
+ordinary nested classes. Inner constructor evidence includes the enclosing
+instance parameter from the JVM descriptor. Every owner in the chain
+remains in the source. Local classes and anonymous objects are outside
+this scope. The analyzer retains calls from their bodies to indexed
+workspace declarations. A surviving call from either kind of body
+prevents deletion of its target.
 
 Discover `kotlinSavedPrivateFunctionSafeDelete` and
 `kotlinSavedPrivateFunctionSafeDeleteLeaseRebind` on `refactor.preview`, and
@@ -2151,6 +2818,22 @@ return `kotlin.safeDeleteReferenceCompletenessUnavailable`. This scope
 covers recorded source bindings and captured text, with arbitrary dynamic
 invocation outside its authority. The request accepts no force argument.
 
+Discover `kotlinSavedPrivatePropertySafeDelete` and
+`kotlinSavedTestPrivatePropertySafeDelete` on `refactor.preview` for the
+additional property targets. The same saved cursor selects the name of a
+plain private top-level property or a supported property in a class or object body. Apply, lease
+rebind and rollback use the existing authority. K2 must prove a non-throwing
+constant initializer. A top-level property requires a surviving compiled
+file facade. A member property requires its class or object to survive.
+Reads and assignments return
+`kotlin.safeDeletePropertyReferencesExist`. A missing initializer or facade
+proof returns `kotlin.safeDeleteInitializerUnproven` or
+`kotlin.safeDeleteFacadeUnproven` respectively. The same callable-reference
+and incomplete-evidence refusals apply. A literal-only `Int` initializer
+can use division and remainder when evaluation in signed 32-bit arithmetic
+proves every divisor nonzero. A divisor that evaluates to zero, including
+through wrapping arithmetic, remains unqualified.
+
 A reviewable plan lists one path in `affectedFiles` and one `modifyFile` in
 `structuredDiff`. The edit removes the exact declaration span. Apply
 re-attests both source images and surviving bindings under lock. It
@@ -2175,21 +2858,42 @@ semantic lease and bound Maven or synchronized Gradle `javaContext`.
 The read returns `status: "ready"`, `snapshotHash`, `contextHash`,
 `semanticLease`, `indexGeneration`, `function: {name, location}` and
 `parameters: [{name, ordinal, type, range}]` in declaration order. Ordinals
-are zero-based, types are `kotlin.Int` and ranges select parameter names.
+are zero-based, types are qualified Kotlin names and ranges select parameter
+names. The reorder reader admits `Boolean`, `Byte`, `Char`, `Short`, `Int`,
+`Long`, `Float`, `Double` and `String`. The other signature operations retain
+their stated type constraints.
 
 For preview, discover `kotlinSavedReorderIntParameters` and
 `kotlinSavedReorderIntParametersLeaseRebind` on `refactor.preview` and
 `kotlinSavedReorderIntParametersVerifiedApply` on `refactor.apply`.
 Reuse the read authority and selection with `operation: "changeSignature.reorderParameters"`
-and `arguments.order` as a JSON array containing the names in reversed order.
+and `arguments.order` as a JSON array containing each declared parameter name
+once in the desired order. The requested order must differ from the saved order.
 
-The bounded MAIN and owning TEST operation accepts a saved private top-level function
-with two explicit `Int` parameters and an `Int` return. It reorders whole
-parameter declarations and positional argument values after proving
-plain decimal literals or direct, immutable local reads. Calls with
-both arguments named keep their original bytes and source evaluation
-order. Mixed or unproven reference shapes refuse. Evaluation without a
-purity proof returns `kotlin.reorderParametersEvaluationOrderUnproven`.
+In MAIN and the owning TEST source set, reorder accepts a saved private
+top-level function with two to sixteen explicitly typed parameters drawn
+from those types. The result has a supported scalar JVM descriptor or
+`void` for Kotlin `Unit`. K2 attests the reordered JVM descriptor and the
+same return descriptor. Parameter discovery includes either a JSON integer `defaultValue` for a
+signed decimal literal or a UTF-16 `defaultExpressionRange` for another
+default expression. RefactorKit moves the complete declaration with its
+default and checks the expression's bindings at its new range. It swaps fully
+positional arguments for two `Int` parameters when all affected calls
+have only proven literals or plain immutable local reads. In partial or mixed calls, it names supplied
+positional arguments in place. When any argument requires preserving evaluation
+order, or the declaration has more than two parameters, RefactorKit uses the FIR
+argument mapping and names supplied positional arguments in place across all
+the direct callers. This preserves the order of
+expressions with side effects, including nested direct calls. Calls with
+only named arguments or no arguments retain their bytes. The provider verifies
+the argument order, retained bindings and defaults again in the staged source.
+For every call, omitted defaults that can throw or have observable effects
+must keep their relative order. A move that would change that order returns
+`kotlin.reorderParametersDefaultOrderUnproven`. Moving a default before a
+parameter it reads returns `kotlin.reorderParametersDefaultDependencyChanged`.
+Bounded integer arithmetic on decimal literals is treated as non-throwing.
+Missing argument evidence returns `kotlin.reorderParametersEvaluationOrderUnproven`.
+Callable references remain outside this operation.
 Apply retains the original plan ID, accepts a renewed lease for the
 reviewed snapshot, and replays the K2 bindings under lock. Rollback uses
 the Apply transaction ID.
@@ -2206,11 +2910,13 @@ isolated TEST classpath and the bound MAIN class image.
 Saved Kotlin/JVM Change Signature Add Parameter
 
 Discover `addIntParameterTargets` on `kotlin.changeSignatureParameters`
-for a saved private top-level Kotlin function with one explicit
-`Int` parameter and an `Int` return. Use the same read request and
-authority as Reorder Parameters. The reader takes no `arguments` and
-returns one exact parameter name, ordinal zero, type `kotlin.Int`, and
-the name's UTF-16 range. The two-parameter reader remains available.
+for a saved private top-level Kotlin function with one to fifteen explicitly
+typed parameters. Existing parameters may use the primitive types and
+`String` supported by Reorder Parameters. The result can use one of those types
+or `Unit`, and existing default expressions stay in their original order.
+Use the same read request and authority as Reorder Parameters. The reader
+takes no `arguments` and returns the declared names, zero-based ordinals,
+Kotlin types and UTF-16 name ranges.
 
 Discover `kotlinSavedAddIntParameter` and
 `kotlinSavedAddIntParameterLeaseRebind` on `refactor.preview` and
@@ -2221,11 +2927,12 @@ and authority, and `arguments: {"name":"extra","type":"Int","defaultArgument":0}
 through `2147483647`. It is inserted at call sites. The declaration
 receives a new explicit last parameter.
 
-K2 checks the identity change from `(I)I` to `(II)I` and preserves the
-existing parameter and argument bindings. Positional calls append the
-literal. Named calls append a new label and literal with the existing
-argument bytes preserved. The first cell accepts direct calls with a
-decimal Int literal or an immutable local read. A name collision,
+K2 verifies that the JVM descriptor gains one last `I` parameter and
+that existing parameter and argument bindings are preserved. The planner
+appends a literal to a fully positional call that supplies every original
+parameter. Calls that use names or omit a defaulted parameter receive a named
+argument. Existing arguments keep their bytes and evaluation order, including
+in nested calls. A name collision,
 an unproven reference or an outdated authority refuses before writing.
 The same plan ID can rebind to a renewed Kotlin lease. Apply verifies
 under lock and rollback uses the Apply transaction ID.
@@ -2246,20 +2953,26 @@ on `refactor.preview`, and `kotlinSavedRemoveIntParameterVerifiedApply`
 on `refactor.apply`. The shared reader takes no `arguments`, returns
 declared parameter order and UTF-16 name ranges, and includes targets
 shared with the other Change Signature operations. Remove Parameter
-qualifies two explicit `Int` parameters on a saved private top-level
-Kotlin function returning `Int` in the owning MAIN or TEST source set.
+qualifies two to sixteen explicitly typed primitive or `String` parameters
+with optional defaults on a saved private top-level function in the owning
+MAIN or TEST source set. The result can use one of those types or `Unit`.
 
 Send `operation: "changeSignature.removeParameter"`, `languageId: "kotlin"`,
 the same `kotlinChangeSignaturePosition` and saved-snapshot authority as
 Reorder Parameters, and `arguments: {"name":"ignored"}` using the exact
-declared name. The selected parameter may be first or second. K2 proves
-the descriptor change from `(II)I` to `(I)I` and the retained bindings.
-Direct positional and named calls lose only the selected argument and
-its separator. Named calls retain their surviving label and argument
-bytes even when the source lists labels in a different order.
+declared name. K2 proves that the JVM descriptor loses the selected
+parameter and preserves the result descriptor. The retained arguments keep their bindings, defaults and source
+evaluation order. Positional, named and mixed calls lose only the selected
+argument and its separator. No argument edit is needed at calls that
+omit the selected parameter's default. Removal refuses with
+`kotlin.removeIntParameterDefaultEvaluationUnproven` when an existing call
+would stop evaluating a default whose discarded evaluation is unproven.
 
-The initial cell accepts signed decimal Int literals and direct reads of
-plain initialized local `val` declarations. A parameter read in the body
+A discarded argument must be a compiler-verified non-throwing constant
+expression or a direct read of an initialized, non-delegated local `val`.
+Retained arguments may have side effects.
+Comments in an affected separator return
+`kotlin.removeIntParameterSeparatorUnsupported`. A parameter read in the body
 returns `kotlin.removeIntParameterUsedInBody`. Unproven evaluation returns
 `kotlin.removeIntParameterEvaluationOrderUnproven`. A callable reference
 to the selected function or incomplete reference evidence returns
@@ -2283,33 +2996,113 @@ Discover `changeIntToLongParameterTargets` on
 and `kotlinSavedChangeIntToLongParameterTypeLeaseRebind` on
 `refactor.preview`, and `kotlinSavedChangeIntToLongParameterTypeVerifiedApply`
 on `refactor.apply`. The parameter reader uses the saved cursor and authority
-used by Reorder Parameters. It takes no `arguments` and returns an exact
-`kotlin.Int` parameter name and UTF-16 range for the supported signature.
+used by Reorder Parameters. It takes no `arguments` and returns ordered
+parameter names, Kotlin types and UTF-16 ranges for the supported signature.
 
 Send `operation: "changeSignature.changeParameterType"`, `languageId: "kotlin"`,
 the same saved cursor and authority, and `arguments: {"name":"value","type":"Long"}`.
-The initial scope is a private top-level function with one explicit `Int`
-parameter in the owning Kotlin MAIN or TEST source set. Direct positional and named
-calls from the same file keep their original argument bytes and labels,
-and each admitted Int literal or plain local Int read gains `.toLong()`.
+A saved private top-level function in the owning MAIN or TEST source set can
+have one to sixteen explicitly typed primitive or `String` parameters. The
+selected parameter must be `Int`. A signed decimal default
+on the selected parameter becomes a Long literal of the same value.
+Other selected defaults are converted in place with `.toLong()`, subject
+to the same compiler binding checks as supplied arguments. At each proven direct call, only its supplied argument gains
+`.toLong()`. All argument expressions retain their source evaluation order,
+including expressions with observable effects and named arguments.
 
-An `Int` body reads the parameter directly or multiplies it by a signed
-decimal Int literal. The new body uses `java.lang.Math.toIntExact` before
-the original Int operation. The preview warns that new Long arguments
-outside `-2147483648..2147483647` throw `ArithmeticException`. A `Long`
-body starts with the verified built-in `Int.toLong()` and may multiply by
-a signed decimal Long literal. After widening, it uses the Long parameter
-directly and follows Long arithmetic for the full Long range. K2 checks
-the JVM descriptor, existing references, numeric operators, and conversion
-bindings before issuing a plan. Apply verifies the same bindings under
-lock with the original plan ID, and Undo uses its transaction ID.
+An expression or block body with an explicitly written primitive, `String`,
+or `Unit` result uses `java.lang.Math.toIntExact` at reads that still expect
+`Int`. A block with an implicit `Unit` result also qualifies.
+Defaults for other parameters use the same checked conversion where they
+read the widened parameter. The warning describes the range check
+for out-of-range new arguments. In a `Long` body, a read followed by the verified built-in `Int.toLong()`
+can use the widened value directly. Other reads in that body keep their
+original `Int` behavior through a checked conversion. K2 checks the changed JVM descriptor, argument
+positions, surviving references and conversion bindings before issuing a
+plan. Apply verifies the same bindings under lock with the approved plan ID.
+Undo uses the Apply transaction ID.
 
+Direct calls to the target in its body or in a parameter default use the
+same conversion as external calls. The planner composes that conversion
+with checked reads inside the operand and with the conversion of the
+selected parameter's own default. Other arguments keep their source order,
+labels and bindings. Change Parameter Type also accepts the explicit primary
+and eligible secondary constructors of a private final top-level class.
+The class name selects the primary constructor. A secondary declaration
+keyword or a resolved same-file Kotlin construction selects its exact
+overload. K2 matches same-file `this(...)` delegations to their target
+constructors and verifies the bindings after the edit. A conflicting JVM
+constructor signature returns
+`kotlin.changeIntToLongParameterSignatureConflict` before a plan is
+created. The primary constructor can have ordinary parameters or `val`
+and `var` properties.
+For a selected constructor property the JVM property type changes with
+the parameter. Existing Kotlin reads use a checked conversion and the
+right-hand side of a simple assignment is widened in place. For compound
+assignments using K2-resolved `Int` arithmetic (`+=`, `-=`, `*=`, `/=`,
+`%=`), the rewrite reads the current value once, performs the original
+`Int` operation and widens the result before assignment. For built-in
+`Int` increment and decrement, the resulting expression has the updated
+`Int` value for a prefix operator and the original `Int` value for a
+postfix operator. A qualified receiver is evaluated once and bound to
+a local name.
+The parameter query takes optional
+`operation: "changeSignature.changeParameterType"` to admit constructor
+targets. The `function` location on this response identifies the class name.
+Existing callers use the same operation, authority, Apply and rollback
+mechanisms. Unproven property accesses return
+`kotlin.changeIntToLongParameterPropertyAccessUnsupported`. The widening
+operation also accepts an immediately invoked constructor reference of the
+form `(::Type)(...)` in the same file. K2 must prove the constructor, the
+built-in function invocation and each argument ordinal. The planner
+widens the argument in place and verifies the new constructor and
+invocation descriptors. The cursor can select the constructor name in
+that reference. Stored or passed constructor references and unresolved
+call paths remain outside this scope.
+
+If discovery advertises `kotlinSavedConstructorParameterTypeJavaCallers`,
+the preview can set `arguments.includeJavaCallers: true` to update direct
+Java constructions in the same evaluated production module or in the
+MAIN modules of a qualified Maven or Gradle project that see the library
+on their compile classpaths. Direct and verified transitive dependencies
+are supported. For Maven, transitive paths require ordinary compile
+dependencies without optional edges, exclusions or reactor coordinate
+mediation. For Gradle, the evaluated compile variant must expose the library.
+Each application can use Java alone or Java and Kotlin. Each evaluated
+compile classpath must attest the dependency on the declaration's module.
+Analysis rebuilds the library in isolation and checks the applications
+against the rebuilt outputs of their visible upstream modules. For a mixed library, K2
+first compiles Kotlin with access to the library's Java sources. The Java
+compiler builds those sources against that Kotlin output. K2 recompiles
+against the resulting Java classes and must reproduce the same Kotlin
+output. JDT verifies Java calls in the library and in each application.
+A Java-only application needs no Kotlin plugin. The Kotlin parameter must
+be an ordinary parameter. All edits are applied or restored together.
+JDT verifies the exact constructor
+and argument type against rebuilt Kotlin classes. Operands of type
+`byte`, `short`, `char`, and `int` can be widened, including their
+corresponding wrapper types. The preview adds an explicit Java widening
+cast around the original expression. For a wrapper, unboxing remains
+inside that expression's evaluation and a null value still throws before
+later arguments run. JDT checks that the staged call resolves to the
+widened descriptor and verifies the retained bindings and the type inside
+the cast. The returned plan can modify one Kotlin file and several Java
+files in the same transaction. Apply checks the saved and staged compiler
+evidence for both languages. For a Java constructor reference of the form
+`Type::new`, the planner can leave the Java expression unchanged when JDT
+proves that the same non-serializable, fixed-arity functional interface and
+its instantiated parameter and return types still apply, and that the
+reference selects the widened constructor. This also works when all Java
+consumers are references and the patch edits only the Kotlin declaration.
+Apply still rechecks the Java source and compiled evidence. Serializable
+targets, ambiguous overloads, reflective class literals, unproven
+conversion types, and Java calls outside the qualified MAIN scope remain
+outside this workflow.
 Unsupported body shapes return
-`kotlin.changeIntToLongParameterBodyUnsupported`. An argument without the
-required local or literal evidence returns
-`kotlin.changeIntToLongParameterArgumentUnproven`. Callable references
+`kotlin.changeIntToLongParameterBodyUnsupported`. Callable references
 and incomplete reference coverage use
-`kotlin.reorderParametersReferencesIncomplete`.
+`kotlin.reorderParametersReferencesIncomplete`. Changed argument or
+conversion bindings refuse the plan.
 
 For owning TEST, discover `changeTestIntToLongParameterTargets` on the
 reader, `kotlinSavedTestChangeIntToLongParameterType` on `refactor.preview`,
@@ -2328,13 +3121,17 @@ and `kotlinSavedExtractMethodIntExpressionVerifiedApply` on `refactor.apply`.
 Send `operation: "extractMethod"`, `languageId: "kotlin"`,
 `sourceAuthority: {"kind": "saved-snapshot"}`, `arguments: {"methodName": "..."}`
 and `kotlinExtractMethodRange: {"path": "...", "range": {"start": ..., "end": ...}}`.
-The coordinates use zero-based UTF-16 and must cover exactly the
-PSI-proven whole integer expression body of a private, top-level,
-zero-argument function in MAIN or its owning TEST source set. Supply the
-current snapshot hash, index
-generation, Kotlin lease and bound Maven or synchronized Gradle
-`javaContext`. The existing one-based line request remains available
-for proposal previews.
+The coordinates use zero-based UTF-16 and must cover the whole supported
+`Int` expression body of a private top-level function in MAIN or its owning
+TEST source set. With parameters, the function can declare up to 16 ordinary
+`Int` value parameters. The single-line expression may use integer literals,
+parameter reads, parentheses, unary signs, addition, subtraction and
+multiplication. RefactorKit passes the referenced parameters in declaration
+order and verifies their bindings in the new helper. It preserves the
+original signature and existing callers, including calls with named arguments.
+Supply the current snapshot hash, index generation, Kotlin lease and bound
+Maven or synchronized Gradle `javaContext`. The existing one-based line
+request remains available for zero-argument proposal previews.
 
 The managed preview contains one `modifyFile` that inserts the private
 helper and replaces the original expression with a call. A partial
@@ -2359,11 +3156,21 @@ or its direct call. Operation arguments are empty. Supply the current snapshot
 hash, index generation, Kotlin lease and bound Maven or synchronized Gradle
 `javaContext`.
 
-The qualified helper is a private, top-level, zero-argument integer expression
-in a saved MAIN file or its owning TEST source set. K2 must resolve exactly
-one direct call in that file.
-One `modifyFile` replaces the call with the parenthesized expression and
-removes the helper. Multiple calls yield `kotlin.inlineUsageCardinalityUnsupported`.
+The qualified helper is a private top-level function with a supported `Int`
+expression body in a saved MAIN file or its owning TEST source set. K2 must
+resolve at least one direct call in that file and prove every use. A parameterized helper can read
+ordinary `Int` value parameters in its single-line arithmetic body. The
+provider verifies each supplied argument's range and parameter binding,
+including named arguments. The replacement uses one typed local per
+argument and evaluates the arguments once in source order, including
+arguments whose values the helper never reads. This preserves observable
+effects and avoids duplicating evaluation when the body repeats a parameter.
+An unproven call or argument binding returns
+`kotlin.inlineArgumentBindingUnavailable`.
+One `modifyFile` replaces all verified calls, including calls nested in an
+argument of another call, and removes the helper. A helper without calls yields
+`kotlin.inlineUsageCardinalityUnsupported`. An unproven use refuses the entire
+plan.
 A callable reference to the target or a reference without binding proof yields
 `kotlin.inlineCallableReferenceUnsupported`. References to other Kotlin
 functions are preserved when K2 proves their identities in both images.
@@ -2372,7 +3179,7 @@ restart with unchanged snapshot, context and toolchain. A stale lease or indexed
 snapshot returns `kotlin.inlineMethodAuthorityStale`. A change first detected
 while checking the bound project returns `java.context.snapshotStale`. Rollback restores the
 original bytes by Apply transaction ID. The existing symbol-based request
-remains available for proposal previews.
+remains available for zero-argument proposal previews.
 
 For saved Kotlin TEST, discover `kotlinSavedTestExtractMethodIntExpression`
 or `kotlinSavedTestInlineMethodIntExpression` on `refactor.preview`, with the
@@ -2399,18 +3206,21 @@ Supply the current `expectedSnapshotHash`, `expectedIndexGeneration`,
 `semanticLease` and evaluated Maven or synchronized Gradle `javaContext`.
 The start and exclusive end are zero-based UTF-16 positions.
 
-The first scope is a decimal literal addition that K2 binds to
-`kotlin.Int.plus(Int)` inside an unannotated local `val` initializer
-in a named function body. The selection can be the whole initializer or
-follow its eager left operand through parentheses and primitive `Int`
-arithmetic. For example, selecting only `2 + 3` in
-`val result = (2 + 3) * probe()` inserts `val extracted = 2 + 3`
-before the original declaration and replaces the selected text with the
-new local. Surrounding source bytes are preserved.
+K2 can extract a complete expression built from decimal `Int` literals,
+parentheses, and the built-in `Int` addition, subtraction and multiplication
+operators. In a block-bodied named function, the selected expression may
+be in a local `val` initializer, a return expression or an argument of a
+call used as a statement. The provider inserts a `val` immediately before
+the enclosing statement and replaces the selected range. It verifies
+that the inserted initializer and the new read are bound correctly and
+that the surrounding declarations, references and overload choices
+are preserved. This covers arguments after effectful arguments because
+extracting the pure arithmetic does not change the order of observable
+effects. Lambda bodies are outside this coverage.
 
-Partial selections return `kotlin.extractVariableSelectionUnsupported`.
-Recognized expressions without a proof of eager evaluation return
-`kotlin.extractVariableEvaluationOrderUnproven`. Existing occurrences of
+Partial or unsupported selections return `kotlin.extractVariableSelectionUnsupported`.
+A selection with an unsupported insertion point or insufficient compiler
+evidence returns `kotlin.extractVariableEvaluationOrderUnproven`. Existing occurrences of
 the requested name return `kotlin.extractVariableNameConflict`. The
 selected source set must compile with the qualified Kotlin toolchain.
 
@@ -2453,13 +3263,15 @@ becomes
     val result = (2 + 3) * probe() + next()
 ```
 
-K2 must bind the initializer to primitive `Int.plus(Int)`. The proof
-requires one exact read of the local, in the next declaration on the
-eager left path of an unannotated local `val` in a named function body.
-The staged K2 proof rechecks the insertion, absence of the old declaration
-and preservation of the enclosing primitive arithmetic. The first slice
-covers a whole-line declaration and a plain decimal literal sum.
-Maven and Gradle qualifier fixtures retain calls to same-module Java.
+K2 must prove a whole-line unannotated local `val` in a named function
+body and close its reads. The initializer can use decimal `Int` literals,
+parentheses and built-in `Int` addition, subtraction and multiplication.
+The plan deletes the declaration and replaces all verified reads, including
+branch expressions, argument expressions and string-template entries.
+RefactorKit verifies the inserted expressions and the retained bindings in
+the staged image. Unproven reads and initializers outside this scope refuse
+the plan. Maven and Gradle qualifier fixtures retain calls to same-module
+Java.
 
 `kotlin.inlineVariableSelectionUnsupported` indicates a missing supported
 local binding. `kotlin.inlineVariableEvaluationOrderUnproven` covers an

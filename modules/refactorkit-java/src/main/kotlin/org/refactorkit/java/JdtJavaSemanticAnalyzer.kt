@@ -486,6 +486,7 @@ class JdtJavaSemanticAnalyzer {
                     typeBindingKey = raw.typeBindingKey,
                     typeQualifiedName = raw.typeQualifiedName,
                     isKotlinBinaryOwner = raw.isKotlinBinaryOwner,
+                    isClassLiteral = raw.isClassLiteral,
                 )
             }
         }
@@ -992,7 +993,7 @@ class JdtJavaSemanticAnalyzer {
                 methodReferenceUses += semanticMethodReferenceUse(compilationUnit, file, binding, node.startPosition, node.length)
                 if (Modifier.isStatic(binding.modifiers)) methodReferences += semanticMethodReference(
                     compilationUnit, file, binding, node.startPosition, node.length, JdtJavaSemanticMethodReferenceKind.STATIC_METHOD,
-                )
+                ).copy(staticTarget = staticMethodReferenceTarget(compilationUnit, node, node.name, binding))
                 return true
             }
 
@@ -1005,6 +1006,8 @@ class JdtJavaSemanticAnalyzer {
                     else -> return true
                 }
                 methodReferences += semanticMethodReference(compilationUnit, file, binding, node.startPosition, node.length, kind)
+                    .copy(staticTarget = if (kind == JdtJavaSemanticMethodReferenceKind.STATIC_METHOD)
+                        staticMethodReferenceTarget(compilationUnit, node, node.name, binding) else null)
                 return true
             }
 
@@ -1016,7 +1019,9 @@ class JdtJavaSemanticAnalyzer {
 
             override fun visit(node: CreationReference): Boolean {
                 val binding = node.resolveMethodBinding()?.methodDeclaration ?: return true
-                methodReferences += semanticMethodReference(compilationUnit, file, binding, node.startPosition, node.length, JdtJavaSemanticMethodReferenceKind.CONSTRUCTOR)
+                methodReferences += semanticMethodReference(
+                    compilationUnit, file, binding, node.startPosition, node.length, JdtJavaSemanticMethodReferenceKind.CONSTRUCTOR,
+                ).copy(constructorTarget = constructorReferenceTarget(node, binding))
                 methodReferenceUses += semanticMethodReferenceUse(compilationUnit, file, binding, node.startPosition, node.length)
                 return true
             }
@@ -1130,6 +1135,10 @@ class JdtJavaSemanticAnalyzer {
                     typeBindingKey = typeDefinitionBinding(binding)?.key,
                     typeQualifiedName = typeDefinitionBinding(binding)?.qualifiedName?.takeIf(String::isNotBlank),
                     isKotlinBinaryOwner = isKotlinBinaryOwner(binding),
+                    isClassLiteral = generateSequence(node.parent) { it.parent }.takeWhile { ancestor ->
+                        ancestor is org.eclipse.jdt.core.dom.Name || ancestor is org.eclipse.jdt.core.dom.Type ||
+                            ancestor is org.eclipse.jdt.core.dom.TypeLiteral
+                    }.any { it is org.eclipse.jdt.core.dom.TypeLiteral },
                 )
                 return true
             }
@@ -1362,6 +1371,47 @@ class JdtJavaSemanticAnalyzer {
             node.resolveTypeBinding()?.isEqualTo(targetType) == true
     }
 
+    private fun constructorReferenceTarget(
+        node: CreationReference,
+        binding: IMethodBinding,
+    ): JdtJavaConstructorReferenceTarget? {
+        if (!binding.isConstructor) return null
+        val target = functionalInterfaceBinding(node, binding) ?: return null
+        return JdtJavaConstructorReferenceTarget(target.typeKey, target.methodKey, target.returnTypeKey,
+            target.parameterTypeKeys, target.parameterTypes)
+    }
+
+    private fun staticMethodReferenceTarget(
+        unit: CompilationUnit,
+        node: org.eclipse.jdt.core.dom.MethodReference,
+        name: SimpleName,
+        binding: IMethodBinding,
+    ): JdtJavaStaticMethodReferenceTarget? {
+        val target = functionalInterfaceBinding(node, binding) ?: return null
+        return JdtJavaStaticMethodReferenceTarget(rangeFor(unit, name.startPosition, name.length), target)
+    }
+
+    private fun functionalInterfaceBinding(
+        node: org.eclipse.jdt.core.dom.MethodReference,
+        binding: IMethodBinding,
+    ): JdtJavaFunctionalInterfaceBinding? {
+        if (binding.isRecovered || binding.isVarargs) return null
+        val type = node.resolveTypeBinding()?.takeIf { it.isInterface && !it.isRecovered && !it.isIntersectionType }
+            ?: return null
+        // Serializable lambda metadata exposes the implementation descriptor.
+        if (inheritedTypes(type).any { it.qualifiedName == "java.io.Serializable" }) return null
+        val sam = type.functionalInterfaceMethod?.takeUnless { it.isRecovered || it.isGenericMethod || it.isVarargs }
+            ?: return null
+        val arguments = sam.parameterTypes
+        if (arguments.size != binding.parameterTypes.size || arguments.any { it.isRecovered }) return null
+        val samKey = sam.key?.takeIf(String::isNotBlank) ?: return null
+        val targetKey = type.key?.takeIf(String::isNotBlank) ?: return null
+        val returnKey = sam.returnType?.takeUnless { it.isRecovered }?.key ?: return null
+        val argumentKeys = arguments.map { it.key ?: return null }
+        return JdtJavaFunctionalInterfaceBinding(targetKey, samKey, returnKey, argumentKeys,
+            arguments.map(::argumentTypeName))
+    }
+
     private fun semanticMethodReference(
         compilationUnit: CompilationUnit,
         file: SourceFile,
@@ -1373,6 +1423,7 @@ class JdtJavaSemanticAnalyzer {
         methodQualifiedName = binding.qualifiedName(), methodBindingKey = binding.key,
         path = file.path, sourceRange = rangeFor(compilationUnit, start, length),
         kind = kind, evidence = JdtJavaSemanticEvidence.JDT_BINDING,
+        methodJvmIdentity = jvmIdentity(binding), recovered = binding.isRecovered,
     )
 
     private fun semanticMethodReferenceUse(
@@ -1409,8 +1460,23 @@ class JdtJavaSemanticAnalyzer {
         argumentListRange = rangeFor(compilationUnit, bounds.first, bounds.last - bounds.first + 1),
         argumentRanges = arguments.map { rangeFor(compilationUnit, it.startPosition, it.length) },
         argumentLiteralFlags = arguments.map(::isSideEffectFreeJavaLiteral),
+        argumentTypes = arguments.map(::argumentType),
+        argumentCastOperandTypes = arguments.map { expression ->
+            (expression as? org.eclipse.jdt.core.dom.CastExpression)?.expression?.let(::argumentType)
+        },
         evidence = JdtJavaSemanticEvidence.JDT_BINDING,
     )
+
+    private fun argumentType(expression: Expression): String? {
+        val type = expression.resolveTypeBinding()?.takeUnless { it.isRecovered } ?: return null
+        return argumentTypeName(type)
+    }
+
+    private fun argumentTypeName(type: ITypeBinding): String? = when {
+        type.isPrimitive -> type.name
+        type.isClass -> type.qualifiedName.takeIf(String::isNotBlank)
+        else -> null
+    }
 
     private fun isSideEffectFreeJavaLiteral(expression: Expression): Boolean = when (expression) {
         is ParenthesizedExpression -> isSideEffectFreeJavaLiteral(expression.expression)
@@ -1915,6 +1981,7 @@ class JdtJavaSemanticAnalyzer {
         val typeBindingKey: String? = null,
         val typeQualifiedName: String? = null,
         val isKotlinBinaryOwner: Boolean = false,
+        val isClassLiteral: Boolean = false,
     )
 }
 
@@ -1977,6 +2044,8 @@ class JdtJavaSemanticAnalysisResult(
             callerMethodJvmIdentity = invocation.callerMethodJvmIdentity,
             methodBindingRecovered = invocation.methodBindingRecovered,
             callerBindingRecovered = invocation.callerBindingRecovered,
+            argumentTypes = invocation.argumentTypes,
+            argumentCastOperandTypes = invocation.argumentCastOperandTypes,
         )
     })
     private val methodReferenceState = detachedSemanticList(methodReferences)
@@ -2043,7 +2112,11 @@ class JdtJavaSemanticInvocation(
     val callerMethodJvmIdentity: JdtJavaJvmIdentity? = null,
     val methodBindingRecovered: Boolean = false,
     val callerBindingRecovered: Boolean = false,
+    argumentTypes: List<String?> = emptyList(),
+    argumentCastOperandTypes: List<String?> = emptyList(),
 ) {
+    val argumentTypes = detachedSemanticList(argumentTypes)
+    val argumentCastOperandTypes = detachedSemanticList(argumentCastOperandTypes)
     private val argumentRangeState = detachedSemanticList(argumentRanges)
     private val argumentLiteralFlagState = detachedSemanticList(argumentLiteralFlags)
     val argumentRanges: List<SourceRange> get() = detachedSemanticList(argumentRangeState)
@@ -2059,6 +2132,31 @@ data class JdtJavaSemanticMethodReference(
     val sourceRange: SourceRange,
     val kind: JdtJavaSemanticMethodReferenceKind,
     val evidence: JdtJavaSemanticEvidence,
+    val methodJvmIdentity: JdtJavaJvmIdentity? = null,
+    val recovered: Boolean = false,
+    val constructorTarget: JdtJavaConstructorReferenceTarget? = null,
+    val staticTarget: JdtJavaStaticMethodReferenceTarget? = null,
+)
+
+data class JdtJavaStaticMethodReferenceTarget(
+    val nameRange: SourceRange,
+    val functionalInterface: JdtJavaFunctionalInterfaceBinding,
+)
+
+data class JdtJavaFunctionalInterfaceBinding(
+    val typeKey: String,
+    val methodKey: String,
+    val returnTypeKey: String,
+    val parameterTypeKeys: List<String>,
+    val parameterTypes: List<String?>,
+)
+
+data class JdtJavaConstructorReferenceTarget(
+    val functionalTypeKey: String,
+    val methodKey: String,
+    val returnTypeKey: String,
+    val parameterTypeKeys: List<String>,
+    val parameterTypes: List<String?>,
 )
 
 enum class JdtJavaSemanticMethodReferenceKind { STATIC_METHOD, CONSTRUCTOR, PRIVATE_THIS_METHOD }
@@ -2131,6 +2229,7 @@ data class JdtJavaSemanticBindingUse(
     val typeBindingKey: String? = null,
     val typeQualifiedName: String? = null,
     val isKotlinBinaryOwner: Boolean = false,
+    val isClassLiteral: Boolean = false,
 ) {
     constructor(
         simpleName: String,

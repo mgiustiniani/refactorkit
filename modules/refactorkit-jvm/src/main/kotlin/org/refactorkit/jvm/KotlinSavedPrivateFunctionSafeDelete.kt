@@ -34,6 +34,8 @@ object KotlinSavedPrivateFunctionSafeDelete {
     const val PREVIEW_CAPABILITY = "kotlinSavedPrivateFunctionSafeDelete"
     const val REBIND_CAPABILITY = "kotlinSavedPrivateFunctionSafeDeleteLeaseRebind"
     const val APPLY_CAPABILITY = "kotlinSavedPrivateFunctionSafeDeleteVerifiedApply"
+    const val PROPERTY_PREVIEW_CAPABILITY = "kotlinSavedPrivatePropertySafeDelete"
+    const val TEST_PROPERTY_PREVIEW_CAPABILITY = "kotlinSavedTestPrivatePropertySafeDelete"
     const val TEST_PREVIEW_CAPABILITY = "kotlinSavedTestPrivateFunctionSafeDelete"
     const val TEST_APPLY_CAPABILITY = "kotlinSavedTestPrivateFunctionSafeDeleteVerifiedApply"
     const val TEST_ROLLBACK_CAPABILITY = "kotlinSavedTestPrivateFunctionSafeDeleteRollbackDiagnostics"
@@ -66,7 +68,7 @@ object KotlinSavedPrivateFunctionSafeDelete {
             if (testScope) {
                 context.authority.requireCurrent()
                 val bound = MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, token,
-                    testEditorDocuments = setOf(path),
+                    testEditorDocuments = setOf(path), propertyNavigation = true, captureOrdinaryCommentRanges = true,
                 ) as? MixedKotlinReadResult.Available
                 context.authority.requireCurrent()
                 val compiler = (bound?.compiler as? KotlinCompilerDiagnosticsResult.Available)
@@ -75,7 +77,9 @@ object KotlinSavedPrivateFunctionSafeDelete {
                 return Compilation(compiler?.takeIf { classpath != null }, classpath, bound?.javaEvidence)
             }
             val projected = KotlinSavedJvmCompiler.withoutOwnOutputs(snapshot)
-            val main = KotlinSavedJvmCompiler.evaluate(context, projected, path, toolchain, token) { adapter ->
+            val main = KotlinSavedJvmCompiler.evaluate(context, projected, path, toolchain, token,
+                propertyNavigation = true, captureOrdinaryCommentRanges = true,
+            ) { adapter ->
                 var cleanJava = false
                 val evidence = adapter.compilerDiagnosticsWithOutput(projected) { kotlinOutput ->
                     cleanJava = JdtJavaSemanticAnalyzer().analyze(projected, token, listOf(kotlinOutput)).warnings.isEmpty()
@@ -97,23 +101,93 @@ object KotlinSavedPrivateFunctionSafeDelete {
         val compiler = before.value ?: return incomplete()
         val cleanRollback = testScope && compiler.diagnostics.isEmpty()
         val selected = compiler.symbols?.symbols.orEmpty().singleOrNull {
-            it.kind == Symbol.Kind.FUNCTION && it.location.path == path &&
+            it.kind in setOf(Symbol.Kind.FUNCTION, Symbol.Kind.PROPERTY) && it.location.path == path &&
                 cursor >= it.location.range.start && cursor < it.location.range.end
-        } ?: return refuse("kotlin.safeDeleteSelectionUnavailable", "Select a file-private top-level Kotlin function declaration")
+        } ?: return refuse("kotlin.safeDeleteSelectionUnavailable", "Select a supported private Kotlin function or property")
         val declaration = compiler.declarations[selected.id] ?: return incomplete()
-        if (declaration.visibility != KotlinDeclarationVisibility.PRIVATE ||
-            !KotlinSavedPrivateRename.plainFunction(selected, declaration, source.content)
-        ) return refuse("kotlin.safeDeleteSelectionUnavailable", "Select a plain file-private top-level Kotlin function")
-        val range = declaration.declarationRange ?: return incomplete()
+        val property = selected.kind == Symbol.Kind.PROPERTY
+        val kind = if (property) "property" else "function"
+        val compilerStart = declaration.declarationRange?.start ?: return incomplete()
+        val comments = compiler.ordinaryComments[path].orEmpty()
+        val declarationStart = startAfterLeadingComments(source.content, compilerStart, selected.location.range.start, comments)
+        val documentation = declaration.safeDeleteKDoc?.takeIf {
+            it.first == TextEdits.offsetOf(source.content, declarationStart)
+        }
+        val headerStart = documentation?.let {
+            val nameStart = TextEdits.offsetOf(source.content, selected.location.range.start)
+            var offset = it.last + 1
+            while (offset < nameStart && source.content[offset].isWhitespace()) offset++
+            TextEdits.rangeForOffset(source.content, offset, 0).start
+        } ?: declarationStart
+        val propertyKind = declaration.plainPropertyKind
+        val supportedShape = when {
+            property -> propertyKind?.isTopLevel == true ||
+                declaration.isSafeDeleteMemberProperty &&
+                KotlinSavedPrivateRename.plainMemberOwner(compiler, selected, declaration, source.content,
+                    allowSafeDeleteOwner = true)
+            !declaration.isTopLevelFunction ->
+                KotlinSavedPrivateRename.plainMemberFunction(compiler, selected, declaration, source.content, headerStart,
+                    allowSafeDeleteOwner = true)
+            declaration.hasExtensionReceiver -> declaration.safeDeleteExtensionHeader == headerStart
+            else -> KotlinSavedPrivateRename.plainFunction(selected, declaration, source.content, headerStart)
+        }
+        if (declaration.visibility != KotlinDeclarationVisibility.PRIVATE || !supportedShape) return refuse("kotlin.safeDeleteSelectionUnavailable", "Select a supported private Kotlin function or property")
+        val declarationEnd = declaration.safeDeleteEnd ?: return incomplete()
+        val declarationRange = SourceRange(declarationStart, declarationEnd)
+        val range = deletionRange(source.content, declarationRange)
 
-        val callableReference = Regex("::\\s*`?" + Regex.escape(selected.name) + "`?(?![\\p{L}\\p{M}\\p{N}_])")
-        if (callableReference.containsMatchIn(source.content)) {
-            return refuse("kotlin.safeDeleteCallableReferenceUnsupported", "The private Kotlin function has a callable-reference occurrence")
+        fun removedWithFunction(location: SourceLocation): Boolean =
+            !property && location.path == path && location.range.start >= declarationRange.start &&
+                location.range.end <= declarationRange.end
+
+        val callableReference = Regex("::\\s*`?(" + Regex.escape(selected.name) + ")`?(?![\\p{L}\\p{M}\\p{N}_])")
+        fun ignoredMatch(matchPath: Path, occurrence: IntRange): Boolean =
+            (matchPath == path && documentation != null && occurrence.first >= documentation.first &&
+                occurrence.last <= documentation.last) ||
+                insideOrdinaryComment(occurrence, compiler.ordinaryComments[matchPath].orEmpty())
+
+        fun namedLocation(offset: Int) =
+            SourceLocation(path, TextEdits.rangeForOffset(source.content, offset, selected.name.length))
+
+        val callableReferences = compiler.callableReferences.orEmpty()
+        val provenReferenceNames = mutableSetOf<SourceLocation>()
+        for (reference in callableReferences) {
+            val location = reference.location
+            if (reference.targetId == selected.id && !removedWithFunction(location)) {
+                return refuse("kotlin.safeDeleteCallableReferenceUnsupported",
+                    "The private Kotlin $kind has a surviving compiler-proven callable reference")
+            }
+            if (location.path != path) continue
+            val start = TextEdits.offsetOf(source.content, location.range.start)
+            val end = TextEdits.offsetOf(source.content, location.range.end)
+            val nameLocation = when (source.content.substring(start, end)) {
+                selected.name -> location
+                "`${selected.name}`" -> namedLocation(start + 1)
+                else -> continue
+            }
+            if (reference.targetId == null) return refuse("kotlin.safeDeleteCallableReferenceUnsupported",
+                "The provider cannot prove the binding of a same-named Kotlin callable reference")
+            provenReferenceNames += nameLocation
         }
-        if (compiler.usages.any { it.targetId == selected.id }) {
-            return refuse("kotlin.safeDeleteReferencesExist", "The private Kotlin function has compiler-proven usages")
+        if (callableReference.findAll(source.content).any { match ->
+                !ignoredMatch(path, match.range) && namedLocation(match.groups[1]!!.range.first) !in provenReferenceNames
+            }
+        ) {
+            return refuse("kotlin.safeDeleteCallableReferenceUnsupported", "The private Kotlin $kind has an unproven callable-reference occurrence")
         }
-        if (!completeNames(saved, compiler, selected.name, path.takeIf { testScope }, cancellation)) return incomplete()
+        val hasSurvivingUsage = compiler.usages.any { usage ->
+            usage.targetId == selected.id && !removedWithFunction(usage.location)
+        }
+        if (hasSurvivingUsage) {
+            return refuse(if (property) "kotlin.safeDeletePropertyReferencesExist" else "kotlin.safeDeleteReferencesExist",
+                "The private Kotlin $kind has compiler-proven usages")
+        }
+        if (property && !declaration.hasSafeDeleteConstantInitializer) {
+            return refuse("kotlin.safeDeleteInitializerUnproven", "The property initializer may affect execution")
+        }
+        if (!completeNames(saved, compiler, selected.name, path.takeIf { testScope }, cancellation,
+                provenReferenceNames, ::ignoredMatch)
+        ) return incomplete()
 
         val edit = WorkspaceEdit(listOf(FileEdit.Modify(path, listOf(TextEdit(range, "")))))
         val staged = WorkspaceEditSimulator.apply(saved, edit)
@@ -134,6 +208,10 @@ object KotlinSavedPrivateFunctionSafeDelete {
         val survivingBindings = runCatching { bindings(compiler, ::survivor) }.getOrElse { return incomplete() }
         val after = previewEvidence(staged) ?: return incomplete()
         val verified = after.value ?: return incomplete()
+        if (property && propertyKind?.isTopLevel == true && verified.declarations.values.none {
+                it.isTopLevelDeclaration && it.jvmOwner == declaration.jvmOwner
+            }
+        ) return refuse("kotlin.safeDeleteFacadeUnproven", "The file facade must remain after deleting this property")
         if (!after.sameClasspath(before) ||
             verified.declarations.containsKey(selected.id) || bindings(verified) { it } != survivingBindings
         ) return incomplete()
@@ -171,11 +249,52 @@ object KotlinSavedPrivateFunctionSafeDelete {
         })
         return PatchPlan(
             operation = "safeDelete", status = PatchStatus.PREVIEW, snapshotHash = saved.hash, confidence = 1.0,
-            summary = "Delete unused file-private Kotlin function '${selected.name}'.",
+            summary = "Delete unused private Kotlin $kind '${selected.name}'.",
             affectedFiles = edit.affectedFiles(), workspaceEdit = edit, authorityLease = lease,
             diagnosticsBefore = compiler.diagnostics, diagnosticsAfterPreview = verified.diagnostics,
             evidence = RefactoringEvidence.NATIVE_AST,
         ) to gate
+    }
+
+    private fun startAfterLeadingComments(
+        text: String,
+        declarationStart: SourcePosition,
+        nameStart: SourcePosition,
+        comments: List<IntRange>,
+    ): SourcePosition {
+        var offset = TextEdits.offsetOf(text, declarationStart)
+        var index = comments.binarySearchBy(offset) { it.first }
+        if (index < 0) return declarationStart
+        val limit = TextEdits.offsetOf(text, nameStart)
+        while (index < comments.size) {
+            val comment = comments[index]
+            if (comment.first != offset || comment.last >= limit) break
+            offset = comment.last + 1
+            while (offset < limit && text[offset].isWhitespace()) offset++
+            index++
+        }
+        return TextEdits.rangeForOffset(text, offset, 0).start
+    }
+
+    private fun deletionRange(text: String, declaration: SourceRange): SourceRange {
+        fun horizontalWhitespace(character: Char?) = character == ' ' || character == '\t'
+        val start = TextEdits.offsetOf(text, declaration.start)
+        val end = TextEdits.offsetOf(text, declaration.end)
+        var following = end
+        while (horizontalWhitespace(text.getOrNull(following))) following++
+        if (text.getOrNull(following) == ';') {
+            following++
+            while (horizontalWhitespace(text.getOrNull(following))) following++
+            return TextEdits.rangeForOffset(text, start, following - start)
+        }
+        var previous = start
+        while (horizontalWhitespace(text.getOrNull(previous - 1))) previous--
+        if (text.getOrNull(previous - 1) == ';') {
+            previous--
+            while (horizontalWhitespace(text.getOrNull(previous - 1))) previous--
+            return TextEdits.rangeForOffset(text, previous, end - previous)
+        }
+        return declaration
     }
 
     private data class Compilation(
@@ -197,21 +316,36 @@ object KotlinSavedPrivateFunctionSafeDelete {
         name: String,
         testFile: Path?,
         cancellation: SemanticCancellationToken,
+        provenReferenceNames: Set<SourceLocation>,
+        ignoredMatch: (Path, IntRange) -> Boolean,
     ): Boolean {
-        val known = (compiler.symbols?.symbols.orEmpty().map { it.location } + compiler.usages.map { it.location }).toSet()
+        val known = (compiler.symbols?.symbols.orEmpty().map { it.location } + compiler.usages.map { it.location } +
+            provenReferenceNames).toSet()
         val token = Regex("(?<![\\p{L}\\p{M}\\p{N}_])" + Regex.escape(name) + "(?![\\p{L}\\p{M}\\p{N}_])")
         var inspected = 0L
         for (file in snapshot.trackedFiles) {
-            // Other saved Kotlin source files cannot call a top-level private declaration.
+            // Other saved Kotlin source files cannot access the selected private declaration.
             if (testFile != null && file.path != testFile && file.languageId == "kotlin" && file.path.toString().endsWith(".kt")) continue
             inspected += file.content.length
             if (inspected > MAX_INSPECTED_CHARACTERS || cancellation.isCancellationRequested()) return false
             for (match in token.findAll(file.content)) {
+                if (ignoredMatch(file.path, match.range)) continue
                 val location = SourceLocation(file.path, TextEdits.rangeForOffset(file.content, match.range.first, name.length))
                 if (location !in known) return false
             }
         }
         return true
+    }
+
+    private fun insideOrdinaryComment(occurrence: IntRange, comments: List<IntRange>): Boolean {
+        val containing = comments.binarySearch { comment ->
+            when {
+                comment.last < occurrence.first -> -1
+                comment.first > occurrence.first -> 1
+                else -> 0
+            }
+        }
+        return containing >= 0 && occurrence.last <= comments[containing].last
     }
 
     private data class Binding(val kind: String, val identity: String, val location: SourceLocation)
@@ -225,6 +359,9 @@ object KotlinSavedPrivateFunctionSafeDelete {
         }
         compiler.symbols?.symbols.orEmpty().forEach { addBound("declaration", it.id.value, it.location) }
         compiler.usages.forEach { addBound("source", it.targetId.value, it.location) }
+        compiler.callableReferences.orEmpty().forEach { reference ->
+            reference.targetId?.let { addBound("callableReference", it.value, reference.location) }
+        }
         compiler.externalTypeUsages.forEach { addBound("externalType", it.jvmBinaryName, it.location) }
         compiler.externalCallableUsages.forEach { addBound("externalCallable", "${it.jvmOwner}#${it.callableName}${it.jvmDescriptor}", it.location) }
     }

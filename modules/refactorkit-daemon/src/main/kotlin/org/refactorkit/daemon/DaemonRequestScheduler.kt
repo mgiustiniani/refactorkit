@@ -42,7 +42,7 @@ internal class DaemonRequestScheduler(
     fun submit(request: JsonRpcRequest) {
         check(running.get()) { "daemon request scheduler is closed" }
         val params = request.params as? JsonObject
-        val query = request.method == "intelligence.query"
+        val query = request.method == "intelligence.query" || request.method == "kotlin.dependencySource"
         val requestId = if (query) params?.string("requestId") else null
         if (isEntryPointQuery(request)) {
             if (!DaemonResponseEncoder.validEntryPointRpcId(request.id)) {

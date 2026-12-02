@@ -49,6 +49,7 @@ import org.junit.platform.suite.api.Suite
 @SelectClasspathResource("kotlin-jvm-mixed-references.feature")
 @SelectClasspathResource("kotlin-jvm-draft-assist.feature")
 @SelectClasspathResource("kotlin-jvm-move-top-level-function.feature")
+@SelectClasspathResource("kotlin-jvm-move-public-type.feature")
 @SelectClasspathResource("kotlin-jvm-safe-delete-private-function.feature")
 @SelectClasspathResource("kotlin-jvm-extract-variable.feature")
 @SelectClasspathResource("kotlin-jvm-extract-method.feature")
@@ -98,17 +99,36 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-draft-imports-a-unique-public-classpath-type or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-test-imports-count-only-exported-jdk-types or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-context-qualifies-kotlin-draft-assistance or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-completion-proves-argument-labels or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-diagnostics-follow-captured-java or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-completion-proves-compiled-argument-labels or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#incomplete-kotlin-calls-and-receiver-queries-use-bound-draft-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-adds-only-a-unique-compiler-proven-import or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#draft-kotlin-imports-unique-types-from-the-selected-compile-scope or " +
-        "@REQ-KOTLIN-MOVE-FUNCTION-001#saved-daemon-move-verifies-a-top-level-function-and-its-consumers or " +
+        "@daemon-saved-type-move or @REQ-KOTLIN-MOVE-FUNCTION-001#saved-daemon-move-verifies-a-top-level-function-and-its-consumers or " +
         "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-verifies-a-private-function-and-its-consumers or " +
+        "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-verifies-a-private-property or " +
+        "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-verifies-recursive-calls or " +
+        "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-preserves-leading-comments or " +
+        "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-verifies-private-extensions or " +
+        "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-preserves-other-callable-references or " +
+        "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-verifies-private-class-members or " +
+        "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-verifies-private-member-properties or " +
+        "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-verifies-private-object-members or " +
+        "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-verifies-private-companion-members or " +
+        "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-verifies-private-nested-members or " +
+        "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-verifies-private-inner-members or " +
+        "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-verifies-local-owner-neighbors or " +
         "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-test-safe-delete-verifies-a-file-private-function or " +
         "@REQ-KOTLIN-EXTRACT-VARIABLE-001#saved-kotlin-extract-variable-verifies-a-local-initializer or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-extract-method-verifies-a-private-integer-expression or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-extract-method-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-verifies-a-private-integer-expression or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-preserves-other-callable-bindings or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-reorder-mixed-parameter-types or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-test-reorder-mixed-parameter-types or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-reorder-with-default-expressions or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-test-reorder-with-default-expressions or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-reorder-int-parameters-preserves-argument-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-004#saved-kotlin-test-reorder-int-parameters-preserves-test-bindings or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-open-calls-preserve-inferred-initializers or " +
@@ -135,6 +155,9 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-companion-definition-includes-kotlin-and-java-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-java-definition-includes-editor-drafts or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-java-references-include-editor-drafts or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-java-navigation-with-production-dependency or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-local-method-references-with-production-dependency or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-local-java-navigation-with-production-dependency or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-local-method-references-include-kotlin-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-java-local-method-references-include-kotlin-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-draft-definition-resolves-a-saved-jvmstatic-companion or " +
@@ -173,10 +196,43 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#versioned-kotlin-draft-diagnostics-report-compiler-ranges or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-int-to-long-preserves-test-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-int-to-long-preserves-existing-results or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-selected-parameter-preserves-multiple-arguments or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-selected-parameter-preserves-multiple-arguments or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-selected-parameter-preserves-mixed-signatures or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-selected-parameter-preserves-mixed-signatures or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-selected-parameter-preserves-block-bindings or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-selected-parameter-preserves-block-bindings or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-selected-parameter-preserves-recursive-bindings or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-selected-parameter-preserves-recursive-bindings or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-selected-parameter-preserves-calls-in-defaults or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-selected-parameter-preserves-calls-in-defaults or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-primary-constructor-parameter or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-primary-constructor-parameter or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-constructor-property-parameter or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-constructor-property-parameter or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-constructor-compound-assignment or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-constructor-compound-assignment or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-constructor-increment or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-constructor-increment or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-secondary-constructor or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-secondary-constructor or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-immediate-constructor-reference or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-test-widen-immediate-constructor-reference or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-java-constructions or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-java-boxed-constructions or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-007#saved-kotlin-widen-java-construction-references or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-006#saved-kotlin-test-remove-int-parameter-preserves-test-bindings or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-006#saved-kotlin-remove-int-parameter-preserves-retained-arguments or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-006#saved-kotlin-remove-int-parameter-preserves-defaults or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-006#saved-kotlin-test-remove-int-parameter-preserves-defaults or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-006#saved-kotlin-remove-parameter-preserves-mixed-signatures or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-006#saved-kotlin-test-remove-parameter-preserves-mixed-signatures or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-005#saved-kotlin-add-int-parameter-preserves-existing-arguments or " +
         "@REQ-KOTLIN-CHANGE-SIGNATURE-005#saved-kotlin-test-add-int-parameter-preserves-test-bindings or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-005#saved-kotlin-add-int-parameter-preserves-existing-defaults or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-005#saved-kotlin-test-add-int-parameter-preserves-existing-defaults or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-005#saved-kotlin-add-int-parameter-preserves-mixed-signatures or " +
+        "@REQ-KOTLIN-CHANGE-SIGNATURE-005#saved-kotlin-test-add-int-parameter-preserves-mixed-signatures or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-inline-method-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-EXTRACT-VARIABLE-001#saved-kotlin-test-extract-variable-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-INLINE-VARIABLE-001#saved-kotlin-inline-variable-verifies-one-local-read or " +
@@ -299,6 +355,15 @@ class KotlinDraftAssistSteps {
     @When("the daemon completes and explains the unsaved Kotlin call")
     fun query() = runQueries(extended = false)
 
+    @When("the daemon completes a partial and an empty Kotlin argument label")
+    fun argumentNames() = runQueries(extended = false, argumentNames = true)
+
+    @When("the daemon completes argument labels from compiled Kotlin dependencies")
+    fun binaryArgumentNames() = runQueries(extended = false, binaryArgumentNames = true)
+
+    @When("the daemon checks the same Kotlin source with changed Java buffers")
+    fun mixedDiagnostics() = runQueries(extended = false, mixedDiagnostics = true)
+
     @When("the daemon inspects open calls, a receiver and JVM references in Kotlin drafts")
     fun queryExtended() = runQueries(extended = true)
 
@@ -308,9 +373,36 @@ class KotlinDraftAssistSteps {
     @When("the daemon checks JAR and source imports, collisions and classpath drift in the selected compile scope")
     fun scopedMissingImport() = runQueries(extended = false, quickFix = true, scopedImports = true)
 
-    private fun runQueries(extended: Boolean, quickFix: Boolean = false, scopedImports: Boolean = false) {
+    private fun runQueries(
+        extended: Boolean,
+        quickFix: Boolean = false,
+        scopedImports: Boolean = false,
+        argumentNames: Boolean = false,
+        binaryArgumentNames: Boolean = false,
+        mixedDiagnostics: Boolean = false,
+    ) {
         val importFixture = if (scopedImports) installScopedImportFixture() else null
         if (scopedImports) before = images()
+        val diagnosticsPeer = if (mixedDiagnostics) {
+            val source = root.resolve(path)
+            val original = Files.readString(source)
+            val packageLine = original.lineSequence().first().trim()
+            val prefix = path.substringBefore("kotlin/")
+            val javaPackage = packageLine.removePrefix("package ").trim()
+            val java = "${prefix}java/${javaPackage.replace('.', '/')}/DraftDiagnosticsApi.java"
+            val savedJava = "$packageLine; public final class DraftDiagnosticsApi { public static String label() { return \"saved\"; } public static String resolve(int value) { return String.valueOf(value); } public String value(int seed) { return String.valueOf(seed); } public static String staticValue(int seed) { return String.valueOf(seed); } }\n"
+            Files.writeString(root.resolve(java), savedJava)
+            val importJava = root.resolve("${prefix}java/offer/saved/DraftImportApi.java")
+            val peerJava = root.resolve("${prefix}java/offer/peer/DraftImportApi.java")
+            Files.createDirectories(importJava.parent)
+            Files.createDirectories(peerJava.parent)
+            Files.writeString(importJava, "package offer.saved; public final class DraftImportApi {}\n")
+            Files.writeString(peerJava, "package offer.peer;\n")
+            draft = original + "\nfun javaDraftLabel(): String = /* 😀 */ DraftDiagnosticsApi.label()\nfun javaDraftCall(): Any = /* 😀 */ DraftDiagnosticsApi.resolve(7)\nfun javaDraftCompletion(api: DraftDiagnosticsApi): Any = /* 😀 */ api\n"
+            Files.writeString(source, draft)
+            before = images()
+            java to savedJava
+        } else null
         val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
         DaemonSession().use { daemon ->
             fun call(method: String, params: JsonObject) = daemon.dispatch(method, params).jsonObject
@@ -349,6 +441,228 @@ class KotlinDraftAssistSteps {
                         put("path", path); put("version", version); put("content", text)
                     }) })
                 })
+            }
+            if (diagnosticsPeer != null) {
+                assertEquals(JsonPrimitive(true), capability["features"]?.jsonObject?.get("kotlinDraftLocalJavaOverlayDiagnostics"))
+                val (java, savedJava) = diagnosticsPeer
+                val broken = savedJava.replace("String label() { return \"saved\";", "int label() { return 41;")
+                val corrected = savedJava.replace("\"saved\"", "\"draft\"")
+                val generation = call("index.status", buildJsonObject {}).getValue("generation")
+                fun queryCapturedJava(
+                    peer: String,
+                    version: Int,
+                    expectedHash: String? = null,
+                    text: String = draft,
+                    kind: String = "diagnostics",
+                    extraJava: Map<String, String> = emptyMap(),
+                ): JsonObject {
+                    val docs = sortedMapOf(path to text, java to peer).apply { putAll(extraJava) }
+                    val overlay = sha(docs.entries.joinToString("") { (name, text) ->
+                        "$name\u0000$version\u0000$text\u0000"
+                    }.toByteArray())
+                    return call("intelligence.query", buildJsonObject {
+                        put("requestId", "captured-java-$kind-$version"); put("kind", kind)
+                        if (kind != "diagnostics") {
+                            val marker = when {
+                                kind == "quickFix" -> "DraftImportApi"
+                                kind != "completion" -> "DraftDiagnosticsApi.resolve("
+                                text.contains("DraftDiagnosticsApi.sta") -> "DraftDiagnosticsApi.sta"
+                                else -> "api.va"
+                            }
+                            val callLine = text.lineSequence().indexOfFirst { it.contains(marker) }
+                            val line = text.lineSequence().elementAt(callLine)
+                            val column = when (kind) {
+                                "completion" -> line.indexOf(marker) + marker.length
+                                "hover" -> line.indexOf("resolve") + 1
+                                "quickFix" -> line.indexOf(marker) + 1
+                                else -> line.indexOf("(7)") + 1
+                            }
+                            put("position", position(column, callLine))
+                        }
+                        put("languageId", "kotlin"); put("path", path)
+                        put("expectedSnapshotHash", started.getValue("snapshotHash"))
+                        put("expectedIndexGeneration", generation)
+                        put("semanticLease", started.getValue("semanticLease")); put("javaContext", authority)
+                        put("expectedDocumentVersion", version); put("expectedDocumentSha256", sha(text.toByteArray()))
+                        put("expectedOverlayHash", expectedHash ?: overlay)
+                        put("sourceAuthority", buildJsonObject {
+                            put("kind", "immutable-editor-overlay")
+                            put("documents", buildJsonArray { docs.forEach { (name, text) ->
+                                add(buildJsonObject { put("path", name); put("version", version); put("content", text) })
+                            } })
+                        })
+                    })
+                }
+                val current = queryCapturedJava(broken, 1)
+                assertEquals(JsonPrimitive("ready"), current["status"], current.toString())
+                assertEquals(JsonPrimitive("main"), current["sourceSetKind"])
+                val item = current["items"]!!.jsonArray.single().jsonObject
+                assertEquals(JsonPrimitive("KOTLIN_RETURN_TYPE_MISMATCH"), item["code"])
+                assertEquals(JsonPrimitive("exact-range"), item["locationPrecision"])
+                assertEquals(JsonPrimitive(path), item["location"]!!.jsonObject["path"])
+                val captured = current["sourceAuthority"]!!.jsonObject
+                val documents = captured["documents"]!!.jsonArray.associate { doc ->
+                    val entry = doc.jsonObject
+                    entry["path"]!!.jsonPrimitive.content to entry["contentSha256"]
+                }
+                assertEquals(mapOf(path to JsonPrimitive(sha(draft.toByteArray())), java to JsonPrimitive(sha(broken.toByteArray()))), documents)
+                val stale = queryCapturedJava(corrected, 2, captured["overlayHash"]!!.jsonPrimitive.content)
+                assertEquals(JsonPrimitive("refused"), stale["status"])
+                assertEquals(JsonPrimitive("kotlin.draftAuthorityStale"), stale["error"]!!.jsonObject["code"])
+                val clean = queryCapturedJava(corrected, 2)
+                assertEquals(JsonPrimitive("ready"), clean["status"], clean.toString())
+                assertEquals(emptyList(), clean["items"]!!.jsonArray.toList())
+                val malformed = broken.replace("return 41;", "return \"invalid\";")
+                for (text in listOf(draft, draft.replace("DraftDiagnosticsApi.label()", "missingCapturedHelper()"))) {
+                    val failure = queryCapturedJava(malformed, 3, text = text)
+                    assertEquals(JsonPrimitive("refused"), failure["status"], failure.toString())
+                    assertEquals(JsonPrimitive("jvm.javaCompilationFailed"), failure["error"]!!.jsonObject["code"])
+                }
+                val changedReturn = savedJava.replace("String resolve(int value) { return String.valueOf(value);",
+                    "int resolve(int value) { return value;")
+                assertTrue(changedReturn != savedJava)
+                for ((kind, capabilityName) in mapOf(
+                    "hover" to "kotlinDraftLocalJavaOverlayHover",
+                    "signatureHelp" to "kotlinDraftLocalJavaOverlaySignatureHelp",
+                )) {
+                    assertEquals(JsonPrimitive(true), capability["features"]?.jsonObject?.get(capabilityName))
+                    for ((offset, peer) in listOf(savedJava, changedReturn).withIndex()) {
+                        val result = queryCapturedJava(peer, 5 + offset, kind = kind)
+                        assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+                        assertEquals(JsonPrimitive("main"), result["sourceSetKind"])
+                        if (kind == "hover") {
+                            val contents = result.getValue("contents").jsonArray.single().jsonObject
+                            val descriptor = if (offset == 0) "Ljava/lang/String;" else "I"
+                            val packageName = draft.lineSequence().first().removePrefix("package ").trim()
+                            assertEquals(JsonPrimitive("$packageName.DraftDiagnosticsApi#resolve(I)$descriptor"), contents["value"])
+                        } else {
+                            val signature = result.getValue("signatures").jsonArray.single().jsonObject
+                            val returnType = if (offset == 0) "String" else "Int"
+                            assertEquals(JsonPrimitive("fun resolve(Int): $returnType"), signature["label"])
+                            assertEquals(JsonPrimitive(0), result["activeParameter"])
+                        }
+                    }
+                    val invalidJava = changedReturn.replace("return value;", "return \"invalid\";")
+                    val failure = queryCapturedJava(invalidJava, 7, kind = kind)
+                    assertEquals(JsonPrimitive("refused"), failure["status"], failure.toString())
+                }
+                assertEquals(JsonPrimitive(true), capability["features"]?.jsonObject?.get("kotlinDraftLocalJavaOverlayCompletion"))
+                val renamedMethod = savedJava.replace("String value(int seed) { return String.valueOf(seed);",
+                    "int variant(int seed) { return seed;")
+                val unfinished = draft.replace("/* 😀 */ api\n", "/* 😀 */ api.va(7)\n")
+                assertTrue(renamedMethod != savedJava && unfinished != draft)
+                for ((offset, peer) in listOf(savedJava, renamedMethod).withIndex()) {
+                    val completion = queryCapturedJava(peer, 8 + offset, text = unfinished, kind = "completion")
+                    assertEquals(JsonPrimitive("ready"), completion["status"], completion.toString())
+                    assertEquals(JsonPrimitive("main"), completion["sourceSetKind"])
+                    val method = if (offset == 0) "value" else "variant"
+                    val returnType = if (offset == 0) "String" else "Int"
+                    val item = completion.getValue("items").jsonArray.single().jsonObject
+                    assertEquals(JsonPrimitive(method), item["label"])
+                    assertEquals(JsonPrimitive(method), item["insertText"])
+                    assertEquals(JsonPrimitive("fun $method(Int): $returnType"), item["detail"])
+                }
+                val renamedStatic = savedJava.replace("String staticValue(int seed) { return String.valueOf(seed);",
+                    "int staticVariant(int seed) { return seed;")
+                val staticCall = draft.replace("/* 😀 */ api\n", "/* 😀 */ DraftDiagnosticsApi.sta(7)\n")
+                assertTrue(renamedStatic != savedJava && staticCall != draft)
+                for ((offset, peer) in listOf(savedJava, renamedStatic).withIndex()) {
+                    val completion = queryCapturedJava(peer, 10 + offset, text = staticCall, kind = "completion")
+                    assertEquals(JsonPrimitive("ready"), completion["status"], completion.toString())
+                    assertEquals(JsonPrimitive("main"), completion["sourceSetKind"])
+                    val method = if (offset == 0) "staticValue" else "staticVariant"
+                    val returnType = if (offset == 0) "String" else "Int"
+                    val item = completion.getValue("items").jsonArray.single().jsonObject
+                    assertEquals(JsonPrimitive(method), item["label"])
+                    assertEquals(JsonPrimitive(method), item["insertText"])
+                    assertEquals(JsonPrimitive("fun $method(Int): $returnType"), item["detail"])
+                }
+                assertEquals(JsonPrimitive(true), capability["features"]?.jsonObject?.get("kotlinDraftLocalJavaOverlayAddMissingImport"))
+                val importDraft = draft + "\nprivate val selectedImport: DraftImportApi? = null\n"
+                val imports = "${path.substringBefore("kotlin/")}java/offer"
+                val movedType = mapOf("$imports/saved/DraftImportApi.java" to "package offer.draft; public final class DraftImportApi {}\n")
+                val quickFix = queryCapturedJava(savedJava, 12, text = importDraft, kind = "quickFix", extraJava = movedType)
+                assertEquals(JsonPrimitive("ready"), quickFix["status"], quickFix.toString())
+                assertEquals(JsonPrimitive("main"), quickFix["sourceSetKind"])
+                val action = quickFix.getValue("actions").jsonArray.single().jsonObject
+                assertEquals(JsonPrimitive("offer.draft.DraftImportApi"), action["qualifiedName"])
+                assertEquals(JsonPrimitive("editor-buffer"), action["writeAuthority"])
+                assertEquals(JsonPrimitive(path), action["path"])
+                assertEquals(JsonPrimitive("\nimport offer.draft.DraftImportApi\n"), action["edit"]!!.jsonObject["newText"])
+                val rivals = movedType + ("$imports/peer/DraftImportApi.java" to "package offer.peer; public final class DraftImportApi {}\n")
+                val ambiguous = queryCapturedJava(savedJava, 13, text = importDraft, kind = "quickFix", extraJava = rivals)
+                assertEquals(JsonPrimitive("refused"), ambiguous["status"], ambiguous.toString())
+                assertEquals(JsonPrimitive("kotlin.missingImportAmbiguous"), ambiguous["error"]!!.jsonObject["code"])
+                return
+            }
+            if (argumentNames || binaryArgumentNames) {
+                val packageLine = draft.lineSequence().first { it.startsWith("package ") }
+                val packageName = packageLine.removePrefix("package ").trim()
+                val declarations = draft + if (binaryArgumentNames) {
+                    "private fun padStart(length: Int): Int = length\n"
+                } else """
+                    private fun blendLabel(seed: Int, note: String): String = seed.toString() + note
+                    private fun blendLabel(seed: String, amount: Int): String = seed + amount
+                    private class LabelBox(val payload: String, val copies: Int)
+                    internal class GenericLabelBox<T>(val payload: T, val copies: Int)
+                    private typealias LabelBoxAlias = LabelBox
+                    internal typealias GenericLabelBoxAlias<T> = GenericLabelBox<T>
+                """.trimIndent() + "\n"
+                val declarationsWithImport = declarations.replaceFirst(
+                    packageLine,
+                    "$packageLine\n\nimport $packageName.GenericLabelBoxAlias as ImportedGenericLabelBoxAlias",
+                )
+                val cases = if (binaryArgumentNames) listOf(
+                    Triple("kotlin.Pair(fi|ZZ = \"x\", second = 1).first", "first", "first"),
+                    Triple("Pair(|, second = 1).first", "first", "first = "),
+                    Triple("Pair(se|ZZ = 1, first = \"x\").first", "second", "second"),
+                    Triple("Pair(fi|ZZ = \"x\" // keep the comment\n).first", "first", "first"),
+                    Triple("Pair(fi| /* keep the comment */).first", "first", "first = "),
+                    Triple("\"x\".padStart(le|ZZ = 5)", "length", "length"),
+                    Triple("\"x\".padStart(|)", "length", "length = "),
+                ) else listOf(
+                    Triple("blendLabel(41, no|ZZ = \"x\")", "note", "note"),
+                    Triple("blendLabel(\"x\", |)", "amount", "amount = "),
+                    Triple("blendLabel(\"x\", |", "amount", "amount = "),
+                    Triple("blendLabel(|)", "seed", "seed = "),
+                    Triple("blendLabel(|", "seed", "seed = "),
+                    Triple("blendLabel(|, note = \"x\")", "seed", "seed = "),
+                    Triple("LabelBox(pa|ZZ = \"x\").payload", "payload", "payload"),
+                    Triple("LabelBox(pa|).payload", "payload", "payload = "),
+                    Triple("GenericLabelBox<String>(pa|).payload", "payload", "payload = "),
+                    Triple("GenericLabelBox(pa|ZZ = \"x\").payload.trim()", "payload", "payload"),
+                    Triple("LabelBoxAlias(pa|).payload", "payload", "payload = "),
+                    Triple("LabelBoxAlias(pa|ZZ = \"x\").payload", "payload", "payload"),
+                    Triple("ImportedGenericLabelBoxAlias(pa|ZZ = \"x\").payload.trim()", "payload", "payload"),
+                    Triple("GenericLabelBoxAlias(pa|).payload", "payload", "payload = "),
+                    Triple("ImportedGenericLabelBoxAlias<String>(pa|ZZ = \"x\")?.payload ?: \"\"", "payload", "payload"),
+                )
+                for ((ordinal, case) in cases.withIndex()) {
+                    val (expression, name, insertion) = case
+                    val line = "private fun sample(): String = /* 😀 */ $expression"
+                    val column = line.indexOf('|')
+                    val source = if (expression.startsWith("ImportedGenericLabelBoxAlias")) declarationsWithImport else declarations
+                    val row = source.count { it == '\n' }
+                    val text = source + line.replace("|", "") + "\n"
+                    val result = call("intelligence.query", request("completion", text, column, 90 + ordinal, row))
+                    assertEquals(JsonPrimitive("ready"), result["status"], "$expression $result")
+                    val items = result.getValue("items").jsonArray.map { it.jsonObject }
+                    val item = items.single { it["label"] == JsonPrimitive(name) }
+                    if (expression in setOf("blendLabel(|)", "blendLabel(|")) {
+                        assertEquals(setOf("seed", "note", "amount"), items.map { it.getValue("label").jsonPrimitive.content }.toSet())
+                        val types = item.getValue("detail").jsonPrimitive.content.split(" | ").toSet()
+                        assertEquals(setOf("seed: Int", "seed: String"), types)
+                    }
+                    assertEquals(JsonPrimitive(name), item["label"])
+                    assertEquals(JsonPrimitive("parameter"), item["symbolKind"])
+                    assertEquals(JsonPrimitive(insertion), item["insertText"])
+                    val range = item.getValue("replacementRange").jsonObject
+                    val prefixWidth = if ("|ZZ" in expression || "pa|" in expression || "fi|" in expression) 2 else 0
+                    val suffixWidth = if ("|ZZ" in expression) 2 else 0
+                    assertEquals(position(column - prefixWidth, row), range["start"])
+                    assertEquals(position(column + suffixWidth, row), range["end"])
+                }
+                return
             }
             if (quickFix) {
                 fun missingType(name: String, version: Int): Pair<JsonObject, String> {
@@ -475,11 +789,96 @@ class KotlinDraftAssistSteps {
         val kotlinRoot = if (maven) "app/src/main/kotlin" else "lib/src/main/kotlin"
         val source = "$kotlinRoot/fixture/pricing/Invoice.kt"
         val destination = "$kotlinRoot/fixture/accounting/Invoice.kt"
-        val consumer = "$kotlinRoot/fixture/consumer/InvoiceUse.kt"
-        val invoice = "package fixture.pricing\n\nfun price(): Int = 41\n"
-        val consumerBefore = "package fixture.consumer\n\nimport fixture.pricing.price\n\n" +
-            if (consumerKind == "callable reference") "val total: () -> Int = ::price\n"
-            else "fun invoiceTotal(): Int = price() + 1\n"
+        val samePackage = consumerKind in setOf("same-package Kotlin caller", "same-package wildcard", "qualified and same-package Kotlin calls")
+        val qualifiedOnly = consumerKind == "qualified Kotlin call"
+        val qualifiedAndUnqualified = consumerKind in setOf("qualified and imported Kotlin calls", "qualified and same-package Kotlin calls")
+        val unprovenQualifiedSpelling = consumerKind == "unproven qualified Kotlin spelling"
+        val retainWildcard = consumerKind in setOf("same-package wildcard", "wildcard retains other imports")
+        val replaceWildcard = consumerKind == "obsolete wildcard"
+        val removeWildcard = consumerKind == "obsolete wildcard with explicit import"
+        val wildcard = "import fixture.pricing.*"
+        val wildcardStringDecoy = consumerKind == "wildcard string decoy"
+        val ownSourceImports = consumerKind.startsWith("moved source ")
+        val keepSourceWildcard = consumerKind == "moved source with surviving wildcard"
+        val aliasSourceHelper = consumerKind == "moved source with aliased helper"
+        val sourceWildcard = "import fixture.pricing.* // source wildcard comment"
+        val implicitPackage = consumerKind == "moved source with implicit package bindings"
+        val explicitPackage = consumerKind == "moved source with explicit package import"
+        val qualifiedPackage = consumerKind == "moved source with qualified package call"
+        val conflictingPackage = consumerKind == "moved source with conflicting package overload"
+        val usesOriginalPackage = implicitPackage || explicitPackage || qualifiedPackage || conflictingPackage
+        val importOnly = consumerKind.startsWith("sibling imports ")
+        val keepPackage = consumerKind == "sibling imports with surviving package"
+        val noCallers = consumerKind == "sibling imports only"
+        val idle = "$kotlinRoot/fixture/consumer/Idle.kt"
+        val idleBefore = """
+            package fixture.consumer
+
+            import fixture.pricing.* // wildcard comment
+            import fixture.pricing.price as uncalled // alias comment
+            import fixture.pricing.price // explicit comment
+
+            fun idle(): Int = 7
+        """.trimIndent() + "\n"
+        val idleAfter = idleBefore
+            .let { if (keepPackage) it else it.replace("import fixture.pricing.*", "") }
+            .replace("import fixture.pricing.price", "import fixture.accounting.price")
+        val consumerPackage = if (samePackage) "pricing" else "consumer"
+        val consumer = "$kotlinRoot/fixture/$consumerPackage/InvoiceUse.kt"
+        val body = when (consumerKind) {
+            "callable reference", "same-package Kotlin caller", "same-package wildcard" -> "fun price(): Int { val callback: () -> Int = /* 😀 */ ::seed; return callback() }\n" +
+                "private fun seed(): Int = 41\n"
+            "unverified Kotlin callable reference" -> "import kotlin.math.abs\n\n" +
+                "fun price(): Int { val callback: (Int) -> Int = ::abs; return callback(-41) }\n"
+            else -> "fun price(): Int = 41\n"
+        }
+        val invoice = if (usesOriginalPackage) {
+            val imports = when {
+                explicitPackage -> "import fixture.pricing.shipping // existing import comment\n\n"
+                conflictingPackage -> "import fixture.peer.shipping\n\n"
+                else -> ""
+            }
+            val code = when {
+                implicitPackage -> "val callback: () -> Int = /* 😀 */ ::shipping; val quote: Quote = Quote(adjustment); " +
+                    "return 39 + shipping() + callback() + quote.value"
+                explicitPackage -> "return shipping() + 40"
+                conflictingPackage -> "return shipping(1, 2) + shipping(\"text\")"
+                else -> "return fixture.pricing.shipping() + 40"
+            }
+            "package fixture.pricing // package comment\n\n$imports" +
+                "fun price(): Int { $code }\n"
+        } else "package fixture.pricing\n\n" + if (ownSourceImports) {
+            val alias = if (aliasSourceHelper) "import fixture.pricing.seed as localSeed // source alias comment\n" else ""
+            val helper = if (aliasSourceHelper) "localSeed" else "seed"
+            val oldPackageCall = if (keepSourceWildcard) " + shipping() - 1" else ""
+            "$sourceWildcard\n$alias\n" +
+                "fun price(): Int { val callback: (Int) -> Int = /* 😀 */ ::$helper; return callback(2)$oldPackageCall }\n" +
+                "private fun seed(depth: Int): Int = if (depth == 0) 41 else /* 😀 */ fixture.pricing.seed(depth - 1)\n"
+        } else body
+        val imports = when (consumerKind) {
+            "same-package Kotlin caller", "qualified Kotlin call", "qualified and same-package Kotlin calls", "unproven qualified Kotlin spelling", "wildcard string decoy" -> ""
+            "same-package wildcard", "wildcard retains other imports", "obsolete wildcard" -> "$wildcard\n\n"
+            "obsolete wildcard with explicit import" -> "$wildcard\nimport fixture.pricing.price\n\n"
+            else -> "import fixture.pricing.price\n\n"
+        }
+        val consumerBefore = "package fixture.$consumerPackage\n\n$imports" + when {
+            unprovenQualifiedSpelling ->
+                "fun total(): Int = fixture.pricing.price() + 1 // fixture.pricing.price()\n"
+            qualifiedOnly ->
+                "fun total(): Int = /* 😀 */ fixture.pricing.price() + fixture.pricing.price() - 40\n"
+            wildcardStringDecoy ->
+                "val message = \"\"\"\n$wildcard\n\"\"\"\nfun total(): Int = fixture.pricing.price() + 1\n"
+            consumerKind == "wildcard retains other imports" ->
+                "fun total(): Int = price() + shipping() + /* 😀 */ fixture.pricing.price() - 41\n"
+            replaceWildcard || removeWildcard ->
+                "fun total(): Int = price() + /* 😀 */ fixture.pricing.price() - 40\n"
+            qualifiedAndUnqualified || consumerKind == "callable reference" || samePackage ->
+                "private class Peer { fun price(): Int = 1 }\n" +
+                    "fun total(): Int { val peer: () -> Int = Peer()::price; val selected: () -> Int = /* 😀 */ ::price; " +
+                    "return peer() + selected() + price() - selected()" +
+                    (if (qualifiedAndUnqualified) " + /* 😀 */ fixture.pricing.price() - 41" else "") + " }\n"
+            else -> "fun invoiceTotal(): Int = price() + 1\n"
+        }
         fun write(file: String, text: String) {
             val target = root.resolve(file)
             Files.createDirectories(target.parent)
@@ -492,16 +891,52 @@ class KotlinDraftAssistSteps {
                 "package fixture; public final class Bridge { public static String fromJava() { return Helper.fromJava(); } }")
         }
         write(source, invoice)
-        write(consumer, consumerBefore)
-        if (consumerKind == "Java call") {
-            val javaRoot = if (maven) "app/src/main/java" else "lib/src/main/java"
-            write("$javaRoot/fixture/consumer/JavaInvoice.java", """
+        if (!noCallers) write(consumer, consumerBefore)
+        if (importOnly) write(idle, idleBefore)
+        if (consumerKind == "wildcard retains other imports" || keepPackage || keepSourceWildcard || usesOriginalPackage) {
+            val supportingDeclarations = when {
+                implicitPackage -> "val adjustment: Int = 1\nclass Quote(val value: Int)\n"
+                conflictingPackage -> "fun shipping(value: Int, extra: Int): Int = value + extra\n" +
+                    "fun shipping(value: String): Int = 79\n"
+                else -> ""
+            }
+            if (conflictingPackage) write("$kotlinRoot/fixture/peer/PeerShipping.kt",
+                "package fixture.peer\n\nfun shipping(value: Any): Int = 100\n")
+            write("$kotlinRoot/fixture/pricing/Shipping.kt",
+                "package fixture.pricing\n\nfun shipping(): Int = 1\n" + supportingDeclarations)
+        }
+        val javaRoot = if (maven) "app/src/main/java" else "lib/src/main/java"
+        val javaConsumer = "$javaRoot/fixture/consumer/JavaInvoice.java"
+        val javaBefore = when (consumerKind) {
+            "Java call" -> """
+                package fixture.consumer;
+                import fixture.pricing.InvoiceKt;
+                import static fixture.pricing.InvoiceKt.price;
+                public final class JavaInvoice {
+                    public static int total() { return /* 😀 */ price() + InvoiceKt.price() + fixture.pricing.InvoiceKt.price(); }
+                    public static int unrelated() { return Math.abs(-2); }
+                }
+            """.trimIndent()
+            "Java method reference" -> """
+                package fixture.consumer;
+                import fixture.pricing.InvoiceKt;
+                public final class JavaInvoice {
+                    public static java.util.function.IntSupplier imported() { return /* 😀 */ InvoiceKt::price; }
+                    public static java.util.function.IntSupplier qualified() { return fixture.pricing.InvoiceKt::price; }
+                    public static java.util.function.IntUnaryOperator unrelated() { return Math::abs; }
+                }
+            """.trimIndent()
+            "serializable Java method reference" -> """
                 package fixture.consumer;
                 public final class JavaInvoice {
-                    public static int total() { return fixture.pricing.InvoiceKt.price(); }
+                    public static java.util.function.IntSupplier total() {
+                        return (java.util.function.IntSupplier & java.io.Serializable) fixture.pricing.InvoiceKt::price;
+                    }
                 }
-            """.trimIndent())
+            """.trimIndent()
+            else -> null
         }
+        if (javaBefore != null) write(javaConsumer, javaBefore)
         before = images()
         withSavedRefactoringDaemon { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
@@ -509,18 +944,26 @@ class KotlinDraftAssistSteps {
             val request = JsonObject(authority + buildJsonObject {
                 put("operation", "moveDeclaration"); put("languageId", "kotlin")
                 put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
-                put("kotlinMovePosition", buildJsonObject { put("path", source); put("position", position(4, 2)) })
+                put("kotlinMovePosition", buildJsonObject {
+                    put("path", source)
+                    put("position", position(4, invoice.lines().indexOfFirst { it.startsWith("fun price(") }))
+                })
                 put("arguments", buildJsonObject {
                     put("targetPackage", "fixture.accounting"); put("acceptExternalConsumerRisk", true)
                 })
             })
             val journal = root.resolve(".refactorkit/transactions")
-            if (consumerKind != "direct Kotlin call") {
+            val refusalCode = when (consumerKind) {
+                "unverified Kotlin callable reference" -> "kotlin.moveFunctionCallableReferenceUnsupported"
+                "serializable Java method reference" -> "kotlin.moveFunctionJavaConsumerUnsupported"
+                "unproven qualified Kotlin spelling" -> "kotlin.moveFunctionConsumerShapeUnsupported"
+                "moved source with conflicting package overload" -> "kotlin.moveOutboundBindingChanged"
+                else -> null
+            }
+            if (refusalCode != null) {
                 val refusal = runCatching { call("refactor.preview", request) }.exceptionOrNull() as? JsonRpcException
                     ?: error("Expected a typed move refusal")
-                val code = if (consumerKind == "Java call") "kotlin.moveFunctionJavaConsumerUnsupported"
-                    else "kotlin.moveFunctionCallableReferenceUnsupported"
-                assertEquals(JsonPrimitive(code), refusal.data?.jsonObject?.get("refusalCode"), refusal.message)
+                assertEquals(JsonPrimitive(refusalCode), refusal.data?.jsonObject?.get("refusalCode"), refusal.message)
                 assertFalse(Files.exists(journal))
                 return@withSavedRefactoringDaemon
             }
@@ -535,7 +978,12 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive(true), discovery["kotlinSavedTopLevelFunctionMoveLeaseRebind"])
             assertEquals(JsonPrimitive(true), caps.getValue("refactor.apply").getValue("features")
                 .jsonObject["kotlinSavedTopLevelFunctionMoveVerifiedApply"])
-            assertEquals(setOf(source, destination, consumer), preview.getValue("affectedFiles").jsonArray.map {
+            val affected = setOf(source, destination) + listOfNotNull(
+                consumer.takeUnless { noCallers },
+                idle.takeIf { importOnly },
+                javaConsumer.takeIf { javaBefore != null },
+            )
+            assertEquals(affected, preview.getValue("affectedFiles").jsonArray.map {
                 it.jsonPrimitive.content
             }.toSet())
             val edit = preview.getValue("structuredDiff").jsonArray.map { it.jsonObject }
@@ -561,11 +1009,37 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive(source), moved["previousPath"])
             assertEquals(JsonPrimitive(destination), moved["path"])
             assertFalse(Files.exists(root.resolve(source)))
-            assertEquals(invoice.replace("fixture.pricing", "fixture.accounting"), Files.readString(root.resolve(destination)))
-            assertEquals(consumerBefore.replace("fixture.pricing.price", "fixture.accounting.price"),
-                Files.readString(root.resolve(consumer)))
+            var movedInvoice = invoice.replace("package fixture.pricing", "package fixture.accounting")
+            if (ownSourceImports) {
+                movedInvoice = movedInvoice.replace("fixture.pricing.seed", "fixture.accounting.seed")
+                if (!keepSourceWildcard) movedInvoice = movedInvoice.replace(sourceWildcard, " // source wildcard comment")
+            }
+            if (implicitPackage) {
+                val header = "package fixture.accounting // package comment\n"
+                movedInvoice = movedInvoice.replace(header,
+                    header + "import fixture.pricing.Quote\nimport fixture.pricing.adjustment\nimport fixture.pricing.shipping\n")
+            }
+            assertEquals(movedInvoice, Files.readString(root.resolve(destination)))
+            val relocatedCalls = consumerBefore.replace("fixture.pricing.price()", "fixture.accounting.price()")
+            val consumerAfter = when {
+                retainWildcard -> relocatedCalls.replace("$wildcard\n", "$wildcard\nimport fixture.accounting.price\n")
+                replaceWildcard -> relocatedCalls.replace(wildcard, "import fixture.accounting.price")
+                removeWildcard -> relocatedCalls.replace(wildcard, "")
+                    .replace("import fixture.pricing.price", "import fixture.accounting.price")
+                samePackage -> relocatedCalls.replace(
+                    "package fixture.pricing\n", "package fixture.pricing\nimport fixture.accounting.price\n",
+                )
+                else -> relocatedCalls.replace("import fixture.pricing.price", "import fixture.accounting.price")
+            }
+            if (!noCallers) assertEquals(consumerAfter, Files.readString(root.resolve(consumer)))
+            if (importOnly) assertEquals(idleAfter, Files.readString(root.resolve(idle)))
+            if (javaBefore != null) assertEquals(javaBefore.replace("fixture.pricing", "fixture.accounting"),
+                Files.readString(root.resolve(javaConsumer)))
             val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
             assertEquals(JsonPrimitive("rolledBack"), rollback["status"])
+            if (usesOriginalPackage) {
+                assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
+            }
             val restored = rollback.getValue("changedFiles").jsonArray.map { it.jsonObject }
                 .single { it["change"] == JsonPrimitive("move") }
             assertEquals(JsonPrimitive(destination), restored["previousPath"])
@@ -575,32 +1049,260 @@ class KotlinDraftAssistSteps {
         }
     }
 
-    @When("the daemon safely deletes the saved Kotlin private function with {string} evidence")
+    @When("the daemon moves a saved Kotlin class with {string} consumers")
+    fun moveSavedType(references: String) {
+        val mixed = references != "imported"
+        val local = references == "including the moved file and unused imports"
+        val staticJavaImports = references == "static Java imports"
+        val friendAccess = references == "production and test dependency with Kotlin friend access"
+        val testCallers = friendAccess || references == "production and test dependency"
+        val middleModule = testCallers || references == "upstream and downstream production dependency"
+        val downstream = middleModule || references == "production dependency"
+        if (downstream) {
+            if (maven) {
+                val rootPom = root.resolve("pom.xml")
+                Files.writeString(rootPom, Files.readString(rootPom).replace(
+                    "<module>app</module>", "<module>lib</module><module>app</module>",
+                ))
+                val appPom = root.resolve("app/pom.xml")
+                val template = Files.readString(appPom)
+                Files.createDirectories(root.resolve("lib"))
+                Files.writeString(root.resolve("lib/pom.xml"), template.replaceFirst("<artifactId>app</artifactId>", "<artifactId>lib</artifactId>"))
+                Files.writeString(appPom, template.replaceFirst("<dependencies>", "<dependencies>" +
+                    "<dependency><groupId>ide.mixed</groupId><artifactId>lib</artifactId><version>1.0</version></dependency>"))
+            } else {
+                val library = Files.readString(root.resolve("lib/build.gradle"))
+                Files.writeString(root.resolve("app/build.gradle"), library + "\ndependencies { implementation project(':lib') }\n")
+            }
+        }
+        if (middleModule) {
+            if (maven) {
+                val rootPom = root.resolve("pom.xml")
+                Files.writeString(rootPom, Files.readString(rootPom).replace(
+                    "<module>lib</module>", "<module>base</module><module>lib</module>",
+                ))
+                val libPom = root.resolve("lib/pom.xml")
+                val template = Files.readString(libPom)
+                Files.createDirectories(root.resolve("base"))
+                Files.writeString(root.resolve("base/pom.xml"), template.replaceFirst("<artifactId>lib</artifactId>", "<artifactId>base</artifactId>"))
+                Files.writeString(libPom, template.replaceFirst("<dependencies>", "<dependencies>" +
+                    "<dependency><groupId>ide.mixed</groupId><artifactId>base</artifactId><version>1.0</version></dependency>"))
+            } else {
+                val settings = root.resolve("settings.gradle")
+                Files.writeString(settings, Files.readString(settings) + "\ninclude 'base'\n")
+                val libScript = root.resolve("lib/build.gradle")
+                val template = Files.readString(libScript)
+                Files.createDirectories(root.resolve("base"))
+                Files.writeString(root.resolve("base/build.gradle"), template)
+                Files.writeString(libScript, template.replaceFirst("plugins {", "plugins { id 'java-library';") +
+                    "\ndependencies { api project(':base') }\n")
+            }
+            val base = root.resolve("base/src/main/kotlin/fixture/foundation/BaseRates.kt")
+            Files.createDirectories(base.parent)
+            Files.writeString(base, "package fixture.foundation\nobject BaseRates { fun neutral(): Int = 1 }\n")
+        }
+        if (testCallers && maven) {
+            val appPom = root.resolve("app/pom.xml")
+            val basedir = "${'$'}{project.basedir}"
+            Files.writeString(appPom, Files.readString(appPom).replaceFirst("</executions>",
+                "<execution><id>kotlin-test-compile</id><phase>process-test-sources</phase>" +
+                    "<goals><goal>test-compile</goal></goals><configuration><sourceDirs>" +
+                    "<sourceDir>$basedir/src/test/kotlin</sourceDir><sourceDir>$basedir/src/test/java</sourceDir>" +
+                    "</sourceDirs></configuration></execution></executions>"))
+        }
+        val comment = if (mixed) " // fixture.pricing.PublicInvoice in a comment" else ""
+        val secondKotlinType = if (mixed) "fixture.pricing.PublicInvoice" else "Invoice"
+        val secondJavaType = if (mixed) "fixture.pricing.PublicInvoice" else "PublicInvoice"
+        val module = if (maven && !downstream) "app" else "lib"
+        val consumerModule = if (downstream) "app" else module
+        val source = "$module/src/main/kotlin/fixture/pricing/Invoice.kt"
+        val destination = source.replace("/pricing/", "/accounting/")
+        val kotlinCaller = "$consumerModule/src/main/kotlin/fixture/client/InvoiceUse.kt"
+        val javaCaller = "$consumerModule/src/main/java/fixture/client/InvoiceUse.java"
+        val companion = if (staticJavaImports) {
+            "    companion object {\n" +
+                "        @JvmStatic fun fromMove(value: Int): Int = value\n" +
+                "        @JvmStatic fun fromMove(text: String): Int = text.length + 40\n" +
+                "        @JvmField val one: Int = 1\n    }\n"
+        } else ""
+        val sourceText = "package fixture.pricing\nclass PublicInvoice(val value: Int) {\n" +
+            "    constructor(text: String): this(text.length + 40)\n" +
+            (if (middleModule) "    fun baseRate() = fixture.foundation.BaseRates.neutral()\n" else "") +
+            (if (local) "    fun copy(): fixture.pricing.PublicInvoice = /* 😀 */ fixture.pricing.PublicInvoice(value)\n" else "") +
+            "$companion}\n"
+        val idle = if (local) mapOf(
+            "$module/src/main/kotlin/fixture/client/Idle.kt" to
+                "package fixture.client\nimport fixture.pricing.* // keep this comment\nfun idle(): Int = 7\n",
+            "$module/src/main/java/fixture/client/Idle.java" to
+                "package fixture.client;\nimport fixture.pricing.*; // keep this comment\npublic final class Idle {}\n",
+        ) else emptyMap()
+        val kotlinText = "package fixture.client\nimport fixture.pricing.PublicInvoice as Invoice$comment\n" +
+            "fun invoice() = Invoice(41).value + /* 😀 */ $secondKotlinType(\"x\").value\n" +
+            if (friendAccess) "internal class TestValues { internal fun offset() = 1 }\n" else ""
+        val javaText = if (staticJavaImports) {
+            val imports = if (maven) "import static fixture.pricing.PublicInvoice.fromMove;$comment\n" +
+                "import static fixture.pricing.PublicInvoice.one;\n"
+            else "import static fixture.pricing.PublicInvoice.*;$comment\n"
+            "package fixture.client;\n$imports" +
+                "public final class InvoiceUse { public static int invoice() { return " +
+                "/* 😀 */ fromMove(41) + fromMove(\"x\") + one; } }\n"
+        } else {
+            "package fixture.client;\nimport fixture.pricing.PublicInvoice;$comment\n" +
+                "public final class InvoiceUse { public static int invoice() { return " +
+                "new PublicInvoice(41).getValue() + new $secondJavaType(\"x\").getValue(); } }\n"
+        }
+        fun movedReferences(text: String): String = text.split('\n').joinToString("\n") { line ->
+            line.substringBefore("//").replace("fixture.pricing.PublicInvoice", "fixture.accounting.PublicInvoice") +
+                if ("//" in line) "//" + line.substringAfter("//") else ""
+        }
+        val tests = if (testCallers) mapOf(
+            "app/src/test/kotlin/fixture/client/TestCaller.kt" to (
+                "package fixture.client\nimport fixture.pricing.PublicInvoice as Invoice\n" +
+                    "fun fromTest() = /* 😀 */ Invoice(\"x\").value + JavaTestInvoice.price()" +
+                    (if (friendAccess) " + TestValues().offset() - 1" else "") + "\n"
+            ),
+            "app/src/test/java/fixture/client/JavaTestInvoice.java" to (
+                "package fixture.client;\nimport fixture.pricing.PublicInvoice;\n" +
+                    "public final class JavaTestInvoice {\n" +
+                    " public static int price() { return new PublicInvoice(41).getValue(); }\n" +
+                    " public static int kotlinTest() { return TestCallerKt.fromTest(); }\n}\n"
+            ),
+        ) else emptyMap()
+        (mapOf(source to sourceText, kotlinCaller to kotlinText, javaCaller to javaText) + idle + tests).forEach { (name, text) ->
+            val file = root.resolve(name)
+            Files.createDirectories(file.parent)
+            Files.writeString(file, text)
+        }
+        if (!maven) {
+            val greeter = root.resolve(path)
+            Files.writeString(greeter, Files.readString(greeter).replace("Helper.fromJava()", "Bridge.fromJava()"))
+            val bridge = root.resolve("lib/src/main/java/fixture/Bridge.java")
+            Files.createDirectories(bridge.parent)
+            Files.writeString(bridge,
+                "package fixture; public final class Bridge { public static String fromJava() { return Helper.fromJava(); } }")
+        }
+        before = images()
+        withSavedRefactoringDaemon { daemon, start ->
+            val authority = start()
+            val preview = daemon.dispatch("refactor.preview", JsonObject(authority + buildJsonObject {
+                put("operation", "moveDeclaration"); put("languageId", "kotlin")
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                put("kotlinMovePosition", buildJsonObject { put("path", source); put("position", position(7, 1)) })
+                put("arguments", buildJsonObject {
+                    put("targetPackage", "fixture.accounting"); put("acceptExternalConsumerRisk", true)
+                })
+            })).jsonObject
+            assertEquals(JsonPrimitive("PREVIEW"), preview["status"])
+            assertEquals(JsonPrimitive("type"), preview["moveTargetKind"])
+            assertEquals(setOf(source, destination, kotlinCaller, javaCaller) + idle.keys + tests.keys,
+                preview.getValue("affectedFiles").jsonArray.map { it.jsonPrimitive.content }.toSet())
+            assertEquals(before, images())
+            val applied = daemon.dispatch("refactor.apply",
+                JsonObject(authority + ("planId" to preview.getValue("planId")))).jsonObject
+            assertEquals(JsonPrimitive("applied"), applied["status"])
+            assertFalse(Files.exists(root.resolve(source)))
+            assertEquals(sourceText.replace("fixture.pricing", "fixture.accounting"), Files.readString(root.resolve(destination)))
+            assertEquals(movedReferences(kotlinText), Files.readString(root.resolve(kotlinCaller)))
+            assertEquals(movedReferences(javaText), Files.readString(root.resolve(javaCaller)))
+            tests.forEach { (file, text) ->
+                assertEquals(movedReferences(text), Files.readString(root.resolve(file)))
+            }
+            idle.forEach { (file, text) ->
+                val expected = text.replace(Regex("import fixture\\.pricing\\.\\*;?"), "")
+                assertEquals(expected, Files.readString(root.resolve(file)))
+            }
+            val rollback = daemon.dispatch("patch.rollback", buildJsonObject {
+                put("transactionId", applied.getValue("transactionId"))
+            }).jsonObject
+            assertEquals(JsonPrimitive("rolledBack"), rollback["status"])
+            assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
+            assertEquals(before, images())
+            savedRefactoringRolledBack = true
+        }
+    }
+
+    @When("the daemon reviews Safe Delete for a saved Kotlin private declaration with {string} evidence")
     fun safeDeleteSavedFunction(consumerKind: String) {
         if (consumerKind.startsWith("test-delete-")) {
             savedKotlinTestReads(consumerKind)
             return
         }
         val source = root.resolve(path)
-        val declaration = "private fun archived(): Int = 7"
-        val base = Files.readString(source).trimEnd()
+        val property = consumerKind.startsWith("property-")
+        val declaration = when (consumerKind) {
+            "property-division" -> "private val archived: Int = 84 / (10 % 6)"
+            "property-zero-divisor" -> "private val archived: Int = 84 % (2_147_483_647 * 2 + 2)"
+            "property-no-use", "property-comment", "property-string" -> "private val archived: Int = (1 + 2) * 3"
+            "recursive", "recursive with caller" ->
+                "private fun archived(n: Int): Int = if (n == 0) 0 else /* 😀 */ archived(n - 1)"
+            "unused extension", "used extension" -> "private fun String.archived(n: Int): Int = length + n"
+            "callable other overload", "callable selected overload" -> "private fun archived(n: Int): Int = n"
+            "callable inside declaration" -> "private fun archived(n: Int): Int { " +
+                "val step: (Int) -> Int = /* 😀 */ ::archived; return if (n == 0) n else step(n - 1) }"
+            "unused member", "used member", "object method", "companion method", "nested method", "inner method" -> "private fun archived(n: Int): Int = n"
+            "property-member", "property-object", "property-companion", "property-nested-object", "property-nested-companion" -> "private val archived: Int = 84 / (10 % 6)"
+            "property-member-effect" -> "private val archived: Int = initializeArchive()"
+            else -> "private fun archived(): Int = 7"
+        }
+        val base = Files.readString(source).trimEnd() + when (consumerKind) {
+            "unused member", "used member", "property-member", "property-member-effect" -> "\n\nclass ArchiveOwner {"
+            "object method", "property-object" -> "\n\nobject ArchiveOwner {"
+            "inner method" -> "\n\nclass OuterOwner(private val outer: Int) { inner class ArchiveOwner(val value: Int) {"
+            "property-nested-companion" -> "\n\nclass OuterOwner { class ArchiveOwner { companion object Named {"
+            "nested method" -> "\n\nclass OuterOwner { class ArchiveOwner {"
+            "property-nested-object" -> "\n\nclass OuterOwner { object ArchiveOwner {"
+            "companion method", "property-companion" -> "\n\nclass ArchiveOwner { companion object Named {"
+            else -> if (property) "\n\nfun retainedInFile(): Int = 5" else ""
+        }
         val consumer = when (consumerKind) {
             "direct Kotlin call" -> "\nfun consumeArchive(): Int = archived()"
+            "recursive with caller" -> "\nfun consumeArchive(): Int = archived(3)"
+            "used extension" -> "\nfun consumeArchive(): Int = \"live\".archived(3)"
+            "used member" -> "\nfun consumeArchive(): Int = archived(3)"
+            "external KDoc" -> "\n/** A surviving link to [archived]. */\nfun linkingPeer(): Int = 9"
             "callable reference" -> "\nval consumeArchive: () -> Int = ::archived"
             else -> ""
         }
-        val untouched = "\n\n// Keep spacing and the Java bridge exactly.\n"
-        val original = "$base\n\n$declaration$consumer$untouched"
+        val untouched = when (consumerKind) {
+            "property-comment" -> "\n\n/* 😀 Former /* ::archived */ default value. */\n"
+            "property-string" -> "\n\nfun savedLookupName(): String = \"archived\"\n"
+            "callable other overload" -> "\n\nprivate fun archived(text: String): Int = text.length\n" +
+                "private val keptCallable: (String) -> Int = /* 😀 */ ::`archived`\n"
+            "callable selected overload" -> "\n\nprivate val keptCallable: (Int) -> Int = :: /* Keep spacing. */ archived\n"
+            "unused member", "used member", "object method" -> "\n\nprivate fun archived(value: String): Int = value.length\n" +
+                "private val keptCallable: (String) -> Int = /* 😀 */ this::archived\n}\n"
+            "anonymous neighbor" -> "\n\nprivate val neighbor = object { private val amount = 21; " +
+                "private fun twice() = amount * 2; fun value() = twice() }\nfun kept() = neighbor.value()\n"
+            "local class caller" -> "\n\nfun kept(): Int { class Neighbor(val value: Int) { " +
+                "private fun twice() = value * 2; fun total() = twice() + archived() }; " +
+                "val local: Neighbor = Neighbor(21); return local.total() }\n"
+            "inner method" -> "\n\nfun read(): Int = this@OuterOwner.outer + value\n} }\n"
+            "property-nested-companion" -> "\n\n} } }\nfun retainedOwner() = OuterOwner.ArchiveOwner.Named\n"
+            "companion method", "nested method" -> "\n\nprivate fun archived(value: String): Int = value.length\n" +
+                "private val keptCallable: (String) -> Int = /* 😀 */ this::archived\n} }\n"
+            "property-nested-object" -> "\n\n} }\nfun retainedOwner() = OuterOwner.ArchiveOwner\n"
+            "property-companion" -> "\n\n@JvmStatic fun keepBridge(): Int = 42\n} }\n"
+            "property-member", "property-member-effect", "property-object" ->
+                "\n\nprivate fun initializeArchive(): Int { println(\"initialization\"); return 8 }\n}\n"
+            else -> "\n\n// Keep spacing and the Java bridge exactly.\n"
+        }
+        val leading = when (consumerKind) {
+            "leading comment" -> "// 😀 Former ::archived example.\n/* Keep this comment too. */\n"
+            "leading KDoc", "external KDoc" -> "/** 😀 Former [archived] and `::archived` example. */\n"
+            "annotated KDoc" -> "/** Documentation. */\n@Deprecated(\"example\")\n"
+            else -> ""
+        }
+        val original = "$base\n\n$leading$declaration$consumer$untouched"
         Files.writeString(source, original)
         before = images()
-        val line = base.lines().size + 1
+        val line = base.lines().size + 1 + leading.count { it == '\n' }
         withSavedRefactoringDaemon { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
             val request = JsonObject(authority + buildJsonObject {
                 put("operation", "safeDelete"); put("languageId", "kotlin")
                 put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
-                put("kotlinSafeDeletePosition", buildJsonObject { put("path", path); put("position", position(12, line)) })
+                put("kotlinSafeDeletePosition", buildJsonObject { put("path", path); put("position", position(declaration.indexOf("archived"), line)) })
                 put("arguments", buildJsonObject {})
             })
             val journal = root.resolve(".refactorkit/transactions")
@@ -612,11 +1314,27 @@ class KotlinDraftAssistSteps {
                 assertEquals(before, images())
             }
             when (consumerKind) {
-                "direct Kotlin call" -> {
+                "external KDoc" -> {
+                    expectRefusal("refactor.preview", request, "kotlin.safeDeleteReferenceCompletenessUnavailable")
+                    return@withSavedRefactoringDaemon
+                }
+                "annotated KDoc" -> {
+                    expectRefusal("refactor.preview", request, "kotlin.safeDeleteSelectionUnavailable")
+                    return@withSavedRefactoringDaemon
+                }
+                "property-string" -> {
+                    expectRefusal("refactor.preview", request, "kotlin.safeDeleteReferenceCompletenessUnavailable")
+                    return@withSavedRefactoringDaemon
+                }
+                "property-zero-divisor", "property-member-effect" -> {
+                    expectRefusal("refactor.preview", request, "kotlin.safeDeleteInitializerUnproven")
+                    return@withSavedRefactoringDaemon
+                }
+                "direct Kotlin call", "recursive with caller", "used extension", "used member", "local class caller" -> {
                     expectRefusal("refactor.preview", request, "kotlin.safeDeleteReferencesExist")
                     return@withSavedRefactoringDaemon
                 }
-                "callable reference" -> {
+                "callable reference", "callable selected overload" -> {
                     expectRefusal("refactor.preview", request, "kotlin.safeDeleteCallableReferenceUnsupported")
                     return@withSavedRefactoringDaemon
                 }
@@ -634,6 +1352,7 @@ class KotlinDraftAssistSteps {
                 .associateBy { it.getValue("name").jsonPrimitive.content }
             val flags = methods.getValue("refactor.preview").getValue("features").jsonObject
             assertEquals(JsonPrimitive(true), flags["kotlinSavedPrivateFunctionSafeDelete"])
+            if (property) assertEquals(JsonPrimitive(true), flags["kotlinSavedPrivatePropertySafeDelete"])
             assertEquals(JsonPrimitive(true), flags["kotlinSavedPrivateFunctionSafeDeleteLeaseRebind"])
             assertEquals(JsonPrimitive(true), methods.getValue("refactor.apply").getValue("features").jsonObject[
                 "kotlinSavedPrivateFunctionSafeDeleteVerifiedApply"])
@@ -649,7 +1368,8 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
             assertEquals(listOf(path), applied.getValue("changedFilePaths").jsonArray.map { it.jsonPrimitive.content })
             assertTrue(applied.getValue("diagnostics").jsonArray.none { it.jsonObject["severity"] == JsonPrimitive("error") })
-            assertEquals("$base\n\n$untouched", Files.readString(source))
+            val retainedComments = if (consumerKind == "leading KDoc") "" else leading
+            assertEquals("$base\n\n$retainedComments$untouched", Files.readString(source))
             val restored = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
             assertEquals(JsonPrimitive("rolledBack"), restored["status"], restored.toString())
             assertEquals(applied["transactionId"], restored["transactionId"])
@@ -663,8 +1383,16 @@ class KotlinDraftAssistSteps {
         val source = root.resolve(path).resolveSibling("Extraction.kt")
         val relative = root.relativize(source).joinToString("/")
         val packageLine = Files.readAllLines(root.resolve(path)).first()
-        val seed = "private fun seed(): Int = 40 + 2"
-        val original = "$packageLine\n\n$seed\n\nfun answer(): Int = seed()\nprivate fun existing(): Int = 1\n"
+        val parameters = mode == "inputs" || mode == "unsafe-inputs"
+        val expression = when (mode) {
+            "inputs" -> "last * first + first + 12"
+            "unsafe-inputs" -> "last * first + existing()"
+            else -> "40 + 2"
+        }
+        val signature = if (parameters) "seed(first: Int, unused: Int, last: Int)" else "seed()"
+        val seed = "private fun $signature: Int = $expression"
+        val invocation = if (parameters) "seed(last = 2, first = 10, unused = 99)" else "seed()"
+        val original = "$packageLine\n\n$seed\n\nfun answer(): Int = $invocation\nprivate fun existing(): Int = 1\n"
         Files.writeString(source, original)
         before = images()
         val journal = root.resolve(".refactorkit/transactions")
@@ -682,7 +1410,7 @@ class KotlinDraftAssistSteps {
                 put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
                 put("kotlinExtractMethodRange", buildJsonObject {
                     put("path", relative)
-                    put("range", buildJsonObject { put("start", position(26, 2)); put("end", position(end, 2)) })
+                    put("range", buildJsonObject { put("start", position(seed.indexOf(expression), 2)); put("end", position(end, 2)) })
                 })
                 put("arguments", buildJsonObject { put("methodName", name) })
             })
@@ -691,6 +1419,11 @@ class KotlinDraftAssistSteps {
                 assertTrue(failure != null, "Expected a refusal from $method")
                 if (code != null) assertEquals(JsonPrimitive(code), failure?.data?.jsonObject?.get("refusalCode"), failure.toString())
                 assertFalse(Files.exists(journal))
+            }
+            if (mode == "unsafe-inputs") {
+                refused("refactor.preview", request("lifted"), "kotlin.extractSelectionUnsupported")
+                assertEquals(before, images())
+                return@withSavedRefactoringDaemon
             }
             if (mode == "selection") {
                 refused("refactor.preview", request("lifted", 28), "kotlin.extractSelectionUnsupported")
@@ -725,7 +1458,10 @@ class KotlinDraftAssistSteps {
             val applied = call("refactor.apply", JsonObject(renewed + id))
             assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
             assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
-            assertEquals(original.replace(seed, "private fun seed(): Int = lifted()\n\nprivate fun lifted() = 40 + 2"),
+            val callArguments = if (parameters) "first, last" else ""
+            val helperParameters = if (parameters) "first: Int, last: Int" else ""
+            assertEquals(original.replace(seed,
+                "private fun $signature: Int = lifted($callArguments)\n\nprivate fun lifted($helperParameters) = $expression"),
                 Files.readString(source))
             val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
             assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
@@ -735,15 +1471,45 @@ class KotlinDraftAssistSteps {
         }
     }
 
+    private val parameterizedInlineHelper = "private fun seed(first: Int, ignored: Int, last: Int): Int = first + first + last"
+    private val parameterizedInlineCall = "seed(last = mark(2), ignored = mark(7), first = mark(20))"
+    private val parameterizedInlineReplacement =
+        "(when (val inlinedArgument1: kotlin.Int = (mark(2))) { else -> " +
+            "when (val inlinedArgument2: kotlin.Int = (mark(7))) { else -> " +
+            "when (val inlinedArgument3: kotlin.Int = (mark(20))) { else -> " +
+            "inlinedArgument3 + inlinedArgument3 + inlinedArgument1 } } })"
+    private val nestedInlineCall = "seed(mark(10), mark(7), seed(last = mark(0), ignored = mark(9), first = mark(1)))"
+    private val nestedInlineReplacement =
+        "(when (val inlinedArgument4: kotlin.Int = (mark(10))) { else -> " +
+            "when (val inlinedArgument5: kotlin.Int = (mark(7))) { else -> " +
+            "when (val inlinedArgument6: kotlin.Int = ((when (val inlinedArgument7: kotlin.Int = (mark(0))) { else -> " +
+            "when (val inlinedArgument8: kotlin.Int = (mark(9))) { else -> " +
+            "when (val inlinedArgument9: kotlin.Int = (mark(1))) { else -> " +
+            "inlinedArgument9 + inlinedArgument9 + inlinedArgument7 } } }))) { else -> " +
+            "inlinedArgument4 + inlinedArgument4 + inlinedArgument6 } } })"
+    private val allInlineCalls = "$parameterizedInlineCall + $nestedInlineCall"
+    private val allInlineReplacements = "$parameterizedInlineReplacement + $nestedInlineReplacement"
+    private val inlineProbe =
+        "private var evaluationTrace = 0\n" +
+            "private fun mark(value: Int): Int { evaluationTrace = evaluationTrace * 10 + value; return value }\n"
+
     @When("the daemon inlines the saved private Kotlin integer helper with {string} evidence")
     fun inlineSavedMethod(mode: String) {
         if (mode.startsWith("test-inline-method-")) return savedKotlinTestReads(mode)
         val source = root.resolve(path).resolveSibling("Inlining.kt")
         val relative = root.relativize(source).joinToString("/")
         val packageLine = Files.readAllLines(root.resolve(path)).first()
-        val helper = "private fun seed(): Int = 40 + 2"
-        val caller = "fun answer(): Int = /* 😀 */ seed()"
+        val inputs = mode.startsWith("inputs")
+        val helper = if (inputs) parameterizedInlineHelper else "private fun seed(): Int = 40 + 2"
+        val invocation = when (mode) {
+            "inputs" -> allInlineCalls
+            "inputs-comment" -> parameterizedInlineCall + " + " + parameterizedInlineCall.replace("last =", "/* keep */ last =")
+            "unused" -> "42"
+            else -> "seed()"
+        }
+        val caller = "fun answer(): Int = /* 😀 */ $invocation"
         val extra = when (mode) {
+            "inputs", "inputs-comment" -> inlineProbe
             "multiple" -> "fun another(): Int = seed()\n"
             "callable" -> "val reference = ::seed\n"
             "same-file" -> "private fun alternate(): Int = 7\nval reference = ::alternate\n"
@@ -767,13 +1533,14 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive(true), features["refactor.preview"]?.get(capability))
             assertEquals(JsonPrimitive(true), features["refactor.preview"]?.get("${capability}LeaseRebind"))
             assertEquals(JsonPrimitive(true), features["refactor.apply"]?.get("${capability}VerifiedApply"))
-            val selectedLine = if (maven) helper else caller
+            val selectedLine = if (maven || mode == "unused") helper else caller
+            val nameIndex = if (mode == "inputs" && !maven) selectedLine.lastIndexOf("seed") else selectedLine.indexOf("seed")
             val request = JsonObject(authority + buildJsonObject {
                 put("operation", "inlineMethod"); put("languageId", "kotlin")
                 put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
                 put("kotlinInlineMethodPosition", buildJsonObject {
                     put("path", relative)
-                    put("position", position(selectedLine.indexOf("seed"), original.lines().indexOf(selectedLine)))
+                    put("position", position(nameIndex, original.lines().indexOf(selectedLine)))
                 })
             })
             fun refused(method: String, parameters: JsonObject, code: String) {
@@ -781,9 +1548,14 @@ class KotlinDraftAssistSteps {
                 assertEquals(JsonPrimitive(code), failure?.data?.jsonObject?.get("refusalCode"), failure.toString())
                 assertFalse(Files.exists(journal))
             }
-            if (mode in setOf("multiple", "callable", "unproven")) {
-                val code = if (mode == "multiple") "kotlin.inlineUsageCardinalityUnsupported" else "kotlin.inlineCallableReferenceUnsupported"
+            if (mode in setOf("unused", "callable", "unproven")) {
+                val code = if (mode == "unused") "kotlin.inlineUsageCardinalityUnsupported" else "kotlin.inlineCallableReferenceUnsupported"
                 refused("refactor.preview", request, code)
+                assertEquals(before, images())
+                return@withSavedRefactoringDaemon
+            }
+            if (mode == "inputs-comment") {
+                refused("refactor.preview", request, "kotlin.inlineArgumentBindingUnavailable")
                 assertEquals(before, images())
                 return@withSavedRefactoringDaemon
             }
@@ -814,7 +1586,8 @@ class KotlinDraftAssistSteps {
             val applied = call("refactor.apply", JsonObject(renewed + id))
             assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
             assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
-            val expected = original.replace("$helper\n", "").replace("seed()", "(40 + 2)")
+            val replacement = if (inputs) allInlineReplacements else "(40 + 2)"
+            val expected = original.replace("$helper\n", "").replace(invocation, replacement)
             assertEquals(expected, Files.readString(source))
             val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
             assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
@@ -1911,7 +2684,10 @@ class KotlinDraftAssistSteps {
                 })
             })
         }
-        fun ready(args: JsonObject, marker: String, descriptor: String, target: String = java, captured: Boolean = false) {
+        fun ready(
+            args: JsonObject, marker: String, descriptor: String, target: String = java,
+            captured: Boolean = false, member: String = "fromJava",
+        ) {
             val response = call("intelligence.query", args)
             assertEquals(JsonPrimitive("ready"), response["status"], response.toString())
             assertEquals(JsonPrimitive(if (captured) "local-java-draft" else "local-java-saved"), response["definitionOrigin"])
@@ -1919,7 +2695,7 @@ class KotlinDraftAssistSteps {
             assertEquals(expectedTestEvidence?.let { JsonPrimitive("test") }, response["sourceSetKind"])
             assertEquals(expectedTestEvidence?.let(::JsonPrimitive), response["javaEvidence"])
             assertEquals(buildJsonObject {
-                put("kind", "callable"); put("ownerBinaryName", "$pkg.$owner"); put("memberName", "fromJava")
+                put("kind", "callable"); put("ownerBinaryName", "$pkg.$owner"); put("memberName", member)
                 put("descriptor", descriptor)
             }, response["jvmIdentity"])
             assertEquals(buildJsonObject { put(javaPath, sha(target.toByteArray(Charsets.UTF_8))) },
@@ -1928,9 +2704,9 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive(javaPath), location["path"])
             val lines = target.lines()
             val row = lines.indexOfFirst { marker in it }
-            val column = lines[row].indexOf("fromJava")
+            val column = lines[row].indexOf(member)
             assertEquals(buildJsonObject {
-                put("start", position(column, row)); put("end", position(column + "fromJava".length, row))
+                put("start", position(column, row)); put("end", position(column + member.length, row))
             }, location["range"])
             val document = response.getValue("sourceAuthority").jsonObject.getValue("documents").jsonArray.single { it.jsonObject["path"] == JsonPrimitive(kotlinPath) }.jsonObject
             assertEquals(JsonPrimitive(kotlinPath), document["path"])
@@ -1940,8 +2716,10 @@ class KotlinDraftAssistSteps {
         val initial = request("$owner.fromJava()", "fromJava", 10)
         ready(initial, "String fromJava()", "()Ljava/lang/String;")
         ready(request("$owner.fromJava(7)", "fromJava", 11), "String fromJava(int value)", "(I)Ljava/lang/String;")
+        val instance = "$owner().instanceOnly()"
+        ready(request(instance, "instanceOnly", 12), "String instanceOnly()", "()Ljava/lang/String;", member = "instanceOnly")
         for ((expression, name) in listOf("$owner.packageOnly()" to "packageOnly",
-            "$owner().instanceOnly()" to "instanceOnly", "$owner.fromJava(true)" to "fromJava")
+            "$owner.fromJava(true)" to "fromJava")
         ) {
             val refusal = call("intelligence.query", request(expression, name, 12))
             assertEquals(JsonPrimitive("refused"), refusal["status"], refusal.toString())
@@ -1951,6 +2729,8 @@ class KotlinDraftAssistSteps {
         val dirty = request("$owner.fromJava()", "fromJava", 10, dirtyJava = true)
         if (expectedTestEvidence == null) {
             ready(dirty, "String fromJava()", "()Ljava/lang/String;", "// dirty\n$java", captured = true)
+            ready(request(instance, "instanceOnly", 13, dirtyJava = true), "String instanceOnly()",
+                "()Ljava/lang/String;", "// dirty\n$java", captured = true, member = "instanceOnly")
         } else {
             val rejected = call("intelligence.query", dirty)
             assertEquals(JsonPrimitive("refused"), rejected["status"], rejected.toString())
@@ -2509,7 +3289,7 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon diagnoses an immutable Kotlin draft with {string} evidence")
     fun diagnoseKotlinDraft(mode: String) {
-        if (mode == "test-diagnostics") return savedKotlinTestReads(mode)
+        if (mode.startsWith("test-diagnostics")) return savedKotlinTestReads(mode)
         prepareSavedKotlinCycle()
         val source = root.resolve(path)
         val file = source.resolveSibling("DraftDiagnostics.kt")
@@ -2522,7 +3302,7 @@ class KotlinDraftAssistSteps {
 
     private fun verifyKotlinDraftDiagnostics(file: Path, mode: String, daemon: DaemonSession, authority: JsonObject) {
         val saved = Files.readString(file)
-        val test = mode == "test-diagnostics"
+        val test = mode.startsWith("test-diagnostics")
         val valid = if (test) "TestOnly.token()" else if (maven) "Runner.fromJava()" else "Helper.fromJava()"
         val name = "missingDraftValue"
         val relative = root.relativize(file).joinToString("/")
@@ -2616,9 +3396,31 @@ class KotlinDraftAssistSteps {
         if (mode.startsWith("test-widen-")) return savedKotlinTestReads(mode)
         val source = root.resolve(path)
         val file = source.resolveSibling("Widening.kt")
-        Files.writeString(file, wideningFixture(Files.readAllLines(source).first(), mode))
+        val packageLine = Files.readAllLines(source).first()
+        Files.writeString(file, wideningFixture(packageLine, mode))
+        val java = if (mode in setOf("constructor-java-calls", "constructor-java-boxed-calls", "constructor-java-references")) {
+            val resultType = if (mode == "constructor-java-calls") "int" else "Integer"
+            val reference = if (mode == "constructor-java-references") {
+                "static final java.util.function.BiFunction<Integer, Long, WideningCounter> FACTORY = WideningCounter::new;"
+            } else ""
+            val packagePath = packageLine.removePrefix("package ").replace('.', '/')
+            source.parent.parent.parent.resolve("java/$packagePath/WideningCaller.java").also {
+                Files.createDirectories(it.parent)
+                Files.writeString(it, """
+                    $packageLine;
+                    final class WideningCaller {
+                        $reference
+                        static $resultType next() { return 7; }
+                        static int check() {
+                            WideningCounter value = new WideningCounter(next(), 2L);
+                            return value.getResult();
+                        }
+                    }
+                """.trimIndent() + "\n")
+            }
+        } else null
         before = images()
-        withSavedRefactoringDaemon { daemon, start -> verifyWidenParameter(file, mode, daemon, start(), start) }
+        withSavedRefactoringDaemon { daemon, start -> verifyWidenParameter(file, mode, daemon, start(), start, java) }
     }
 
     private fun wideningMode(scope: String): String =
@@ -2626,13 +3428,29 @@ class KotlinDraftAssistSteps {
 
     private fun wideningFixture(packageLine: String, scope: String, testOwner: String? = null): String {
         val mode = wideningMode(scope)
-        val returnType = if (mode == "long-body") "Long" else "Int"
+        val expanded = mode.startsWith("expanded-")
+        val recursive = mode.startsWith("recursive-")
+        val callsInDefaults = mode.startsWith("default-call-")
+        val block = recursive || callsInDefaults || mode.startsWith("block-")
+        val mixed = block || mode.startsWith("mixed-")
+        val returnType = if (mode.endsWith("long-body")) "Long" else "Int"
         val body = when (mode) {
             "long-body" -> "value.toLong() * 2L"
+            "expanded-int-body" -> "value * 2 + offset + value"
+            "expanded-long-body" -> "value.toLong() * 2L + offset + value.toLong()"
+            "mixed-int-body" -> "label.length + value + offset.toInt()"
+            "mixed-long-body" -> "label.length + value.toLong() + offset"
+            "block-int-body", "recursive-int-body", "default-call-int-body" -> "val initial = value + 1\n    return label.length + initial + offset.toInt()"
+            "block-long-body", "recursive-long-body", "default-call-long-body" -> "val initial = value.toLong()\n    if (value < 0) return -initial\n    return label.length + initial + offset"
             "body" -> "value + 2"
             else -> "value * 2"
         }
-        val positional = if (mode == "effects") "effect(7)" else "-2147483648"
+        val positional = when {
+            mixed -> "label = effect(2).toString(), value = effect(7)"
+            expanded -> "offset = effect(2), value = effect(7)"
+            mode == "effects" -> "effect(7)"
+            else -> "-2147483648"
+        }
         return buildString {
             appendLine(packageLine)
             if (testOwner != null) {
@@ -2640,14 +3458,59 @@ class KotlinDraftAssistSteps {
                 appendLine("import fixture.testonly.TestOnly as TestDependency")
             }
             appendLine()
-            appendLine("private fun widenForType(value: Int): $returnType = $body")
+            if (mode.startsWith("constructor-")) {
+                val property = mode.startsWith("constructor-property-")
+                val reference = if (property) "this.value" else "value"
+                val compound = "-compound-" in mode
+                val increment = "-increment-" in mode
+                val modifier = if (!property) "" else if (returnType == "Long" || compound || increment) "var " else "val "
+                val expression = if (returnType == "Long") "$reference.toLong() * 2L + offset" else "$reference * 2 + offset.toInt()"
+                if (mode.startsWith("constructor-secondary-")) {
+                    appendLine("private class WideningCounter(val result: $returnType) {")
+                    appendLine("    constructor(value: Int = -2, offset: Long = (value + 2).toLong()) : this(result = $expression)")
+                    appendLine("    constructor(flag: Boolean) : this(value = if (flag) 4 else 5)")
+                    appendLine("}")
+                } else {
+                    appendLine("private class WideningCounter(${modifier}value: Int = -2, offset: Long = (value + 2).toLong()) { val result = $expression }")
+                }
+                if (compound) {
+                    appendLine("private fun receiver(counter: WideningCounter) = counter")
+                    appendLine("fun assignment(): Int { val counter = WideningCounter(); /* 😀 */ receiver(counter).value += counter.value + 1; return counter.value }")
+                } else if (increment) {
+                    appendLine("private fun receiver(counter: WideningCounter) = counter")
+                    appendLine("fun assignment(): Int { val counter = WideningCounter(); val old = /* 😀 */ receiver(counter).value++; return --receiver(counter).value + old }")
+                } else if (property && returnType == "Long") {
+                    appendLine("fun assignment(): Int { val counter = WideningCounter(); counter.value = counter.value + 1; return counter.value }")
+                }
+                val positionalConstructor = if (mode.startsWith("constructor-reference-")) "(::WideningCounter)" else "WideningCounter"
+                appendLine("fun positional(): $returnType = /* 😀 */ $positionalConstructor(-2147483648, 0L).result")
+                appendLine("fun named(): $returnType = WideningCounter(value  =  2147483647).result")
+                if (testOwner != null) {
+                    appendLine("fun dependency(): Boolean = $testOwner.fromJava().isNotEmpty() && TestDependency.token() == \"test\"")
+                }
+                return@buildString
+            }
+            val parameters = when {
+                callsInDefaults -> {
+                    val resultConversion = if (returnType == "Long") ".toInt()" else ""
+                    """label: String = "", value: Int = widenForType(label, /* 😀 */ effect(2), 0L)$resultConversion, offset: Long = widenForType(label, value = value, offset = 0L).toLong()"""
+                }
+                mixed -> "label: String = \"\", value: Int = -2, offset: Long = (value + 2).toLong()"
+                expanded -> "offset: Int = 0, value: Int = -2"
+                else -> "value: Int"
+            }
+            val recursion = if (recursive) "if (offset < 0L) return widenForType(label, value, offset + 1L)\n    " else ""
+            val definition = if (block) "{\n    $recursion$body\n}" else "= $body"
+            val explicitResult = if (mode == "body") "" else ": $returnType"
+            appendLine("private fun widenForType($parameters)$explicitResult $definition")
             appendLine("fun positional(): $returnType = /* 😀 */ widenForType($positional)")
             appendLine("fun named(): $returnType = widenForType(value  =  2147483647)")
             if (testOwner != null) {
                 appendLine("fun dependency(): Boolean = $testOwner.fromJava().isNotEmpty() && TestDependency.token() == \"test\"")
             }
             if (mode == "reference") appendLine("val reference = ::widenForType")
-            if (mode == "effects") {
+            if (expanded || mixed) appendLine("fun omitted(): $returnType = widenForType()")
+            if (mode == "effects" || expanded || mixed) {
                 appendLine("private var trace = 0")
                 appendLine("private fun effect(input: Int): Int { trace += input; return input }")
             }
@@ -2656,11 +3519,21 @@ class KotlinDraftAssistSteps {
 
     private fun verifyWidenParameter(
         file: Path, scope: String, daemon: DaemonSession, authority: JsonObject, start: () -> JsonObject,
+        javaCaller: Path? = null,
     ) {
         val test = scope.startsWith("test-widen-")
         val mode = wideningMode(scope)
         val original = Files.readString(file)
-        val returnType = if (mode == "long-body") "Long" else "Int"
+        val originalJava = javaCaller?.let(Files::readString)
+        val constructor = mode.startsWith("constructor-")
+        val secondary = mode.startsWith("constructor-secondary-")
+        val targetName = if (secondary && maven) "constructor" else if (constructor) "WideningCounter" else "widenForType"
+        val expanded = mode.startsWith("expanded-")
+        val recursive = mode.startsWith("recursive-")
+        val callsInDefaults = mode.startsWith("default-call-")
+        val block = recursive || callsInDefaults || mode.startsWith("block-")
+        val mixed = block || mode.startsWith("mixed-")
+        val returnType = if (mode.endsWith("long-body")) "Long" else "Int"
         val relative = root.relativize(file).joinToString("/")
         val journal = root.resolve(".refactorkit/transactions")
         fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
@@ -2680,26 +3553,58 @@ class KotlinDraftAssistSteps {
         assertEquals(JsonPrimitive(true), features["refactor.preview"]?.get("kotlinSavedChangeIntToLongParameterTypeLeaseRebind"))
         assertEquals(JsonPrimitive(true), features["refactor.apply"]?.get("${capability}VerifiedApply"))
         val declarationRow = if (test) 4 else 2
-        val row = if (maven) declarationRow else declarationRow + 1
+        val row = when {
+            secondary && maven -> original.lines().indexOfFirst { it.trimStart().startsWith("constructor(value:") }
+            maven -> declarationRow
+            else -> original.lines().indexOfFirst { it.startsWith("fun positional()") }
+        }
         val selection = buildJsonObject {
             put("languageId", "kotlin")
             put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
             put("kotlinChangeSignaturePosition", buildJsonObject {
                 put("path", relative)
-                put("position", position(original.lines()[row].indexOf("widenForType"), row))
+                put("position", position(original.lines()[row].indexOf(targetName), row))
             })
         }
-        val metadata = call("kotlin.changeSignatureParameters", JsonObject(authority + selection))
+        val metadataRequest = authority + selection
+        val metadata = call("kotlin.changeSignatureParameters", JsonObject(
+            if (constructor) metadataRequest + ("operation" to JsonPrimitive("changeSignature.changeParameterType"))
+            else metadataRequest,
+        ))
         assertEquals(JsonPrimitive("ready"), metadata["status"], metadata.toString())
         assertEquals(authority["expectedSnapshotHash"], metadata["snapshotHash"])
         checkTestEvidence(metadata)
-        val parameter = metadata.getValue("parameters").jsonArray.single().jsonObject
-        assertEquals(JsonPrimitive("value"), parameter["name"])
-        assertEquals(JsonPrimitive("kotlin.Int"), parameter["type"])
-        assertEquals(JsonPrimitive(0), parameter["ordinal"])
+        val parameters = metadata.getValue("parameters").jsonArray.map { it.jsonObject }
+        val names = when {
+            constructor -> listOf("value", "offset")
+            mixed -> listOf("label", "value", "offset")
+            expanded -> listOf("offset", "value")
+            else -> listOf("value")
+        }
+        assertEquals(names, parameters.map { it.getValue("name").jsonPrimitive.content })
+        for ((index, parameter) in parameters.withIndex()) {
+            val type = when {
+                constructor -> listOf("Int", "Long")[index]
+                mixed -> listOf("String", "Int", "Long")[index]
+                else -> "Int"
+            }
+            assertEquals(JsonPrimitive("kotlin.$type"), parameter["type"])
+            assertEquals(JsonPrimitive(index), parameter["ordinal"])
+            val default = when {
+                constructor && index == 0 -> -2
+                mixed && type == "Int" && !callsInDefaults -> -2
+                expanded -> listOf(0, -2)[index]
+                else -> null
+            }
+            assertEquals(default?.let(::JsonPrimitive), parameter["defaultValue"])
+        }
         val request = JsonObject(authority + selection + buildJsonObject {
             put("operation", "changeSignature.changeParameterType")
-            put("arguments", buildJsonObject { put("name", "value"); put("type", "Long") })
+            put("arguments", buildJsonObject {
+                put("name", "value")
+                put("type", "Long")
+                if (javaCaller != null) put("includeJavaCallers", true)
+            })
         })
         fun refused(method: String, params: JsonObject, code: String) {
             val failure = runCatching { call(method, params) }.exceptionOrNull() as? JsonRpcException
@@ -2708,7 +3613,6 @@ class KotlinDraftAssistSteps {
         }
         val reason = when (mode) {
             "body" -> "kotlin.changeIntToLongParameterBodyUnsupported"
-            "effects" -> "kotlin.changeIntToLongParameterArgumentUnproven"
             "reference" -> "kotlin.reorderParametersReferencesIncomplete"
             else -> null
         }
@@ -2717,15 +3621,21 @@ class KotlinDraftAssistSteps {
             assertEquals(before, images())
             return
         }
+        if (mixed) {
+            val wrongType = JsonObject(request + ("arguments" to buildJsonObject { put("name", "label"); put("type", "Long") }))
+            refused("refactor.preview", wrongType, "kotlin.changeIntToLongParameterTargetUnsupported")
+            assertEquals(before, images())
+        }
         val plan = call("refactor.preview", request)
         assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
         assertEquals(JsonPrimitive("managed-stable"), plan["managedWriteAuthority"])
         checkTestEvidence(plan)
-        val diff = plan.getValue("structuredDiff").jsonArray.single().jsonObject
-        assertEquals(JsonPrimitive("modifyFile"), diff["type"])
-        assertEquals(JsonPrimitive(relative), diff["path"])
+        val diff = plan.getValue("structuredDiff").jsonArray.map { it.jsonObject }
+        assertTrue(diff.all { it["type"] == JsonPrimitive("modifyFile") })
+        assertEquals(setOf(relative) + listOfNotNull(javaCaller?.let { root.relativize(it).joinToString("/") }),
+            diff.map { it.getValue("path").jsonPrimitive.content }.toSet())
         val warnings = plan.getValue("warnings").jsonArray
-        if (returnType == "Int") {
+        if (returnType == "Int" || mixed || constructor) {
             assertTrue(warnings.single().jsonPrimitive.content.contains("-2147483648..2147483647"))
             assertTrue(warnings.single().jsonPrimitive.content.contains("ArithmeticException"))
         } else {
@@ -2752,12 +3662,74 @@ class KotlinDraftAssistSteps {
         val applied = call("refactor.apply", JsonObject(renewed + id))
         assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
         assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
-        val expectedBody = if (returnType == "Int") "java.lang.Math.toIntExact(value) * 2" else "value * 2L"
-        val originalBody = if (returnType == "Int") "value * 2" else "value.toLong() * 2L"
-        val expected = original.replace("value: Int): $returnType = $originalBody", "value: Long): $returnType = $expectedBody")
-            .replace("widenForType(-2147483648)", "widenForType((-2147483648).toLong())")
-            .replace("value  =  2147483647", "value  =  (2147483647).toLong()")
-        assertEquals(expected, Files.readString(file))
+        val expected = if (constructor) {
+            val reference = if (mode.startsWith("constructor-property-")) "this.value" else "value"
+            val oldRead = if (returnType == "Long") "$reference.toLong() * 2L" else "$reference * 2"
+            val widenedRead = if (returnType == "Long") "java.lang.Math.toIntExact($reference).toLong() * 2L"
+                else "java.lang.Math.toIntExact($reference) * 2"
+            original.replace("value: Int = -2", "value: Long = -2L")
+                .replace("(value + 2).toLong()", "(java.lang.Math.toIntExact(value) + 2).toLong()")
+                .replace(oldRead, widenedRead)
+                .replace("this(value = if (flag) 4 else 5)", "this(value = (if (flag) 4 else 5).toLong())")
+                .replace("receiver(counter).value++",
+                    "when (val refactorReceiver1 = receiver(counter)) { else -> when (val refactorValue1 = java.lang.Math.toIntExact(refactorReceiver1.value)) { else -> { refactorReceiver1.value = refactorValue1.inc().toLong(); refactorValue1 } } }")
+                .replace("--receiver(counter).value",
+                    "when (val refactorReceiver2 = receiver(counter)) { else -> when (val refactorValue2 = java.lang.Math.toIntExact(refactorReceiver2.value).dec()) { else -> { refactorReceiver2.value = refactorValue2.toLong(); refactorValue2 } } }")
+                .replace("receiver(counter).value += counter.value + 1; return counter.value",
+                    "when (val refactorReceiver1 = receiver(counter)) { else -> { refactorReceiver1.value = (java.lang.Math.toIntExact(refactorReceiver1.value) + (java.lang.Math.toIntExact(counter.value) + 1)).toLong() } }; return java.lang.Math.toIntExact(counter.value)")
+                .replace("counter.value = counter.value + 1; return counter.value",
+                    "counter.value = (java.lang.Math.toIntExact(counter.value) + 1).toLong(); return java.lang.Math.toIntExact(counter.value)")
+                .replace("WideningCounter(-2147483648,", "WideningCounter((-2147483648).toLong(),")
+                .replace("(::WideningCounter)(-2147483648,", "(::WideningCounter)((-2147483648).toLong(),")
+                .replace("value  =  2147483647", "value  =  (2147483647).toLong()")
+        } else if (mixed) {
+            val defaults = if (callsInDefaults) {
+                val resultConversion = if (returnType == "Long") ".toInt()" else ""
+                original.replace(
+                    "value: Int = widenForType(label, /* 😀 */ effect(2), 0L)$resultConversion",
+                    "value: Long = (widenForType(label, /* 😀 */ (effect(2)).toLong(), 0L)$resultConversion).toLong()",
+                ).replace(
+                    "widenForType(label, value = value, offset = 0L)",
+                    "widenForType(label, value = (java.lang.Math.toIntExact(value)).toLong(), offset = 0L)",
+                )
+            } else original.replace("value: Int = -2", "value: Long = -2L")
+            val updated = defaults
+                .replace("(value + 2).toLong()", "(java.lang.Math.toIntExact(value) + 2).toLong()")
+                .replace("value = effect(7)", "value = (effect(7)).toLong()")
+                .replace("value  =  2147483647", "value  =  (2147483647).toLong()")
+            when (mode) {
+                "block-int-body", "recursive-int-body", "default-call-int-body" -> updated.replace("val initial = value + 1",
+                    "val initial = java.lang.Math.toIntExact(value) + 1")
+                "block-long-body", "recursive-long-body", "default-call-long-body" -> updated.replace("val initial = value.toLong()", "val initial = value")
+                    .replace("if (value < 0)", "if (java.lang.Math.toIntExact(value) < 0)")
+                "mixed-int-body" -> updated.replace("label.length + value + offset.toInt()",
+                    "label.length + java.lang.Math.toIntExact(value) + offset.toInt()")
+                else -> updated.replace("label.length + value.toLong() + offset", "label.length + value + offset")
+            }
+        } else if (expanded) {
+            val updated = original.replace("value: Int = -2", "value: Long = -2L")
+                .replace("value = effect(7)", "value = (effect(7)).toLong()")
+                .replace("value  =  2147483647", "value  =  (2147483647).toLong()")
+            if (returnType == "Int") updated.replace("value * 2 + offset + value",
+                "java.lang.Math.toIntExact(value) * 2 + offset + java.lang.Math.toIntExact(value)")
+            else updated.replace("value.toLong() * 2L + offset + value.toLong()", "value * 2L + offset + value")
+        } else {
+            val expectedBody = if (returnType == "Int") "java.lang.Math.toIntExact(value) * 2" else "value * 2L"
+            val originalBody = if (returnType == "Int") "value * 2" else "value.toLong() * 2L"
+            original.replace("value: Int): $returnType = $originalBody", "value: Long): $returnType = $expectedBody")
+                .replace("widenForType(-2147483648)", "widenForType((-2147483648).toLong())")
+                .replace("widenForType(effect(7))", "widenForType((effect(7)).toLong())")
+                .replace("value  =  2147483647", "value  =  (2147483647).toLong()")
+        }
+        val expectedWithRecursion = if (recursive) expected.replace(
+            "widenForType(label, value, offset + 1L)",
+            "widenForType(label, (java.lang.Math.toIntExact(value)).toLong(), offset + 1L)",
+        ) else expected
+        assertEquals(expectedWithRecursion, Files.readString(file))
+        if (javaCaller != null) assertEquals(
+            checkNotNull(originalJava).replace("new WideningCounter(next(),", "new WideningCounter((long) (next()),"),
+            Files.readString(javaCaller),
+        )
         val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
         assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
         assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
@@ -2777,10 +3749,17 @@ class KotlinDraftAssistSteps {
 
     private fun removalFixture(packageLine: String, scope: String, testOwner: String? = null): String {
         val mode = scope.removePrefix("test-remove-")
-        val header = if (maven) "ignored: Int, value: Int" else "value: Int, ignored: Int"
+        val expanded = "expanded" in scope
+        val mixed = "mixed" in scope
+        val header = when {
+            mixed -> "value: Int = 4, ignored: String = \"spare\", offset: Long = 0L"
+            expanded -> "value: Int = 4, ignored: Int = 7, offset: Int = 0"
+            maven -> "ignored: Int, value: Int"
+            else -> "value: Int, ignored: Int"
+        }
         val discarded = if (mode == "effects") "effect(7)" else "7"
-        val positional = if (maven) "$discarded, 4" else "4, $discarded"
-        val named = if (maven) "value  =  4, ignored = 7" else "ignored = 7, value  =  4"
+        val positional = if (mixed) "4, \"spare\", 0L" else if (expanded) "4, $discarded, 0" else if (maven) "$discarded, 4" else "4, $discarded"
+        val named = if (mixed) "offset = 0L, ignored = \"spare\", value  =  4" else if (expanded) "offset = 0, ignored = 7, value  =  4" else if (maven) "value  =  4, ignored = 7" else "ignored = 7, value  =  4"
         val body = if (mode == "body-use") "value * 2 + ignored" else "value * 2"
         return buildString {
             appendLine(packageLine)
@@ -2792,6 +3771,16 @@ class KotlinDraftAssistSteps {
             appendLine("private fun scaleForRemoval($header): Int = $body")
             appendLine("fun positional(): Int = /* 😀 */ scaleForRemoval($positional)")
             appendLine("fun named(): Int = scaleForRemoval($named)")
+            if (expanded) {
+                appendLine("fun omitted(): Int = scaleForRemoval()")
+                if (mixed) {
+                    appendLine("fun onlyDiscarded(): Int = scaleForRemoval(ignored = \"spare\",)")
+                    appendLine("fun nested(): Int { val local = \"spare\"; return scaleForRemoval(scaleForRemoval(2, local, 0L), local, 0L) }")
+                } else {
+                    appendLine("fun onlyDiscarded(): Int = scaleForRemoval(ignored = 7,)")
+                    appendLine("fun nested(): Int = scaleForRemoval(scaleForRemoval(2, 7, 0), 7, 0)")
+                }
+            }
             if (testOwner != null) {
                 appendLine("fun dependency(): Boolean = $testOwner.fromJava().isNotEmpty() && TestDependency.token() == \"test\"")
             }
@@ -2807,7 +3796,9 @@ class KotlinDraftAssistSteps {
         file: Path, scope: String, daemon: DaemonSession, authority: JsonObject, start: () -> JsonObject,
     ) {
         val test = scope.startsWith("test-remove-")
-        val mode = scope.removePrefix("test-remove-")
+        val expanded = "expanded" in scope
+        val mixed = "mixed" in scope
+        val mode = scope.removePrefix("test-remove-").removePrefix("expanded-").removePrefix("mixed-")
         val original = Files.readString(file)
         val relative = root.relativize(file).joinToString("/")
         val journal = root.resolve(".refactorkit/transactions")
@@ -2844,8 +3835,21 @@ class KotlinDraftAssistSteps {
             return result.getValue("parameters").jsonArray.mapIndexed { index, parameter ->
                 val detail = parameter.jsonObject
                 assertEquals(JsonPrimitive(index), detail["ordinal"])
-                assertEquals(JsonPrimitive("kotlin.Int"), detail["type"])
                 val name = detail.getValue("name").jsonPrimitive.content
+                val type = if (mixed) mapOf("ignored" to "String", "offset" to "Long")[name] ?: "Int" else "Int"
+                assertEquals(JsonPrimitive("kotlin.$type"), detail["type"])
+                val expectedDefault = if (expanded && type == "Int") mapOf("value" to 4, "ignored" to 7, "offset" to 0)[name] else null
+                assertEquals(expectedDefault?.let(::JsonPrimitive), detail["defaultValue"])
+                if (type != "Int") {
+                    val expression = detail.getValue("defaultExpressionRange").jsonObject
+                    val start = expression.getValue("start").jsonObject
+                    val end = expression.getValue("end").jsonObject
+                    assertEquals(JsonPrimitive(declarationRow), start["line"])
+                    assertEquals(start["line"], end["line"])
+                    assertEquals(if (type == "Long") "0L" else "\"spare\"",
+                        Files.readAllLines(file)[declarationRow].substring(start.getValue("character").jsonPrimitive.int,
+                            end.getValue("character").jsonPrimitive.int))
+                }
                 val range = detail.getValue("range").jsonObject
                 val startRange = range.getValue("start").jsonObject
                 val endRange = range.getValue("end").jsonObject
@@ -2856,7 +3860,9 @@ class KotlinDraftAssistSteps {
                 name
             }
         }
-        assertEquals(if (maven) listOf("ignored", "value") else listOf("value", "ignored"), parameters(authority))
+        val originalParameters = if (expanded) listOf("value", "ignored", "offset")
+            else if (maven) listOf("ignored", "value") else listOf("value", "ignored")
+        assertEquals(originalParameters, parameters(authority))
         val request = JsonObject(authority + selection + buildJsonObject {
             put("operation", "changeSignature.removeParameter")
             put("arguments", buildJsonObject { put("name", "ignored") })
@@ -2905,14 +3911,28 @@ class KotlinDraftAssistSteps {
         val applied = call("refactor.apply", JsonObject(renewed + id))
         assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
         assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
-        val header = if (maven) "ignored: Int, value: Int" else "value: Int, ignored: Int"
-        val positional = if (maven) "7, 4" else "4, 7"
-        val named = if (maven) "value  =  4, ignored = 7" else "ignored = 7, value  =  4"
-        val expected = original.replace("scaleForRemoval($header)", "scaleForRemoval(value: Int)")
-            .replace("scaleForRemoval($positional)", "scaleForRemoval(4)")
-            .replace("scaleForRemoval($named)", "scaleForRemoval(value  =  4)")
+        val expected = if (mixed) {
+            original.replace(", ignored: String = \"spare\",", ",")
+                .replace("scaleForRemoval(4, \"spare\", 0L)", "scaleForRemoval(4, 0L)")
+                .replace("scaleForRemoval(offset = 0L, ignored = \"spare\", value  =  4)", "scaleForRemoval(offset = 0L, value  =  4)")
+                .replace("scaleForRemoval(ignored = \"spare\",)", "scaleForRemoval()")
+                .replace("scaleForRemoval(scaleForRemoval(2, local, 0L), local, 0L)", "scaleForRemoval(scaleForRemoval(2, 0L), 0L)")
+        } else if (expanded) {
+            original.replace(", ignored: Int = 7,", ",")
+                .replace("scaleForRemoval(4, 7, 0)", "scaleForRemoval(4, 0)")
+                .replace("scaleForRemoval(offset = 0, ignored = 7, value  =  4)", "scaleForRemoval(offset = 0, value  =  4)")
+                .replace("scaleForRemoval(ignored = 7,)", "scaleForRemoval()")
+                .replace("scaleForRemoval(scaleForRemoval(2, 7, 0), 7, 0)", "scaleForRemoval(scaleForRemoval(2, 0), 0)")
+        } else {
+            val header = if (maven) "ignored: Int, value: Int" else "value: Int, ignored: Int"
+            val positional = if (maven) "7, 4" else "4, 7"
+            val named = if (maven) "value  =  4, ignored = 7" else "ignored = 7, value  =  4"
+            original.replace("scaleForRemoval($header)", "scaleForRemoval(value: Int)")
+                .replace("scaleForRemoval($positional)", "scaleForRemoval(4)")
+                .replace("scaleForRemoval($named)", "scaleForRemoval(value  =  4)")
+        }
         assertEquals(expected, Files.readString(file))
-        assertEquals(listOf("value"), parameters(start()))
+        assertEquals(originalParameters - "ignored", parameters(start()))
         val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
         assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
         assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
@@ -2937,9 +3957,21 @@ class KotlinDraftAssistSteps {
             appendLine("import fixture.testonly.TestOnly as TestDependency")
             appendLine()
         }
-        appendLine("private fun scaleForAddition(value: Int): Int = value * 2")
-        appendLine("fun positional(): Int = /* 😀 */ scaleForAddition(4)")
-        appendLine("fun named(): Int = scaleForAddition(value = 4)")
+        if ("expanded" in mode) {
+            val mixed = "mixed" in mode
+            val offsetType = if (mixed) "Long" else "Int"
+            val zero = if (mixed) "0L" else "0"
+            val convertedOffset = if (mixed) "offset.toInt()" else "offset"
+            appendLine("private fun scaleForAddition(value: Int = 4, offset: $offsetType = $zero): Int = value * 2 + $convertedOffset")
+            appendLine("fun positional(): Int = /* 😀 */ scaleForAddition(4, $zero)")
+            appendLine("fun named(): Int = scaleForAddition(value = 4)")
+            appendLine("fun omitted(): Int = scaleForAddition()")
+            appendLine("fun nested(): Int = scaleForAddition(scaleForAddition(2, $zero), $zero)")
+        } else {
+            appendLine("private fun scaleForAddition(value: Int): Int = value * 2")
+            appendLine("fun positional(): Int = /* 😀 */ scaleForAddition(4)")
+            appendLine("fun named(): Int = scaleForAddition(value = 4)")
+        }
         if (mode.endsWith("reference")) appendLine("val reference = ::scaleForAddition")
         if (testOwner != null) appendLine("fun dependency(): Boolean = $testOwner.fromJava().isNotEmpty() && TestDependency.token() == \"test\"")
     }
@@ -2951,7 +3983,12 @@ class KotlinDraftAssistSteps {
         val original = Files.readString(file)
         val journal = root.resolve(".refactorkit/transactions")
         val test = scope.startsWith("test-add-")
-        val mode = scope.removePrefix("test-add-")
+        val expanded = "expanded" in scope
+        val mixed = "mixed" in scope
+        val zero = if (mixed) "0L" else "0"
+        val offsetType = if (mixed) "Long" else "Int"
+        val mode = scope.removePrefix("test-add-").removePrefix("expanded-").removePrefix("mixed-")
+        val originalParameters = if (expanded) listOf("value", "offset") else listOf("value")
         val testEvidence = JsonPrimitive(if (mode == "warm") "attested-main-output" else "saved-main-source-classes")
         fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
         val features = call("server.capabilities").getValue("methods").jsonArray.map { it.jsonObject }
@@ -2986,7 +4023,20 @@ class KotlinDraftAssistSteps {
             val text = Files.readAllLines(file)
             for ((index, parameter) in parameters.withIndex()) {
                 assertEquals(JsonPrimitive(index), parameter["ordinal"])
-                assertEquals(JsonPrimitive("kotlin.Int"), parameter["type"])
+                val parameterName = names[index]
+                val longOffset = mixed && parameterName == "offset"
+                assertEquals(JsonPrimitive(if (longOffset) "kotlin.Long" else "kotlin.Int"), parameter["type"])
+                val expression = parameter["defaultExpressionRange"]?.jsonObject
+                if (longOffset) {
+                    val start = expression!!.getValue("start").jsonObject
+                    val end = expression.getValue("end").jsonObject
+                    val row = start.getValue("line").jsonPrimitive.int
+                    assertEquals(row, end.getValue("line").jsonPrimitive.int)
+                    assertEquals("0L", text[row].substring(start.getValue("character").jsonPrimitive.int,
+                        end.getValue("character").jsonPrimitive.int))
+                } else assertEquals(null, expression)
+                val expectedDefault = if (expanded && !longOffset) mapOf("value" to 4, "offset" to 0)[parameterName] else null
+                assertEquals(expectedDefault?.let(::JsonPrimitive), parameter["defaultValue"])
                 val range = parameter.getValue("range").jsonObject
                 val start = range.getValue("start").jsonObject
                 val end = range.getValue("end").jsonObject
@@ -2996,7 +4046,7 @@ class KotlinDraftAssistSteps {
                     end.getValue("character").jsonPrimitive.int))
             }
         }
-        checkParameters(authority, listOf("value"))
+        checkParameters(authority, originalParameters)
         assertEquals(before, images())
         assertFalse(Files.exists(journal))
         val argument = when (mode) {
@@ -3054,11 +4104,19 @@ class KotlinDraftAssistSteps {
         val applied = call("refactor.apply", JsonObject(renewed + id))
         assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
         assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
-        val expected = original.replace("scaleForAddition(value: Int)", "scaleForAddition(value: Int, extra: Int)")
-            .replace("scaleForAddition(4)", "scaleForAddition(4, $argument)")
-            .replace("scaleForAddition(value = 4)", "scaleForAddition(value = 4, extra = $argument)")
+        val expected = if (expanded) {
+            original.replace("offset: $offsetType = $zero)", "offset: $offsetType = $zero, extra: Int)")
+                .replace("scaleForAddition(4, $zero)", "scaleForAddition(4, $zero, $argument)")
+                .replace("scaleForAddition(value = 4)", "scaleForAddition(value = 4, extra = $argument)")
+                .replace("scaleForAddition()", "scaleForAddition(extra = $argument)")
+                .replace("scaleForAddition(scaleForAddition(2, $zero), $zero)", "scaleForAddition(scaleForAddition(2, $zero, $argument), $zero, $argument)")
+        } else {
+            original.replace("scaleForAddition(value: Int)", "scaleForAddition(value: Int, extra: Int)")
+                .replace("scaleForAddition(4)", "scaleForAddition(4, $argument)")
+                .replace("scaleForAddition(value = 4)", "scaleForAddition(value = 4, extra = $argument)")
+        }
         assertEquals(expected, Files.readString(file))
-        checkParameters(start(), listOf("value", "extra"))
+        checkParameters(start(), originalParameters + "extra")
         val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
         assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
         assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
@@ -3087,7 +4145,22 @@ class KotlinDraftAssistSteps {
             appendLine("import fixture.testonly.TestOnly as TestDependency")
             appendLine()
         }
-        appendLine("private fun scoreForReorder(left: Int, right: Int): Int = left * 10 + right")
+        val mixed = "mixed-types" in mode
+        val expressions = mixed || "expression-defaults" in mode
+        val rotation = expressions || "rotation" in mode
+        val parameters = when {
+            mixed -> "left: Int = mark(2), right: Int = mark(left + 5), offset: Long = 0L"
+            expressions -> "left: Int = mark(2), right: Int = mark(left + 5), offset: Int = 0"
+            rotation -> "left: Int, right: Int = 7, offset: Int = 0"
+            "defaults" in mode -> "left: Int = 2, right: Int = 7"
+            else -> "left: Int, right: Int"
+        }
+        val body = when {
+            mixed -> "left * 10 + right + offset.toInt()"
+            rotation -> "left * 10 + right + offset"
+            else -> "left * 10 + right"
+        }
+        appendLine("private fun scoreForReorder($parameters): Int = $body")
         appendLine("fun positional(): Int = /* 😀 */ scoreForReorder(2, 7)")
         appendLine("fun locals(): Int {")
         if (testOwner != null) appendLine("    check($testOwner.fromJava().isNotEmpty() && TestDependency.token() == \"test\")")
@@ -3096,11 +4169,31 @@ class KotlinDraftAssistSteps {
         appendLine("    return scoreForReorder(first, second)")
         appendLine("}")
         appendLine("fun named(): Int = scoreForReorder(right = 7, left = 2)")
-        if (mode.endsWith("effects")) {
+        if ("defaults" in mode) {
+            appendLine("fun fromDefaults(): Int = scoreForReorder()")
+            appendLine("fun partial(): Int = scoreForReorder(3)")
+            appendLine("fun partialNamed(): Int = scoreForReorder(right = 9)")
+            appendLine("fun mixed(): Int = scoreForReorder(3, right = 9)")
+        }
+        if (rotation) {
+            appendLine("private fun mark(value: Int): Int = value")
+            val offset = if (mixed) "mark(3).toLong()" else "mark(3)"
+            appendLine("fun withOffset(): Int = scoreForReorder(mark(2), 7, offset = $offset)")
+            appendLine("fun omitDefaults(): Int = scoreForReorder(3)")
+            if (expressions) appendLine("fun omitAll(): Int = scoreForReorder()")
+        }
+        if ("effects" in mode) {
             appendLine("private var trace = 0")
             appendLine("private fun effect(value: Int): Int { trace = trace * 10 + value; return value }")
-            appendLine("fun effects(): Int = scoreForReorder(effect(2), effect(7))")
+            if (mode == "delegated effects") {
+                appendLine("fun effects(): Int {")
+                appendLine("    val first by lazy { effect(2) }")
+                appendLine("    val second by lazy { effect(7) }")
+                appendLine("    return scoreForReorder(first, second)")
+                appendLine("}")
+            } else appendLine("fun effects(): Int = scoreForReorder(scoreForReorder(effect(2), effect(7)), effect(1))")
         }
+        if (mode == "reference") appendLine("val reorderReference = ::scoreForReorder")
     }
 
     private fun verifyReorderParameters(
@@ -3131,6 +4224,11 @@ class KotlinDraftAssistSteps {
                 put("position", position(line.indexOf("scoreForReorder"), original.lines().indexOf(line)))
             })
         }
+        val mixed = "mixed-types" in mode
+        val expressions = mixed || "expression-defaults" in mode
+        val rotation = expressions || "rotation" in mode
+        val originalOrder = if (rotation) listOf("left", "right", "offset") else listOf("left", "right")
+        val requestedOrder = if (rotation) listOf("offset", "left", "right") else originalOrder.reversed()
         fun checkParameters(current: JsonObject, names: List<String>) {
             val result = call("kotlin.changeSignatureParameters", JsonObject(current + selection))
             assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
@@ -3143,25 +4241,69 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive("scoreForReorder"), result.getValue("function").jsonObject["name"])
             val parameters = result.getValue("parameters").jsonArray.map { it.jsonObject }
             assertEquals(names, parameters.map { it.getValue("name").jsonPrimitive.content })
-            assertEquals(listOf(JsonPrimitive(0), JsonPrimitive(1)), parameters.map { it["ordinal"] })
-            assertTrue(parameters.all { it["type"] == JsonPrimitive("kotlin.Int") && "range" in it }, result.toString())
+            assertEquals(names.indices.map { JsonPrimitive(it) }, parameters.map { it["ordinal"] })
+            assertEquals(names.map { JsonPrimitive(if (mixed && it == "offset") "kotlin.Long" else "kotlin.Int") },
+                parameters.map { it["type"] })
+            assertTrue(parameters.all { "range" in it }, result.toString())
+            val defaults = when {
+                mixed -> emptyMap()
+                expressions -> mapOf("offset" to JsonPrimitive(0))
+                rotation -> mapOf("right" to JsonPrimitive(7), "offset" to JsonPrimitive(0))
+                "defaults" in mode -> mapOf("left" to JsonPrimitive(2), "right" to JsonPrimitive(7))
+                else -> emptyMap()
+            }
+            assertEquals(names.map(defaults::get), parameters.map { it["defaultValue"] })
+            if (expressions) {
+                val source = Files.readAllLines(file)
+                val expected = mapOf("left" to "mark(2)", "right" to "mark(left + 5)") +
+                    if (mixed) mapOf("offset" to "0L") else emptyMap()
+                for (parameter in parameters) {
+                    val name = parameter.getValue("name").jsonPrimitive.content
+                    if (name !in expected) {
+                        assertFalse("defaultExpressionRange" in parameter)
+                        continue
+                    }
+                    val range = parameter.getValue("defaultExpressionRange").jsonObject
+                    val start = range.getValue("start").jsonObject
+                    val end = range.getValue("end").jsonObject
+                    val line = start.getValue("line").jsonPrimitive.int
+                    assertEquals(line, end.getValue("line").jsonPrimitive.int)
+                    assertEquals(expected[name], source[line].substring(
+                        start.getValue("character").jsonPrimitive.int, end.getValue("character").jsonPrimitive.int))
+                }
+            }
         }
-        checkParameters(authority, listOf("left", "right"))
+        checkParameters(authority, originalOrder)
         assertEquals(before, images())
         assertFalse(Files.exists(journal))
         val request = JsonObject(authority + selection + buildJsonObject {
             put("operation", "changeSignature.reorderParameters")
-            put("arguments", buildJsonObject { put("order", buildJsonArray { add(JsonPrimitive("right")); add(JsonPrimitive("left")) }) })
+            put("arguments", buildJsonObject { put("order", JsonArray(requestedOrder.map { JsonPrimitive(it) })) })
         })
         fun refused(method: String, parameters: JsonObject, code: String) {
             val failure = runCatching { call(method, parameters) }.exceptionOrNull() as? JsonRpcException
             assertEquals(JsonPrimitive(code), failure?.data?.jsonObject?.get("refusalCode"), failure.toString())
             assertFalse(Files.exists(journal))
         }
-        if (mode.endsWith("effects")) {
-            refused("refactor.preview", request, "kotlin.reorderParametersEvaluationOrderUnproven")
+        if (mode == "reference") {
+            refused("refactor.preview", request, "kotlin.reorderParametersReferencesIncomplete")
             assertEquals(before, images())
             return
+        }
+        if (rotation) {
+            for (invalidOrder in listOf(originalOrder, listOf("offset", "left", "left"), listOf("offset", "left"))) {
+                val invalidArguments = buildJsonObject { put("order", JsonArray(invalidOrder.map { JsonPrimitive(it) })) }
+                refused("refactor.preview", JsonObject(request + ("arguments" to invalidArguments)),
+                    "kotlin.reorderParametersOrderUnsupported")
+            }
+        }
+        if (expressions) {
+            val arguments = buildJsonObject {
+                put("order", JsonArray(listOf("right", "left", "offset").map { JsonPrimitive(it) }))
+            }
+            refused("refactor.preview", JsonObject(request + ("arguments" to arguments)),
+                "kotlin.reorderParametersDefaultOrderUnproven")
+            assertEquals(before, images())
         }
         val plan = call("refactor.preview", request)
         assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
@@ -3194,12 +4336,31 @@ class KotlinDraftAssistSteps {
         val applied = call("refactor.apply", JsonObject(renewed + id))
         assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
         assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
-        val expected = original.replace("left: Int, right: Int", "right: Int, left: Int")
-            .replace("scoreForReorder(2, 7)", "scoreForReorder(7, 2)")
-            .replace("scoreForReorder(first, second)", "scoreForReorder(second, first)")
+        val preservesOrder = rotation || "effects" in mode
+        val declaration = when {
+            mixed -> original.replace("left: Int = mark(2), right: Int = mark(left + 5), offset: Long = 0L",
+                "offset: Long = 0L, left: Int = mark(2), right: Int = mark(left + 5)")
+            expressions -> original.replace("left: Int = mark(2), right: Int = mark(left + 5), offset: Int = 0",
+                "offset: Int = 0, left: Int = mark(2), right: Int = mark(left + 5)")
+            rotation -> original.replace("left: Int, right: Int = 7, offset: Int = 0", "offset: Int = 0, left: Int, right: Int = 7")
+            else -> original.replace("left: Int, right: Int", "right: Int, left: Int")
+                .replace("left: Int = 2, right: Int = 7", "right: Int = 7, left: Int = 2")
+        }
+        val expected = declaration
+            .replace("scoreForReorder(2, 7)", if (preservesOrder) "scoreForReorder(left = 2, right = 7)" else "scoreForReorder(7, 2)")
+            .replace("scoreForReorder(first, second)", if (preservesOrder) "scoreForReorder(left = first, right = second)" else "scoreForReorder(second, first)")
+            .replace("scoreForReorder(scoreForReorder(effect(2), effect(7)), effect(1))",
+                "scoreForReorder(left = scoreForReorder(left = effect(2), right = effect(7)), right = effect(1))")
+            .replace("scoreForReorder(3)", "scoreForReorder(left = 3)")
+            .replace("scoreForReorder(3, right = 9)", "scoreForReorder(left = 3, right = 9)")
+            .replace("scoreForReorder(mark(2), 7, offset = mark(3))",
+                "scoreForReorder(left = mark(2), right = 7, offset = mark(3))")
+            .replace("scoreForReorder(mark(2), 7, offset = mark(3).toLong())",
+                "scoreForReorder(left = mark(2), right = 7, offset = mark(3).toLong())")
+            .replace("scoreForReorder(3)", "scoreForReorder(left = 3)")
         assertEquals(expected, Files.readString(file))
         assertEquals(before - setOf(Path.of(relative)), images() - setOf(Path.of(relative)))
-        checkParameters(start(), listOf("right", "left"))
+        checkParameters(start(), requestedOrder)
         val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
         assertEquals(JsonPrimitive("rolledBack"), rollback["status"], rollback.toString())
         assertTrue(rollback.getValue("diagnostics").jsonArray.isEmpty(), rollback.toString())
@@ -3213,26 +4374,37 @@ class KotlinDraftAssistSteps {
         val source = root.resolve(path)
         val base = Files.readString(source).trimEnd()
         val initializer = "    val result = /* 😀 */ (2 + 3) * probe() + next()"
+        val statement = when (scope) {
+            "return expression" -> "    return /* 😀 */ (9 - 4) * 1 + result"
+            "call argument" -> "    accept(/* 😀 */ (9 - 4) * 1)"
+            "lambda argument" -> "    acceptLater { (9 - 4) * 1 }"
+            else -> initializer
+        }
         val function = """
             |private var trace = 0
             |private fun probe(): Int { trace = trace * 10 + 4; return 4 }
             |private fun next(): Int { trace = trace * 10 + 2; return 2 }
+            |private fun accept(value: Int) { check(value == 5) }
+            |private fun accept(value: Long) { error("unexpected overload: " + value) }
+            |private fun acceptLater(value: () -> Int) { accept(value()) }
             |fun localExtraction(): Int {
             |$initializer
-            |    return result * 100 + trace
+            |${if (statement == initializer) "    return result * 100 + trace" else statement}
+            |${if (scope == "return expression" || statement == initializer) "" else "    return result * 100 + trace"}
             |}
         """.trimMargin()
         val original = "$base\n\n$function\n"
         Files.writeString(source, original)
         before = images()
-        val row = original.lines().indexOf(initializer)
+        val row = original.lines().indexOf(statement)
         check(row >= 0)
         val selected = when (scope) {
             "partial" -> "2 +"
             "unproven" -> "(2 + 3) * probe()"
+            "return expression", "call argument", "lambda argument" -> "(9 - 4) * 1"
             else -> "2 + 3"
         }
-        val column = initializer.indexOf(selected)
+        val column = statement.indexOf(selected)
         withSavedRefactoringDaemon { daemon, start ->
             fun call(method: String, params: JsonObject = buildJsonObject {}) = daemon.dispatch(method, params).jsonObject
             val authority = start()
@@ -3257,8 +4429,8 @@ class KotlinDraftAssistSteps {
                 assertFalse(Files.exists(journal))
                 assertEquals(before, images())
             }
-            if (scope != "eligible") {
-                val code = if (scope == "partial") "SelectionUnsupported" else "EvaluationOrderUnproven"
+            if (scope in setOf("partial", "unproven", "lambda argument")) {
+                val code = if (scope == "unproven") "EvaluationOrderUnproven" else "SelectionUnsupported"
                 expectRefusal("refactor.preview", request, "kotlin.extractVariable$code")
                 return@withSavedRefactoringDaemon
             }
@@ -3287,7 +4459,7 @@ class KotlinDraftAssistSteps {
             val applied = call("refactor.apply", JsonObject(resumed + id))
             assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
             assertTrue(applied.getValue("diagnostics").jsonArray.none { it.jsonObject["severity"] == JsonPrimitive("error") })
-            assertEquals(original.replace(initializer, "    val extracted = 2 + 3\n${initializer.replace("2 + 3", "extracted")}"),
+            assertEquals(original.replace(statement, "    val extracted = $selected\n${statement.replace(selected, "extracted")}"),
                 Files.readString(source))
             val restored = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
             for (result in listOf(applied, restored)) {
@@ -3297,6 +4469,8 @@ class KotlinDraftAssistSteps {
             }
             assertEquals(JsonPrimitive("rolledBack"), restored["status"], restored.toString())
             assertEquals(applied["transactionId"], restored["transactionId"])
+            if (scope != "eligible") assertTrue(restored.getValue("diagnostics").jsonArray.isEmpty(), restored.toString())
+            assertEquals(before, images())
             savedRefactoringRolledBack = true
         }
     }
@@ -3308,6 +4482,9 @@ class KotlinDraftAssistSteps {
         val base = Files.readString(source).trimEnd()
         val local = "    val local = " + if (scope == "effects") "probe()" else "2 + 3"
         val consumer = "    val result = /* 😀 */ local * probe() + " + if (scope == "multiple reads") "local" else "next()"
+        val template = "    val display = \"value=${'$'}local\""
+        val returnStatement = if (scope == "multiple reads") "    return if (display == \"value=5\") result * 100 + trace else local"
+            else "    return result * 100 + trace"
         val function = """
             |private var trace = 0
             |private fun probe(): Int { trace = trace * 10 + 4; return 4 }
@@ -3315,7 +4492,7 @@ class KotlinDraftAssistSteps {
             |fun localInlining(): Int {
             |$local
             |$consumer
-            |    return result * 100 + trace
+            |${if (scope == "multiple reads") "$template\n|" else ""}$returnStatement
             |}
         """.trimMargin()
         val original = "$base\n\n$function\n"
@@ -3346,9 +4523,8 @@ class KotlinDraftAssistSteps {
                 assertFalse(Files.exists(journal))
                 assertEquals(before, images())
             }
-            if (scope == "multiple reads" || scope == "effects") {
-                val code = if (scope == "multiple reads") "UsageCountUnsupported" else "EvaluationOrderUnproven"
-                expectRefusal("refactor.preview", request, "kotlin.inlineVariable$code")
+            if (scope == "effects") {
+                expectRefusal("refactor.preview", request, "kotlin.inlineVariableEvaluationOrderUnproven")
                 return@withSavedRefactoringDaemon
             }
             val plan = call("refactor.preview", request)
@@ -3375,6 +4551,8 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
             assertTrue(applied.getValue("diagnostics").jsonArray.none { it.jsonObject["severity"] == JsonPrimitive("error") })
             val expected = original.replace("$local\n", "").replace(consumer, consumer.replace("local", "(2 + 3)"))
+                .replace(template, template.replace("${'$'}local", "${'$'}{(2 + 3)}"))
+                .replace(returnStatement, returnStatement.replace("else local", "else (2 + 3)"))
             assertEquals(expected, Files.readString(source))
             val restored = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
             for (result in listOf(applied, restored)) {
@@ -3808,6 +4986,86 @@ class KotlinDraftAssistSteps {
         }
     }
 
+    private fun addKotlinProductionDependency(module: String) {
+        val upstream = Files.createDirectories(root.resolve("upstream/src/main/kotlin/fixture/upstream"))
+        Files.writeString(upstream.resolve("Messages.kt"),
+            "package fixture.upstream\nfun message(): String = \"library\"\n")
+        if (maven) {
+            val reactor = root.resolve("pom.xml")
+            Files.writeString(reactor, Files.readString(reactor).replace(
+                "<module>app</module>", "<module>upstream</module><module>app</module>"))
+            val descriptor = root.resolve("$module/pom.xml")
+            val original = Files.readString(descriptor)
+            Files.writeString(root.resolve("upstream/pom.xml"),
+                original.replace("<artifactId>app</artifactId>", "<artifactId>upstream</artifactId>"))
+            Files.writeString(descriptor, original.replace("</dependencies>",
+                "<dependency><groupId>ide.mixed</groupId><artifactId>upstream</artifactId>" +
+                    "<version>1.0</version></dependency></dependencies>"))
+        } else {
+            Files.writeString(root.resolve("settings.gradle"), "\ninclude 'upstream'\n", StandardOpenOption.APPEND)
+            val script = root.resolve("$module/build.gradle")
+            Files.copy(script, root.resolve("upstream/build.gradle"))
+            Files.writeString(script, "\ndependencies { implementation project(':upstream') }\n", StandardOpenOption.APPEND)
+        }
+    }
+
+    @When("the daemon navigates a Kotlin production draft with an evaluated production dependency")
+    fun kotlinDraftNavigationWithProductionDependency() {
+        prepareSavedKotlinCycle()
+        addKotlinProductionDependency(if (maven) "app" else "lib")
+        val owner = root.resolve(path).parent
+        val pkg = Files.readAllLines(root.resolve(path)).first()
+        val target = owner.resolve("Values.kt")
+        val caller = owner.resolve("Caller.kt")
+        val saved = "$pkg\ninternal class Values { internal fun /* 😀 */ count() = fixture.upstream.message() }\n"
+        val local = "$pkg\ninternal val selected = /* 😀 */ Values().count()\n"
+        Files.writeString(target, saved)
+        Files.writeString(caller, local)
+        val targetPath = root.relativize(target).joinToString("/")
+        val callerPath = root.relativize(caller).joinToString("/")
+        val draft = "\n$saved"
+        val column = saved.lines()[1].indexOf("count")
+        val selected = local.lines()[1].indexOf("count")
+        fun document(file: String, content: String) = buildJsonObject {
+            put("path", file); put("version", 7); put("content", content)
+        }
+        fun site(file: String, line: Int, start: Int) = buildJsonObject {
+            put("path", file)
+            put("range", buildJsonObject {
+                put("start", position(start, line))
+                put("end", position(start + "count".length, line))
+            })
+        }
+        before = images()
+        withSavedRefactoringDaemon { daemon, start ->
+            val authority = start()
+            for (kind in listOf("definition", "references")) {
+                val result = daemon.dispatch("intelligence.query", JsonObject(authority + buildJsonObject {
+                    put("requestId", "workspace-draft-$kind")
+                    put("kind", kind); put("languageId", "kotlin"); put("path", callerPath)
+                    put("expectedDocumentVersion", 7)
+                    put("expectedDocumentSha256", sha(local.toByteArray(Charsets.UTF_8)))
+                    put("position", position(selected, 1))
+                    put("sourceAuthority", buildJsonObject {
+                        put("kind", "immutable-editor-overlay")
+                        put("documents", buildJsonArray { add(document(callerPath, local)); add(document(targetPath, draft)) })
+                    })
+                })).jsonObject
+                assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+                val destination = site(targetPath, 2, column)
+                if (kind == "definition") {
+                    assertEquals(JsonPrimitive("same-source-set-kotlin-draft"), result["definitionOrigin"])
+                    assertEquals(JsonPrimitive("count"), result["sourceName"])
+                    assertEquals(JsonPrimitive("()Ljava/lang/String;"), result["jvmIdentity"]?.jsonObject?.get("descriptor"))
+                    assertEquals(destination, result.getValue("locations").jsonArray.single())
+                } else {
+                    assertEquals(listOf(site(callerPath, 1, selected), destination), result.getValue("references").jsonArray.toList())
+                    assertEquals(JsonPrimitive(false), result["complete"])
+                }
+            }
+        }
+    }
+
     @When("the daemon qualifies saved Kotlin TEST reads with {string} evidence")
     fun savedKotlinTestReads(case: String) {
         when (case) {
@@ -3850,13 +5108,32 @@ class KotlinDraftAssistSteps {
                 return verifyKotlinJavaOverlayDefinition(warm = case.endsWith("-warm"))
             "kotlin-java-overlay-references-cold", "kotlin-java-overlay-references-warm" ->
                 return verifyKotlinJavaOverlayDefinition(warm = case.endsWith("-warm"), findUsages = true)
+            "kotlin-java-navigation-dependency-cold", "kotlin-java-navigation-dependency-warm" ->
+                return verifyKotlinJavaOverlayDefinition(
+                    warm = case.endsWith("-warm"), findUsages = true, productionDependency = true,
+                )
             "java-local-method-references-cold", "java-local-method-references-warm" ->
                 return verifyJavaLocalMethodReferences(warm = case.endsWith("-warm"))
             "saved-java-local-method-references-cold", "saved-java-local-method-references-warm" ->
                 return verifyJavaLocalMethodReferences(warm = case.endsWith("-warm"), savedSources = true)
+            "kotlin-saved-java-navigation-dependency-cold", "kotlin-saved-java-navigation-dependency-warm" ->
+                return verifyJavaLocalMethodReferences(
+                    warm = case.endsWith("-warm"), savedSources = true, productionDependency = true, kotlinNavigationOnly = true,
+                )
+            "java-local-method-dependency-cold", "java-local-method-dependency-warm",
+            "saved-java-local-method-dependency-cold", "saved-java-local-method-dependency-warm" ->
+                return verifyJavaLocalMethodReferences(
+                    warm = case.endsWith("-warm"), savedSources = case.startsWith("saved-"), productionDependency = true,
+                )
         }
         val mainDiagnostics = case.startsWith("main-") && case != "main-unproven"
         val testReferences = case.startsWith("test-references-")
+        val internalReferences = case.startsWith("test-references-internal-")
+        val kotlinOnlyMain = "-kotlin-only-" in case
+        val productionDependency = "-production-dependency-" in case
+        val referencesFromTest = case.startsWith("test-references-internal-anchor-")
+        val friendDefinition = case.startsWith("test-diagnostics-friend-definition")
+        val unicode = case.endsWith("-unicode") && (internalReferences || friendDefinition)
         val ownedReferences = case.startsWith("test-owned-references-")
         val testDraftReferences = case.startsWith("test-draft-references-")
         val testDraftTypeReferences = case.startsWith("test-draft-type-references-")
@@ -3880,7 +5157,8 @@ class KotlinDraftAssistSteps {
             case.startsWith("test-draft-definition-") -> DraftDefinitionCase.DRAFT
             else -> null
         }
-        val testDraftDiagnostics = case == "test-diagnostics"
+        val testDraftDiagnostics = case.startsWith("test-diagnostics")
+        val friendDiagnostics = case.startsWith("test-diagnostics-friend")
         val multiDraft = case.startsWith("multi-")
         val companionDraft = case.startsWith("companion-test")
         val inferredOpen = case.startsWith("inferred-open-test")
@@ -3915,15 +5193,25 @@ class KotlinDraftAssistSteps {
         val exportedJdkImport = case == "test-import-jdk-exported"
         val withoutOutputs = mainDiagnostics || multiDraft || companionDraft && !case.endsWith("-warm") ||
             (draftDefinition != null || testDraftMainJavaDefinition || testDraftReferences || testDraftTypeReferences || testDraftStructure || testDraftCallHierarchy) && case.endsWith("-cold") ||
-            inferredOpen || case in setOf("source-only", "main-unproven", "test-references-cold",
+            inferredOpen || testDraftDiagnostics || internalReferences || case in setOf("source-only", "main-unproven", "test-references-cold",
             "test-owned-references-cold", "test-owned-references-bad", "editor-test-cold", "test-import-cold", "test-import-ambiguous",
-            "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused", "test-diagnostics")
+            "test-import-jdk-hidden", "test-import-jdk-exported", "test-navigation-cold", "test-navigation-refused")
         if (withoutOutputs || (testRename || testDelete || testOrganize || testFormat || localInitializer || testMethod || testReorder || testAdd || testRemove || testWiden) && !case.endsWith("-warm")) {
             prepareSavedKotlinCycle(javaBroken = case == "main-incoherent-java")
         }
         val module = if (maven) "app" else "lib"
         val namespace = if (maven) "pkg" else "fixture"
         val owner = if (maven) "Runner" else "Helper"
+        if (kotlinOnlyMain) {
+            Files.delete(root.resolve("$module/src/main/java/$namespace/$owner.java"))
+            val message = if (productionDependency) "fixture.upstream.message()" else "\"production\""
+            Files.writeString(root.resolve("$module/src/main/kotlin/$namespace/Greeter.kt"),
+                "package $namespace\nobject Greeter { @JvmStatic fun message(): String = $message }\n")
+            Files.walk(root.resolve("$module/src/main")).use { paths ->
+                assertFalse(paths.anyMatch { it.toString().endsWith(".java") })
+            }
+        }
+        if (productionDependency) addKotlinProductionDependency(module)
         val dependencySource = Files.writeString(temp.resolve("TestOnly.java"),
             "package fixture.testonly; public final class TestOnly { public static String token() { return \"test\"; } }")
         val classes = Files.createDirectory(temp.resolve("dependency-classes"))
@@ -4009,6 +5297,35 @@ class KotlinDraftAssistSteps {
             Files.writeString(root.resolve(mainCaller), "package $namespace\n$mainCallLine\n")
             Files.writeString(root.resolve(testPath), "package $namespace\n$testCallLine\nobject Shadow { fun message() = \"shadow\" }\n")
         }
+        val friendClass = if (unicode) "ValeurÉ" else "FriendCounter"
+        val friendMethod = if (unicode) "mesuré" else "offset"
+        val friendProperty = if (unicode) "préférence" else "adjustment"
+        val friendIsProperty = if (unicode) "isé" else "isReady"
+        val friendGetterDecoy = if (unicode) "getIsé" else "getIsReady"
+        val friendPath = "$mainPath/${friendClass}.kt"
+        val friendDeclarations = listOf("package $namespace",
+            "internal class ${friendClass} { internal fun ${friendMethod}(): Int = 1; internal fun ${friendMethod}(peer: String): Int = peer.length }",
+            "internal val ${friendProperty}: Int = 2",
+            "internal val ${friendIsProperty}: Int = 4",
+            "internal fun ${friendGetterDecoy}(): Int = 5")
+        val friendCalls = "internal fun testFriend(): Int = /* 😀 */ ${friendClass}().${friendMethod}() + ${friendProperty} + ${friendIsProperty} + ${friendGetterDecoy}() + PeerCounter().${friendMethod}()"
+        val friendType = "internal fun preserveType(counter: ${friendClass}): Int = counter.${friendMethod}(\"x\")"
+        val friendConstructorReference = "internal val create: () -> ${friendClass} = /* 😀 */ ::${friendClass}"
+        val friendReceiver = "private val receiver = ${friendClass}()"
+        val friendMethodReference = "private val bound: () -> Int = /* 😀 */ receiver::${friendMethod}"
+        val friendOverloadReference = "private val overload: (String) -> Int = receiver::${friendMethod}"
+        val friendPropertyReference = "private val property: () -> Int = /* 😀 */ ::${friendProperty}"
+        val friendIsReference = "private val isProperty: () -> Int = /* 😀 */ ::${friendIsProperty}"
+        val mainFriendUse = "fun mainFriendUse(): Int = ${friendClass}().${friendMethod}() + ${friendProperty} + ${friendIsProperty}"
+        if (internalReferences) {
+            val declarations = if (referencesFromTest) friendDeclarations + mainFriendUse else friendDeclarations
+            Files.writeString(root.resolve(friendPath), declarations.joinToString("\n", postfix = "\n"))
+            Files.writeString(root.resolve(testPath), listOf("package $namespace", friendCalls, friendType,
+                "private class PeerCounter { fun ${friendMethod}(): Int = 3 }",
+                "fun testDependency(): String = fixture.testonly.TestOnly.token()", friendConstructorReference,
+                friendReceiver, friendMethodReference, friendOverloadReference, friendPropertyReference, friendIsReference,
+                "private val decoy: () -> Int = ::${friendGetterDecoy}").joinToString("\n", postfix = "\n"))
+        }
         val ownedDeclaration = "fun lookupValue(): String = Greeter.message() + fixture.testonly.TestOnly.token()"
         val ownedUse = "fun savedTestCaller(): String = /* 😀 */ lookupValue() + Other.lookupValue()"
         val testCaller = "$module/src/test/kotlin/$namespace/Caller.kt"
@@ -4082,7 +5399,13 @@ class KotlinDraftAssistSteps {
             Files.writeString(root.resolve(mainCaller),
                 "package $namespace\nprivate fun ownedSeed() = \"main\"\nfun callMain() = ownedSeed()\n")
         }
-        val unused = "private fun ownedUnused(): String = Greeter.message() + fixture.testonly.TestOnly.token()"
+        val propertyDelete = case.startsWith("test-delete-property-")
+        val unused = when {
+            propertyDelete -> "private var ownedUnused: Int = 40 + 2"
+            case.startsWith("test-delete-recursive-") ->
+                "private fun ownedUnused(n: Int): String = if (n == 0) Greeter.message() else ownedUnused(n - 1)"
+            else -> "private fun ownedUnused(): String = Greeter.message() + fixture.testonly.TestOnly.token()"
+        }
         if (testDelete) {
             val uses = if (case.endsWith("-referenced")) """
                 private fun ownedCalled(): String = Greeter.message()
@@ -4136,17 +5459,31 @@ class KotlinDraftAssistSteps {
                 if (!extract) appendLine(declaration)
                 appendLine(initializer)
                 appendLine("    check($owner.fromJava().isNotEmpty() && TestDependency.token() == \"test\")")
-                appendLine("    return result * 100 + trace")
+                if (!extract) {
+                    appendLine("    val display = \"value=${'$'}local\"")
+                    appendLine("    return if (display == \"value=5\") result * 100 + trace else local")
+                } else appendLine("    return result * 100 + trace")
                 appendLine("}")
                 if (!extract && case.endsWith("-refused")) {
-                    appendLine("fun multipleReads(): Int {\n    val many = 2 + 3\n    val result = many + many\n    return result\n}")
+                    appendLine("fun unusedValue(): Int {\n    val unused = 2 + 3\n    return 42\n}")
                     appendLine("fun observable(): Int {\n    val effected = probe()\n    val result = effected * next()\n    return result\n}")
                 }
             }
             Files.writeString(root.resolve(testPath), original)
         }
-        val helper = "private fun seed(): Int = 40 + 2"
-        val caller = "    return /* 😀 */ seed()"
+        val extractInputs = case.startsWith("test-extract-method-inputs-")
+        val inlineInputs = case.startsWith("test-inline-method-inputs-")
+        val helper = when {
+            extractInputs -> "private fun seed(first: Int, unused: Int, last: Int): Int = last * first + first + 12"
+            inlineInputs -> parameterizedInlineHelper
+            else -> "private fun seed(): Int = 40 + 2"
+        }
+        val caller = when {
+            maven && case == "test-inline-method-refused" -> "    return 42"
+            extractInputs -> "    return /* 😀 */ seed(last = 2, first = 10, unused = 99)"
+            inlineInputs -> "    return /* 😀 */ $allInlineCalls"
+            else -> "    return /* 😀 */ seed()"
+        }
         if (testMethod) {
             Files.writeString(root.resolve(testPath), buildString {
                 appendLine("package $namespace")
@@ -4154,14 +5491,15 @@ class KotlinDraftAssistSteps {
                 appendLine("import fixture.testonly.TestOnly as TestDependency")
                 appendLine()
                 appendLine(helper)
+                if (inlineInputs) append(inlineProbe)
                 appendLine()
                 appendLine("fun answer(): Int {")
                 appendLine("    check($owner.fromJava().isNotEmpty() && TestDependency.token() == \"test\")")
                 appendLine(caller)
                 appendLine("}")
                 appendLine("private fun existing(): Int = 1")
-                if (!extractMethod && case.endsWith("-refused")) {
-                    appendLine(if (maven) "fun another(): Int = seed()" else "val reference = ::seed")
+                if (!maven && case == "test-inline-method-refused") {
+                    appendLine("val reference = ::seed")
                 }
             })
             if (case.endsWith("-other-file")) {
@@ -4175,6 +5513,17 @@ class KotlinDraftAssistSteps {
         if (testWiden) Files.writeString(root.resolve(testPath), wideningFixture("package $namespace", case, owner))
         if (testDraftDiagnostics) Files.writeString(root.resolve(testPath),
             "package $namespace\nimport fixture.testonly.TestOnly\nval draftLabel: String = /* 😀 */ TestOnly.token()\n")
+        if (friendDiagnostics) {
+            Files.writeString(root.resolve("$mainPath/${friendClass}.kt"),
+                "package $namespace\ninternal class ${friendClass} { internal fun ${friendMethod}(): Int = 1 }\n" +
+                    "internal val ${friendProperty}: Int = 2\n")
+            Files.writeString(root.resolve(testPath),
+                "fun useInternal(): Int = ${friendClass}().${friendMethod}() + ${friendProperty}\n" +
+                    "internal val factory: () -> ${friendClass} = /* 😀 */ ::${friendClass}\n" +
+                    "private val receiver = ${friendClass}()\n" +
+                    "private val methodReference: () -> Int = /* 😀 */ receiver::${friendMethod}\n" +
+                    "private val propertyReference: () -> Int = /* 😀 */ ::${friendProperty}\n", StandardOpenOption.APPEND)
+        }
         val draftFiles = if (multiDraft) {
             val testRoot = root.resolve(testPath).parent
             val mainRoot = root.resolve(mainPath)
@@ -4294,6 +5643,69 @@ class KotlinDraftAssistSteps {
                 return@withSavedRefactoringDaemon
             }
             if (testDraftDiagnostics) {
+                if (friendDefinition) {
+                    val target = "$mainPath/${friendClass}.kt"
+                    val targetText = Files.readString(root.resolve(target))
+                    val saved = Files.readString(root.resolve(testPath))
+                    val draft = saved.replace("${friendClass}().${friendMethod}()", "/* 😀 */ ${friendClass}().${friendMethod}()")
+                    fun definition(
+                        text: String, token: String, useDraft: Boolean, includeMain: Boolean = false,
+                        anchor: String = "fun useInternal",
+                    ): JsonObject {
+                        val row = text.lineSequence().indexOfFirst { anchor in it }
+                        val line = text.lineSequence().elementAt(row)
+                        val column = line.indexOf(token, line.indexOf(anchor))
+                        return call("intelligence.query", JsonObject(authority + buildJsonObject {
+                            put("requestId", "test-main-kotlin-$token")
+                            put("kind", "definition"); put("languageId", "kotlin"); put("path", testPath)
+                            put("position", position(column + 1, row))
+                            put("sourceAuthority", buildJsonObject {
+                                put("kind", if (useDraft) "immutable-editor-overlay" else "saved-snapshot")
+                                if (useDraft) put("documents", buildJsonArray {
+                                    add(buildJsonObject { put("path", testPath); put("version", 7); put("content", text) })
+                                    if (includeMain) add(buildJsonObject {
+                                        put("path", target); put("version", 8); put("content", targetText)
+                                    })
+                                })
+                            })
+                            if (useDraft) {
+                                put("expectedDocumentVersion", 7)
+                                put("expectedDocumentSha256", sha(text.toByteArray()))
+                            }
+                        }))
+                    }
+                    for (token in listOf(friendClass, friendMethod, friendProperty)) {
+                        val row = targetText.lineSequence().indexOfFirst { token in it }
+                        val column = targetText.lineSequence().elementAt(row).indexOf(token)
+                        for (anchor in listOf("fun useInternal", "::$token")) for (useDraft in listOf(false, true)) {
+                            val result = definition(if (useDraft) draft else saved, token, useDraft, anchor = anchor)
+                            assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+                            assertEquals(JsonPrimitive("test-main-kotlin-saved"), result["definitionOrigin"])
+                            assertEquals(JsonPrimitive("test"), result["sourceSetKind"])
+                            assertEquals(JsonPrimitive("saved-main-source-classes"), result["javaEvidence"])
+                            assertEquals(buildJsonObject {
+                                put("path", target)
+                                put("range", buildJsonObject {
+                                    put("start", position(column, row)); put("end", position(column + token.length, row))
+                                })
+                            }, result.getValue("locations").jsonArray.single())
+                            assertEquals(JsonPrimitive(sha(targetText.toByteArray())),
+                                result.getValue("definitionContentSha256").jsonObject[target])
+                        }
+                    }
+                    val dirtyMain = definition(draft, friendMethod, true, includeMain = true)
+                    assertEquals(JsonPrimitive("refused"), dirtyMain["status"], dirtyMain.toString())
+                    assertEquals(JsonPrimitive("kotlin.testDraftScopeUnavailable"), dirtyMain["error"]?.jsonObject?.get("code"))
+                    return@withSavedRefactoringDaemon
+                }
+                if (friendDiagnostics) {
+                    val savedDiagnostics = call("kotlin.diagnostics", JsonObject(authority + buildJsonObject {
+                        put("requestId", "saved-test-friend-diagnostics")
+                        put("path", testPath)
+                    }))
+                    assertEquals(JsonPrimitive("ready"), savedDiagnostics["status"], savedDiagnostics.toString())
+                    assertTrue(savedDiagnostics.getValue("diagnostics").jsonArray.isEmpty(), savedDiagnostics.toString())
+                }
                 verifyKotlinDraftDiagnostics(root.resolve(testPath), case, daemon, authority)
                 return@withSavedRefactoringDaemon
             }
@@ -4374,6 +5786,91 @@ class KotlinDraftAssistSteps {
                 return@withSavedRefactoringDaemon
             }
             val request = JsonObject(authority + mapOf("requestId" to JsonPrimitive("test-diagnostics"), "path" to JsonPrimitive(queriedPath)))
+            if (internalReferences) {
+                val digest = sha(Files.readAllBytes(root.resolve(testPath)))
+                for ((name, row, usageLines) in listOf(
+                    Triple(friendClass, 1, listOf(1 to friendCalls, 2 to friendType,
+                        5 to friendConstructorReference, 6 to friendReceiver)),
+                    Triple(friendMethod, 1, listOf(1 to friendCalls, 7 to friendMethodReference)),
+                    Triple(friendProperty, 2, listOf(1 to friendCalls, 9 to friendPropertyReference)),
+                    Triple(friendIsProperty, 3, listOf(1 to friendCalls, 10 to friendIsReference)),
+                )) {
+                    if (referencesFromTest) {
+                        val (referenceRow, referenceLine) = usageLines.first { "::" in it.second }
+                        val column = referenceLine.indexOf(name, referenceLine.indexOf("::"))
+                        val mainDigest = sha(Files.readAllBytes(root.resolve(friendPath)))
+                        val savedTest = Files.readString(root.resolve(testPath))
+                        val draft = "\n$savedTest"
+                        for (useDraft in listOf(false, true)) {
+                            val shift = if (useDraft) 1 else 0
+                            val testDigest = if (useDraft) sha(draft.toByteArray()) else digest
+                            val reply = call("intelligence.query", JsonObject(authority + buildJsonObject {
+                                put("requestId", "test-main-references-$name")
+                                put("kind", "references"); put("languageId", "kotlin"); put("path", testPath)
+                                put("includeDeclaration", useDraft)
+                                put("position", position(column, referenceRow + shift))
+                                put("sourceAuthority", buildJsonObject {
+                                    put("kind", if (useDraft) "immutable-editor-overlay" else "saved-snapshot")
+                                    if (useDraft) put("documents", buildJsonArray {
+                                        add(buildJsonObject { put("path", testPath); put("version", 7); put("content", draft) })
+                                    })
+                                })
+                                if (useDraft) {
+                                    put("expectedDocumentVersion", 7)
+                                    put("expectedDocumentSha256", testDigest)
+                                }
+                            }))
+                            assertEquals(JsonPrimitive("ready"), reply["status"], reply.toString())
+                            assertEquals(JsonPrimitive("test"), reply["sourceSetKind"])
+                            assertEquals(JsonPrimitive("saved-main-source-classes"), reply["javaEvidence"])
+                            assertEquals(JsonPrimitive(false), reply["complete"])
+                            assertEquals(JsonPrimitive(true), reply["testMainDeclarationAnalyzed"])
+                            fun location(path: String, line: Int, text: String) = buildJsonObject {
+                                val start = text.indexOf(name, text.indexOf("::").coerceAtLeast(0))
+                                put("path", path)
+                                put("range", buildJsonObject {
+                                    put("start", position(start, line))
+                                    put("end", position(start + name.length, line))
+                                })
+                            }
+                            val expected = buildList {
+                                if (useDraft) add(location(friendPath, row, friendDeclarations[row]))
+                                add(location(friendPath, friendDeclarations.size, mainFriendUse))
+                                usageLines.forEach { (line, text) -> add(location(testPath, line + shift, text)) }
+                            }
+                            assertEquals(expected, reply.getValue("references").jsonArray.toList(), reply.toString())
+                            assertEquals(buildJsonObject {
+                                put(friendPath, mainDigest); put(testPath, testDigest)
+                            }, reply["referenceContentSha256"])
+                        }
+                        continue
+                    }
+                    val results = call("intelligence.query", JsonObject(authority + buildJsonObject {
+                        put("requestId", "main-internal-test-references-$name")
+                        put("kind", "references"); put("languageId", "kotlin"); put("path", friendPath)
+                        put("includeDeclaration", false)
+                        put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                        put("position", position(friendDeclarations[row].indexOf(name), row))
+                    }))
+                    assertEquals(JsonPrimitive("ready"), results["status"], results.toString())
+                    assertEquals(JsonPrimitive(false), results["complete"])
+                    assertEquals(JsonPrimitive("partial"), results["completeness"])
+                    assertEquals(JsonPrimitive(true), results["sameModuleKotlinTestsAnalyzed"], results.toString())
+                    val usages = usageLines.map { (lineNumber, usage) ->
+                        val start = usage.indexOf(name, usage.indexOf("::").coerceAtLeast(0))
+                        buildJsonObject {
+                            put("path", testPath)
+                            put("range", buildJsonObject {
+                                put("start", position(start, lineNumber))
+                                put("end", position(start + name.length, lineNumber))
+                            })
+                        }
+                    }
+                    assertEquals(usages, results.getValue("references").jsonArray.toList(), results.toString())
+                    assertEquals(buildJsonObject { put(testPath, digest) }, results["referenceContentSha256"])
+                }
+                return@withSavedRefactoringDaemon
+            }
             if (testReferences) {
                 val greeter = "$mainPath/Greeter.kt"
                 val declaration = Files.readAllLines(root.resolve(greeter))
@@ -4595,7 +6092,9 @@ class KotlinDraftAssistSteps {
             assertFalse(Files.exists(journal))
             assertEquals(before, images())
         }
-        val params = request(if (extract) "40 + 2" else "seed")
+        val inputs = mode.startsWith("test-extract-method-inputs-")
+        val expression = helper.substringAfter(" = ")
+        val params = request(if (extract) expression else "seed")
         if (mode.endsWith("-refused")) {
             if (extract) {
                 expectRefusal("refactor.preview", request("40"), "kotlin.extractSelectionUnsupported")
@@ -4624,8 +6123,15 @@ class KotlinDraftAssistSteps {
         val applied = call("refactor.apply", JsonObject(renewed + planId))
         assertEquals(JsonPrimitive("applied"), applied["status"], applied.toString())
         assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
-        val expected = if (extract) original.replace(helper, "private fun seed(): Int = lifted()\n\nprivate fun lifted() = 40 + 2")
-            else original.replace("$helper\n", "").replace(caller, caller.replace("seed()", "(40 + 2)"))
+        val expected = if (extract) {
+            val arguments = if (inputs) "first, last" else ""
+            val parameters = if (inputs) "first: Int, last: Int" else ""
+            original.replace(helper, "${helper.substringBefore(" = ")} = lifted($arguments)\n\nprivate fun lifted($parameters) = $expression")
+        } else {
+            val call = if (mode.startsWith("test-inline-method-inputs-")) allInlineCalls else "seed()"
+            val replacement = if (call == allInlineCalls) allInlineReplacements else "(40 + 2)"
+            original.replace("$helper\n", "").replace(caller, caller.replace(call, replacement))
+        }
         assertEquals(expected, Files.readString(file))
         assertEquals(before - setOf(Path.of(path)), images() - setOf(Path.of(path)))
         val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
@@ -4688,7 +6194,7 @@ class KotlinDraftAssistSteps {
                 expectRefusal("refactor.preview", request(initializer, "2 +"), "SelectionUnsupported")
                 expectRefusal("refactor.preview", request(initializer, "(2 + 3) * probe()"), "EvaluationOrderUnproven")
             } else {
-                expectRefusal("refactor.preview", request("    val many = 2 + 3", "many"), "UsageCountUnsupported")
+                expectRefusal("refactor.preview", request("    val unused = 2 + 3", "unused"), "UsageCountUnsupported")
                 expectRefusal("refactor.preview", request("    val effected = probe()", "effected"), "EvaluationOrderUnproven")
             }
             return
@@ -4715,6 +6221,7 @@ class KotlinDraftAssistSteps {
         assertTrue(applied.getValue("diagnostics").jsonArray.isEmpty(), applied.toString())
         val expected = if (extract) original.replace(initializer, "    val extracted = 2 + 3\n" + initializer.replace("2 + 3", "extracted"))
             else original.replace("$declaration\n", "").replace(initializer, initializer.replace("local", "(2 + 3)"))
+                .replace("${'$'}local", "${'$'}{(2 + 3)}").replace("else local", "else (2 + 3)")
         assertEquals(expected, Files.readString(file))
         assertEquals(before - setOf(Path.of(path)), images() - setOf(Path.of(path)))
         val rollback = call("patch.rollback", buildJsonObject { put("transactionId", applied.getValue("transactionId")) })
@@ -4832,11 +6339,17 @@ class KotlinDraftAssistSteps {
             val flags = methods.single { it["name"] == JsonPrimitive(method) }.getValue("features").jsonObject
             assertEquals(JsonPrimitive(true), flags[flag])
         }
+        val property = mode.startsWith("test-delete-property-")
+        if (property) {
+            val previewFlags = methods.single { it["name"] == JsonPrimitive("refactor.preview") }.getValue("features").jsonObject
+            assertEquals(JsonPrimitive(true), previewFlags["kotlinSavedTestPrivatePropertySafeDelete"])
+        }
         val source = root.resolve(path)
         val original = Files.readString(source)
         val lines = original.lines()
         fun previewRequest(name: String, auth: JsonObject): JsonObject {
-            val line = lines.indexOfFirst { "private fun $name(" in it }
+            val marker = if (property) "private var $name:" else "private fun $name("
+            val line = lines.indexOfFirst { marker in it }
             return JsonObject(auth + buildJsonObject {
                 put("operation", "safeDelete"); put("languageId", "kotlin")
                 put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
@@ -4858,7 +6371,7 @@ class KotlinDraftAssistSteps {
             return
         }
         val plan = call("refactor.preview", previewRequest("ownedUnused", authority))
-        val cold = mode != "test-delete-warm"
+        val cold = !mode.endsWith("-warm")
         assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
         assertEquals(JsonPrimitive("test"), plan["sourceSetKind"])
         assertEquals(JsonPrimitive(if (cold) "saved-main-source-classes" else "attested-main-output"), plan["javaEvidence"])
@@ -6130,7 +7643,7 @@ class KotlinDraftAssistSteps {
                 assertEquals(JsonPrimitive(true), capabilities["features"]?.jsonObject?.get("kotlinSavedPrivateCursorRename"))
                 assertRefusal("kotlin.renameConflict", preview(authority, "collision"))
                 assertRefusal("kotlin.renameSavedSourceRequired", preview(authority, "renamed", "immutable-editor-overlay"))
-                assertRefusal("kotlin.renameVisibilityUnsupported",
+                assertRefusal("jvm.renameExternalConsumerApprovalRequired",
                     preview(authority, "renamed", caret = position(old.lines()[5].indexOf("message") + 1, 5)))
                 val plan = call("refactor.preview", preview(authority, "renamed"))
                 assertEquals(JsonPrimitive("PREVIEW"), plan["status"], plan.toString())
@@ -6369,9 +7882,14 @@ class KotlinDraftAssistSteps {
     @When("the daemon resolves saved Java accessors to their upstream Kotlin property")
     fun defineUpstreamKotlinPropertyFromJava() = renamePublicJvmProperties(downstream = true, javaNavigation = true)
 
-    private fun verifyKotlinJavaOverlayDefinition(warm: Boolean, findUsages: Boolean = false) {
+    private fun verifyKotlinJavaOverlayDefinition(
+        warm: Boolean,
+        findUsages: Boolean = false,
+        productionDependency: Boolean = false,
+    ) {
         prepareSavedKotlinCycle()
         val module = if (maven) "app" else "lib"
+        if (productionDependency) addKotlinProductionDependency(module)
         val pkg = if (maven) "pkg" else "fixture"
         val javaRoot = "$module/src/main/java/$pkg"
         val kotlin = "$module/src/main/kotlin/$pkg/OverlayUse.kt"
@@ -6379,7 +7897,9 @@ class KotlinDraftAssistSteps {
         val target = "$javaRoot/OverloadTarget.java"
         val foreign = "$module/src/test/java/$pkg/Outside.java"
         val caller = "package $pkg\nval answer = /* 😀 */ OverloadTarget.score(DraftInput.input())\n"
-        val callerDraft = caller + "val draftOnly = 0\n"
+        val callerDraft = caller + if (productionDependency) {
+            "val draftDependency = fixture.upstream.message()\n"
+        } else "val draftOnly = 0\n"
         val input = "package $pkg; public class DraftInput { public static int input() { return 41; } }\n"
         val editedInput = input.replace("int input() { return 41;", "String input() { return \"four\";")
         val declaration = """
@@ -6544,9 +8064,15 @@ class KotlinDraftAssistSteps {
         }
     }
 
-    private fun verifyJavaLocalMethodReferences(warm: Boolean, savedSources: Boolean = false) {
+    private fun verifyJavaLocalMethodReferences(
+        warm: Boolean,
+        savedSources: Boolean = false,
+        productionDependency: Boolean = false,
+        kotlinNavigationOnly: Boolean = false,
+    ) {
         prepareSavedKotlinCycle()
         val module = if (maven) "app" else "lib"
+        if (productionDependency) addKotlinProductionDependency(module)
         val pkg = if (maven) "pkg" else "fixture"
         val javaRoot = "$module/src/main/java/$pkg"
         val target = "$javaRoot/OverloadTarget.java"
@@ -6575,7 +8101,9 @@ class KotlinDraftAssistSteps {
             val intUse = OverloadTarget.score(41)
             val stringUse = /* 😀 */ viaScore("kotlin")
         """.trimIndent() + "\n"
-        val kotlinDraft = "\n$kotlinSource"
+        val kotlinDraft = "\n$kotlinSource" + if (productionDependency) {
+            "val draftDependency = fixture.upstream.message()\n"
+        } else ""
         val targetOnDisk = if (savedSources) moved else declaration
         val helperOnDisk = if (savedSources) editedInput else input
         for ((path, text) in mapOf(target to targetOnDisk, helper to helperOnDisk, caller to javaSource, kotlin to kotlinSource)) {
@@ -6597,7 +8125,7 @@ class KotlinDraftAssistSteps {
             put("range", buildJsonObject { put("start", position(col, row)); put("end", position(col + token.length, row)) })
             if (token != "score") put("sourceName", token)
         }
-        withSavedRefactoringDaemon { daemon, _ ->
+        withSavedRefactoringDaemon { daemon, start ->
             fun call(method: String, args: JsonObject = buildJsonObject {}) = daemon.dispatch(method, args).jsonObject
             val snapshot = call("index.status").getValue("snapshotHash")
             val context = call("project.context.aggregate", buildJsonObject {
@@ -6641,9 +8169,10 @@ class KotlinDraftAssistSteps {
             fun check(
                 reply: JsonObject, docs: List<JsonObject>, expected: List<JsonObject>, descriptor: String,
                 textByPath: Map<String, String>, limit: Int = 20, savedPath: String? = null,
+                provider: String = "java-jdt-bindings-v1", overlayBaseSnapshot: JsonElement = snapshot,
             ) {
                 assertEquals(JsonPrimitive("ready"), reply["status"], reply.toString())
-                assertEquals(JsonPrimitive("java-jdt-bindings-v1"), reply["providerId"])
+                assertEquals(JsonPrimitive(provider), reply["providerId"])
                 assertEquals(JsonPrimitive("partial"), reply["completeness"])
                 assertEquals(JsonPrimitive(false), reply["complete"])
                 assertEquals(JsonPrimitive(true), reply["sameModuleJavaMethodReferencesAnalyzed"])
@@ -6669,7 +8198,7 @@ class KotlinDraftAssistSteps {
                     }, capture)
                     return
                 }
-                assertEquals(snapshot, capture["baseSnapshotHash"])
+                assertEquals(overlayBaseSnapshot, capture["baseSnapshotHash"])
                 val expectedDocs = docs.map {
                     buildJsonObject {
                         put("path", it.getValue("path")); put("version", it.getValue("version"))
@@ -6681,20 +8210,70 @@ class KotlinDraftAssistSteps {
             val javaCall = site(caller, javaSource, "answer()")
             val intDecl = site(target, moved, "score(int")
             val stringDecl = site(target, moved, "score(String")
+            fun checkFromKotlin(savedAlias: JsonObject, texts: Map<String, String>, string: String) {
+                assertEquals(JsonPrimitive(true), features["kotlinSavedLocalJavaMethodReferences"])
+                val kotlinAuthority = start()
+                val fromKotlin = call("intelligence.query", JsonObject(kotlinAuthority + buildJsonObject {
+                    put("requestId", "saved-kotlin-alias"); put("languageId", "kotlin"); put("kind", "references")
+                    put("path", kotlin)
+                    put("position", savedAlias.getValue("range").jsonObject.getValue("start"))
+                    put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                    put("includeDeclaration", true)
+                }))
+                check(fromKotlin, emptyList(), listOf(javaCall, stringDecl, savedAlias), string, texts,
+                    savedPath = kotlin, provider = "kotlin-k2-fir-usages-v1")
+                if (productionDependency) {
+                    assertEquals(JsonPrimitive(true), features["kotlinSavedLocalJavaMethodDefinition"])
+                    val definition = call("intelligence.query", JsonObject(kotlinAuthority + buildJsonObject {
+                        put("requestId", "saved-kotlin-java-definition"); put("languageId", "kotlin"); put("kind", "definition")
+                        put("path", kotlin)
+                        put("position", savedAlias.getValue("range").jsonObject.getValue("start"))
+                        put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                    }))
+                    assertEquals(JsonPrimitive("ready"), definition["status"], definition.toString())
+                    assertEquals(JsonPrimitive("local-java-saved"), definition["definitionOrigin"])
+                    assertEquals(JsonArray(listOf(stringDecl)), definition["locations"])
+                    assertEquals(fromKotlin["jvmIdentity"], definition["jvmIdentity"])
+                    assertEquals(buildJsonObject { put(target, digest(moved)) }, definition["definitionContentSha256"])
+                }
+                if (kotlinNavigationOnly) return
+                assertEquals(JsonPrimitive(true), features["kotlinDraftLocalJavaMethodReferences"])
+                val draftDoc = document(kotlin, 5, kotlinDraft)
+                val draftAlias = site(kotlin, kotlinDraft, "val stringUse", "viaScore")
+                val fromKotlinDraft = call("intelligence.query", JsonObject(kotlinAuthority + buildJsonObject {
+                    put("expectedIndexGeneration", call("index.status").getValue("generation"))
+                    put("requestId", "draft-kotlin-alias"); put("languageId", "kotlin"); put("kind", "references")
+                    put("path", kotlin)
+                    put("position", draftAlias.getValue("range").jsonObject.getValue("start"))
+                    put("expectedDocumentVersion", 5); put("expectedDocumentSha256", digest(kotlinDraft))
+                    put("sourceAuthority", buildJsonObject {
+                        put("kind", "immutable-editor-overlay"); put("documents", JsonArray(listOf(draftDoc)))
+                    })
+                    put("includeDeclaration", true)
+                }))
+                check(fromKotlinDraft, listOf(draftDoc), listOf(javaCall, stringDecl, draftAlias), string,
+                    texts + (kotlin to kotlinDraft), provider = "kotlin-k2-draft-assist-v1",
+                    overlayBaseSnapshot = kotlinAuthority.getValue("expectedSnapshotHash"))
+            }
             if (savedSources) {
                 val savedAlias = site(kotlin, kotlinSource, "val stringUse", "viaScore")
                 val texts = mapOf(caller to javaSource, target to moved, kotlin to kotlinSource)
+                val string = "(Ljava/lang/String;)I"
+                if (kotlinNavigationOnly) {
+                    checkFromKotlin(savedAlias, texts, string)
+                    return@withSavedRefactoringDaemon
+                }
                 val ordinary = query("saved-ordinary", javaCall, emptyList(), enabled = false)
                 assertEquals(JsonPrimitive("semantic"), ordinary["completeness"])
                 assertEquals(JsonArray(listOf(javaCall)), ordinary["references"])
                 assertFalse("sameModuleJavaMethodReferencesAnalyzed" in ordinary)
-                val string = "(Ljava/lang/String;)I"
                 check(query("saved-call", javaCall, emptyList(), enabled = true), emptyList(),
                     listOf(javaCall, savedAlias), string, texts, savedPath = caller)
                 check(query("saved-declaration", stringDecl, emptyList(), enabled = true, declaration = true), emptyList(),
                     listOf(javaCall, stringDecl, savedAlias), string, texts, savedPath = target)
                 check(query("saved-limit", stringDecl, emptyList(), enabled = true, declaration = true, limit = 1), emptyList(),
                     listOf(javaCall, stringDecl, savedAlias), string, texts, limit = 1, savedPath = target)
+                if (!productionDependency) checkFromKotlin(savedAlias, texts, string)
                 val refused = query("stale-saved", javaCall, emptyList(), enabled = true, expectedHash = "0".repeat(64))
                 assertEquals(JsonPrimitive("refused"), refused["status"], refused.toString())
                 assertEquals(JsonPrimitive("java.context.snapshotStale"), refused["error"]?.jsonObject?.get("code"))
@@ -6710,8 +8289,13 @@ class KotlinDraftAssistSteps {
             check(query("java-only-declaration", intDecl, javaOnly, enabled = true, declaration = true), javaOnly,
                 listOf(javaCall, intDecl, kotlinCall), "(I)I", effectiveTexts + (kotlin to kotlinSource))
             val ordinary = query("legacy-ordinary", javaCall, mixed, enabled = false)
-            assertEquals(JsonPrimitive("semantic"), ordinary["completeness"])
-            assertEquals(JsonArray(listOf(javaCall)), ordinary["references"])
+            if (productionDependency) {
+                assertEquals(JsonPrimitive("refused"), ordinary["status"])
+                assertEquals(JsonPrimitive("java.overlay.jvmStaticScopeUnavailable"), ordinary["error"]?.jsonObject?.get("code"))
+            } else {
+                assertEquals(JsonPrimitive("semantic"), ordinary["completeness"])
+                assertEquals(JsonArray(listOf(javaCall)), ordinary["references"])
+            }
             assertFalse("sameModuleJavaMethodReferencesAnalyzed" in ordinary)
             val string = "(Ljava/lang/String;)I"
             check(query("clean-anchor", javaCall, mixed, enabled = true), mixed, listOf(javaCall, alias), string, effectiveTexts)

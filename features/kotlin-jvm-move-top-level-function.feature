@@ -5,9 +5,11 @@ Business Need: Move one compiler-proven public top-level Kotlin function as move
   So that a compiler-proven public top-level function moves safely with preview, apply, and rollback
 
   This executable backlog covers REQ-KOTLIN-MOVE-FUNCTION-001 acceptance criteria AC-FUNCTION-001
-  through AC-FUNCTION-006. It does not qualify general function relocation, Java callers, aliased
-  callable imports, overload families, source-file facade renaming, multifile facades, JvmName
-  facades, extension or suspend or default functions, callable references, member extraction, or
+  through AC-FUNCTION-006. The managed editor route also verifies direct Java calls, supported
+  static method references, Kotlin callable references, fully qualified Kotlin calls, and imports
+  inserted for same-package callers and wildcard consumers. The standalone planner does not qualify callable references. Neither path qualifies
+  general function relocation, aliased callable imports, overload families, source-file facade
+  renaming, multifile facades, JvmName facades, extension, suspend or default functions, member extraction, or
   arbitrary declaration splitting. Plugin-dependent and Xplugin shapes are out of scope: the production
   planner has no Xplugin path, so a plugin-dependent top-level function is refused with the stable
   typed code kotlin.moveFunctionShapeUnsupported.
@@ -198,10 +200,101 @@ Business Need: Move one compiler-proven public top-level Kotlin function as move
     Then the extended assistance uses exact compiler evidence and preserves the workspace
 
     Examples:
-      | build        | consumer           |
-      | Maven        | direct Kotlin call |
-      | Gradle multi | direct Kotlin call |
-      | Maven        | callable reference |
-      | Gradle multi | callable reference |
-      | Maven        | Java call          |
-      | Gradle multi | Java call          |
+      | build        | consumer                             |
+      | Maven        | direct Kotlin call                   |
+      | Gradle multi | direct Kotlin call                   |
+      | Maven        | callable reference                   |
+      | Maven        | unverified Kotlin callable reference |
+      | Gradle multi | callable reference                   |
+      | Gradle multi | unverified Kotlin callable reference |
+      | Maven        | Java call                            |
+      | Gradle multi | Java call                            |
+      | Maven        | Java method reference                |
+      | Gradle multi | Java method reference                |
+      | Maven        | serializable Java method reference   |
+      | Gradle multi | serializable Java method reference   |
+      | Maven        | same-package Kotlin caller           |
+      | Gradle multi | same-package Kotlin caller           |
+      | Maven        | qualified Kotlin call                   |
+      | Gradle multi | qualified Kotlin call                   |
+      | Maven        | qualified and imported Kotlin calls     |
+      | Gradle multi | qualified and imported Kotlin calls     |
+      | Maven        | qualified and same-package Kotlin calls |
+      | Gradle multi | qualified and same-package Kotlin calls |
+      | Maven        | unproven qualified Kotlin spelling      |
+      | Gradle multi | unproven qualified Kotlin spelling      |
+
+  @REQ-KOTLIN-MOVE-FUNCTION-001#saved-daemon-move-verifies-a-top-level-function-and-its-consumers @daemon-saved-move
+  Scenario Outline: Saved daemon move verifies Kotlin wildcard consumers
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon moves the saved top-level function with a "<consumer>" consumer
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | consumer                              |
+      | Maven        | same-package wildcard                 |
+      | Gradle multi | same-package wildcard                 |
+      | Maven        | wildcard retains other imports        |
+      | Gradle multi | wildcard retains other imports        |
+      | Maven        | obsolete wildcard                     |
+      | Gradle multi | obsolete wildcard                     |
+      | Maven        | obsolete wildcard with explicit import |
+      | Gradle multi | obsolete wildcard with explicit import |
+      | Maven        | wildcard string decoy                 |
+      | Gradle multi | wildcard string decoy                 |
+
+  @REQ-KOTLIN-MOVE-FUNCTION-001#saved-daemon-move-verifies-a-top-level-function-and-its-consumers @daemon-saved-move
+  Scenario Outline: Saved daemon move updates imports in files without callers
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon moves the saved top-level function with a "<consumer>" consumer
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | consumer                              |
+      | Maven        | sibling imports with obsolete package  |
+      | Gradle multi | sibling imports with obsolete package  |
+      | Maven        | sibling imports with surviving package |
+      | Gradle multi | sibling imports with surviving package |
+      | Maven        | sibling imports only                   |
+      | Gradle multi | sibling imports only                   |
+
+  @REQ-KOTLIN-MOVE-FUNCTION-001#saved-daemon-move-verifies-a-top-level-function-and-its-consumers @daemon-saved-move
+  Scenario Outline: Saved daemon move updates imports and references in the moved source
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon moves the saved top-level function with a "<consumer>" consumer
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | consumer                              |
+      | Maven        | moved source with obsolete wildcard    |
+      | Gradle multi | moved source with obsolete wildcard    |
+      | Maven        | moved source with surviving wildcard   |
+      | Gradle multi | moved source with surviving wildcard   |
+      | Maven        | moved source with aliased helper       |
+      | Gradle multi | moved source with aliased helper       |
+
+  @REQ-KOTLIN-MOVE-FUNCTION-001#saved-daemon-move-verifies-a-top-level-function-and-its-consumers @daemon-saved-move
+  Scenario Outline: Saved daemon move preserves bindings to the original package
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon moves the saved top-level function with a "<consumer>" consumer
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        | consumer                                    |
+      | Maven        | moved source with implicit package bindings |
+      | Gradle multi | moved source with implicit package bindings |
+      | Maven        | moved source with explicit package import   |
+      | Gradle multi | moved source with explicit package import   |
+      | Maven        | moved source with qualified package call    |
+      | Gradle multi | moved source with qualified package call    |
+
+  @REQ-KOTLIN-MOVE-FUNCTION-001#saved-daemon-move-verifies-a-top-level-function-and-its-consumers @daemon-saved-move
+  Scenario Outline: Saved daemon move refuses an original package import that rebinds another call
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon moves the saved top-level function with a "moved source with conflicting package overload" consumer
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |

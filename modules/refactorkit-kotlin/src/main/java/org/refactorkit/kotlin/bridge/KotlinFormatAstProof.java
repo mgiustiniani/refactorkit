@@ -24,7 +24,9 @@ public final class KotlinFormatAstProof {
     private KotlinFormatAstProof() {}
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 0) throw new IllegalArgumentException("Unexpected parser arguments");
+        boolean script = args.length == 1 && args[0].equals("--script");
+        if (args.length != 0 && !script) throw new IllegalArgumentException("Unexpected parser arguments");
+        String extension = script ? ".kts" : ".kt";
         Disposable lifetime = Disposer.newDisposable();
         try {
             CompilerConfiguration configuration = new CompilerConfiguration();
@@ -33,8 +35,8 @@ public final class KotlinFormatAstProof {
                 lifetime, configuration, EnvironmentConfigFiles.JVM_CONFIG_FILES
             );
             KtPsiFactory parser = new KtPsiFactory(environment.getProject(), false);
-            byte[] before = fingerprint(parser, "before.kt");
-            byte[] after = fingerprint(parser, "document.kt");
+            byte[] before = fingerprint(parser, "before" + extension);
+            byte[] after = fingerprint(parser, "document" + extension);
             if (!Arrays.equals(before, after)) throw new IllegalArgumentException("Kotlin syntax or exact content changed");
             System.out.println("verified");
         } finally {
@@ -45,7 +47,7 @@ public final class KotlinFormatAstProof {
     private static byte[] fingerprint(KtPsiFactory parser, String name) throws Exception {
         byte[] bytes = Files.readAllBytes(Paths.get(name));
         if (bytes.length > 524288) throw new IllegalArgumentException("Kotlin parser input exceeds limit");
-        ASTNode root = parser.createFile("Document.kt", new String(bytes, StandardCharsets.UTF_8)).getNode();
+        ASTNode root = parser.createFile(name, new String(bytes, StandardCharsets.UTF_8)).getNode();
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         hashNode(root, digest, 0);
         return digest.digest();

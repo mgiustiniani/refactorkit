@@ -516,7 +516,13 @@ private class GradleJavaModelExporter {
                              def jdk = kotlinTask.kotlinJavaToolchain.javaVersion.getOrNull()?.majorVersion
                              def moduleName = options.moduleName.getOrNull()
                              if (destination != null && s.output.files.contains(destination) && target && jdk && moduleName) {
-                               kotlinCompiler = [roots:kotlinSources.srcDirs.collect { it.absolutePath }.unique(),
+                               def friends = null
+                               try {
+                                 friends = kotlinTask.friendPaths.files.collect { it.absolutePath }.unique()
+                               } catch (Exception ignored) {
+                                 // This Kotlin task does not expose its effective friend paths.
+                               }
+                               kotlinCompiler = [friendPaths:friends, roots:kotlinSources.srcDirs.collect { it.absolutePath }.unique(),
                                  output:destination.absolutePath, taskPath:kotlinTask.path, target:target, jdk:jdk,
                                  moduleName:moduleName, languageVersion:options.languageVersion.getOrNull()?.version,
                                  apiVersion:options.apiVersion.getOrNull()?.version,
@@ -550,6 +556,7 @@ private class GradleJavaModelExporter {
                        roots:sourceRoots, generated:generatedRoots, sourceRootEvidence:sourceRootEvidence,
                         kotlinCompiler:kotlinCompiler,
                         outputs:s.output.files.collect { it.absolutePath },
+                        javaClassOutput:compiler.destinationDirectory.getOrNull()?.asFile?.absolutePath,
                         compile:compileFiles, runtime:runtimeFiles, runtimeProjectArtifacts:runtimeProjectArtifacts,
                         sourceAttachments:attachments,
                         release:compiler.options.release.getOrNull(), source:compiler.sourceCompatibility, target:compiler.targetCompatibility,
@@ -892,6 +899,14 @@ private object GradleJavaModelProjection {
                                 put("kotlin.sourceRoot.count", roots.size.toString())
                                 roots.forEachIndexed { index, path -> put("kotlin.sourceRoot.$index", ProtocolPath.serialize(path)) }
                                 put("kotlin.freeCompilerArgumentsPresent", freeArgumentsPresent.toString())
+                                val friendPaths = evaluated["friendPaths"]?.takeUnless { it is JsonNull }
+                                    ?.let { runCatching { paths(it, true) }.getOrNull() }
+                                if (friendPaths != null && friendPaths.size <= 16) {
+                                    put("kotlin.friendPath.count", friendPaths.size.toString())
+                                    friendPaths.sortedBy(Path::toString).forEachIndexed { index, path ->
+                                        put("kotlin.friendPath.$index", ProtocolPath.serialize(path))
+                                    }
+                                }
                                 evaluated["apiVersion"]?.jsonPrimitive?.contentOrNull?.let { put("kotlin.apiVersion", it) }
                             }
                         } catch (_: GradleSyncFailure) {
@@ -914,6 +929,10 @@ private object GradleJavaModelProjection {
                         attributes = buildMap {
                             put("java.sourceLevel", source.toString()); put("java.targetLevel", release?.toString() ?: set.text("target")); put("java.compilerHome", compilerHome.toString())
                             put("classpathClosure", "resolved")
+                            set["javaClassOutput"]?.jsonPrimitive?.contentOrNull?.let { raw ->
+                                val output = relative(raw)
+                                if (output in outputs) put("java.classOutputDirectory", ProtocolPath.serialize(output))
+                            }
                             put("java.sourceRootProvenance.availability", if (sourceRootEvidence.all {
                                 it.availability == BuildFactAvailability.COMPLETE }) "complete" else "partial")
                             if (sourceRootEvidence.any { it.availability != BuildFactAvailability.COMPLETE }) {

@@ -14,6 +14,7 @@ import org.refactorkit.core.RiskLevel
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourcePosition
+import org.refactorkit.core.SourceRange
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolId
 import org.refactorkit.core.TextEdit
@@ -47,6 +48,8 @@ sealed interface KotlinSavedPrivateRenameResult {
         val publicJvmTargetKind: KotlinSavedPublicJvmTargetKind? = null,
         val privatePropertyKind: KotlinPlainPropertyKind? = null,
         val provenReadWriteTokenCount: Int = 0,
+        val provenCallableReferenceTokenCount: Int = 0,
+        val standardLazyDelegate: Boolean = false,
         val provenNamedArgumentTokenCount: Int? = null,
         val jvmAccessorBindings: List<KotlinPublicJvmAccessorBinding> = emptyList(),
         val memberFunction: Boolean = false,
@@ -78,6 +81,14 @@ object KotlinSavedPrivateRename {
     const val TEST_PROPERTY_CAPABILITY = "kotlinSavedTestPrivateTopLevelPropertyCursorRename"
     const val READ_WRITE_PROPERTY_CAPABILITY = "kotlinSavedPrivateTopLevelReadWritePropertyCursorRename"
     const val TEST_READ_WRITE_PROPERTY_CAPABILITY = "kotlinSavedTestPrivateTopLevelReadWritePropertyCursorRename"
+    const val LAZY_PROPERTY_CAPABILITY = "kotlinSavedPrivateStandardLazyPropertyRename"
+    const val TEST_LAZY_PROPERTY_CAPABILITY = "kotlinSavedTestPrivateStandardLazyPropertyRename"
+    const val LAZY_PROPERTY_APPLY_CAPABILITY = "kotlinSavedPrivateStandardLazyPropertyRenameVerifiedApply"
+    const val TEST_LAZY_PROPERTY_APPLY_CAPABILITY = "kotlinSavedTestPrivateStandardLazyPropertyRenameVerifiedApply"
+    const val CALLABLE_PROPERTY_CAPABILITY = "kotlinSavedPrivatePropertyCallableReferenceRename"
+    const val TEST_CALLABLE_PROPERTY_CAPABILITY = "kotlinSavedTestPrivatePropertyCallableReferenceRename"
+    const val CALLABLE_PROPERTY_APPLY_CAPABILITY = "kotlinSavedPrivatePropertyCallableReferenceRenameVerifiedApply"
+    const val TEST_CALLABLE_PROPERTY_APPLY_CAPABILITY = "kotlinSavedTestPrivatePropertyCallableReferenceRenameVerifiedApply"
     const val MEMBER_PROPERTY_CAPABILITY = "kotlinSavedPrivateMemberPropertyCursorRename"
     const val TEST_MEMBER_PROPERTY_CAPABILITY = "kotlinSavedTestPrivateMemberPropertyCursorRename"
     const val READ_WRITE_PROPERTY_APPLY_CAPABILITY = "kotlinSavedPrivateTopLevelReadWritePropertyRenameVerifiedApply"
@@ -110,10 +121,18 @@ object KotlinSavedPrivateRename {
     private const val OPERATION = "renameSymbol"
     private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]{0,127}")
     private val plainPrivateHeader = Regex("""private\s+fun\s+""")
+    private val privateSuspendHeader = Regex("""(?:private\s+suspend|suspend\s+private)\s+fun\s+(?:/\*(?:[^*]|\*(?!/))*\*/\s*)*""")
+    private val jvmNamedHeader = Regex(
+        """@(?:kotlin\.jvm\.)?JvmName\s*\(\s*"([A-Za-z_][A-Za-z0-9_]{0,127})"\s*\)\s+""" +
+            """(?:(?:private|public|suspend)\s+)*fun\s+(?:/\*(?:[^*]|\*(?!/))*\*/\s*)*""",
+    )
     private val privateExtensionHeader = Regex("""private\s+fun\s+(?:kotlin\.)?(String|Int)\s*\.\s*""")
     private val extensionParameters = Regex("""\s*\(\s*(?:([A-Za-z_][A-Za-z_0-9]*)\s*:\s*(?:kotlin\.)?Int\s*)?\)""")
     private val plainPrivateMemberHeader = Regex("""private\s+fun\s+(?:/\*(?:[^*]|\*(?!/))*\*/\s*)*""")
     private val plainClassHeader = Regex("""(?:(?:public|internal|private)\s+)?class\s+""")
+    private val innerClassHeader = Regex("""(?:(?:public|internal|private)\s+inner|inner(?:\s+(?:public|internal|private))?)\s+class\s+""")
+    private val plainCompanionHeader = Regex("""companion\s+(?:object\s+)?""")
+    private val plainObjectHeader = Regex("""(?:(?:public|internal|private)\s+)?object\s+""")
     private val fileAnnotation = Regex("""@\s*file\s*:""")
     private val directCall = Regex("""\s*\(""")
     private val singleIntParameterEnd = Regex("""\s*:\s*(?:kotlin\.)?Int\s*,?\s*\)""")
@@ -133,6 +152,8 @@ object KotlinSavedPrivateRename {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
         acceptExternalConsumerRisk: Boolean = false,
+        includePropertyCallableReferences: Boolean = false,
+        includeStandardLazyProperty: Boolean = false,
     ): KotlinSavedPrivateRenameResult {
         val before = context.snapshot
         val text = kotlinSource(before, path) ?: return unsupported()
@@ -141,20 +162,54 @@ object KotlinSavedPrivateRename {
         if (!identifier.matches(newName) || newName in keywords) return refused(
             "kotlin.renameTargetInvalid", "Choose a non-keyword Kotlin identifier",
         )
-        val catalogue = compile(context, before, path, toolchain, cancellation) ?: return unavailable()
+        fun renameDependencyReference(): KotlinSavedPrivateRenameResult? {
+            val reference = SourceLocation(path, SourceRange(cursor, cursor))
+            val function = KotlinDownstreamPublicTypeRename.functionAtCall(context, reference, toolchain, cancellation)
+            if (function != null) return KotlinSavedPublicJvmRename.preview(
+                context, function.symbol, function.declaration, newName, acceptExternalConsumerRisk, toolchain, cancellation,
+                downstreamFunction = function,
+            )
+            val selected = KotlinDownstreamPublicTypeRename.typeOrPropertyAtReference(context, reference, toolchain, cancellation)
+                ?: return null
+            return KotlinSavedPublicJvmRename.preview(
+                context, selected.symbol, selected.declaration, newName, acceptExternalConsumerRisk, toolchain, cancellation,
+                consumerReference = reference, consumerPropertyAccess = selected.access,
+            )
+        }
+        val catalogue = compile(context, before, path, toolchain, cancellation, allowDelegatedSources = true)
+            ?: return renameDependencyReference() ?: unavailable()
         val testScope = catalogue.testScope
-        val indexed = selectedSymbol(catalogue.compiler, path, cursor, allowPublicConstructor = testScope == null)
-        val captureLocalVariables = indexed == null
-        val compiler = if (captureLocalVariables) {
-            compile(context, before, path, toolchain, cancellation, captureLocalVariables = true)?.compiler ?: return unavailable()
-        } else catalogue.compiler
-        val selection = indexed ?: selectedSymbol(compiler, path, cursor)
+        val indexed = selectedSymbol(catalogue.compiler, path, cursor,
+            allowPublicConstructor = testScope == null)
+        val needsCallablePropertyAnalysis = !catalogue.propertyNavigation && includePropertyCallableReferences && "::" in text &&
+            (indexed == null || indexed.kind == Symbol.Kind.PROPERTY &&
+                catalogue.compiler.declarations[indexed.id]?.visibility == KotlinDeclarationVisibility.PRIVATE)
+        val propertyCompilation = if (needsCallablePropertyAnalysis) {
+            compile(context, before, path, toolchain, cancellation, propertyNavigation = true)
+                ?.takeIf { it.testScope == testScope }
+        } else null
+        val propertySelection = propertyCompilation?.compiler?.let { analysis ->
+            selectedSymbol(analysis, path, cursor)?.takeIf {
+                it.kind == Symbol.Kind.PROPERTY && (indexed == null || indexed.id == it.id) &&
+                    analysis.declarations[it.id]?.visibility == KotlinDeclarationVisibility.PRIVATE
+            }
+        }
+        val propertyNavigation = catalogue.propertyNavigation || propertySelection != null
+        val captureLocalVariables = indexed == null && propertySelection == null
+        val compiler = when {
+            propertySelection != null -> checkNotNull(propertyCompilation).compiler
+            captureLocalVariables -> compile(context, before, path, toolchain, cancellation,
+                captureLocalVariables = true, propertyNavigation = propertyNavigation)?.compiler
+                ?: return renameDependencyReference() ?: unavailable()
+            else -> catalogue.compiler
+        }
+        val selection = propertySelection ?: indexed ?: selectedSymbol(compiler, path, cursor)
         val mainClass = selection?.kind == Symbol.Kind.CLASS && testScope == null
         if (selection == null || (!mainClass && selection.kind !in setOf(
                 Symbol.Kind.FUNCTION, Symbol.Kind.PARAMETER, Symbol.Kind.VARIABLE, Symbol.Kind.PROPERTY,
             ))
         ) {
-            return if (testScope == null) unsupported() else refused(
+            return if (testScope == null) renameDependencyReference() ?: unsupported() else refused(
                 "kotlin.renameTestTargetUnsupported",
                 "Select a supported private function or property, a value parameter, a simple local val or var, or a proven reference in saved Kotlin TEST",
             )
@@ -169,32 +224,50 @@ object KotlinSavedPrivateRename {
         if (testScope == null && publicJvmTarget && evidence.visibility == KotlinDeclarationVisibility.PUBLIC) {
             return KotlinSavedPublicJvmRename.preview(
                 context, selection, evidence, newName, acceptExternalConsumerRisk, toolchain, cancellation,
+                propertyNavigation = catalogue.propertyNavigation,
             )
         }
+        if (catalogue.propertyNavigation && evidence.visibility != KotlinDeclarationVisibility.PRIVATE) return unavailable()
+        if (evidence.isDelegatedProperty && !includeStandardLazyProperty) return unavailable()
         if (selection.kind == Symbol.Kind.CLASS) return unsupported()
         if (evidence.visibility != KotlinDeclarationVisibility.PRIVATE) return refused(
             "kotlin.renameVisibilityUnsupported", "Saved-cursor rename requires a file-private Kotlin declaration or a supported lexical binding",
         )
         if (selection.location.path != path || before.owningBuildSourceRoots(path).any { it.generated }) return unsupported()
+        val standardLazyDelegate = includeStandardLazyProperty && evidence.hasStandardLazyDelegate
         val propertyKind = if (selection.kind == Symbol.Kind.PROPERTY) {
-            evidence.plainPropertyKind?.takeIf { evidence.jvmName == selection.name &&
+            val supportedKind = if (standardLazyDelegate) {
+                if (evidence.isTopLevelDeclaration) KotlinPlainPropertyKind.TOP_LEVEL else KotlinPlainPropertyKind.MEMBER
+            } else evidence.plainPropertyKind
+            supportedKind?.takeIf { evidence.jvmName == selection.name &&
                 !fileAnnotation.containsMatchIn(text) } ?: return refused(
-                "kotlin.renamePropertyUnsupported", "Select a supported private Kotlin property with implicit accessors",
+                "kotlin.renamePropertyUnsupported", "Select a supported private Kotlin property with implicit accessors or a verified standard lazy delegate",
             )
         } else null
         val memberFunction = selection.kind == Symbol.Kind.FUNCTION && !evidence.isTopLevelFunction
         val extensionFunction = selection.kind == Symbol.Kind.FUNCTION && evidence.isTopLevelFunction && evidence.hasExtensionReceiver
-        val scopedFunction = memberFunction || extensionFunction
+        val suspendFunction = selection.kind == Symbol.Kind.FUNCTION && evidence.isTopLevelFunction &&
+            evidence.isSuspendFunction && !evidence.hasExtensionReceiver
+        val fixedJvmFunction = selection.kind == Symbol.Kind.FUNCTION && fixedJvmNameFunction(selection, evidence, text, KotlinDeclarationVisibility.PRIVATE)
+        val scopedFunction = memberFunction || extensionFunction || suspendFunction || fixedJvmFunction
+        fun supportedScopedFunction(
+            analysis: KotlinCompilerDiagnosticsResult.Available, function: Symbol,
+            declaration: KotlinCompilerDeclarationEvidence, source: String,
+        ): Boolean = when {
+            fixedJvmFunction -> fixedJvmNameFunction(function, declaration, source, KotlinDeclarationVisibility.PRIVATE) &&
+                declaration.jvmOwner == evidence.jvmOwner && declaration.jvmName == evidence.jvmName &&
+                declaration.jvmDescriptor == evidence.jvmDescriptor
+            memberFunction -> plainMemberFunction(analysis, function, declaration, source)
+            extensionFunction -> plainExtensionFunction(function, declaration, source)
+            else -> plainSuspendFunction(function, declaration, source)
+        }
         if (selection.kind != Symbol.Kind.VARIABLE && propertyKind == null) {
             val function = if (selection.kind == Symbol.Kind.FUNCTION) selection else {
                 declaringFunction(compiler, selection, evidence) ?: return unsupported()
             }
             val functionEvidence = compiler.declarations[function.id] ?: return unavailable()
-            val plain = when {
-                memberFunction -> plainMemberFunction(compiler, function, functionEvidence, text)
-                extensionFunction -> plainExtensionFunction(function, functionEvidence, text)
-                else -> plainFunction(function, functionEvidence, text)
-            }
+            val plain = if (scopedFunction) supportedScopedFunction(compiler, function, functionEvidence, text)
+                else plainFunction(function, functionEvidence, text)
             if (!plain) return unsupported()
             if (selection.kind == Symbol.Kind.PARAMETER) {
                 val callableReference = Regex("::\\s*${Regex.escape(function.name)}\\b")
@@ -227,7 +300,7 @@ object KotlinSavedPrivateRename {
         } else null
         val originalPair = constructorProperty?.parameterId?.let { it to selection.id }
         val oldBindings = collectBindings(before, compiler, oldName, originalPair) ?: return incomplete()
-        val locations = oldBindings.filterValues { it == selection.id }.keys
+        val locations = oldBindings.filterValues { it == setOf(selection.id) }.keys
         val usages = locations - selection.location
         if (selection.location !in locations || usages.any { it.path != path } ||
             (selection.kind == Symbol.Kind.FUNCTION && usages.any { !isDirectCall(it, path, text) })
@@ -241,9 +314,7 @@ object KotlinSavedPrivateRename {
         ): Boolean {
             if (!scopedFunction) return true
             val declaration = analysis.declarations[target.id] ?: return false
-            val shapeMatches = if (extensionFunction) plainExtensionFunction(target, declaration, source)
-                else plainMemberFunction(analysis, target, declaration, source)
-            if (!shapeMatches) return false
+            if (!supportedScopedFunction(analysis, target, declaration, source)) return false
             val references = analysis.callableReferences ?: return false
             if (references.any { it.targetId == target.id || (it.targetId == null && it.location.path == path) }) return false
             return analysis.usages.filter { it.targetId == target.id }.map { it.location }.toSet() == expectedUses
@@ -251,7 +322,7 @@ object KotlinSavedPrivateRename {
         if (!scopedFunctionEvidenceMatches(compiler, selection, text, usages)) return incomplete()
 
         val propertyAccesses = propertyKind?.let { kind ->
-            propertyAccessesForRename(compiler, selection.id, kind)
+            propertyAccessesForRename(compiler, selection.id, kind, includePropertyCallableReferences && propertyNavigation, standardLazyDelegate)
                 ?.takeIf { it.keys + constructorProperty?.namedArguments.orEmpty() == usages } ?: return incomplete()
         }
         val sorted = locations.sortedBy { it.range.start }
@@ -267,22 +338,22 @@ object KotlinSavedPrivateRename {
             return SourceLocation(path, TextEdits.rangeForOffset(stagedText, offset + preceding * (newName.length - oldName.length), length))
         }
 
-        val after = compile(context, staged, path, toolchain, cancellation, captureLocalVariables)
+        val after = compile(context, staged, path, toolchain, cancellation, captureLocalVariables, propertyNavigation)
             ?.takeIf { it.testScope == testScope }?.compiler ?: return unavailable()
         val renamedLocation = moved(selection.location, newName.length)
         val renamed = after.symbols?.symbols?.singleOrNull {
             it.kind == selection.kind && it.name == newName && it.location == renamedLocation
         } ?: return incomplete()
         val renamedEvidence = after.declarations[renamed.id] ?: return incomplete()
-        val changesJvmName = selection.kind == Symbol.Kind.FUNCTION || propertyKind != null
+        val changesJvmName = (selection.kind == Symbol.Kind.FUNCTION && !fixedJvmFunction) || propertyKind != null
         val expectedJvmName = if (changesJvmName) newName else evidence.jvmName
         if (renamedEvidence.visibility != evidence.visibility || renamedEvidence.jvmName != expectedJvmName ||
             evidence.jvmOwner != renamedEvidence.jvmOwner || evidence.jvmDescriptor != renamedEvidence.jvmDescriptor ||
             evidence.plainPropertyKind != renamedEvidence.plainPropertyKind ||
             (!changesJvmName && renamed.id != selection.id)
         ) return incomplete()
-        val expectedOld = oldBindings.filterValues { it != selection.id }.mapKeys { moved(it.key, oldName.length) }
-        val expectedNew = sorted.associate { moved(it, newName.length) to renamed.id }
+        val expectedOld = oldBindings.filterKeys { it !in locations }.mapKeys { moved(it.key, oldName.length) }
+        val expectedNew = sorted.associate { moved(it, newName.length) to setOf(renamed.id) }
         val stagedAccesses = propertyAccesses?.mapKeys { moved(it.key, newName.length) }
         val stagedConstructorProperty = constructorProperty?.let { proof ->
             proof.copy(
@@ -298,7 +369,7 @@ object KotlinSavedPrivateRename {
             accesses: Map<SourceLocation, KotlinCompilerPropertyAccess>?,
             constructorProof: ConstructorProperty?,
         ): Boolean = propertyKind == null ||
-            (propertyAccessesForRename(compiler, target.id, propertyKind) == accesses &&
+            (propertyAccessesForRename(compiler, target.id, propertyKind, includePropertyCallableReferences && propertyNavigation, standardLazyDelegate) == accesses &&
                 (constructorProof == null || constructorProperty(compiler, target, source) == constructorProof))
         val stagedScopedUses = if (scopedFunction) usages.map { moved(it, newName.length) }.toSet() else emptySet()
         if (collectBindings(staged, after, oldName, stagedPair) != expectedOld ||
@@ -318,15 +389,15 @@ object KotlinSavedPrivateRename {
                 "javaContextHash" to context.view.contextHash,
                 "javaContextSchemaVersion" to context.contextSchemaVersion,
                 TOOLCHAIN_ATTRIBUTE to toolchain.provenance.projectionHash,
-            ) + (if (testScope != null || propertyKind != null || scopedFunction) KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(before) else emptyMap()),
+            ) + (if (testScope != null || propertyKind != null || scopedFunction || propertyNavigation) KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(before) else emptyMap()),
         )
         val gate = DiagnosticsGate.authoritative(GATE, AuthoritativeDiagnosticsProvider { candidate ->
             context.authority.requireCurrent()
-            val replay = compile(context, candidate, path, toolchain, SemanticCancellationToken.NONE, captureLocalVariables)
+            val replay = compile(context, candidate, path, toolchain, SemanticCancellationToken.NONE, captureLocalVariables, propertyNavigation)
                 ?.takeIf { it.testScope == testScope }?.compiler
             val proven = replay != null && when (candidate.hash) {
                 before.hash -> collectBindings(candidate, replay, oldName, originalPair) == oldBindings &&
-                    collectBindings(candidate, replay, newName, originalPair) == emptyMap<SourceLocation, SymbolId>() &&
+                    collectBindings(candidate, replay, newName, originalPair) == emptyMap<SourceLocation, Set<SymbolId>>() &&
                     scopedFunctionEvidenceMatches(replay, selection, text, usages) &&
                     propertyEvidenceMatches(replay, selection, text, propertyAccesses, constructorProperty)
                 staged.hash -> collectBindings(candidate, replay, oldName, stagedPair) == expectedOld &&
@@ -352,14 +423,20 @@ object KotlinSavedPrivateRename {
             evidence = RefactoringEvidence.NATIVE_AST, authorityLease = lease,
         ), gate, sorted.size, testScope?.javaEvidence, privatePropertyKind = propertyKind,
             provenReadWriteTokenCount = propertyAccesses?.values?.count { it == KotlinCompilerPropertyAccess.READ_WRITE } ?: 0,
+            provenCallableReferenceTokenCount = propertyAccesses?.values?.count { it == KotlinCompilerPropertyAccess.CALLABLE_REFERENCE } ?: 0,
             provenNamedArgumentTokenCount = constructorProperty?.namedArguments?.size,
+            standardLazyDelegate = standardLazyDelegate,
             memberFunction = memberFunction,
             extensionBindings = extensionBindings,
         )
     }
 
     private data class TestScope(val javaEvidence: MixedKotlinJavaEvidence, val mainClasspathHash: String)
-    private data class Compilation(val compiler: KotlinCompilerDiagnosticsResult.Available, val testScope: TestScope?)
+    private data class Compilation(
+        val compiler: KotlinCompilerDiagnosticsResult.Available,
+        val testScope: TestScope?,
+        val propertyNavigation: Boolean,
+    )
 
     private fun compile(
         context: JavaBoundContext,
@@ -368,22 +445,26 @@ object KotlinSavedPrivateRename {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
         captureLocalVariables: Boolean = false,
+        propertyNavigation: Boolean = false,
+        allowDelegatedSources: Boolean = false,
     ): Compilation? {
         if (snapshot.workspace != context.snapshot.workspace || snapshot.buildModels != context.snapshot.buildModels ||
             snapshot.classpathEvidence != context.snapshot.classpathEvidence
         ) return null
         val result = MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, cancellation,
-            captureLocalVariables, testEditorDocuments = setOf(path),
+            captureLocalVariables, testEditorDocuments = setOf(path), propertyNavigation = propertyNavigation,
         ) as? MixedKotlinReadResult.Available ?: return null
         val compiler = result.compiler as? KotlinCompilerDiagnosticsResult.Available ?: return null
-        if (compiler.attestation.process == null || compiler.symbols == null || compiler.symbolFailure != null ||
-            compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }
-        ) return null
+        if (compiler.attestation.process == null || compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return null
+        if (allowDelegatedSources && !propertyNavigation && compiler.symbolFailure?.code == "kotlin.symbolDelegatedPropertyUnsupported") {
+            return compile(context, snapshot, path, toolchain, cancellation, captureLocalVariables, propertyNavigation = true)
+        }
+        if (compiler.symbols == null || compiler.symbolFailure != null) return null
         val testScope = if (result.testMainClasses == null) null else {
             val classpath = compiler.attestation.ephemeralClasspathHash.takeIf(String::isNotBlank) ?: return null
             TestScope(result.javaEvidence, classpath)
         }
-        return Compilation(compiler, testScope)
+        return Compilation(compiler, testScope, propertyNavigation)
     }
 
     private fun selectedSymbol(
@@ -409,14 +490,21 @@ object KotlinSavedPrivateRename {
         val matches = symbols.filter { matches(it.location) }.map { it.id } +
             compiler.usages.filter { matches(it.location) }.map { usageTarget(it.targetId) }
         return matches.map { id ->
-            val parameter = byId[id]?.takeIf { it.kind == Symbol.Kind.PARAMETER && compiler.declarations[id]?.jvmName == "<init>" }
-                ?: return@map id
-            symbols.singleOrNull { property ->
-                property.kind == Symbol.Kind.PROPERTY && property.name == parameter.name && property.location == parameter.location &&
-                    compiler.declarations[property.id]?.plainPropertyKind.isConstructorProperty() &&
-                    compiler.declarations[property.id]?.jvmOwner == compiler.declarations[id]?.jvmOwner
-            }?.id ?: id
+            val parameter = byId[id]?.takeIf { it.kind == Symbol.Kind.PARAMETER } ?: return@map id
+            symbols.singleOrNull { isConstructorPropertyParameterPair(compiler, it, parameter) }?.id ?: id
         }.distinct().singleOrNull()?.let(byId::get)
+    }
+
+    private fun isConstructorPropertyParameterPair(
+        compiler: KotlinCompilerDiagnosticsResult.Available, property: Symbol, parameter: Symbol,
+    ): Boolean {
+        if (property.kind != Symbol.Kind.PROPERTY || parameter.kind != Symbol.Kind.PARAMETER ||
+            property.name != parameter.name || property.location != parameter.location
+        ) return false
+        val propertyEvidence = compiler.declarations[property.id] ?: return false
+        val parameterEvidence = compiler.declarations[parameter.id] ?: return false
+        return propertyEvidence.plainPropertyKind.isConstructorProperty() && propertyEvidence.jvmName == property.name &&
+            parameterEvidence.jvmName == "<init>" && parameterEvidence.jvmOwner == propertyEvidence.jvmOwner
     }
 
     private fun KotlinPlainPropertyKind?.isConstructorProperty(): Boolean =
@@ -483,21 +571,34 @@ object KotlinSavedPrivateRename {
 
     private fun propertyAccessesForRename(
         compiler: KotlinCompilerDiagnosticsResult.Available, id: SymbolId, kind: KotlinPlainPropertyKind,
+        includeCallableReferences: Boolean,
+        standardLazyDelegate: Boolean,
     ): Map<SourceLocation, KotlinCompilerPropertyAccess>? {
         val callableReferences = compiler.callableReferences ?: return null
-        if (compiler.declarations[id]?.plainPropertyKind != kind ||
-            callableReferences.any { it.targetId == id }
-        ) return null
+        val declaration = compiler.declarations[id] ?: return null
+        if (standardLazyDelegate) {
+            if (!declaration.hasStandardLazyDelegate || declaration.isTopLevelDeclaration != kind.isTopLevel) return null
+        } else if (declaration.plainPropertyKind != kind) return null
+        val targetReferences = callableReferences.filter { it.targetId == id }.map { it.location }.toSet()
+        if (!includeCallableReferences && targetReferences.isNotEmpty()) return null
         val accesses = mutableMapOf<SourceLocation, KotlinCompilerPropertyAccess>()
         for (usage in compiler.usages.filter { it.targetId == id }) {
-            val access = if (kind.isMutable) usage.propertyAccess else KotlinCompilerPropertyAccess.READ
+            val access = when (usage.propertyAccess) {
+                KotlinCompilerPropertyAccess.CALLABLE_REFERENCE -> usage.propertyAccess.takeIf { includeCallableReferences }
+                KotlinCompilerPropertyAccess.IMPORT -> null
+                else -> if (kind.isMutable) usage.propertyAccess else KotlinCompilerPropertyAccess.READ
+            }
             when (access) {
-                KotlinCompilerPropertyAccess.READ, KotlinCompilerPropertyAccess.WRITE, KotlinCompilerPropertyAccess.READ_WRITE -> Unit
+                KotlinCompilerPropertyAccess.READ, KotlinCompilerPropertyAccess.WRITE, KotlinCompilerPropertyAccess.READ_WRITE,
+                KotlinCompilerPropertyAccess.CALLABLE_REFERENCE -> Unit
                 else -> return null
             }
             if (accesses.put(usage.location, access) != null) return null
         }
-        return accesses.takeIf { callableReferences.none { it.targetId == null && it.location in accesses } }
+        return accesses.takeIf {
+            accesses.filterValues { it == KotlinCompilerPropertyAccess.CALLABLE_REFERENCE }.keys == targetReferences &&
+                callableReferences.none { it.targetId == null && it.location in accesses }
+        }
     }
 
     private fun declaringFunction(
@@ -509,12 +610,16 @@ object KotlinSavedPrivateRename {
             declaration.jvmDescriptor == evidence.jvmDescriptor.substringBeforeLast('@')
     }
 
-    internal fun plainFunction(symbol: Symbol, evidence: KotlinCompilerDeclarationEvidence, text: String): Boolean {
+    internal fun plainFunction(
+        symbol: Symbol,
+        evidence: KotlinCompilerDeclarationEvidence,
+        text: String,
+        declarationStart: SourcePosition? = evidence.declarationRange?.start,
+    ): Boolean {
         if (!identifier.matches(symbol.name) || !evidence.isTopLevelFunction || evidence.hasExtensionReceiver ||
             evidence.isSuspendFunction || evidence.hasJvmNameEffect || evidence.jvmName != symbol.name || fileAnnotation.containsMatchIn(text)
         ) return false
-        val declaration = evidence.declarationRange ?: return false
-        val start = TextEdits.offsetOf(text, declaration.start)
+        val start = TextEdits.offsetOf(text, declarationStart ?: return false)
         val name = TextEdits.offsetOf(text, symbol.location.range.start)
         return start <= name && plainPrivateHeader.matches(text.substring(start, name))
     }
@@ -538,55 +643,136 @@ object KotlinSavedPrivateRename {
         return evidence.jvmDescriptor == "($receiver$argument)I"
     }
 
-    private fun plainMemberFunction(
+    internal fun fixedJvmNameFunction(
+        function: Symbol, evidence: KotlinCompilerDeclarationEvidence, text: String, visibility: KotlinDeclarationVisibility,
+    ): Boolean {
+        if (!identifier.matches(function.name) || evidence.visibility != visibility ||
+            !evidence.isTopLevelFunction || evidence.hasExtensionReceiver || evidence.jvmOwner.isBlank() ||
+            evidence.bodyRange == null || fileAnnotation.containsMatchIn(text)
+        ) return false
+        val declaration = evidence.declarationRange ?: return false
+        val start = TextEdits.offsetOf(text, declaration.start)
+        val name = TextEdits.offsetOf(text, function.location.range.start)
+        if (start > name) return false
+        val annotation = jvmNamedHeader.matchEntire(text.substring(start, name)) ?: return false
+        return evidence.jvmName == annotation.groupValues[1]
+    }
+
+    private fun plainSuspendFunction(
+        function: Symbol, evidence: KotlinCompilerDeclarationEvidence, text: String,
+    ): Boolean {
+        if (!identifier.matches(function.name) || evidence.visibility != KotlinDeclarationVisibility.PRIVATE ||
+            !evidence.isTopLevelFunction || !evidence.isSuspendFunction || evidence.hasExtensionReceiver ||
+            evidence.hasJvmNameEffect || evidence.jvmName != function.name || evidence.jvmOwner.isBlank() ||
+            evidence.bodyRange == null || fileAnnotation.containsMatchIn(text) ||
+            !evidence.jvmDescriptor.startsWith("(") ||
+            !evidence.jvmDescriptor.endsWith("Lkotlin/coroutines/Continuation;)Ljava/lang/Object;")
+        ) return false
+        val declaration = evidence.declarationRange ?: return false
+        val start = TextEdits.offsetOf(text, declaration.start)
+        val name = TextEdits.offsetOf(text, function.location.range.start)
+        return start <= name && privateSuspendHeader.matches(text.substring(start, name))
+    }
+
+    internal fun plainMemberFunction(
         compiler: KotlinCompilerDiagnosticsResult.Available,
         function: Symbol,
         evidence: KotlinCompilerDeclarationEvidence,
         text: String,
+        declarationStart: SourcePosition? = evidence.declarationRange?.start,
+        allowSafeDeleteOwner: Boolean = false,
     ): Boolean {
         if (!identifier.matches(function.name) || evidence.visibility != KotlinDeclarationVisibility.PRIVATE ||
             evidence.isTopLevelFunction || evidence.isCompanion || evidence.isHierarchyMember ||
             evidence.hasExternalHierarchyBoundary || evidence.hasExtensionReceiver || evidence.isSuspendFunction ||
             evidence.hasJvmNameEffect || evidence.jvmName != function.name || !evidence.jvmDescriptor.startsWith("(") ||
-            evidence.bodyRange == null || fileAnnotation.containsMatchIn(text)
+            evidence.bodyRange == null
         ) return false
+        if (!plainMemberOwner(compiler, function, evidence, text, allowSafeDeleteOwner)) return false
+        val start = TextEdits.offsetOf(text, declarationStart ?: return false)
+        val name = TextEdits.offsetOf(text, function.location.range.start)
+        return start <= name && plainPrivateMemberHeader.matches(text.substring(start, name))
+    }
+
+    internal fun plainMemberOwner(
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        memberSymbol: Symbol,
+        evidence: KotlinCompilerDeclarationEvidence,
+        text: String,
+        allowSafeDeleteOwner: Boolean = false,
+    ): Boolean {
+        if (fileAnnotation.containsMatchIn(text)) return false
         val owner = compiler.symbols?.symbols.orEmpty().singleOrNull {
-            it.kind == Symbol.Kind.CLASS && it.location.path == function.location.path &&
+            (it.kind == Symbol.Kind.CLASS || allowSafeDeleteOwner && it.kind == Symbol.Kind.OBJECT) &&
+                it.location.path == memberSymbol.location.path &&
                 compiler.declarations[it.id]?.jvmIdentity == evidence.jvmOwner
         } ?: return false
-        val declaration = compiler.declarations[owner.id] ?: return false
-        if (!declaration.isTopLevelDeclaration || declaration.isDataClass || declaration.isValueClass ||
-            declaration.isSealedClass || declaration.hasExternalHierarchyBoundary
-        ) return false
-        val range = declaration.declarationRange ?: return false
-        val member = evidence.declarationRange ?: return false
-        if (member.start <= owner.location.range.end || member.end >= range.end) return false
-        fun header(start: SourcePosition, end: SourcePosition): String =
-            text.substring(TextEdits.offsetOf(text, start), TextEdits.offsetOf(text, end))
-        return plainClassHeader.matches(header(range.start, owner.location.range.start)) &&
-            plainPrivateMemberHeader.matches(header(member.start, function.location.range.start))
+        var currentOwner = owner
+        var childRange = evidence.declarationRange ?: return false
+        while (true) {
+            val declaration = compiler.declarations[currentOwner.id] ?: return false
+            val range = declaration.declarationRange ?: return false
+            if (childRange.start <= currentOwner.location.range.end || childRange.end >= range.end ||
+                declaration.isDataClass || declaration.isValueClass || declaration.isSealedClass ||
+                declaration.hasExternalHierarchyBoundary
+            ) return false
+            val start = TextEdits.offsetOf(text, range.start)
+            val name = TextEdits.offsetOf(text, currentOwner.location.range.start)
+            val ownerHeader = when {
+                declaration.isCompanion -> plainCompanionHeader
+                currentOwner.kind == Symbol.Kind.OBJECT -> plainObjectHeader
+                else -> plainClassHeader
+            }
+            if (start > name) return false
+            val header = text.substring(start, name)
+            val innerClass = allowSafeDeleteOwner && currentOwner.kind == Symbol.Kind.CLASS &&
+                !declaration.isTopLevelDeclaration && innerClassHeader.matches(header)
+            if (!ownerHeader.matches(header) && !innerClass) return false
+            if (declaration.isTopLevelDeclaration) return !declaration.isCompanion
+            if (!allowSafeDeleteOwner) return false
+            val enclosingIdentity = declaration.jvmIdentity.substringBeforeLast('$', "")
+            val enclosing = compiler.symbols?.symbols.orEmpty().singleOrNull {
+                (it.kind == Symbol.Kind.CLASS || it.kind == Symbol.Kind.OBJECT) &&
+                    it.location.path == owner.location.path && compiler.declarations[it.id]?.jvmIdentity == enclosingIdentity
+            } ?: return false
+            if (declaration.isCompanion && enclosing.kind != Symbol.Kind.CLASS) return false
+            currentOwner = enclosing
+            childRange = range
+        }
     }
 
     private fun bindings(
         snapshot: ProjectSnapshot, compiler: KotlinCompilerDiagnosticsResult.Available, name: String, bindingPath: Path?,
         normalizedParameter: Pair<SymbolId, SymbolId>?,
         includeCallableReferences: Boolean,
-    ): Map<SourceLocation, SymbolId>? {
+    ): Map<SourceLocation, Set<SymbolId>>? {
         val references = if (includeCallableReferences) (compiler.callableReferences ?: return null).mapNotNull { reference ->
             reference.targetId?.let { reference.location to it }
         } else emptyList()
-        val known = (compiler.symbols?.symbols.orEmpty().filter { it.name == name }.map { it.location to it.id } +
+        val declarations = compiler.symbols?.symbols.orEmpty().filter { it.name == name }.associateBy { it.id }
+        val known = (declarations.values.map { it.location to it.id } +
             compiler.usages.map { it.location to it.targetId } + references).groupBy({ it.first }) {
                 if (it.second == normalizedParameter?.first) normalizedParameter.second else it.second
             }
         val token = token(name)
-        val result = mutableMapOf<SourceLocation, SymbolId>()
+        val result = mutableMapOf<SourceLocation, Set<SymbolId>>()
         // Limit name closure to the selected file when its declaration scope proves that boundary.
         for (source in snapshot.files.filter { isKotlinSource(it.languageId, it.path) &&
             (bindingPath == null || it.path == bindingPath) }) {
             for (match in token.findAll(source.content)) {
                 val location = SourceLocation(source.path, TextEdits.rangeForOffset(source.content, match.range.first, name.length))
-                result[location] = known[location]?.distinct()?.singleOrNull() ?: return null
+                val ids = known[location]?.toSet() ?: return null
+                if (ids.size != 1) {
+                    val pair = ids.mapNotNull(declarations::get)
+                    val property = pair.singleOrNull { it.kind == Symbol.Kind.PROPERTY } ?: return null
+                    val parameter = pair.singleOrNull { it.kind == Symbol.Kind.PARAMETER } ?: return null
+                    // A primary-constructor declaration has two bindings at one token.
+                    // Keep both for an unrelated declaration so replay checks both identities.
+                    if (ids.size != 2 || property.location != location ||
+                        !isConstructorPropertyParameterPair(compiler, property, parameter)
+                    ) return null
+                }
+                result[location] = ids
             }
         }
         return result

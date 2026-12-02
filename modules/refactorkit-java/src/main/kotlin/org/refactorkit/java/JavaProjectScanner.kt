@@ -212,6 +212,7 @@ class JavaProjectScanner(
                     put("java.maven.artifactId", maven.coordinate.artifactId)
                     put("java.maven.version", maven.coordinate.version)
                     put("java.maven.packaging", maven.packaging)
+                    put("java.maven.ordinaryReactorCompileDependencies", maven.ordinaryReactorCompileDependencies.toString())
                     maven.reactorDescriptorFailure?.let { failure ->
                         val range = failure.moduleDeclarationRange
                         put("java.maven.reactorDescriptor.code", "java.maven.reactorDescriptor.missing")
@@ -312,6 +313,7 @@ class JavaProjectScanner(
                         else -> "maven-release"
                     })
                     put("kotlin.platform", if (maven.kotlinPluginConfigured) "jvm" else "unconfigured")
+                    if (maven.kotlinTestUsesMainFriendPath) put("kotlin.testUsesMainFriendPath", "true")
                     maven.kotlinJvmTarget?.let { put("kotlin.jvmTarget", it) }
                     maven.kotlinTargetJdk?.let { put("kotlin.targetJdk", it) }
                     if (maven.kotlinCompilerPlugins.isNotEmpty()) {

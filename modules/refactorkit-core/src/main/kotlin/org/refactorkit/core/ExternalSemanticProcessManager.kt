@@ -104,6 +104,20 @@ class ManagedSemanticProcess internal constructor(
         return process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)
     }
 
+    fun awaitExit(timeoutMillis: Long, cancellation: SemanticCancellationToken?): Boolean {
+        if (cancellation == null || cancellation === SemanticCancellationToken.NONE) return awaitExit(timeoutMillis)
+        require(timeoutMillis in 1..300_000) { "await timeout is outside the safe range" }
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (!cancellation.isCancellationRequested()) {
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0) return false
+            if (awaitExit(TimeUnit.NANOSECONDS.toMillis(remaining).coerceIn(1, 100))) {
+                return !cancellation.isCancellationRequested()
+            }
+        }
+        return false
+    }
+
     fun cancel() = close()
 
     override fun close() {
