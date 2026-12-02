@@ -55,6 +55,7 @@ import org.jetbrains.kotlin.fir.references.FirResolvedCallableReference;
 import org.jetbrains.kotlin.fir.references.FirResolvedNamedReference;
 import org.jetbrains.kotlin.fir.symbols.impl.FirCallableSymbol;
 import org.jetbrains.kotlin.fir.symbols.impl.FirPropertySymbol;
+import org.jetbrains.kotlin.fir.symbols.impl.FirValueParameterSymbol;
 import org.jetbrains.kotlin.fir.visitors.FirVisitorVoid;
 import org.jetbrains.kotlin.psi.KtCallExpression;
 import org.jetbrains.kotlin.psi.KtCallableReferenceExpression;
@@ -229,6 +230,15 @@ public final class KotlinStandaloneScriptBridgeMain {
                         }
                         declaration.acceptChildren(this);
                     }
+
+                    @Override public void visitValueParameter(FirValueParameter declaration) {
+                        if (references && bindings.size() <= MAX_BINDINGS && declaration.getSource() instanceof KtPsiSourceElement) {
+                            PsiElement target = ((KtPsiSourceElement) declaration.getSource()).getPsi();
+                            PsiElement name = referencedScriptParameterName(target);
+                            if (name != null) bindings.add("A\t" + offsets(name.getTextRange()));
+                        }
+                        declaration.acceptChildren(this);
+                    }
                     @Override public void visitCallableReferenceAccess(FirCallableReferenceAccess access) {
                         if ((definition || references) && access.getCalleeReference() instanceof FirResolvedCallableReference) {
                             FirResolvedCallableReference reference = (FirResolvedCallableReference) access.getCalleeReference();
@@ -247,7 +257,7 @@ public final class KotlinStandaloneScriptBridgeMain {
                         access.acceptChildren(this);
                     }
                     @Override public void visitFunctionCall(FirFunctionCall call) {
-                        if (definition) addNamedArguments(call, bindings);
+                        if (definition || references) addNamedArguments(call, bindings, references);
                         call.acceptChildren(this);
                     }
                     @Override public void visitResolvedNamedReference(FirResolvedNamedReference reference) {
@@ -304,12 +314,12 @@ public final class KotlinStandaloneScriptBridgeMain {
             ? ((KtCallableReferenceExpression) expression).getCallableReference() : null;
     }
 
-    private static void addNamedArguments(FirFunctionCall call, Set<String> bindings) {
+    private static void addNamedArguments(FirFunctionCall call, Set<String> bindings, boolean references) {
         if (bindings.size() > MAX_BINDINGS || !(call.getCalleeReference() instanceof FirResolvedNamedReference)) return;
         FirResolvedNamedReference reference = (FirResolvedNamedReference) call.getCalleeReference();
         KtCallExpression invocation = KotlinStandaloneScriptAssist.callPsi(reference);
         if (invocation == null || invocation.getValueArguments().stream().noneMatch(KtValueArgument::isNamed) ||
-            KotlinStandaloneScriptAssist.localCallableName(reference, invocation) == null) return;
+            (!references && KotlinStandaloneScriptAssist.localCallableName(reference, invocation) == null)) return;
         Map<KtValueArgument, FirValueParameter> arguments = KotlinStandaloneScriptAssist.mappedArguments(call, invocation.getValueArguments());
         if (arguments == null) return;
         for (Map.Entry<KtValueArgument, FirValueParameter> entry : arguments.entrySet()) {
@@ -318,7 +328,8 @@ public final class KotlinStandaloneScriptBridgeMain {
             if (argument.getArgumentName() == null || !(entry.getValue().getSource() instanceof KtPsiSourceElement)) continue;
             PsiElement target = ((KtPsiSourceElement) entry.getValue().getSource()).getPsi();
             if (!(target instanceof KtParameter) || !target.getContainingFile().equals(argument.getContainingFile())) continue;
-            PsiElement parameter = ((KtParameter) target).getNameIdentifier();
+            PsiElement parameter = references ? referencedScriptParameterName(target)
+                : ((KtParameter) target).getNameIdentifier();
             PsiElement label = argument.getArgumentName().getReferenceExpression().getReferencedNameElement();
             if (parameter != null && label.getText().equals(parameter.getText())) {
                 bindings.add("B\t" + offsets(label.getTextRange()) + "\t" + offsets(parameter.getTextRange()));
@@ -337,9 +348,13 @@ public final class KotlinStandaloneScriptBridgeMain {
         if (name == null || !use.getContainingFile().equals(target.getContainingFile()) ||
             !use.getText().equals(name.getText())) return;
         if (callSearch && (scriptFunctionName(target) == null || !isDirectCall(use))) {
-            if (hierarchy || !(reference.getResolvedSymbol() instanceof FirPropertySymbol) ||
-                referencedScriptPropertyName(target) == null || !(use instanceof KtNameReferenceExpression) ||
+            if (hierarchy || !(use instanceof KtNameReferenceExpression) ||
                 use.getParent() instanceof KtCallableReferenceExpression) return;
+            boolean property = reference.getResolvedSymbol() instanceof FirPropertySymbol &&
+                referencedScriptPropertyName(target) != null;
+            boolean parameter = reference.getResolvedSymbol() instanceof FirValueParameterSymbol &&
+                referencedScriptParameterName(target) != null;
+            if (!property && !parameter) return;
         }
         if (hover) {
             String signature = signature(reference, (KtNamedDeclaration) target, name.getText());
@@ -356,6 +371,12 @@ public final class KotlinStandaloneScriptBridgeMain {
     private static PsiElement scriptFunctionName(PsiElement target) {
         return target instanceof KtNamedFunction && isScriptCallable((KtNamedFunction) target)
             ? ((KtNamedFunction) target).getNameIdentifier() : null;
+    }
+
+    private static PsiElement referencedScriptParameterName(PsiElement target) {
+        if (!(target instanceof KtParameter)) return null;
+        KtParameter parameter = (KtParameter) target;
+        return parameter.getOwnerFunction() instanceof KtNamedFunction ? parameter.getNameIdentifier() : null;
     }
 
     private static PsiElement referencedScriptPropertyName(PsiElement target) {

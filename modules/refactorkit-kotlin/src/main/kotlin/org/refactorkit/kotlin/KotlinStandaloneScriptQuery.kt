@@ -64,6 +64,7 @@ object KotlinStandaloneScriptQuery {
     enum class ReferenceCoverage(val wire: String) {
         DIRECT_CALLS("same-script-kotlin-direct-calls"),
         PROPERTY_ACCESSES("same-script-kotlin-property-accesses"),
+        PARAMETER_REFERENCES("same-script-kotlin-parameter-references"),
         TYPE_REFERENCES("same-script-kotlin-type-references"),
     }
     data class References(
@@ -285,6 +286,7 @@ object KotlinStandaloneScriptQuery {
         val typeDestinations = mutableSetOf<Pair<SourceLocation, String>>()
         val declarations = mutableSetOf<SourceRange>()
         val propertyDeclarations = mutableSetOf<SourceRange>()
+        val parameterDeclarations = mutableSetOf<SourceRange>()
         val uses = mutableMapOf<SourceRange, MutableSet<SourceRange>>()
         val callableReferences = mutableMapOf<SourceRange, MutableSet<SourceRange>>()
         val edges = mutableSetOf<CallEdge>()
@@ -344,11 +346,12 @@ object KotlinStandaloneScriptQuery {
                     inheritance += TypeEdge(child, parent, use)
                 }
                 fields.size == 3 && (fields[0] == "N" && request.kind.isCallSearch ||
-                    fields[0] == "P" && request.kind == Kind.REFERENCES) -> {
+                    (fields[0] == "P" || fields[0] == "A") && request.kind == Kind.REFERENCES) -> {
                     val declaration = range(text, fields[1], fields[2]) ?: return unavailable()
                     if (declaration.start == declaration.end) return unavailable()
                     declarations += declaration
                     if (fields[0] == "P") propertyDeclarations += declaration
+                    if (fields[0] == "A") parameterDeclarations += declaration
                 }
                 (fields[0] == "B" && request.kind.isCallSearch || fields[0] == "R" && request.kind == Kind.REFERENCES) &&
                     (fields.size == 5 || fields.size == 7 && request.kind == Kind.CALL_HIERARCHY) -> {
@@ -427,6 +430,7 @@ object KotlinStandaloneScriptQuery {
             val coverage = when (declaration) {
                 in types -> ReferenceCoverage.TYPE_REFERENCES
                 in propertyDeclarations -> ReferenceCoverage.PROPERTY_ACCESSES
+                in parameterDeclarations -> ReferenceCoverage.PARAMETER_REFERENCES
                 else -> ReferenceCoverage.DIRECT_CALLS
             }
             return Result.Ready(contextHash, emptyList(), null, references = References(listed, callableReferences[declaration].orEmpty(), ranges.size, coverage))
