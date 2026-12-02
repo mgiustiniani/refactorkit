@@ -259,7 +259,7 @@ private class GradleJavaModelExporter {
                     if (sets == null) return null
                     def jar = p.tasks.findByName('jar')
                     [id:p.path, buildTreeProjectPath:p.buildTreePath, name:p.name, root:p.projectDir.absolutePath,
-                     artifact:jar?.archiveFile?.get()?.asFile?.absolutePath,
+                     buildFile:p.buildFile.absolutePath, artifact:jar?.archiveFile?.get()?.asFile?.absolutePath,
                      sets:sets.collect { s ->
                        def compiler = p.tasks.named(s.compileJavaTaskName, JavaCompile).get()
                        def compilerArguments = []
@@ -672,6 +672,17 @@ private object GradleJavaModelProjection {
             val id = qualifiedModuleId(buildRoot, module.text("id"))
             id to module["artifact"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content?.let(::relative)
         }
+        val kotlinBuildScripts = raw.mapNotNull { (_, buildRoot, module) ->
+            val file = module["buildFile"]?.jsonPrimitive?.contentOrNull?.let(Path::of) ?: return@mapNotNull null
+            val normalized = file.toAbsolutePath().normalize()
+            // The context receipt inventories local Gradle inputs without following symbolic links.
+            if (!normalized.startsWith(workspaceRoot) || !normalized.fileName.toString().endsWith(".gradle.kts") ||
+                !Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS) ||
+                runCatching { normalized.toRealPath() }.getOrNull() != normalized
+            ) return@mapNotNull null
+            qualifiedModuleId(buildRoot, module.text("id")) to workspaceRoot.relativize(normalized)
+        }.groupBy({ it.second }, { it.first })
+            .mapNotNull { (path, owners) -> owners.singleOrNull()?.let { it to path } }.toMap()
         val modules = raw.map { (build, buildRoot, module) ->
             val moduleId = qualifiedModuleId(buildRoot, module.text("id"))
             val rootPath = workspaceRoot.resolve(relative(module.text("root")))
@@ -957,7 +968,9 @@ private object GradleJavaModelProjection {
                     "gradle.buildPath" to build.text("buildPath"),
                     "gradle.buildTreeProjectPath" to module.text("buildTreeProjectPath"),
                     "gradle.mainArtifact" to (module["artifact"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content?.let { relative(it).toString() }.orEmpty()),
-                ))
+                ) + kotlinBuildScripts[moduleId]?.let {
+                    mapOf("gradle.kotlinBuildScript" to ProtocolPath.serialize(it))
+                }.orEmpty())
         }
         fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         return BuildModel("gradle-effective-v1", BuildModelStatus.AVAILABLE, modules, attributes = mapOf(

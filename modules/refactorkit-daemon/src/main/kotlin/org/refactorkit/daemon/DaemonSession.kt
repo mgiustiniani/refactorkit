@@ -3625,6 +3625,12 @@ class DaemonSession(
             else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS,
                 "includeGradleKotlinSourceOwnership must be a boolean")
         }
+        val includeGradleKotlinBuildScripts = supportsGradleKotlinSourceOwnership && when (p["includeGradleKotlinBuildScripts"]) {
+            null, JsonPrimitive(false) -> false
+            JsonPrimitive(true) -> true
+            else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS,
+                "includeGradleKotlinBuildScripts must be a boolean")
+        }
         val request = try {
             val fields = setOf("expectedSnapshotHash", "sdkHome", "providerId", "moduleId", "sourceSetId", "sourceSetKind",
                 "sourceRelativePath", "symbol", "expectedContextHash", "requiredFacts")
@@ -3633,7 +3639,7 @@ class DaemonSession(
                 contextFields + "includeGradleBuildTreeProjectPaths"
             } else contextFields
             val supportedFields = if (supportsGradleKotlinSourceOwnership) {
-                acceptedFields + "includeGradleKotlinSourceOwnership"
+                acceptedFields + setOf("includeGradleKotlinSourceOwnership", "includeGradleKotlinBuildScripts")
             } else acceptedFields
             require(p.keys.all { it in supportedFields }) {
                 if (aggregate) "project.context.aggregate contains unsupported parameters"
@@ -3727,9 +3733,12 @@ class DaemonSession(
             response, PROTOCOL_JSON, schemaVersion, includeGradleBuildTreeProjectPaths,
             includeMavenTestJvmSelection = includeMavenTestJvmSelection,
         )
-        return if (includeGradleKotlinSourceOwnership && response is org.refactorkit.java.JavaProjectContextResolution.Available) {
+        if (response !is org.refactorkit.java.JavaProjectContextResolution.Available) return encoded
+        val withOwnership = if (includeGradleKotlinSourceOwnership) {
             withGradleKotlinSourceOwnership(encoded.jsonObject, response.view)
         } else encoded
+        return if (includeGradleKotlinBuildScripts) withGradleKotlinBuildScripts(withOwnership.jsonObject, response.view)
+        else withOwnership
     }
 
     private inline fun <T> withSourceCaptureRefusal(action: () -> T): T = try {
@@ -6884,6 +6893,7 @@ class DaemonSession(
                 "project.context.v7", "experimental", true, false,
                 mapOf("typedSchemaV7" to true, "providerQualifiedSourceAssociation" to true,
                     "gradleBuildTreeProjectPath" to true, "gradleKotlinSourceOwnership" to true,
+                    "gradleKotlinBuildScripts" to true,
                     "sourceSetKindSelection" to true, "mavenFailsafeExecutionMetadata" to true,
                     "mavenTestJvmSettings" to true, "testJvmSettingsAreSourceSetBound" to true,
                     "explicitOriginsOnly" to true,
@@ -6901,6 +6911,7 @@ class DaemonSession(
                 "project.context.aggregate", "experimental", true, false,
                 mapOf("typedSchemaV3" to true, "aggregateGradleCompositeBuildIdentity" to true,
                     "gradleBuildTreeProjectPath" to true, "gradleKotlinSourceOwnership" to true,
+                    "gradleKotlinBuildScripts" to true,
                     "requiresExplicitGradleSync" to true, "snapshotBound" to true, "readOnly" to true),
             ),
             DaemonMethodCapability(
@@ -7504,6 +7515,33 @@ class DaemonSession(
             ),
         )
     }
+}
+
+private fun withGradleKotlinBuildScripts(
+    context: JsonObject,
+    view: org.refactorkit.java.JavaProjectContextView,
+): JsonObject {
+    val scripts = view.buildModels.singleOrNull { it.providerId == "gradle-effective-v1" }
+        ?.modules.orEmpty().mapNotNull { module ->
+            module.attributes["gradle.kotlinBuildScript"]?.let { module.id to it }
+        }.toMap()
+    if (scripts.isEmpty()) return context
+    val paths = scripts.values.toSet()
+    val tracked = view.snapshot.trackedFiles.filter { ProtocolPath.serialize(it.path) in paths }
+        .associateBy { ProtocolPath.serialize(it.path) }
+    val modules = context.getValue("modules").jsonArray.map { element ->
+        val module = element.jsonObject
+        if (module.getValue("providerId").jsonPrimitive.content != "gradle-effective-v1") return@map module
+        val path = scripts[module.getValue("id").jsonPrimitive.content] ?: return@map module
+        val source = tracked[path] ?: return@map module
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(source.content.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        JsonObject(module + ("gradleKotlinBuildScript" to buildJsonObject {
+            put("path", path)
+            put("contentSha256", digest)
+        }))
+    }
+    return JsonObject(context + ("modules" to JsonArray(modules)))
 }
 
 private fun withGradleKotlinSourceOwnership(

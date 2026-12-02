@@ -679,6 +679,18 @@ origins refuse with `kotlin.upstreamKotlinDefinitionAmbiguous`. A local
 references response with no downstream proof omits the scope and property
 markers. See [ARC42 requirement evidence](arc42/appendix-requirements.adoc#kotlin-saved-downstream-public-jvm-property-navigation).
 
+Evaluated Gradle Kotlin build scripts
+
+Discover `gradleKotlinBuildScripts` on `project.context.aggregate` or
+`project.context.v7` and set `includeGradleKotlinBuildScripts: true`.
+After explicit Gradle synchronization, a qualified module row can include
+`gradleKotlinBuildScript: {path, contentSha256}`. The path is relative to
+the open project and comes from the evaluated Gradle project, including
+custom project directories and build file names. The digest covers the
+saved file captured in the current snapshot. The field is absent for
+Groovy and unevaluated modules, and where the saved path or its owner
+cannot be established uniquely. Reading the context does not evaluate Gradle.
+
 Standalone Kotlin scripts
 
 Discover `kotlin.script.query` with `standaloneSavedDiagnostics` or
