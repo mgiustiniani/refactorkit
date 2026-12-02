@@ -169,7 +169,9 @@ object KotlinStandaloneScriptQuery {
             "kotlin.scriptOverlayScopeUnsupported", "Script formatting requires a single versioned editor buffer",
         )
         val source = snapshot.trackedFiles.singleOrNull {
-            it.path.normalize() == request.path && it.languageId in setOf("kotlin", "java-safe-delete-text")
+            it.path.normalize() == request.path &&
+                (it.languageId in setOf("kotlin", "java-safe-delete-text") ||
+                    (gradleHost && it.languageId == GRADLE_DSL_HOST))
         } ?: return stale()
         val saved = source.content.toByteArray(Charsets.UTF_8)
         if (saved.size > MAX_SOURCE_BYTES) return evidenceLimit()

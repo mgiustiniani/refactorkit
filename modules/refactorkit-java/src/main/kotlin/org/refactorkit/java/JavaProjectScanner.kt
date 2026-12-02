@@ -633,7 +633,7 @@ class JavaProjectScanner(
                 SourceFile(normalizedRoot.relativize(pom), pom.readText(), "maven-pom")
             } + gradleKotlinScripts.map { script ->
                 // Gradle Kotlin DSL is captured as a script host input, never as Kotlin/JVM source.
-                SourceFile(normalizedRoot.relativize(script), script.readText(), "kotlin")
+                SourceFile(normalizedRoot.relativize(script), script.readText(), "gradle-kotlin-dsl")
             } + expectedEvidenceFiles.map { (evidence, content) ->
                 SourceFile(normalizedRoot.relativize(evidence), content, "refactorkit-expected-evidence")
             }
@@ -642,7 +642,7 @@ class JavaProjectScanner(
             normalizedRoot,
             files.mapTo(mutableSetOf()) { it.path.normalize() },
             baseAuxiliaryFiles.mapTo(mutableSetOf()) { it.path.normalize() },
-            baseAuxiliaryFiles.filter { it.languageId == "maven-pom" || it.languageId == "kotlin" },
+            baseAuxiliaryFiles.filter { it.languageId == "maven-pom" || it.languageId == "gradle-kotlin-dsl" },
         )
         val auxiliaryFiles = (baseAuxiliaryFiles + safeDeleteTextScan.files)
             .distinctBy { it.path.normalize() }
