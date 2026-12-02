@@ -167,6 +167,8 @@ object KotlinDraftAssist {
         """(?<![+*/%\-])(?:$ARITHMETIC_OPERATOR)(?:[ \t]*\()*[ \t]*(?:$IDENTIFIER[ \t]*\.[ \t]*)*$IDENTIFIER[ \t]*$""",
     )
     private val signedNumericOperand = Regex("""(?:[+-][ \t]*)?[0-9]""")
+    private val arithmeticResultType = Regex(""":[ \t]*(?:kotlin\.)?(Long|Float|Double)[ \t]*=""")
+    private val arithmeticLiteralsByType = mapOf("Long" to "0L", "Float" to "0.0F", "Double" to "0.0")
     private val receiverSlot = Regex("""(?<![\w.@])$IDENTIFIER\.($IDENTIFIER|)$""")
     private val identifier = Regex(IDENTIFIER)
     private val lexicalCompletionSlot = Regex("""(?<![\w.@])($IDENTIFIER)$""")
@@ -2353,12 +2355,16 @@ object KotlinDraftAssist {
         // the receiver and compile the final completion in the original context.
         val stringLiteral = "\"\""
         val operator = arithmeticAfterReceiver.matchAt(text, end)
+        val rightOperand = arithmeticBeforeReceiver.containsMatchIn(receiverLine)
         val integerLiteral = "0"
+        val declaredNumericType = arithmeticResultType.find(receiverLine)?.groupValues?.get(1)
+        val typedLiteral = arithmeticLiteralsByType[declaredNumericType]
+        val numericLiteral = typedLiteral ?: integerLiteral
         val firstOperand = operator?.let {
-            val canConcatenate = it.groupValues[1] == "+"
-            if (canConcatenate && signedNumericOperand.matchAt(text, it.range.last + 1) == null) stringLiteral
-            else integerLiteral
-        } ?: integerLiteral.takeIf { arithmeticBeforeReceiver.containsMatchIn(receiverLine) }
+            val preferString = it.groupValues[1] == "+" && typedLiteral == null &&
+                signedNumericOperand.matchAt(text, it.range.last + 1) == null
+            if (preferString) stringLiteral else numericLiteral
+        } ?: numericLiteral.takeIf { rightOperand }
         val ordinaryOperands = listOf("kotlin.TODO()", "it", stringLiteral)
         val operands = if (firstOperand == null) ordinaryOperands else
             listOf(firstOperand) + ordinaryOperands.filterNot { it == firstOperand }
@@ -2384,11 +2390,16 @@ object KotlinDraftAssist {
         for (operand in if (preferEarlyStaticProbe) operands.drop(1) else operands) {
             staticProbe(operand)?.let { return it }
         }
-        if (firstOperand == integerLiteral) return null
-        // A numeric context can also come from an operand before the receiver.
-        // Try the integer probe after the ordinary probes when syntax has not already selected it.
-        return probe(text, "let { $integerLiteral }")?.takeIf { it.receiverCandidates != null }
-            ?: staticProbe(integerLiteral)
+        // When surrounding syntax does not supply the expected type, try the
+        // remaining numeric literals only in the recognized arithmetic shapes.
+        val numericOperands = listOf(numericLiteral, integerLiteral)
+        val fallbacks = if (operator != null || rightOperand) numericOperands + arithmeticLiteralsByType.values else numericOperands
+        for (operand in fallbacks.distinct()) {
+            if (operand == firstOperand) continue
+            probe(text, "let { $operand }")?.takeIf { it.receiverCandidates != null }?.let { return it }
+            staticProbe(operand)?.let { return it }
+        }
+        return null
     }
 
     private fun receiverCompletion(
