@@ -66,7 +66,9 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration;
 import org.jetbrains.kotlin.psi.KtClassOrObject;
 import org.jetbrains.kotlin.psi.KtConstructor;
 import org.jetbrains.kotlin.psi.KtDeclaration;
+import org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry;
 import org.jetbrains.kotlin.psi.KtFile;
+import org.jetbrains.kotlin.psi.KtFunctionLiteral;
 import org.jetbrains.kotlin.psi.KtLambdaExpression;
 import org.jetbrains.kotlin.psi.KtNamedDeclaration;
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression;
@@ -346,7 +348,8 @@ public final class KotlinStandaloneScriptBridgeMain {
             !(reference.getSource() instanceof KtPsiSourceElement) ||
             !(reference.getResolvedSymbol().getSource() instanceof KtPsiSourceElement)) return;
         PsiElement target = ((KtPsiSourceElement) reference.getResolvedSymbol().getSource()).getPsi();
-        if (!(target instanceof KtNamedFunction || target instanceof KtProperty || target instanceof KtParameter)) return;
+        if (!(target instanceof KtNamedFunction || target instanceof KtProperty || target instanceof KtParameter ||
+            target instanceof KtDestructuringDeclarationEntry)) return;
         PsiElement use = ((KtPsiSourceElement) reference.getSource()).getPsi();
         PsiElement name = ((KtNamedDeclaration) target).getNameIdentifier();
         if (name == null || !use.getContainingFile().equals(target.getContainingFile()) ||
@@ -381,7 +384,7 @@ public final class KotlinStandaloneScriptBridgeMain {
         if (!(target instanceof KtParameter)) return null;
         KtParameter parameter = (KtParameter) target;
         PsiElement owner = parameter.getOwnerFunction();
-        if (owner instanceof KtNamedFunction) return parameter.getNameIdentifier();
+        if (owner instanceof KtNamedFunction || owner instanceof KtFunctionLiteral) return parameter.getNameIdentifier();
         if (parameter.hasValOrVar() || !(owner instanceof KtConstructor<?>) ||
             !(parameter.getContainingFile() instanceof KtFile)) return null;
         KtConstructor<?> constructor = (KtConstructor<?>) owner;
@@ -391,6 +394,10 @@ public final class KotlinStandaloneScriptBridgeMain {
     }
 
     private static PsiElement referencedScriptPropertyName(PsiElement target) {
+        if (target instanceof KtDestructuringDeclarationEntry) {
+            PsiElement name = ((KtDestructuringDeclarationEntry) target).getNameIdentifier();
+            return name != null && !"_".equals(name.getText()) ? name : null;
+        }
         if (target instanceof KtProperty && ((KtProperty) target).isLocal()) {
             return ((KtProperty) target).getNameIdentifier();
         }

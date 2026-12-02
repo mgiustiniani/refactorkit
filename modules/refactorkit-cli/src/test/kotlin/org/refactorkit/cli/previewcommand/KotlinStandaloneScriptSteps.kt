@@ -504,12 +504,21 @@ class KotlinStandaloneScriptSteps {
             }
             val firstBox = Box(seed = 41)
             val secondBox = /* 😀 */ Box(seed = 21)
+            val lambdaBinding = listOf(1).map { serial ->
+                val once = /* 😀 */ serial
+                once + serial
+            }
+            fun unpack(): Int {
+                val (component, _) = 41 to 1
+                return /* 😀 */ component
+            }
         """.trimIndent() + "\n"
         Files.writeString(root.resolve(path), valid)
         Files.writeString(root.resolve("Peer.kts"), "fun answer(value: Int) = value\nval decoy = answer(41)\n")
         draftText = valid.replace("answer(21)", "answer(\"y\")").replaceFirst("return amount", "return 99")
             .replace("Box(seed = 21)", "Box(seed = \"y\")")
             .replace("Owner(count = 9)", "Owner(9)")
+            .replace("once + serial", "once + 1")
         DaemonSession().use { daemon ->
             val snapshot = daemon.dispatch("project.open", buildJsonObject {
                 put("root", root.toString()); put("resolveDependencies", false)
@@ -551,6 +560,9 @@ class KotlinStandaloneScriptSteps {
                 "local-draft" to query(amountPosition(draftText, "amount += 1"), true, draft = true),
                 "constructor-saved" to query(tokenPosition(valid, "val secondBox", "seed"), false),
                 "constructor-draft" to query(tokenPosition(draftText, "val secondBox", "seed"), false, draft = true),
+                "lambda-saved" to query(tokenPosition(valid, "{ serial ->", "serial"), false),
+                "lambda-draft" to query(tokenPosition(draftText, "val once", "serial"), false, draft = true),
+                "destructured" to query(tokenPosition(valid, "val (component, _)", "component"), false),
             )
         }
     }
@@ -594,18 +606,19 @@ class KotlinStandaloneScriptSteps {
             position(line, valid.lineSequence().elementAt(line).indexOf("count"))
         }
         assertEquals(offsets, locations.map { it.getValue("range").jsonObject["start"] })
-        fun localUsages(key: String, source: String, vararg markers: String) {
+        fun localUsages(key: String, source: String, token: String, vararg markers: String) {
             val result = draftReads.getValue(key)
             assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
             assertEquals(JsonPrimitive("same-script-kotlin-property-accesses"), result["coverage"])
-            assertEquals(markers.map { amountPosition(source, it) }, result.getValue("references").jsonArray.map {
+            assertEquals(markers.map { tokenPosition(source, it, token) }, result.getValue("references").jsonArray.map {
                 it.jsonObject.getValue("range").jsonObject.getValue("start")
             })
             assertEquals(buildJsonObject { put("Demo.kts", hash(source)) }, result["referenceContentSha256"])
         }
-        localUsages("local-declaration", valid, "amount += 1", "return amount")
-        localUsages("local-draft", draftText, "var amount = 41", "amount += 1")
-        fun constructorUsages(key: String, source: String, expected: List<JsonObject>) {
+        localUsages("local-declaration", valid, "amount", "amount += 1", "return amount")
+        localUsages("local-draft", draftText, "amount", "var amount = 41", "amount += 1")
+        localUsages("destructured", valid, "component", "return /* 😀 */ component")
+        fun parameterUsages(key: String, source: String, expected: List<JsonObject>) {
             val result = draftReads.getValue(key)
             assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
             assertEquals(JsonPrimitive("same-script-kotlin-parameter-references"), result["coverage"])
@@ -614,18 +627,22 @@ class KotlinStandaloneScriptSteps {
             })
             assertEquals(buildJsonObject { put("Demo.kts", hash(source)) }, result["referenceContentSha256"])
         }
-        constructorUsages("argument-label", valid, listOf("val owner", "val anotherOwner").map {
+        parameterUsages("argument-label", valid, listOf("val owner", "val anotherOwner").map {
             tokenPosition(valid, it, "count")
         })
-        constructorUsages("argument-label-draft", draftText, listOf(tokenPosition(draftText, "val owner", "count")))
-        constructorUsages("constructor-saved", valid, listOf("val stored", "val firstBox", "val secondBox").map {
+        parameterUsages("argument-label-draft", draftText, listOf(tokenPosition(draftText, "val owner", "count")))
+        parameterUsages("constructor-saved", valid, listOf("val stored", "val firstBox", "val secondBox").map {
             tokenPosition(valid, it, "seed")
         })
-        constructorUsages("constructor-draft", draftText, listOf(
+        parameterUsages("constructor-draft", draftText, listOf(
             tokenPosition(draftText, "constructor(seed: String)", "seed", last = true),
             tokenPosition(draftText, "check(seed", "seed"),
             tokenPosition(draftText, "val secondBox", "seed"),
         ))
+        parameterUsages("lambda-saved", valid, listOf("val once", "once + serial").map {
+            tokenPosition(valid, it, "serial")
+        })
+        parameterUsages("lambda-draft", draftText, listOf(tokenPosition(draftText, "val once", "serial")))
         assertEquals(valid, Files.readString(root.resolve("Demo.kts")))
         assertFalse(Files.exists(root.resolve("body-executed")))
     }

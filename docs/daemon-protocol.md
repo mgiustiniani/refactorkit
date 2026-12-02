@@ -882,8 +882,9 @@ declaration once. `limit` defaults to 100 and accepts 1 through 500.
 
 A ready result gives `coverage: "same-script-kotlin-direct-calls"` for
 a function, `"same-script-kotlin-property-accesses"` for a property or
-local variable, `"same-script-kotlin-parameter-references"` for a function
-parameter or an ordinary primary or secondary constructor parameter, or
+local variable, including variables introduced by destructuring.
+The result gives `"same-script-kotlin-parameter-references"` for a function
+parameter, an explicit lambda parameter or an ordinary constructor parameter, and
 `"same-script-kotlin-type-references"` for a type. A parameter
 search follows reads and the labels of named arguments bound to the selected
 parameter of the resolved overload. For a primary constructor parameter declared with
