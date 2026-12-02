@@ -6165,7 +6165,7 @@ class DaemonSession(
                         put("className", evidence.identity.className)
                         put("methodName", requireNotNull(evidence.identity.methodName))
                         put("methodDescriptor", requireNotNull(evidence.identity.methodDescriptor))
-                        put("framework", "junit4")
+                        put("framework", evidence.framework.wireName)
                     })
                 }
                 else -> error("A Kotlin test source lookup must return a verified declaration")
@@ -7343,6 +7343,7 @@ class DaemonSession(
             DaemonMethodCapability(
                 KotlinSavedTestSource.METHOD, "experimental", true, false,
                 mapOf(KotlinSavedTestSource.FEATURE to true, KotlinSavedTestSource.CURSOR_FEATURE to true,
+                    KotlinSavedTestSource.JUPITER_CURSOR_FEATURE to true,
                     KotlinSavedTestSource.JAVA_TEST_OUTPUTS_FEATURE to true,
                     KotlinSavedTestSource.KOTLIN_TEST_DEPENDENCY_FEATURE to true, KotlinSavedTestSource.RECIPROCAL_TEST_FEATURE to true,
                     "exactUtf16Range" to true, "contentSha256" to true),

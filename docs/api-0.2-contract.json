@@ -693,6 +693,7 @@
         "features": {
           "savedJvmTestIdentity": true,
           "savedJvmTestAtCursor": true,
+          "savedJvmJupiterTestAtCursor": true,
           "mixedJavaTestOutputs": true,
           "javaCallsKotlinTestOutputs": true,
           "reciprocalJavaKotlinTestOutputs": true,

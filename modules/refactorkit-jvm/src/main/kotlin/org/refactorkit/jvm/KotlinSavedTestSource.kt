@@ -8,7 +8,7 @@ import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.owningBuildSourceRoots
 import org.refactorkit.java.JavaBoundContext
-import org.refactorkit.java.Junit4TestClassfile
+import org.refactorkit.java.JvmTestClassfile
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinJvmBuildModelProjector
 import org.refactorkit.kotlin.KotlinSemanticToolchain
@@ -20,6 +20,7 @@ object KotlinSavedTestSource {
     const val METHOD = "kotlin.testSource"
     const val FEATURE = "savedJvmTestIdentity"
     const val CURSOR_FEATURE = "savedJvmTestAtCursor"
+    const val JUPITER_CURSOR_FEATURE = "savedJvmJupiterTestAtCursor"
     const val JAVA_TEST_OUTPUTS_FEATURE = "mixedJavaTestOutputs"
     const val KOTLIN_TEST_DEPENDENCY_FEATURE = "javaCallsKotlinTestOutputs"
     const val RECIPROCAL_TEST_FEATURE = "reciprocalJavaKotlinTestOutputs"
@@ -116,11 +117,16 @@ object KotlinSavedTestSource {
     )
 
     sealed interface TargetResult : LookupResult {
-        data class Found(val identity: Identity, val classLocation: Location, val methodLocation: Location) : TargetResult
+        data class Found(
+            val identity: Identity,
+            val framework: JvmTestClassfile.Framework,
+            val classLocation: Location,
+            val methodLocation: Location,
+        ) : TargetResult
         data class Refused(val code: String, val message: String) : TargetResult
     }
 
-    /** Resolves a test only when the declaration and a runnable JUnit 4 method share one K2 compilation. */
+    /** Resolves a test only when the declaration and an ordinary JUnit test method share one K2 compilation. */
     fun findTarget(
         context: JavaBoundContext,
         selection: SourceSelection,
@@ -152,7 +158,7 @@ object KotlinSavedTestSource {
         }
         return target ?: TargetResult.Refused(
             "kotlin.testTargetUnavailable",
-            "The cursor does not select a verified ordinary JUnit 4 test method",
+            "The cursor does not select a verified ordinary JUnit test method",
         )
     }
 
@@ -180,11 +186,11 @@ object KotlinSavedTestSource {
                 declarations[it.id]?.isTopLevelDeclaration == true && it.location.path == selection.path
         } ?: return null
         val binary = output.resolve(binaryName.replace('.', '/') + ".class")
-        if (!Files.isRegularFile(binary) || Files.size(binary) > 1024 * 1024 ||
-            !Junit4TestClassfile.hasOrdinaryTest(Files.readAllBytes(binary), binaryName, methodName)
-        ) return null
+        if (!Files.isRegularFile(binary) || Files.size(binary) > 1024 * 1024) return null
+        val framework = JvmTestClassfile.ordinaryTestFramework(Files.readAllBytes(binary), binaryName, methodName)
+            ?: return null
         val identity = Identity(selection.providerId, selection.moduleId, selection.sourceSetId, binaryName, methodName, "()V")
-        return TargetResult.Found(identity, Location(owner.location, digest), Location(method.location, digest))
+        return TargetResult.Found(identity, framework, Location(owner.location, digest), Location(method.location, digest))
     }
 
     private fun ownsTestSource(

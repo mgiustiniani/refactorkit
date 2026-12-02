@@ -3593,6 +3593,15 @@ overloads, ignored tests, custom runners, and TEST source sets with Java
 sources. The lookup never runs the method. Consumers submit the verified
 identity to their own test runner.
 
+A provider advertising `savedJvmJupiterTestAtCursor` also returns
+`framework: "junit-jupiter"` for a supported test with the runtime-visible
+`org.junit.jupiter.api.Test` annotation. The identity still uses the declared
+JVM method name, even when the test has a display name. Cursor lookup for
+Jupiter covers the same class and method shape as JUnit 4. It accepts a direct
+test annotation with display name and tag annotations. Disabled tests,
+repeated or parameterized tests, custom extensions, and other runtime-visible
+annotations on the selected class or method are outside this scope.
+
 Cursor mode can refuse with `kotlin.testTargetSourceStale` when the saved
 digest differs, `kotlin.testTargetOwnerUnavailable` when the file is outside
 the selected Kotlin TEST scope, or `kotlin.testTargetUnavailable` when the
