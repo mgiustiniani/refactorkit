@@ -64,6 +64,7 @@ import org.jetbrains.kotlin.psi.KtClassBody;
 import org.jetbrains.kotlin.psi.KtClassOrObject;
 import org.jetbrains.kotlin.psi.KtObjectDeclaration;
 import org.jetbrains.kotlin.psi.KtClassOrObject;
+import org.jetbrains.kotlin.psi.KtConstructor;
 import org.jetbrains.kotlin.psi.KtDeclaration;
 import org.jetbrains.kotlin.psi.KtFile;
 import org.jetbrains.kotlin.psi.KtLambdaExpression;
@@ -376,7 +377,14 @@ public final class KotlinStandaloneScriptBridgeMain {
     private static PsiElement referencedScriptParameterName(PsiElement target) {
         if (!(target instanceof KtParameter)) return null;
         KtParameter parameter = (KtParameter) target;
-        return parameter.getOwnerFunction() instanceof KtNamedFunction ? parameter.getNameIdentifier() : null;
+        PsiElement owner = parameter.getOwnerFunction();
+        if (owner instanceof KtNamedFunction) return parameter.getNameIdentifier();
+        if (parameter.hasValOrVar() || !(owner instanceof KtConstructor<?>) ||
+            !(parameter.getContainingFile() instanceof KtFile)) return null;
+        KtConstructor<?> constructor = (KtConstructor<?>) owner;
+        KtFile file = (KtFile) parameter.getContainingFile();
+        return file.getScript() != null && KotlinStandaloneScriptTypeEvidence.isScriptType(constructor.getContainingClassOrObject(), file)
+            ? parameter.getNameIdentifier() : null;
     }
 
     private static PsiElement referencedScriptPropertyName(PsiElement target) {

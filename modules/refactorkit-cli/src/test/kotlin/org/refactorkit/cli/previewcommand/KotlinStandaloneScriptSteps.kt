@@ -495,10 +495,19 @@ class KotlinStandaloneScriptSteps {
                 val amount = 7
                 return amount
             }
+            class Box(seed: Int) {
+                val stored = /* 😀 */ seed
+                constructor(seed: String): this(seed.length) {
+                    check(seed.isNotEmpty())
+                }
+            }
+            val firstBox = Box(seed = 41)
+            val secondBox = /* 😀 */ Box(seed = 21)
         """.trimIndent() + "\n"
         Files.writeString(root.resolve(path), valid)
         Files.writeString(root.resolve("Peer.kts"), "fun answer(value: Int) = value\nval decoy = answer(41)\n")
         draftText = valid.replace("answer(21)", "answer(\"y\")").replaceFirst("return amount", "return 99")
+            .replace("Box(seed = 21)", "Box(seed = \"y\")")
         DaemonSession().use { daemon ->
             val snapshot = daemon.dispatch("project.open", buildJsonObject {
                 put("root", root.toString()); put("resolveDependencies", false)
@@ -537,6 +546,8 @@ class KotlinStandaloneScriptSteps {
                 "callable-reference" to query(position(7, valid.lineSequence().elementAt(7).indexOf("answer")), false),
                 "local-declaration" to query(amountPosition(valid, "var amount = 41"), false),
                 "local-draft" to query(amountPosition(draftText, "amount += 1"), true, draft = true),
+                "constructor-saved" to query(tokenPosition(valid, "val secondBox", "seed"), false),
+                "constructor-draft" to query(tokenPosition(draftText, "val secondBox", "seed"), false, draft = true),
             )
         }
     }
@@ -593,14 +604,34 @@ class KotlinStandaloneScriptSteps {
         }
         localUsages("local-declaration", valid, "amount += 1", "return amount")
         localUsages("local-draft", draftText, "var amount = 41", "amount += 1")
+        fun constructorUsages(key: String, source: String, expected: List<JsonObject>) {
+            val result = draftReads.getValue(key)
+            assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+            assertEquals(JsonPrimitive("same-script-kotlin-parameter-references"), result["coverage"])
+            assertEquals(expected, result.getValue("references").jsonArray.map {
+                it.jsonObject.getValue("range").jsonObject.getValue("start")
+            })
+            assertEquals(buildJsonObject { put("Demo.kts", hash(source)) }, result["referenceContentSha256"])
+        }
+        constructorUsages("constructor-saved", valid, listOf("val stored", "val firstBox", "val secondBox").map {
+            tokenPosition(valid, it, "seed")
+        })
+        constructorUsages("constructor-draft", draftText, listOf(
+            tokenPosition(draftText, "constructor(seed: String)", "seed", last = true),
+            tokenPosition(draftText, "check(seed", "seed"),
+            tokenPosition(draftText, "val secondBox", "seed"),
+        ))
         assertEquals(valid, Files.readString(root.resolve("Demo.kts")))
         assertFalse(Files.exists(root.resolve("body-executed")))
     }
 
-    private fun amountPosition(source: String, marker: String): JsonObject {
+    private fun amountPosition(source: String, marker: String): JsonObject = tokenPosition(source, marker, "amount")
+
+    private fun tokenPosition(source: String, marker: String, token: String, last: Boolean = false): JsonObject {
         val lines = source.lines()
         val row = lines.indexOfFirst { marker in it }
-        return position(row, lines[row].indexOf("amount"))
+        val column = if (last) lines[row].lastIndexOf(token) else lines[row].indexOf(token)
+        return position(row, column)
     }
 
     @When("the daemon reads incoming and outgoing script calls")
