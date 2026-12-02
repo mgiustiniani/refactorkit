@@ -2,7 +2,12 @@ package org.refactorkit.java
 
 /** Recognizes build inputs whose only project references are explicit dependency declarations. */
 internal object GradleProjectRenameScript {
-    data class ProjectDependency(val configuration: String, val path: String, val range: IntRange)
+    data class ProjectDependency(
+        val configuration: String,
+        val path: String,
+        val range: IntRange,
+        val accessor: Boolean = false,
+    )
 
     private const val identifier = "[A-Za-z_][A-Za-z0-9_]*"
     private const val segment = "[A-Za-z0-9][A-Za-z0-9._-]*"
@@ -51,6 +56,7 @@ internal object GradleProjectRenameScript {
     )
     private val dependencyBlock = Regex("""dependencies\s*\{""")
     private val kotlinProject = Regex("""$configuration\s*\(\s*project\s*\(\s*$doublePath\s*\)\s*\)""")
+    private val kotlinAccessor = Regex("""$configuration\s*\(\s*(?<path>projects(?:\.[a-z][A-Za-z0-9]*)+)\s*\)""")
     private val groovyProject = Regex("""$configuration\s+project\s*\(\s*$quotedPath\s*\)""")
     private val groovyProjectCall = Regex("""$configuration\s*\(\s*project\s*\(\s*$quotedPath\s*\)\s*\)""")
     private val kotlinCoordinate = Regex("""$configuration\s*\(\s*"$coordinate"\s*\)""")
@@ -86,7 +92,7 @@ internal object GradleProjectRenameScript {
         return true
     }
 
-    fun dependencies(fileName: String, source: String): List<ProjectDependency>? {
+    fun dependencies(fileName: String, source: String, includeProjectAccessors: Boolean = false): List<ProjectDependency>? {
         val kotlin = fileName.endsWith(".kts")
         val cursor = Cursor(source, kotlin)
         val result = mutableListOf<ProjectDependency>()
@@ -96,7 +102,8 @@ internal object GradleProjectRenameScript {
             when {
                 property != null -> if (!locals.add(property.groups["local"]!!.value)) return null
                 cursor.take(dependencyBlock) != null -> {
-                    val declarations = readDependencies(cursor, kotlin) ?: return null
+                    val declarations = readDependencies(cursor, kotlin, includeProjectAccessors && "projects" !in locals)
+                        ?: return null
                     result.addAll(declarations)
                 }
                 cursor.take(sharedBlock) != null -> {
@@ -107,16 +114,18 @@ internal object GradleProjectRenameScript {
                 !readBuildSetting(cursor, kotlin, locals) -> return null
             }
         }
-        return result
+        return result.takeUnless { "projects" in locals && it.any(ProjectDependency::accessor) }
     }
 
-    private fun readDependencies(cursor: Cursor, kotlin: Boolean): List<ProjectDependency>? {
+    private fun readDependencies(cursor: Cursor, kotlin: Boolean, includeProjectAccessors: Boolean): List<ProjectDependency>? {
         val result = mutableListOf<ProjectDependency>()
         while (cursor.take(closeBrace) == null) {
             val project = if (kotlin) cursor.take(kotlinProject) else cursor.take(groovyProject) ?: cursor.take(groovyProjectCall)
-            if (project != null) {
-                val path = project.groups["path"]!!
-                result += ProjectDependency(project.groups["configuration"]!!.value, path.value, path.range)
+            val accessor = if (project == null && kotlin && includeProjectAccessors) cursor.take(kotlinAccessor) else null
+            val dependency = project ?: accessor
+            if (dependency != null) {
+                val path = dependency.groups["path"]!!
+                result += ProjectDependency(dependency.groups["configuration"]!!.value, path.value, path.range, accessor != null)
             } else if (cursor.take(if (kotlin) kotlinCoordinate else groovyCoordinate) == null) return null
         }
         return result

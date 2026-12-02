@@ -255,6 +255,45 @@ private class GradleJavaModelExporter {
               // Resolve the evaluated model before included-build task execution holds producer lifecycle locks.
               gradle.taskGraph.whenReady { graph ->
                 if (graph.hasTask(exporter.get())) {
+                  def dependencyPath = { dependency ->
+                    dependency.metaClass.respondsTo(dependency, 'getPath') ?
+                      dependency.path : dependency.dependencyProject.path
+                  }
+                  def generatedProjectAccessors = { project, selectedPaths ->
+                    def accessors = [:]
+                    if (selectedPaths.isEmpty()) return accessors
+                    try {
+                      def extension = project.extensions.findByName('projects')
+                      def rootType = extension?.getClass()
+                      if (rootType?.name == 'org.gradle.accessors.dm.RootProjectAccessor_Decorated') rootType = rootType.superclass
+                      if (rootType?.name != 'org.gradle.accessors.dm.RootProjectAccessor' ||
+                          rootType.superclass.name != 'org.gradle.api.internal.catalog.TypeSafeProjectDependencyFactory') return accessors
+                      int visited = 0
+                      def collect
+                      collect = { receiver, type, prefix, depth ->
+                        type.declaredMethods.findAll { getter ->
+                          getter.parameterCount == 0 && getter.name ==~ /get[A-Z](?:[a-z0-9][A-Za-z0-9]*)?/ &&
+                            java.lang.reflect.Modifier.isPublic(getter.modifiers) &&
+                            !java.lang.reflect.Modifier.isStatic(getter.modifiers) &&
+                            getter.returnType.name.startsWith('org.gradle.accessors.dm.') &&
+                            getter.returnType.superclass?.name == 'org.gradle.api.internal.catalog.DelegatingProjectDependency' &&
+                            ProjectDependency.isAssignableFrom(getter.returnType)
+                        }.each { getter ->
+                          if (++visited > 1024 || depth > 32) throw new IllegalStateException('Project accessor inventory exceeds its limit')
+                          def accessor = prefix + '.' + java.beans.Introspector.decapitalize(getter.name.substring(3))
+                          def dependency = getter.invoke(receiver)
+                          def path = dependencyPath(dependency)
+                          if (selectedPaths.contains(path) && accessors.put(accessor, path) != null)
+                            throw new IllegalStateException('Project accessor identity is ambiguous')
+                          collect(dependency, getter.returnType, accessor, depth + 1)
+                        }
+                      }
+                      collect(extension, rootType, 'projects', 1)
+                    } catch (Exception ignored) {
+                      accessors.clear()
+                    }
+                    return accessors.sort()
+                  }
                   def modules = rootProject.allprojects.sort { it.path }.collect { p ->
                     def sets = p.extensions.findByName('sourceSets')
                     if (sets == null) return null
@@ -266,10 +305,7 @@ private class GradleJavaModelExporter {
                         def dependencies = p.configurations.findByName(configuration)?.dependencies
                           ?.withType(ProjectDependency)?.take(257)
                         if (dependencies && dependencies.size() <= 256) {
-                          def paths = dependencies.collect { dependency ->
-                            dependency.metaClass.respondsTo(dependency, 'getPath') ?
-                              dependency.path : dependency.dependencyProject.path
-                          }
+                          def paths = dependencies.collect(dependencyPath)
                           if (paths.every { it instanceof String && it.length() <= 512 &&
                               it ==~ /:[A-Za-z0-9][A-Za-z0-9._-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)*/ }) {
                             projectDependencies[configuration] = paths.unique().sort()
@@ -278,7 +314,9 @@ private class GradleJavaModelExporter {
                       }
                     }
                     [id:p.path, buildTreeProjectPath:p.buildTreePath, name:p.name, root:p.projectDir.absolutePath,
-                     buildFile:p.buildFile.absolutePath, declaredProjectDependencies:projectDependencies, artifact:jar?.archiveFile?.get()?.asFile?.absolutePath,
+                     buildFile:p.buildFile.absolutePath, declaredProjectDependencies:projectDependencies,
+                     projectAccessors:generatedProjectAccessors(p, projectDependencies.values().flatten().toSet()),
+                     artifact:jar?.archiveFile?.get()?.asFile?.absolutePath,
                      sets:sets.collect { s ->
                        def compiler = p.tasks.named(s.compileJavaTaskName, JavaCompile).get()
                        def compilerArguments = []
@@ -994,6 +1032,10 @@ private object GradleJavaModelProjection {
                             val rows = paths.jsonArray.map { it.jsonPrimitive.content }
                             put("gradle.declaredProjectDependency.$configuration", rows.joinToString("\n"))
                         }
+                        val accessors = (module["projectAccessors"] as? JsonObject).orEmpty().entries
+                        if (accessors.isNotEmpty()) put("gradle.projectAccessors", accessors.joinToString("\n") { (name, path) ->
+                            "$name\t${path.jsonPrimitive.content}"
+                        })
                     }
                 }.orEmpty())
         }
