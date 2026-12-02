@@ -161,7 +161,8 @@ object KotlinDraftAssist {
     private val importTypeArgumentTokens = Regex("->|[<>]|${argumentDelimiters.pattern}", RegexOption.DOT_MATCHES_ALL)
     private val receiverCompletionSlot = Regex("""\.[ \t]*($IDENTIFIER|)$""")
     private val classLikeReceiverSuffix = Regex("""(?<![\w$])[A-Z][A-Za-z_0-9]*[ \t]*$""")
-    private val stringLiteralAddition = Regex("[ \t]*\\+[ \t]*\"")
+    private val additionAfterReceiver = Regex("""[ \t]*\+(?![+=])[ \t]*""")
+    private val signedNumericOperand = Regex("""(?:[+-][ \t]*)?[0-9]""")
     private val receiverSlot = Regex("""(?<![\w.@])$IDENTIFIER\.($IDENTIFIER|)$""")
     private val identifier = Regex(IDENTIFIER)
     private val lexicalCompletionSlot = Regex("""(?<![\w.@])($IDENTIFIER)$""")
@@ -2345,12 +2346,14 @@ object KotlinDraftAssist {
         // These source shapes only affect probe order. K2 still has to resolve
         // the receiver and compile the final completion in the original context.
         val stringLiteral = "\"\""
-        val stringFirst = stringLiteralAddition.matchAt(text, end) != null
-        val operands = if (stringFirst) {
-            listOf(stringLiteral, "kotlin.TODO()", "it")
-        } else {
-            listOf("kotlin.TODO()", "it", stringLiteral)
+        val addition = additionAfterReceiver.matchAt(text, end)
+        val integerLiteral = "0"
+        val firstOperand = addition?.let { operator ->
+            if (signedNumericOperand.matchAt(text, operator.range.last + 1) != null) integerLiteral else stringLiteral
         }
+        val ordinaryOperands = listOf("kotlin.TODO()", "it", stringLiteral)
+        val operands = if (firstOperand == null) ordinaryOperands else
+            listOf(firstOperand) + ordinaryOperands.filterNot { it == firstOperand }
         fun staticProbe(operand: String) =
             qualifier?.let { probe(it, "::class.let { $operand }") }?.takeIf { it.receiverCandidates != null }
 
@@ -2361,10 +2364,10 @@ object KotlinDraftAssist {
         for ((index, operand) in operands.withIndex()) {
             val result = probe(text, "let { $operand }")
             if (result != null) {
-                if (!stringFirst || operand != stringLiteral || result.receiverCandidates != null) return result
-                // A compiled early string probe without receiver evidence retains
-                // its original precedence as the last ordinary fallback.
-                stringFallback = result
+                if (operand != firstOperand || result.receiverCandidates != null) return result
+                // Only the original string probe can serve as an ordinary fallback
+                // when the early probe compiled without receiver evidence.
+                if (operand == stringLiteral) stringFallback = result
             }
             // Even an uppercase identifier can be a value. Give the ordinary
             // receiver its first probe before prioritizing the class literal.
@@ -2375,7 +2378,11 @@ object KotlinDraftAssist {
         for (operand in if (preferEarlyStaticProbe) operands.drop(1) else operands) {
             staticProbe(operand)?.let { return it }
         }
-        return null
+        if (addition == null || firstOperand == integerLiteral) return null
+        // A computed operand can require numeric addition. Keep the existing
+        // probes first because the call's return type is not known from syntax.
+        return probe(text, "let { $integerLiteral }")?.takeIf { it.receiverCandidates != null }
+            ?: staticProbe(integerLiteral)
     }
 
     private fun receiverCompletion(
