@@ -224,7 +224,7 @@ public final class KotlinStandaloneScriptBridgeMain {
                     @Override public void visitProperty(FirProperty declaration) {
                         if (references && bindings.size() <= MAX_BINDINGS && declaration.getSource() instanceof KtPsiSourceElement) {
                             PsiElement target = ((KtPsiSourceElement) declaration.getSource()).getPsi();
-                            PsiElement name = scriptPropertyName(target);
+                            PsiElement name = referencedScriptPropertyName(target);
                             if (name != null) bindings.add("P\t" + offsets(name.getTextRange()));
                         }
                         declaration.acceptChildren(this);
@@ -338,7 +338,7 @@ public final class KotlinStandaloneScriptBridgeMain {
             !use.getText().equals(name.getText())) return;
         if (callSearch && (scriptFunctionName(target) == null || !isDirectCall(use))) {
             if (hierarchy || !(reference.getResolvedSymbol() instanceof FirPropertySymbol) ||
-                scriptPropertyName(target) == null || !(use instanceof KtNameReferenceExpression) ||
+                referencedScriptPropertyName(target) == null || !(use instanceof KtNameReferenceExpression) ||
                 use.getParent() instanceof KtCallableReferenceExpression) return;
         }
         if (hover) {
@@ -356,6 +356,13 @@ public final class KotlinStandaloneScriptBridgeMain {
     private static PsiElement scriptFunctionName(PsiElement target) {
         return target instanceof KtNamedFunction && isScriptCallable((KtNamedFunction) target)
             ? ((KtNamedFunction) target).getNameIdentifier() : null;
+    }
+
+    private static PsiElement referencedScriptPropertyName(PsiElement target) {
+        if (target instanceof KtProperty && ((KtProperty) target).isLocal()) {
+            return ((KtProperty) target).getNameIdentifier();
+        }
+        return scriptPropertyName(target);
     }
 
     static PsiElement scriptPropertyName(PsiElement target) {

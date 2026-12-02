@@ -486,10 +486,19 @@ class KotlinStandaloneScriptSteps {
             val owner = Owner(count = 7)
             val current = /* 😀 */ owner.count
             val property = owner::count
+            fun local(): Int {
+                var amount = 41
+                /* 😀 */ amount += 1
+                return amount
+            }
+            fun sibling(): Int {
+                val amount = 7
+                return amount
+            }
         """.trimIndent() + "\n"
         Files.writeString(root.resolve(path), valid)
         Files.writeString(root.resolve("Peer.kts"), "fun answer(value: Int) = value\nval decoy = answer(41)\n")
-        draftText = valid.replace("answer(21)", "answer(\"y\")")
+        draftText = valid.replace("answer(21)", "answer(\"y\")").replaceFirst("return amount", "return 99")
         DaemonSession().use { daemon ->
             val snapshot = daemon.dispatch("project.open", buildJsonObject {
                 put("root", root.toString()); put("resolveDependencies", false)
@@ -526,6 +535,8 @@ class KotlinStandaloneScriptSteps {
                 "constructor-property" to query(position(9, valid.lineSequence().elementAt(9).indexOf("count")), false),
                 "argument-label" to query(position(10, valid.lineSequence().elementAt(10).indexOf("count")), false),
                 "callable-reference" to query(position(7, valid.lineSequence().elementAt(7).indexOf("answer")), false),
+                "local-declaration" to query(amountPosition(valid, "var amount = 41"), false),
+                "local-draft" to query(amountPosition(draftText, "amount += 1"), true, draft = true),
             )
         }
     }
@@ -571,8 +582,25 @@ class KotlinStandaloneScriptSteps {
         assertEquals(offsets, locations.map { it.getValue("range").jsonObject["start"] })
         assertEquals(JsonPrimitive("kotlin.scriptReferencesUnavailable"),
             draftReads.getValue("argument-label")["error"]?.jsonObject?.get("code"))
+        fun localUsages(key: String, source: String, vararg markers: String) {
+            val result = draftReads.getValue(key)
+            assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+            assertEquals(JsonPrimitive("same-script-kotlin-property-accesses"), result["coverage"])
+            assertEquals(markers.map { amountPosition(source, it) }, result.getValue("references").jsonArray.map {
+                it.jsonObject.getValue("range").jsonObject.getValue("start")
+            })
+            assertEquals(buildJsonObject { put("Demo.kts", hash(source)) }, result["referenceContentSha256"])
+        }
+        localUsages("local-declaration", valid, "amount += 1", "return amount")
+        localUsages("local-draft", draftText, "var amount = 41", "amount += 1")
         assertEquals(valid, Files.readString(root.resolve("Demo.kts")))
         assertFalse(Files.exists(root.resolve("body-executed")))
+    }
+
+    private fun amountPosition(source: String, marker: String): JsonObject {
+        val lines = source.lines()
+        val row = lines.indexOfFirst { marker in it }
+        return position(row, lines[row].indexOf("amount"))
     }
 
     @When("the daemon reads incoming and outgoing script calls")
