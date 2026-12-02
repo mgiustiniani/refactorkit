@@ -72,8 +72,8 @@ internal object GradleProjectRenameScript {
     )
 
     fun settingsAreLocal(fileName: String, source: String): Boolean {
-        val cursor = Cursor(source)
         val kotlin = fileName.endsWith(".kts")
+        val cursor = Cursor(source, kotlin)
         while (!cursor.atEnd()) {
             if (cursor.take(rootName) != null) continue
             if (cursor.take(if (kotlin) kotlinInclude else groovyInclude) == null) return false
@@ -87,8 +87,8 @@ internal object GradleProjectRenameScript {
     }
 
     fun dependencies(fileName: String, source: String): List<ProjectDependency>? {
-        val cursor = Cursor(source)
         val kotlin = fileName.endsWith(".kts")
+        val cursor = Cursor(source, kotlin)
         val result = mutableListOf<ProjectDependency>()
         val locals = mutableSetOf<String>()
         while (!cursor.atEnd()) {
@@ -145,7 +145,7 @@ internal object GradleProjectRenameScript {
     private fun MatchResult?.usesKnownLocal(locals: Set<String>): Boolean =
         this != null && groups["local"]?.value?.let(locals::contains) != false
 
-    private class Cursor(private val source: String) {
+    private class Cursor(private val source: String, private val kotlin: Boolean) {
         private var offset = 0
 
         fun atEnd(): Boolean {
@@ -176,9 +176,17 @@ internal object GradleProjectRenameScript {
                         offset = if (end < 0) source.length else end
                     }
                     source.startsWith("/*", offset) -> {
-                        val end = source.indexOf("*/", offset + 2)
-                        if (end < 0) return
-                        offset = end + 2
+                        var depth = 1
+                        var end = offset + 2
+                        while (depth > 0 && end < source.length) {
+                            when {
+                                source.startsWith("*/", end) -> { depth--; end += 2 }
+                                kotlin && source.startsWith("/*", end) -> { depth++; end += 2 }
+                                else -> end++
+                            }
+                        }
+                        if (depth != 0) return
+                        offset = end
                     }
                     else -> return
                 }

@@ -239,6 +239,7 @@ private class GradleJavaModelExporter {
     companion object {
         val SCRIPT = """
             import groovy.json.JsonOutput
+            import org.gradle.api.artifacts.ProjectDependency
             import org.gradle.api.artifacts.component.ProjectComponentIdentifier
             import org.gradle.api.artifacts.component.ModuleComponentIdentifier
             import org.gradle.api.attributes.Usage
@@ -258,8 +259,26 @@ private class GradleJavaModelExporter {
                     def sets = p.extensions.findByName('sourceSets')
                     if (sets == null) return null
                     def jar = p.tasks.findByName('jar')
+                    def projectDependencies = [:]
+                    if (p.buildFile.name.endsWith('.gradle.kts')) {
+                      ['implementation', 'api', 'compileOnlyApi', 'compileOnly', 'runtimeOnly',
+                       'testImplementation', 'testCompileOnly', 'testRuntimeOnly'].each { configuration ->
+                        def dependencies = p.configurations.findByName(configuration)?.dependencies
+                          ?.withType(ProjectDependency)?.take(257)
+                        if (dependencies && dependencies.size() <= 256) {
+                          def paths = dependencies.collect { dependency ->
+                            dependency.metaClass.respondsTo(dependency, 'getPath') ?
+                              dependency.path : dependency.dependencyProject.path
+                          }
+                          if (paths.every { it instanceof String && it.length() <= 512 &&
+                              it ==~ /:[A-Za-z0-9][A-Za-z0-9._-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)*/ }) {
+                            projectDependencies[configuration] = paths.unique().sort()
+                          }
+                        }
+                      }
+                    }
                     [id:p.path, buildTreeProjectPath:p.buildTreePath, name:p.name, root:p.projectDir.absolutePath,
-                     buildFile:p.buildFile.absolutePath, artifact:jar?.archiveFile?.get()?.asFile?.absolutePath,
+                     buildFile:p.buildFile.absolutePath, declaredProjectDependencies:projectDependencies, artifact:jar?.archiveFile?.get()?.asFile?.absolutePath,
                      sets:sets.collect { s ->
                        def compiler = p.tasks.named(s.compileJavaTaskName, JavaCompile).get()
                        def compilerArguments = []
@@ -968,8 +987,14 @@ private object GradleJavaModelProjection {
                     "gradle.buildPath" to build.text("buildPath"),
                     "gradle.buildTreeProjectPath" to module.text("buildTreeProjectPath"),
                     "gradle.mainArtifact" to (module["artifact"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content?.let { relative(it).toString() }.orEmpty()),
-                ) + kotlinBuildScripts[moduleId]?.let {
-                    mapOf("gradle.kotlinBuildScript" to ProtocolPath.serialize(it))
+                ) + kotlinBuildScripts[moduleId]?.let { script ->
+                    buildMap {
+                        put("gradle.kotlinBuildScript", ProtocolPath.serialize(script))
+                        (module["declaredProjectDependencies"] as? JsonObject).orEmpty().forEach { (configuration, paths) ->
+                            val rows = paths.jsonArray.map { it.jsonPrimitive.content }
+                            put("gradle.declaredProjectDependency.$configuration", rows.joinToString("\n"))
+                        }
+                    }
                 }.orEmpty())
         }
         fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

@@ -691,6 +691,18 @@ saved file captured in the current snapshot. The field is absent for
 Groovy and unevaluated modules, and where the saved path or its owner
 cannot be established uniquely. Reading the context does not evaluate Gradle.
 
+Clients that also discover `gradleKotlinBuildScriptDependencies` can set
+`includeGradleKotlinBuildScriptDependencies: true` together with script
+ownership. A script can then include `projectDependencies` rows with a
+`configuration`, `targetModuleId` and an end-exclusive UTF-16 `range`
+covering the literal Gradle project path. The destination is the target
+module's own `gradleKotlinBuildScript` in the same response. The route
+requires an explicit standard Kotlin dependency declaration, a matching
+evaluated project dependency in that configuration, and a resolved edge
+to a module in the same Gradle build. Computed expressions, scripts whose
+declarations cannot be qualified, and targets without a verified Kotlin
+build script contribute no locations. Both files use the saved context.
+
 Standalone Kotlin scripts
 
 Discover `kotlin.script.query` with `standaloneSavedDiagnostics` or

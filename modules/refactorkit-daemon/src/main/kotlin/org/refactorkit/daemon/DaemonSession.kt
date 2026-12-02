@@ -3631,6 +3631,15 @@ class DaemonSession(
             else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS,
                 "includeGradleKotlinBuildScripts must be a boolean")
         }
+        val includeGradleKotlinBuildScriptDependencies = supportsGradleKotlinSourceOwnership &&
+            when (p["includeGradleKotlinBuildScriptDependencies"]) {
+                null, JsonPrimitive(false) -> false
+                JsonPrimitive(true) -> true
+                else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS,
+                    "includeGradleKotlinBuildScriptDependencies must be a boolean")
+            }
+        if (includeGradleKotlinBuildScriptDependencies && !includeGradleKotlinBuildScripts)
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Build script dependencies require build script ownership")
         val request = try {
             val fields = setOf("expectedSnapshotHash", "sdkHome", "providerId", "moduleId", "sourceSetId", "sourceSetKind",
                 "sourceRelativePath", "symbol", "expectedContextHash", "requiredFacts")
@@ -3639,7 +3648,8 @@ class DaemonSession(
                 contextFields + "includeGradleBuildTreeProjectPaths"
             } else contextFields
             val supportedFields = if (supportsGradleKotlinSourceOwnership) {
-                acceptedFields + setOf("includeGradleKotlinSourceOwnership", "includeGradleKotlinBuildScripts")
+                acceptedFields + setOf("includeGradleKotlinSourceOwnership", "includeGradleKotlinBuildScripts",
+                    "includeGradleKotlinBuildScriptDependencies")
             } else acceptedFields
             require(p.keys.all { it in supportedFields }) {
                 if (aggregate) "project.context.aggregate contains unsupported parameters"
@@ -3737,7 +3747,8 @@ class DaemonSession(
         val withOwnership = if (includeGradleKotlinSourceOwnership) {
             withGradleKotlinSourceOwnership(encoded.jsonObject, response.view)
         } else encoded
-        return if (includeGradleKotlinBuildScripts) withGradleKotlinBuildScripts(withOwnership.jsonObject, response.view)
+        return if (includeGradleKotlinBuildScripts)
+            withGradleKotlinBuildScripts(withOwnership.jsonObject, response.view, includeGradleKotlinBuildScriptDependencies)
         else withOwnership
     }
 
@@ -6893,7 +6904,7 @@ class DaemonSession(
                 "project.context.v7", "experimental", true, false,
                 mapOf("typedSchemaV7" to true, "providerQualifiedSourceAssociation" to true,
                     "gradleBuildTreeProjectPath" to true, "gradleKotlinSourceOwnership" to true,
-                    "gradleKotlinBuildScripts" to true,
+                    "gradleKotlinBuildScripts" to true, "gradleKotlinBuildScriptDependencies" to true,
                     "sourceSetKindSelection" to true, "mavenFailsafeExecutionMetadata" to true,
                     "mavenTestJvmSettings" to true, "testJvmSettingsAreSourceSetBound" to true,
                     "explicitOriginsOnly" to true,
@@ -6911,7 +6922,7 @@ class DaemonSession(
                 "project.context.aggregate", "experimental", true, false,
                 mapOf("typedSchemaV3" to true, "aggregateGradleCompositeBuildIdentity" to true,
                     "gradleBuildTreeProjectPath" to true, "gradleKotlinSourceOwnership" to true,
-                    "gradleKotlinBuildScripts" to true,
+                    "gradleKotlinBuildScripts" to true, "gradleKotlinBuildScriptDependencies" to true,
                     "requiresExplicitGradleSync" to true, "snapshotBound" to true, "readOnly" to true),
             ),
             DaemonMethodCapability(
@@ -7520,9 +7531,11 @@ class DaemonSession(
 private fun withGradleKotlinBuildScripts(
     context: JsonObject,
     view: org.refactorkit.java.JavaProjectContextView,
+    includeDependencies: Boolean,
 ): JsonObject {
-    val scripts = view.buildModels.singleOrNull { it.providerId == "gradle-effective-v1" }
-        ?.modules.orEmpty().mapNotNull { module ->
+    val model = view.buildModels.singleOrNull { it.providerId == "gradle-effective-v1" } ?: return context
+    val owners = model.modules.associateBy { it.id }
+    val scripts = model.modules.mapNotNull { module ->
             module.attributes["gradle.kotlinBuildScript"]?.let { module.id to it }
         }.toMap()
     if (scripts.isEmpty()) return context
@@ -7539,6 +7552,27 @@ private fun withGradleKotlinBuildScripts(
         JsonObject(module + ("gradleKotlinBuildScript" to buildJsonObject {
             put("path", path)
             put("contentSha256", digest)
+            if (includeDependencies) {
+                val owner = owners.getValue(module.getValue("id").jsonPrimitive.content)
+                val dependencies = org.refactorkit.java.GradleKotlinBuildScriptNavigation.dependencies(model, owner, source)
+                    .filter { dependency -> scripts[dependency.targetModuleId] in tracked }
+                if (dependencies.isNotEmpty()) put("projectDependencies", buildJsonArray {
+                    dependencies.forEach { dependency -> add(buildJsonObject {
+                        put("configuration", dependency.configuration)
+                        put("targetModuleId", dependency.targetModuleId)
+                        put("range", buildJsonObject {
+                            put("start", buildJsonObject {
+                                put("line", dependency.range.start.line)
+                                put("character", dependency.range.start.character)
+                            })
+                            put("end", buildJsonObject {
+                                put("line", dependency.range.end.line)
+                                put("character", dependency.range.end.character)
+                            })
+                        })
+                    }) }
+                })
+            }
         }))
     }
     return JsonObject(context + ("modules" to JsonArray(modules)))
