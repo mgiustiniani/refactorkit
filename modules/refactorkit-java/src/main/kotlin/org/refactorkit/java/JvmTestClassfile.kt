@@ -41,6 +41,9 @@ object JvmTestClassfile {
         "Lorg/junit/jupiter/api/Tag;", "Lorg/junit/jupiter/api/Tags;",
     )
 
+    fun supportsValueSourceDescriptor(descriptor: String): Boolean =
+        valueSources.values.any { (valueDescriptor, _) -> valueDescriptor == descriptor }
+
     fun testFramework(bytes: ByteArray, binaryName: String, methodName: String, descriptor: String): Framework? {
         val reader = ToolFactory.createDefaultClassFileReader(
             ByteArrayInputStream(bytes), IClassFileReader.ALL_BUT_METHOD_BODIES,

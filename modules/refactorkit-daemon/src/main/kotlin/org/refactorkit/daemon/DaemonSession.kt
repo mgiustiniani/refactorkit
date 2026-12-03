@@ -6149,6 +6149,12 @@ class DaemonSession(
             put("range", rangeToJson(value.source.range))
             put("contentSha256", value.contentSha256)
         }
+        fun testIdentity(identity: KotlinSavedTestSource.Identity, framework: String) = buildJsonObject {
+            put("className", identity.className)
+            put("methodName", requireNotNull(identity.methodName))
+            put("methodDescriptor", requireNotNull(identity.methodDescriptor))
+            put("framework", framework)
+        }
         return buildJsonObject {
             put("schemaVersion", 1); put("requestId", requestId); put("status", "ready")
             put("snapshotHash", result.context.snapshot.hash); put("contextHash", result.context.view.contextHash)
@@ -6157,16 +6163,12 @@ class DaemonSession(
                 is KotlinSavedTestSource.Result.Found -> {
                     put("classLocation", location(evidence.classLocation))
                     evidence.methodLocation?.let { put("methodLocation", location(it)) }
+                    evidence.verifiedValueSource?.let { put("testIdentity", testIdentity(it, "junit-jupiter")) }
                 }
                 is KotlinSavedTestSource.TargetResult.Found -> {
                     put("classLocation", location(evidence.classLocation))
                     put("methodLocation", location(evidence.methodLocation))
-                    put("testIdentity", buildJsonObject {
-                        put("className", evidence.identity.className)
-                        put("methodName", requireNotNull(evidence.identity.methodName))
-                        put("methodDescriptor", requireNotNull(evidence.identity.methodDescriptor))
-                        put("framework", evidence.framework.wireName)
-                    })
+                    put("testIdentity", testIdentity(evidence.identity, evidence.framework.wireName))
                 }
                 else -> error("A Kotlin test source lookup must return a verified declaration")
             }
@@ -7346,6 +7348,7 @@ class DaemonSession(
                     KotlinSavedTestSource.JUPITER_CURSOR_FEATURE to true,
                     KotlinSavedTestSource.MIXED_CURSOR_FEATURE to true,
                     KotlinSavedTestSource.VALUE_SOURCE_CURSOR_FEATURE to true,
+                    KotlinSavedTestSource.VALUE_SOURCE_IDENTITY_FEATURE to true,
                     KotlinSavedTestSource.JAVA_TEST_OUTPUTS_FEATURE to true,
                     KotlinSavedTestSource.KOTLIN_TEST_DEPENDENCY_FEATURE to true, KotlinSavedTestSource.RECIPROCAL_TEST_FEATURE to true,
                     "exactUtf16Range" to true, "contentSha256" to true),

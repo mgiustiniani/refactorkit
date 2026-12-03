@@ -3607,7 +3607,11 @@ parameter exactly. Supported types are the eight JVM primitive types and
 `String`. The result includes the actual void-returning method descriptor and
 `framework: "junit-jupiter"`. Consumers select the method by its JVM name so
 the test runner executes every invocation of that method. This feature covers
-cursor lookup. Report navigation still requires an ordinary `()V` method.
+cursor lookup. With `savedJvmJupiterValueSourceTestIdentity`, callers can
+also submit the exact `className`, `methodName`, and nonzero-argument
+`methodDescriptor` for the same supported `@ValueSource` declaration.
+RefactorKit verifies the descriptor and annotations in the owning test source
+set before returning the same class and method locations.
 Disabled and repeated tests, other argument sources, custom conversion and
 custom extensions are outside the cursor capabilities.
 

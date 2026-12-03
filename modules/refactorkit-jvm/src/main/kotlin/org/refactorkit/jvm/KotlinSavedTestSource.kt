@@ -5,6 +5,7 @@ import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourcePosition
+import org.refactorkit.core.SourceFile
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.owningBuildSourceRoots
 import org.refactorkit.java.JavaBoundContext
@@ -23,6 +24,7 @@ object KotlinSavedTestSource {
     const val JUPITER_CURSOR_FEATURE = "savedJvmJupiterTestAtCursor"
     const val MIXED_CURSOR_FEATURE = "savedMixedJvmTestAtCursor"
     const val VALUE_SOURCE_CURSOR_FEATURE = "savedJvmJupiterValueSourceTestAtCursor"
+    const val VALUE_SOURCE_IDENTITY_FEATURE = "savedJvmJupiterValueSourceTestIdentity"
     const val JAVA_TEST_OUTPUTS_FEATURE = "mixedJavaTestOutputs"
     const val KOTLIN_TEST_DEPENDENCY_FEATURE = "javaCallsKotlinTestOutputs"
     const val RECIPROCAL_TEST_FEATURE = "reciprocalJavaKotlinTestOutputs"
@@ -41,7 +43,9 @@ object KotlinSavedTestSource {
     sealed interface LookupResult
 
     sealed interface Result : LookupResult {
-        data class Found(val classLocation: Location, val methodLocation: Location?) : Result
+        data class Found(
+            val classLocation: Location, val methodLocation: Location?, val verifiedValueSource: Identity? = null,
+        ) : Result
         data class Refused(val code: String, val message: String) : Result
     }
 
@@ -54,10 +58,11 @@ object KotlinSavedTestSource {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
     ): Result {
+        val parameterized = identity.methodDescriptor?.let(JvmTestClassfile::supportsValueSourceDescriptor) == true
         if (!qualifiedClass.matches(identity.className) || identity.methodName?.let(ordinaryMethod::matches) == false ||
-            (identity.methodDescriptor != null && (identity.methodName == null || identity.methodDescriptor != "()V"))
+            (identity.methodDescriptor != null && (identity.methodName == null || (identity.methodDescriptor != "()V" && !parameterized)))
         ) return Result.Refused("kotlin.testSourceIdentityUnsupported",
-            "Use a package-qualified top-level JVM class and an ordinary zero-argument void method")
+            "Use a package-qualified top-level JVM class and a supported test method descriptor")
         val snapshot = context.snapshot
         val scope = snapshot.files.filter { source ->
             if (source.languageId != "kotlin" || !source.path.toString().endsWith(".kt")) return@filter false
@@ -66,18 +71,46 @@ object KotlinSavedTestSource {
         val anchor = scope.keys.minOrNull() ?: return Result.Refused(
             "kotlin.testSourceOwnerUnavailable", "The selected provider, module and source set have no qualified Kotlin TEST sources",
         )
+        if (parameterized) {
+            var match: Result? = null
+            val analysis = MixedKotlinReadService.analyzeSavedTestWithClassfiles(
+                context, anchor, toolchain, cancellation,
+            ) { output, compiled ->
+                if (!cancellation.isCancellationRequested()) {
+                    val found = findDeclaration(compiled, scope, identity)
+                    match = if (found is Result.Found) {
+                        val framework = testFramework(
+                            output, identity.className, checkNotNull(identity.methodName), checkNotNull(identity.methodDescriptor),
+                        )
+                        if (framework == JvmTestClassfile.Framework.JUNIT_JUPITER) {
+                            found.copy(verifiedValueSource = identity)
+                        } else unavailable()
+                    } else found
+                }
+            }
+            if (analysis is MixedKotlinReadResult.Refused) return Result.Refused(analysis.code, analysis.message)
+            return match ?: unavailable()
+        }
         val analysis = MixedKotlinReadService.analyze(context, anchor, toolchain, cancellation, allowVerifiedJavaTestOutputs = true)
         if (analysis is MixedKotlinReadResult.Refused) return Result.Refused(analysis.code, analysis.message)
         val compiler = (analysis as MixedKotlinReadResult.Available).compiler
-        val index = when (compiler) {
-            is KotlinCompilerDiagnosticsResult.Available -> compiler.symbols ?: return unavailable()
-            is KotlinCompilerDiagnosticsResult.Refused -> return Result.Refused(
+        return when (compiler) {
+            is KotlinCompilerDiagnosticsResult.Available -> findDeclaration(compiler, scope, identity)
+            is KotlinCompilerDiagnosticsResult.Refused -> Result.Refused(
                 compiler.reason.code ?: "kotlin.testSourceUnavailable", compiler.reason.message,
             )
-            is KotlinCompilerDiagnosticsResult.Error -> return Result.Refused(
+            is KotlinCompilerDiagnosticsResult.Error -> Result.Refused(
                 compiler.failure.code ?: "kotlin.testSourceUnavailable", compiler.failure.message,
             )
         }
+    }
+
+    private fun findDeclaration(
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        scope: Map<Path, SourceFile>,
+        identity: Identity,
+    ): Result {
+        val index = compiler.symbols ?: return unavailable()
         val declarations = compiler.declarations
         val classes = index.symbols.filter { symbol ->
             declarations[symbol.id]?.jvmIdentity == identity.className
@@ -103,7 +136,7 @@ object KotlinSavedTestSource {
         )
         val method = candidates.singleOrNull() ?: return unavailable()
         val proof = declarations.getValue(method.id)
-        if (method.location.path != source.path || proof.jvmDescriptor != "()V" ||
+        if (method.location.path != source.path || proof.jvmDescriptor != (identity.methodDescriptor ?: "()V") ||
             proof.hasJvmNameEffect || proof.hasExtensionReceiver || proof.isSuspendFunction
         ) return unavailable()
         return Result.Found(classLocation, Location(method.location, digest))
@@ -187,12 +220,17 @@ object KotlinSavedTestSource {
             it.kind == Symbol.Kind.CLASS && declarations[it.id]?.jvmIdentity == binaryName &&
                 declarations[it.id]?.isTopLevelDeclaration == true && it.location.path == selection.path
         } ?: return null
-        val binary = output.resolve(binaryName.replace('.', '/') + ".class")
-        if (!Files.isRegularFile(binary) || Files.size(binary) > 1024 * 1024) return null
-        val framework = JvmTestClassfile.testFramework(Files.readAllBytes(binary), binaryName, methodName, proof.jvmDescriptor)
-            ?: return null
+        val framework = testFramework(output, binaryName, methodName, proof.jvmDescriptor) ?: return null
         val identity = Identity(selection.providerId, selection.moduleId, selection.sourceSetId, binaryName, methodName, proof.jvmDescriptor)
         return TargetResult.Found(identity, framework, Location(owner.location, digest), Location(method.location, digest))
+    }
+
+    private fun testFramework(
+        output: Path, binaryName: String, methodName: String, descriptor: String,
+    ): JvmTestClassfile.Framework? {
+        val binary = output.resolve(binaryName.replace('.', '/') + ".class")
+        if (!Files.isRegularFile(binary) || Files.size(binary) > 1024 * 1024) return null
+        return JvmTestClassfile.testFramework(Files.readAllBytes(binary), binaryName, methodName, descriptor)
     }
 
     private fun ownsTestSource(
