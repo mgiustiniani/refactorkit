@@ -63,9 +63,10 @@ public final class KotlinCompilerBridgeMain {
                     symbolPayload = renderSymbols(
                         symbols,
                         KotlinCompilerSymbolExtractor.verifiedJvmStaticBridgeOwners(symbols, inputs.outputDirectory),
-                        KotlinCompilerUsageExtractor.extract(
-                            inputs.sources, inputs.jdkHome, inputs.classpath, inputs.jvmTarget, inputs.friendPath, symbols
-                        )
+                        Boolean.getBoolean("refactorkit.kotlin.captureDeclarationsOnly") ? null :
+                            KotlinCompilerUsageExtractor.extract(
+                                inputs.sources, inputs.jdkHome, inputs.classpath, inputs.jvmTarget, inputs.friendPath, symbols
+                            )
                     );
                 } catch (KotlinCompilerSymbolExtractor.SymbolExtractionException failure) {
                     symbolPayload = "\"symbolsComplete\":false,\"symbolFailure\":\"" + escape(failure.getMessage()) + "\"";
@@ -271,7 +272,9 @@ public final class KotlinCompilerBridgeMain {
             if (bridgeOwner != null) json.append(",\"jvmStaticBridgeOwner\":\"").append(escape(bridgeOwner)).append('"');
             json.append('}');
         }
-        json.append("],\"usagesComplete\":true,\"usages\":");
+        json.append(']');
+        if (proof == null) return json.append(",\"usagesComplete\":false").toString();
+        json.append(",\"usagesComplete\":true,\"usages\":");
         renderUsages(json, proof.usages);
         renderSourceRanges(json, "ordinaryComments", proof.ordinaryComments);
         renderSourceRanges(json, "importDirectives", proof.importDirectives);

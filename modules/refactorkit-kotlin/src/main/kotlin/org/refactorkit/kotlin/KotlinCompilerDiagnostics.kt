@@ -436,6 +436,15 @@ class KotlinCompilerDiagnostics private constructor(
         consumer: (Path, KotlinCompilerDiagnosticsResult.Available) -> Unit,
     ): KotlinCompilerDiagnosticsResult = analyzeInternal(snapshot, additionalClasspath, null, compiledSymbolsConsumer = consumer)
 
+    /** Supplies compiled declarations without requesting a reference catalogue for the source set. */
+    fun analyzeWithCompiledDeclarations(
+        snapshot: ProjectSnapshot,
+        additionalClasspath: List<Path>,
+        consumer: (Path, KotlinCompilerDiagnosticsResult.Available) -> Unit,
+    ): KotlinCompilerDiagnosticsResult =
+        KotlinCompilerDiagnostics(toolchain, execution.copy(captureDeclarationsOnly = true))
+            .analyzeWithCompiledSymbolOutput(snapshot, additionalClasspath, consumer)
+
     /** Include K2 diagnostic identifiers when checking an independent compilation stage. */
     fun analyzeWithNamedDiagnosticsAndCompiledOutput(
         snapshot: ProjectSnapshot,
@@ -769,6 +778,7 @@ class KotlinCompilerDiagnostics private constructor(
                     }
                 }
             }
+            if (execution.captureDeclarationsOnly) add("-Drefactorkit.kotlin.captureDeclarationsOnly=true")
             if (execution.captureImportBindings) add("-Drefactorkit.kotlin.captureImportBindings=true")
             if (execution.captureBinaryCallableReferences) add("-Drefactorkit.kotlin.captureBinaryCallableReferences=true")
             if (execution.captureOrdinaryCommentRanges) add("-Drefactorkit.kotlin.ordinaryCommentRanges=true")
@@ -1763,6 +1773,23 @@ class KotlinCompilerDiagnostics private constructor(
         identityIds: Map<String, SymbolId>,
         offsetMappers: MutableMap<Path, CompilerOffsetMapper>,
     ): ParsedUsageEvidence {
+        if (execution.captureDeclarationsOnly) {
+            if (payload.boolean("usagesComplete") != false || "usages" in payload) {
+                throw SymbolPayloadException("kotlin.compilerUsageEnvelopeInvalid")
+            }
+            return ParsedUsageEvidence(
+                internal = emptyList(),
+                externalTypes = emptyList(),
+                externalCallables = emptyList(),
+                externalFields = emptyList(),
+                initializerExpressions = emptyList(),
+                pureIntExpressions = emptyList(),
+                parameterReorderCalls = emptyMap(),
+                typeInheritance = emptyList(),
+                callSites = emptyList(),
+                callableReferences = null,
+            )
+        }
         if (payload.boolean("usagesComplete") != true) {
             throw SymbolPayloadException("kotlin.compilerUsageEnvelopeInvalid")
         }
@@ -2480,6 +2507,7 @@ class KotlinCompilerDiagnostics private constructor(
         val propertyNavigation: Boolean = false,
         val captureOrdinaryCommentRanges: Boolean = false,
         val captureBinaryCallableReferences: Boolean = false,
+        val captureDeclarationsOnly: Boolean = false,
         val cancellation: SemanticCancellationToken? = null,
     ) {
         init {

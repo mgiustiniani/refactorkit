@@ -3586,8 +3586,9 @@ Omit `className`, `methodName`, and `methodDescriptor` in this mode.
 
 A ready response includes both locations and
 `testIdentity: {className, methodName, methodDescriptor: "()V", framework: "junit4"}`.
-RefactorKit verifies the method and its runtime annotation in temporary Kotlin
-compiler output. The selection covers public, ordinary JUnit 4 methods in
+RefactorKit verifies the method declaration and its runtime annotation against
+the same temporary Kotlin compiler output. Test selection requires successful
+compilation and does not depend on the catalogue of references in method bodies. The selection covers public, ordinary JUnit 4 methods in
 public top-level classes with a public no-argument constructor. It excludes
 overloads, ignored tests, and custom runners. The lookup never runs the method. Consumers submit the verified
 identity to their own test runner.

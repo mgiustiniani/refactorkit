@@ -1167,7 +1167,7 @@ internal object KotlinDownstreamPublicTypeRename {
             confirmOutput: (Path) -> Boolean = { true },
         ): KotlinCompilerDiagnosticsResult {
             if (classfileConsumer != null) {
-                return compiler.analyzeWithCompiledSymbolOutput(view, listOf(jar)) { output, compiled ->
+                return compiler.analyzeWithCompiledDeclarations(view, listOf(jar)) { output, compiled ->
                     if (confirmOutput(output) && !cancellation.isCancellationRequested()) {
                         val competingOwners = mainClasses + jarClasses(jar)
                         collision = competingOwners.any { owner -> Files.exists(output.resolve(owner.replace('.', '/') + ".class")) }

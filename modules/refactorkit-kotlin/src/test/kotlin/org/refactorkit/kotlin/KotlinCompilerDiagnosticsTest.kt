@@ -63,6 +63,33 @@ class KotlinCompilerDiagnosticsTest {
     }
 
     @Test
+    fun compiledDeclarationsRemainAvailableWhenExternalEnumReferencesCannotBeReported() {
+        val root = project("class Target { fun selected(): java.util.concurrent.TimeUnit = java.util.concurrent.TimeUnit.SECONDS }\n")
+        val toolchain = toolchain(root)
+        val snapshot = KotlinJvmBuildModelIntegration.attach(JavaProjectScanner().scan(root), toolchain)
+        val compiler = KotlinCompilerDiagnostics(toolchain)
+        val full = assertIs<KotlinCompilerDiagnosticsResult.Available>(compiler.analyze(snapshot))
+        assertEquals("kotlin.usageExternalEnumEntryUnsupported", full.symbolFailure?.code)
+
+        var confirmed = false
+        val result = compiler.analyzeWithCompiledDeclarations(snapshot, emptyList()) { output, compiled ->
+            val selected = assertNotNull(compiled.symbols).symbols.single { it.name == "selected" }
+            val declaration = compiled.declarations.getValue(selected.id)
+            assertEquals("fixture.Target", declaration.jvmOwner)
+            assertEquals("()Ljava/util/concurrent/TimeUnit;", declaration.jvmDescriptor)
+            assertTrue(Files.isRegularFile(output.resolve("fixture/Target.class")))
+            confirmed = true
+        }
+
+        val compiled = assertIs<KotlinCompilerDiagnosticsResult.Available>(result)
+        assertTrue(confirmed)
+        assertNull(compiled.symbolFailure)
+        assertTrue(compiled.usages.isEmpty())
+        assertTrue(compiled.externalCallableUsages.isEmpty())
+        assertTrue(Files.notExists(root.resolve("target")))
+    }
+
+    @Test
     fun successfulK2CompilationReturnsDurableJvmTypeSymbolsWithExactPsiRanges() {
         val declarations = """
             /*😀*/ class Holder {

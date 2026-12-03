@@ -421,7 +421,7 @@ internal object KotlinTestSourceReads {
                     result
                 }
                 kotlinProof != null -> kotlinProof.compiler
-                classfileConsumer != null -> testCompiler.analyzeWithCompiledSymbolOutput(
+                classfileConsumer != null -> testCompiler.analyzeWithCompiledDeclarations(
                     projected, image.classpath, classfileConsumer,
                 )
                 else -> compileTest(testCompiler, projected, image.classpath + listOfNotNull(javaTestImage?.jar), captureImportScope)
