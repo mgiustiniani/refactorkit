@@ -16,7 +16,8 @@ import org.junit.platform.suite.api.Suite
     value = "@REQ-DAEMON-REQUEST-ISOLATION-001#non-fatal-handler-errors-receive-a-response-and-do-not-kill-the-daemon-worker or " +
         "@REQ-DAEMON-REQUEST-ISOLATION-001#snapshot-reads-overlap-and-drain-before-control or " +
         "@REQ-DAEMON-REQUEST-ISOLATION-001#parallel-java-signature-help-preserves-editor-authority or " +
-        "@REQ-DAEMON-REQUEST-ISOLATION-001#cancellation-cannot-overtake-a-committed-lifecycle",
+        "@REQ-DAEMON-REQUEST-ISOLATION-001#cancellation-cannot-overtake-a-committed-lifecycle or " +
+        "@REQ-DAEMON-REQUEST-ISOLATION-001#cancelled-typescript-start-does-not-publish-a-lease",
 )
 @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "org.refactorkit.daemon.requestisolation")
 @ConfigurationParameter(

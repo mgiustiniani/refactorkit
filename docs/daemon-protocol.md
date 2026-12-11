@@ -4337,6 +4337,21 @@ ranges or unsafe paths publish no partial provider partition. A request timeout
 or protocol failure stops the worker and refuses startup/restart rather than
 issuing a dead semantic lease.
 
+When `server.capabilities` advertises `cancellableIndexStart` on
+`typescript.semantic.start`, the daemon also accepts the opt-in parameters
+`"cancellableIndex": true` and a nonblank, bounded string `requestId`.
+Send `intelligence.cancel` with that request ID to cancel the staged start.
+Cancellation accepted before publication returns JSON-RPC `-32800`; the
+staged provider is closed and no lease or index contribution is published.
+Once publication commits, cancellation is no longer accepted and the normal
+start response is retained. A cleanup failure is reported as an error rather
+than disguised as successful cancellation. The scheduler requires the request
+ID to be unique among pending cancellable requests. A direct session invocation
+of this opt-in requires a commit-aware scheduler token. Existing starts without
+the flag retain their behavior. Bootstrap and synchronous I/O remain cooperative,
+with no hard end-to-end cancellation deadline. This capability does not apply
+to restart or advertise an MCP cancellation contract.
+
 If that process crashes, `typescript.semantic.restart` is the only restart path:
 it requires the original snapshot, preserves provenance, rotates the lease and
 refreshes the provider partition under the same bounds. `typescript.semantic.stop`

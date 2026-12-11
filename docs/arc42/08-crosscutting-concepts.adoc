@@ -1458,8 +1458,8 @@ pairs retained their own types. The receipt and logs are under
 On the host and toolchains identified below, two alternating six-query runs
 over 12 TypeScript files measured first-query times of 293/293 ms before and
 300/297 ms after; subsequent queries took 3–6 ms and 4–7 ms respectively.
-These small samples do not establish a general performance change. The
-At that qualification the TypeScript client and daemon lifecycle had not yet
+These small samples do not establish a general performance change. At that
+qualification the TypeScript client and daemon lifecycle had not yet
 been migrated to this overload; cancellation remains cooperative and
 synchronous transport writes and cleanup do not have a hard end-to-end deadline.
 
@@ -1490,8 +1490,10 @@ On the host and toolchains identified below, two alternating six-query runs
 through the TypeScript semantic adapter over 12 files measured first-query
 times of 311/325 ms before and 312/303 ms after; subsequent queries took
 77–79 ms and 77–81 ms respectively. These small samples do not establish a
-general performance change. The daemon start and restart lifecycle does not yet
-propagate this token; no daemon capability is advertised for it.
+general performance change. At this qualification the daemon lifecycle did not
+yet propagate the token. The later opt-in daemon start and its limits are
+recorded under link:#parallel-saved-index-reads[concurrency and cancellation];
+restart remains unchanged.
 
 An exploratory source-only JDT LS 1.62.0 probe used the packaged generic
 adapter, a Java 25 server JVM and a temporary shadow workspace with build
@@ -1807,8 +1809,8 @@ under `.refactorkit/runs/strategic-realignment/` with the
 qualifies an internal atomic arbitration primitive for future staged lifecycle
 operations. Cancellation accepted before the commit prevents the staged change;
 after the commit the scheduler refuses cancellation and preserves the successful
-response. Existing requests do not invoke the commit gate, and no lifecycle
-endpoint is made cancellable by this change. The two controlled scheduler cases
+response. That primitive alone did not make a lifecycle endpoint cancellable.
+The two controlled scheduler cases
 failed on the preceding runtime and passed on Linux archive
 `6adfd6ddeb1050520bfc82db8c0f8f4a05439834ceb627ba25ac139e08cbf294`,
 alongside the existing error isolation, parallel read and Java signature Stories,
@@ -1820,6 +1822,31 @@ On the Linux host and JDK identified above, two alternating 101-query serial
 saved-index runs over one Java file measured warm median/p95 round trips of
 0.240/0.509 and 0.220/0.491 ms before, versus 0.215/0.523 and 0.231/0.531 ms
 after. These small stdio samples do not establish a general performance change.
+
+`REQ-DAEMON-REQUEST-ISOLATION-001#cancelled-typescript-start-does-not-publish-a-lease`
+qualifies opt-in cancellation of the daemon's staged TypeScript or JavaScript
+start. The projection precedes publication of the provider, lease and index;
+the scheduler arbitrates cancellation against that publication. Controlled
+provider tests cover cancellation during projection, a late cancellation after
+commit, unqualified projection, and injected cleanup and lease failures. They
+verify the absence of hidden state and preserve cleanup errors. The protocol
+and capability are specified in link:../daemon-protocol.md#experimental-typescriptjavascript-semantic-session[the daemon protocol].
+Linux archive `a97e9b9bb7c066157662c4db51c88d030185eb00bf53e3b35595d7c3f4fbc4e2`
+passed 200-file packaged checks, daemon/MCP queries, CLI/LSP, and real managed
+TypeScript rename, WAL and rollback. Real TypeScript and JavaScript language
+servers also passed immediate cancellation, retry and legacy startup; those
+replays do not establish which pre-commit phase received cancellation. The
+deterministic in-projection and post-commit cases use a controlled provider.
+Bootstrap and synchronous I/O do not have a hard cancellation deadline;
+restart and MCP remain outside this capability. Reports and the Story receipt
+are retained under `.refactorkit/runs/strategic-realignment/daemon-ts-start-cancel-evidence/`.
+On the Linux host and JDK identified above, two alternating startup runs over
+12 TypeScript files took 782.622/785.411 ms on the legacy baseline,
+787.315/777.596 ms on the candidate's legacy path, and 802.823/773.928 ms
+with the opt-in. Two 101-query saved-index runs measured warm median/p95 of
+0.216/0.505 and 0.196/0.499 ms before, versus 0.189/0.511 and
+0.201/0.579 ms after. These small stdio samples do not establish a general
+performance change or an end-to-end cancellation budget.
 
 Current evidence includes structured diagnostics and command outputs. No dedicated logging, metrics, tracing, telemetry, or accepted performance-budget evidence was found beyond module-specific protocol behavior.
 

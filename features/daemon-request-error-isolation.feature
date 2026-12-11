@@ -34,3 +34,10 @@ Feature: Daemon request failures preserve session liveness
       | phase  |
       | before |
       | after  |
+
+  @REQ-DAEMON-REQUEST-ISOLATION-001#cancelled-typescript-start-does-not-publish-a-lease
+  Scenario: Cancelled TypeScript start does not publish a lease
+    Given a TypeScript daemon startup paused during its index projection
+    When the opted-in startup is cancelled before its index is committed
+    Then no TypeScript lease or index is published and a later start succeeds
+    And the TypeScript workspace inputs remain unchanged

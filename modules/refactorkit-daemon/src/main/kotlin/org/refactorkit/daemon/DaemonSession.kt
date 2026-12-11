@@ -300,7 +300,7 @@ class DaemonSession(
         "workspace.watch.status" -> workspaceWatchStatus()
         "workspace.refresh" -> workspaceRefresh()
         "intelligence.query" -> intelligenceQuery(params, cancellation)
-        "typescript.semantic.start" -> typeScriptSemanticStart(params)
+        "typescript.semantic.start" -> typeScriptSemanticStart(params, cancellation)
         "typescript.semantic.restart" -> typeScriptSemanticRestart(params)
         "typescript.semantic.stop" -> typeScriptSemanticStop(params)
         "kotlin.semantic.start" -> kotlinSemanticStart(params)
@@ -6051,7 +6051,11 @@ class DaemonSession(
         languageId: String,
         semantic: TypeScriptSemanticAdapter,
         current: ProjectSnapshot,
-    ): TypeScriptIndexRefresh = when (val projection = semantic.symbolProjection(current)) {
+    ): TypeScriptIndexRefresh = publishTypeScriptIndex(languageId, current, semantic.symbolProjection(current))
+
+    private fun publishTypeScriptIndex(
+        languageId: String, current: ProjectSnapshot, projection: TypeScriptSymbolProjection,
+    ): TypeScriptIndexRefresh = when (projection) {
         is TypeScriptSymbolProjection.Available -> try {
             val updated = workspaceIndex.contribute(WorkspaceSymbolContribution(
                 providerId = typeScriptIndexProviderId(languageId),
@@ -6138,8 +6142,23 @@ class DaemonSession(
         } } ?: kotlinx.serialization.json.JsonNull)
     }
 
-    private fun typeScriptSemanticStart(params: JsonObject?): JsonElement {
+    private fun typeScriptSemanticStart(params: JsonObject?, cancellation: SemanticCancellationToken): JsonElement {
         val p = params ?: missing("params")
+        val flag = p["cancellableIndex"]
+        val primitive = flag as? JsonPrimitive
+        val cancellable = if (flag == null) false else if (primitive == null || primitive.isString) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "cancellableIndex must be a boolean")
+        } else primitive.booleanOrNull ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "cancellableIndex must be a boolean")
+        if (cancellable) {
+            val requestId = p["requestId"] as? JsonPrimitive
+            if (requestId?.isString != true || requestId.content.isBlank() ||
+                requestId.content.length > org.refactorkit.core.ProtocolLimits.MAX_DIAGNOSTICS_REQUEST_ID_CHARS) {
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Cancellable startup requestId is missing or exceeds its bound")
+            }
+        }
+        val commitToken = if (cancellable) cancellation as? DaemonLifecycleCommitToken
+            ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Cancellable startup requires scheduler authority") else null
+        if (commitToken?.isCancellationRequested() == true) throw JsonRpcException(JsonRpcErrorCodes.REQUEST_CANCELLED, "Request cancelled")
         val snap = requireSnapshot()
         val root = workspaceRoot ?: error("workspace root missing")
         val languageId = p.string("languageId") ?: "typescript"
@@ -6171,36 +6190,67 @@ class DaemonSession(
             )
         }
         val model = TypeScriptProjectModelBuilder().build(root)
+        if (commitToken?.isCancellationRequested() == true) throw JsonRpcException(JsonRpcErrorCodes.REQUEST_CANCELLED, "Request cancelled")
         val semantic = semanticAdapterFactory(languageId, toolchain, model)
         when (val started = semantic.start(snap)) {
             is TypeScriptSemanticStart.Refused -> {
                 semantic.close()
+                if (commitToken?.isCancellationRequested() == true) throw JsonRpcException(JsonRpcErrorCodes.REQUEST_CANCELLED, "Request cancelled")
                 throw JsonRpcException(
                     JsonRpcErrorCodes.INVALID_PARAMS,
                     started.diagnostics.joinToString("; ") { "${it.code}: ${it.message}" },
                 )
             }
             is TypeScriptSemanticStart.Started -> {
-                semanticAdapters[languageId] = semantic
-                val lease = semanticLeaseFactory()
-                semanticLeases[languageId] = lease
-                val indexRefresh = refreshTypeScriptIndex(languageId, semantic, snap)
-                requireTypeScriptProviderRunning(languageId, semantic, indexRefresh)
-                return buildJsonObject {
-                    put("languageId", languageId)
-                    put("status", "started")
-                    put("semanticLease", lease)
-                    put("snapshotHash", snap.hash)
-                    put("completeness", semantic.semanticCompleteness().mode.name.lowercase().replace('_', '-'))
-                    put("index", typeScriptIndexRefreshJson(indexRefresh))
-                    started.provenance?.let { provenance ->
-                        put("serverName", provenance.serverName ?: "")
-                        put("serverVersion", provenance.serverVersion ?: "")
-                        put("capabilitiesSha256", provenance.capabilitiesSha256)
-                        put("executableSha256", provenance.process.executableSha256)
-                        put("argumentsSha256", provenance.process.argumentsSha256)
-                        put("processId", provenance.process.pid)
+                val staged = if (commitToken != null) {
+                    val projection = try {
+                        semantic.symbolProjection(snap, org.refactorkit.core.ProtocolLimits.MAX_WORKSPACE_INDEX_PROVIDER_SYMBOLS, cancellation)
+                    } catch (failure: Throwable) {
+                        semantic.close()
+                        throw failure
                     }
+                    if (projection is TypeScriptSymbolProjection.Refused && !commitToken.isCancellationRequested()) {
+                        semantic.close()
+                        throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS,
+                            "${projection.diagnostic.code ?: "typescript.symbolIndexUnavailable"}: ${projection.diagnostic.message}")
+                    }
+                    if (!commitToken.tryCommitLifecycle()) {
+                        semantic.close()
+                        throw JsonRpcException(JsonRpcErrorCodes.REQUEST_CANCELLED, "Request cancelled")
+                    }
+                    projection
+                } else null
+                try {
+                    semanticAdapters[languageId] = semantic
+                    val lease = semanticLeaseFactory()
+                    semanticLeases[languageId] = lease
+                    val indexRefresh = if (staged == null) refreshTypeScriptIndex(languageId, semantic, snap)
+                        else publishTypeScriptIndex(languageId, snap, staged)
+                    requireTypeScriptProviderRunning(languageId, semantic, indexRefresh)
+                    return buildJsonObject {
+                        put("languageId", languageId)
+                        put("status", "started")
+                        put("semanticLease", lease)
+                        put("snapshotHash", snap.hash)
+                        put("completeness", semantic.semanticCompleteness().mode.name.lowercase().replace('_', '-'))
+                        put("index", typeScriptIndexRefreshJson(indexRefresh))
+                        started.provenance?.let { provenance ->
+                            put("serverName", provenance.serverName ?: "")
+                            put("serverVersion", provenance.serverVersion ?: "")
+                            put("capabilitiesSha256", provenance.capabilitiesSha256)
+                            put("executableSha256", provenance.process.executableSha256)
+                            put("argumentsSha256", provenance.process.argumentsSha256)
+                            put("processId", provenance.process.pid)
+                        }
+                    }
+                } catch (failure: Throwable) {
+                    if (commitToken != null) {
+                        semanticAdapters.remove(languageId, semantic)
+                        semanticLeases.remove(languageId)
+                        removeTypeScriptIndex(languageId)
+                        semantic.close()
+                    }
+                    throw failure
                 }
             }
         }
@@ -8167,6 +8217,7 @@ class DaemonSession(
                     "workspaceIndexContribution" to true,
                     "aggregateSymbolDeadline" to true,
                     "explicitSymbolTruncation" to true,
+                    "cancellableIndexStart" to true,
                 ),
             ),
             DaemonMethodCapability(

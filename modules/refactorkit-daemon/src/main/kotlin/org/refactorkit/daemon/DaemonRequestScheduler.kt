@@ -54,8 +54,19 @@ internal class DaemonRequestScheduler(
         check(running.get()) { "daemon request scheduler is closed" }
         val params = request.params as? JsonObject
         val query = request.method == "intelligence.query" || request.method == "kotlin.dependencySource"
-        val cancellable = query || request.method in setOf("kotlin.script.query", "kotlin.symbols", "kotlin.entryPoints")
+        val lifecycle = request.method == "typescript.semantic.start" && params?.get("cancellableIndex") == JsonPrimitive(true)
+        val cancellable = query || lifecycle || request.method in setOf("kotlin.script.query", "kotlin.symbols", "kotlin.entryPoints")
         val requestId = if (cancellable) params?.string("requestId") else null
+        if (lifecycle) {
+            val semanticId = params?.get("requestId") as? JsonPrimitive
+            if (semanticId?.isString != true || requestId.isNullOrBlank() ||
+                requestId.length > ProtocolLimits.MAX_DIAGNOSTICS_REQUEST_ID_CHARS) {
+                if (!isNotification(request)) publish(request, errorResponse(
+                    request.id, JsonRpcErrorCodes.INVALID_PARAMS, "Cancellable startup requestId is missing or exceeds its bound",
+                ))
+                return
+            }
+        }
         if (isEntryPointQuery(request)) {
             if (!DaemonResponseEncoder.validEntryPointRpcId(request.id)) {
                 if (!isNotification(request)) publish(request, errorResponse(

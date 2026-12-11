@@ -21887,6 +21887,17 @@ The completion register owns delivery detail and links here; this appendix owns
 integrated qualification status. All release/license/provenance/independent
 download gates remain open. No remote or installation mutation occurred.
 
+A later read-only CI observation of run 48803945177 at source
+`495bcd8301092e8227f5971eaa464cff06af983f` ended cancelled. Ten independent
+jobs passed. The main build job completed its build and tests, golden tests,
+architecture validation, packaging, and packaged Maven, Java diagnostics,
+TypeScript and Kotlin checks successfully, then was cancelled during packaged
+K5 move-next after approximately six hours. Kill-during-write recovery, reference
+budgets, SPDX generation and runtime upload were skipped. The separate K5
+move-next job passed, but does not replace the interrupted packaged step or the
+skipped gates. The run is not release acceptance; no reason for cancellation
+is inferred from elapsed time alone.
+
 
 [[c17-resolved-runtime-component-producer-2026-11-19]]
 === Resolved runtime components from actual Gradle identities
