@@ -1478,7 +1478,10 @@ daemon temporary directory containing spaces, the packaged Java mutation/WAL/rol
 the real TypeScript smoke also passed. The previously failing concurrent replay
 then passed 26 daemon/MCP queries and the TypeScript smoke while retaining the
 perfdata warning on stderr. Native IDE, Windows and macOS qualification remain
-open; no release promotion is inferred.
+open; the Linux-specific Story is explicitly skipped on other hosts, not
+reported as a pass. A simulated non-Linux fixture run confirmed four skipped
+cases and zero failures; it is not native host evidence. No release promotion
+is inferred.
 
 On Linux x86-64, AMD Ryzen AI MAX+ 395 and GraalVM 21.0.11, 20 alternating
 fresh-process samples measured CLI version median/p95 at 115.64/121.24 ms

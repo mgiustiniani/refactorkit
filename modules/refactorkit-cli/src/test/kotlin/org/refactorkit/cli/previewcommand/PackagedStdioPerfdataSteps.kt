@@ -12,6 +12,7 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.refactorkit.core.RefactorKitVersion
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -28,7 +29,10 @@ class PackagedStdioPerfdataSteps {
 
     @Given("the packaged {string} launcher and a controlled JVM perfdata lock")
     fun prepare(surface: String) {
-        require(System.getProperty("os.name").startsWith("Linux"))
+        val actualHost = System.getProperty("os.name")
+        val fixtureHost = System.getProperty("refactorkit.stdio.fixture.os") ?: actualHost
+        assumeTrue(actualHost.startsWith("Linux") && fixtureHost.startsWith("Linux"),
+            "Perfdata lock fixture is Linux-only; other hosts remain unqualified")
         this.surface = surface
         root = Path.of("").toAbsolutePath()
         while (!Files.isRegularFile(root.resolve("settings.gradle.kts"))) root = requireNotNull(root.parent)
