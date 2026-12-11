@@ -9389,7 +9389,12 @@ limit and refusal behavior. Independent ready response projections matched
 after excluding the hashes that depend on the temporary workspace root.
 Maven also refused same-size, timestamp-preserving changes to an isolated SDK
 and to a system-path JAR. The session responded correctly after exact
-restoration. No IDE contract changed. Native adoption is still pending.
+restoration. The IDE team qualified the native Java bridge on Maven 3.9.16
+and evaluated Gradle 8.10.2 with JDK 21. Both runs verified two CRLF overlay
+documents, the UTF-16 position after an emoji, the complete signature and
+active parameter, and the typed open-call refusal. Saved source and build
+output bytes were preserved. Interactive Monaco routing remains pending.
+JDT LS continues to supply interactive and open-call assistance.
 
 On the same Linux host, the R002-to-R003 paired replays measured five
 repeated requests per package after context acquisition and one initial

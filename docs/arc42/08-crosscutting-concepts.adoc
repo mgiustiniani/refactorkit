@@ -1274,6 +1274,44 @@ The link:appendix-requirements.adoc#JavaEditorSignatureHelp[Java Signature Help 
 
 The R003 Signature Help candidate reuses only the detached saved-source analysis after exact authority is re-established. In a separate two-source Maven queue replay, an interactive signature request followed a background request by 100 ms. Three R002 interactive round trips took 2859–2877 ms, and three R003 interactive round trips took 2116–2147 ms. The background responses arrived first in every pair. This reduction comes from less backend work in the existing worker. The queue replay remains the baseline for testing independent concurrent reads.
 
+[[parallel-saved-index-reads]]
+=== Concurrent saved-index symbol reads
+
+`REQ-DAEMON-REQUEST-ISOLATION-001#snapshot-reads-overlap-and-drain-before-control`
+qualifies the opt-in saved-index path. The coordinator admits requests and
+captures an immutable `WorkspaceIndex`; two bounded workers can compute the
+same symbol projection used by serial requests. The scheduler drains those
+workers before mutation, provider lifecycle and other serial dispatch. A
+dirty watcher causes the next admission to wait for the drain before
+refreshing. Compiler-backed, editor-overlay and semantic-lease calls remain
+on the serial path. The request selector and correlation rules belong to
+link:../daemon-protocol.md#central-workspace-index-and-intelligence-query[the daemon protocol].
+
+Linux R001 SHA-256
+`1b2dcbe4cbcc6927bfbf0fd4a9aebd3a9ef6aac390c88fa916e5fd0cf4246a1e`
+passed the focused four-step Story and six existing daemon regressions.
+The Story proves that a held background read does not block the interactive
+read, cancellation remains correlated, and a control request and its
+following read wait for the previous read to finish. Packaged replays
+verified 200 runtime files, unchanged ordinary symbol responses, out-of-order
+opt-in responses, typed scope and stale-generation refusals, and ordered
+project replacement. A separate managed Java class rename replay verified
+that saved-index responses published before Apply and Rollback, the next old
+snapshot was refused, and rollback restored the exact source bytes.
+
+On Linux x86-64, AMD Ryzen AI MAX+ 395 with 32 logical CPUs, the packaged
+JDK 21.0.11 daemon compared a background workspace-symbol query with an
+interactive document-symbol query issued 12 ms later. The fixture contained
+111 Java sources and 49,612 indexed declarations. The median interactive
+round trip for ten pairs was 23.888 ms on the serial baseline and 3.280 ms
+with parallel admission. The interactive result arrived first in zero of
+ten baseline pairs and all ten parallel pairs. These measurements cover the
+saved-index fixture, including stdio. They do not measure compiler-query
+concurrency or define a general latency budget. Native IDE adoption of the
+opt-in remains pending. Replay scripts, BDD receipt and reports are retained
+under `.refactorkit/runs/strategic-realignment/` with the
+`daemon-parallel-*` and `qualify-daemon-parallel-*` names.
+
 Current evidence includes structured diagnostics and command outputs. No dedicated logging, metrics, tracing, telemetry, or accepted performance-budget evidence was found beyond module-specific protocol behavior.
 
 Status: confirmed stable requirement; planned implementation/evidence.
