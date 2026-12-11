@@ -16,6 +16,7 @@ import org.refactorkit.core.ExternalWorkspaceEditNormalizer
 import org.refactorkit.core.FileEdit
 import org.refactorkit.core.ImmutableEditorOverlay
 import org.refactorkit.core.LanguageAdapter
+import org.refactorkit.core.SnapshotQueryAuthorityException
 import org.refactorkit.core.SnapshotSymbolQueries
 import org.refactorkit.core.LanguageAdapterDescriptor
 import org.refactorkit.core.LanguageCapability
@@ -770,15 +771,27 @@ class TypeScriptSemanticAdapter(
             edits.indices.none { left -> edits.indices.any { right -> left < right && edits[left].range.overlaps(edits[right].range) } }
     }
 
-    override fun searchSymbols(project: ProjectSnapshot, query: String): List<org.refactorkit.core.Symbol> =
-        searchWorkspaceSymbols(project, query)
+    override fun searchSymbols(project: ProjectSnapshot, query: String): List<org.refactorkit.core.Symbol> {
+        requireQuerySnapshot(project)
+        return searchWorkspaceSymbols(project, query)
+    }
 
-    override fun findSymbol(project: ProjectSnapshot, symbolId: SymbolId): org.refactorkit.core.Symbol? =
-        buildSymbols(project).symbols.singleOrNull { it.id == symbolId }
+    override fun findSymbol(project: ProjectSnapshot, symbolId: SymbolId): org.refactorkit.core.Symbol? {
+        requireQuerySnapshot(project)
+        return buildSymbols(project).symbols.singleOrNull { it.id == symbolId }
+    }
 
     override fun findReferences(project: ProjectSnapshot, symbolId: SymbolId): List<Reference> {
+        requireQuerySnapshot(project)
         buildSymbols(project)
         return findReferences(symbolId)
+    }
+
+    private fun requireQuerySnapshot(project: ProjectSnapshot) {
+        if (!active(project)) throw SnapshotQueryAuthorityException(
+            "typescript.snapshotQueryStale",
+            "The snapshot query does not match the active TypeScript semantic session",
+        )
     }
 
     fun searchWorkspaceSymbols(project: ProjectSnapshot, query: String): List<org.refactorkit.core.Symbol> =
@@ -1115,8 +1128,11 @@ class TypeScriptSemanticAdapter(
         client.close()
     }
 
-    private fun active(snapshot: ProjectSnapshot): Boolean =
-        activeSnapshot?.hash == snapshot.hash && client.isRunning
+    private fun active(snapshot: ProjectSnapshot): Boolean {
+        val current = activeSnapshot ?: return false
+        return current.hash == snapshot.hash && client.isRunning &&
+            current.workspace.root.toAbsolutePath().normalize() == snapshot.workspace.root.toAbsolutePath().normalize()
+    }
 
     private fun semanticScopeCompatible(snapshot: ProjectSnapshot): Boolean {
         val active = activeSnapshot ?: return false

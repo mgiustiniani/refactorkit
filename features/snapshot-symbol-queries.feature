@@ -40,3 +40,14 @@ Feature: Saved snapshot symbol queries preserve language authority
     Given a Java snapshot and a registry with separately admitted symbol reads
     When each admitted provider receives a different symbol operation
     Then it refuses the mismatched call and its declared operation remains available
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  Scenario Outline: TypeScript snapshot queries reject stale and foreign authority
+    Given a real "<language>" semantic session with a saved symbol and reference
+    When snapshot queries use changed content or a different workspace with the same hash
+    Then the provider refuses every query and continues to resolve the original snapshot
+
+    Examples:
+      | language   |
+      | typescript |
+      | javascript |

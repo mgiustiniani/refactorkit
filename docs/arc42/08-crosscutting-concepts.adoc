@@ -1197,6 +1197,27 @@ change. RED/GREEN records, replay inputs and timing are under
 The protocol payloads and qualified providers are unchanged. GUI
 qualification is N/A for this internal dispatch guard.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#typescript-snapshot-queries-reject-stale-and-foreign-authority`
+qualifies TypeScript and JavaScript snapshot-scoped symbol search, definition
+and references against both the active snapshot hash and the normalized
+workspace root. Snapshot hashes alone may match across independent workspaces.
+A stopped session or a different snapshot is refused with the additive
+`SnapshotQueryAuthorityException` and `typescript.snapshotQueryStale` code;
+daemon symbol calls map it to JSON-RPC `-32002`, and MCP tools expose the
+same code and refusal in structured error content. Legacy symbol-index calls
+retain their signatures and return an empty index for an inactive workspace.
+This does not change the global snapshot hash or claim disk-drift detection
+outside the existing workspace refresh authority.
+
+Linux archive `da6aab583af1d053f7743fb917aded51d71b5acdb7ac36fa6e6d56598a2a5439`
+was checked against all 200 runtime files. The packaged daemon/MCP query,
+TypeScript/JavaScript overlay, CLI/LSP navigation and saved-index refresh
+regressions passed. The Story uses real language-server sessions and injects
+a mismatched snapshot into each transport to exercise error translation;
+the injection simulates an authority mismatch and is not an end-to-end race
+or native GUI qualification. Evidence and the pre-edit receipt are under
+`.refactorkit/runs/strategic-realignment/typescript-query-authority-evidence/`.
+
 Status: implementation-informed baseline; API `1.0` freeze planned.
 
 == Versioned Java CLI Command Catalogues

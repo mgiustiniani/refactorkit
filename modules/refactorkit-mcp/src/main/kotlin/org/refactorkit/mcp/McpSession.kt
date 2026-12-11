@@ -74,6 +74,7 @@ import org.refactorkit.java.JavaProjectScanner
 import org.refactorkit.java.JavaRefactoringPreviewCommand
 import org.refactorkit.java.JavaRefactoringPreviewDispatcher
 import org.refactorkit.core.RegisteredLanguageAdapter
+import org.refactorkit.core.SnapshotQueryAuthorityException
 import org.refactorkit.core.SnapshotSymbolQueries
 import org.refactorkit.core.SymbolId
 import org.refactorkit.jvm.JvmLanguageAdapters
@@ -386,6 +387,10 @@ class McpSession(
         } catch (failure: JsonRpcException) {
             if (name == "apply_refactoring") throw failure
             toolErrorContent(failure)
+        } catch (failure: SnapshotQueryAuthorityException) {
+            toolErrorContent(JsonRpcException(JsonRpcErrorCodes.SNAPSHOT_CHANGED, failure.message.orEmpty(), buildJsonObject {
+                put("refusalCode", failure.refusalCode)
+            }))
         } catch (failure: Exception) {
             toolErrorContent(failure)
         }

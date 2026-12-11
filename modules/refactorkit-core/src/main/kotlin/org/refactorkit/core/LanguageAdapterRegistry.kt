@@ -180,6 +180,12 @@ private class ScopedSnapshotSymbolQueries(
     }
 }
 
+/** A snapshot-scoped query cannot use the current provider session. */
+class SnapshotQueryAuthorityException(
+    val refusalCode: String,
+    message: String,
+) : IllegalStateException(message)
+
 /** Cursor resolution in the exact snapshot owned by the caller. */
 interface SnapshotPositionQueries {
     fun resolveSymbol(project: ProjectSnapshot, location: SourceLocation): SymbolResolution

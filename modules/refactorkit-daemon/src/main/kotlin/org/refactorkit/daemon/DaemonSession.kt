@@ -34,6 +34,7 @@ import org.refactorkit.core.LanguageCapabilityProtocol
 import org.refactorkit.core.LanguageAdapterRegistry
 import org.refactorkit.core.LanguageRoute
 import org.refactorkit.core.RegisteredLanguageAdapter
+import org.refactorkit.core.SnapshotQueryAuthorityException
 import org.refactorkit.core.SnapshotSymbolQueries
 import org.refactorkit.core.SemanticQueryEnvelope
 import org.refactorkit.core.SemanticQueryRequest
@@ -4367,7 +4368,7 @@ class DaemonSession(
             val values = params ?: missing("params")
             return CCompilerSymbolSearch.search(snap, values) { discoverCToolchain(values) }
         }
-        val results = snapshotSymbolQueries(languageId, "snapshotSymbolSearch").searchSymbols(snap, query)
+        val results = withSnapshotQueryAuthority { snapshotSymbolQueries(languageId, "snapshotSymbolSearch").searchSymbols(snap, query) }
         return buildJsonArray {
             results.take(200).forEach { sym ->
                 add(buildJsonObject {
@@ -4389,7 +4390,7 @@ class DaemonSession(
             val values = params ?: missing("params")
             return CCompilerSymbolNavigation.definition(snap, values) { discoverCToolchain(values) }
         }
-        val symbol = snapshotSymbolQueries(languageId, "definition").findSymbol(snap, SymbolId(symbolId))
+        val symbol = withSnapshotQueryAuthority { snapshotSymbolQueries(languageId, "definition").findSymbol(snap, SymbolId(symbolId)) }
         symbol ?: throw JsonRpcException(JsonRpcErrorCodes.SYMBOL_NOT_FOUND, "Symbol not found: $symbolId")
         return buildJsonObject {
             put("id", symbol.id.value)
@@ -4409,7 +4410,7 @@ class DaemonSession(
             val values = params ?: missing("params")
             return CCompilerSymbolNavigation.references(snap, values) { discoverCToolchain(values) }
         }
-        val refs = snapshotSymbolQueries(languageId, "references").findReferences(snap, SymbolId(symbolId))
+        val refs = withSnapshotQueryAuthority { snapshotSymbolQueries(languageId, "references").findReferences(snap, SymbolId(symbolId)) }
         return buildJsonArray {
             refs.take(ProtocolLimits.MAX_REFERENCE_RESULTS).forEach { ref ->
                 add(buildJsonObject {
@@ -7205,6 +7206,14 @@ class DaemonSession(
         val registry = JvmLanguageAdapters.registry(adapter, kotlinAdapter).withAdapters(activeTypeScriptRegistrations())
         return registry.scopedSymbolQueries(languageId, operation)
             ?: throw unavailableSemanticAdapter(languageId)
+    }
+
+    private inline fun <T> withSnapshotQueryAuthority(query: () -> T): T = try {
+        query()
+    } catch (failure: SnapshotQueryAuthorityException) {
+        throw JsonRpcException(JsonRpcErrorCodes.SNAPSHOT_CHANGED, failure.message.orEmpty(), buildJsonObject {
+            put("refusalCode", failure.refusalCode)
+        })
     }
 
     private fun requireSemanticAdapter(languageId: String): TypeScriptSemanticAdapter =
