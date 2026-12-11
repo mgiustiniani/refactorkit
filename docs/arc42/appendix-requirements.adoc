@@ -21947,8 +21947,16 @@ handoffs. These used GraalVM 21.0.11+9.1/25.0.3+9.1 and Node 22.23.0 rather
 than the CI toolchains. Evidence is under
 `.refactorkit/runs/strategic-realignment/c17-artifact-handoff/source/.refactorkit/runs/c17-artifact-handoff/`.
 The GitHub workflow on the changed revision has the partial CI observation
-recorded above; artifact transfer and end-to-end timing remain unverified. C01–C17, provenance, independent
-release review and publication remain open.
+recorded above; artifact transfer and end-to-end timing remain unverified.
+C01–C17, provenance, independent release review and publication remain open.
+
+Integration commit `c6bfc34c` combines the handoff with the semantic registry
+work. Its focused handoff, partition and host Stories passed five, one and six
+cases; the registry declaration Story passed six cases. Archive and JDK-pin
+controls passed 12 and 17 cases. A locally built Linux runtime with SHA-256
+`a96efb9d9bcd00d81bb830d602e5f018bfb09ab9c14833c9e5b9224643392849`
+passed the handoff verifier for all 200 extracted files and 26 daemon/MCP queries.
+This local runtime and these focused checks do not replace C17 CI qualification.
 
 
 [[c17-resolved-runtime-component-producer-2026-11-19]]
