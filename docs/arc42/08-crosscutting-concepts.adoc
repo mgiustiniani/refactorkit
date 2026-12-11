@@ -1091,8 +1091,8 @@ qualifies operation-specific admission for saved definition and reference reads.
 The registry requires a registered provider, the requested capability, and a
 stability other than `REFUSED` or `NOT_APPLICABLE`. CLI, LSP, daemon and MCP
 use this admission for their migrated definition and reference paths. The
-existing search accessor retains its prior contract and does not attest
-operation-specific admission.
+legacy search accessor retains its prior contract. The daemon and MCP now
+select search through the operation-specific capability described below.
 
 Linux archive `8b6a5badd6894768d468c5d4c6616f0218573b73df9f36e1e2b547089be7b11f`
 passed the Story for independently present, missing and refused capabilities,
@@ -1150,6 +1150,25 @@ checks matched. Evidence is under
 `.refactorkit/runs/strategic-realignment/daemon-index-registry-evidence/`.
 The contribution and wire formats are unchanged. GUI qualification is N/A for
 this internal dispatch change.
+
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#snapshot-symbol-search-respects-provider-capability-and-evidence`
+routes daemon `symbol.search` and MCP `symbol_search` through the registry's
+`snapshotSymbolSearch` capability. A registered provider must declare this
+operation with evidence and a non-refused stability. Java declares structural
+stability and lexical evidence because the existing search combines lexical
+declarations and signed JDT members. TypeScript and JavaScript declare
+language-server evidence for their existing semantic session. The prior
+single-argument registry accessor remains available to library callers.
+
+Linux archive `491d6e3a8fe0250dc519f8337bcd22fd5a8748d7cea379494c802ade96eab593`
+passed the Story and all 200 runtime-file comparisons. Twelve new
+capability projections across CLI, daemon, LSP and MCP were verified while
+all existing discovery fields matched the previous package. The 26 packaged
+daemon/MCP Java, TypeScript and JavaScript results, CLI/LSP navigation, and
+saved-index open/refresh/stale replay also matched. Evidence is under
+`.refactorkit/runs/strategic-realignment/snapshot-search-evidence/`.
+The capability is an additive discovery change and does not expand search scope.
+Native GUI qualification is N/A for the unchanged search requests and results.
 
 Status: implementation-informed baseline; API `1.0` freeze planned.
 

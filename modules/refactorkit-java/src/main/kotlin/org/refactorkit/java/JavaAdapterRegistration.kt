@@ -24,6 +24,10 @@ object JavaAdapterRegistration {
             "snapshotSymbols", CapabilityStability.STRUCTURAL, SemanticEvidenceKind.LEXICAL,
             backend = "java-lexical-index",
         ),
+        LanguageCapability(
+            "snapshotSymbolSearch", CapabilityStability.STRUCTURAL, SemanticEvidenceKind.LEXICAL,
+            backend = "java-lexical-and-jdt-search",
+        ),
         semanticRead("definition"),
         semanticRead("hover"),
         semanticRead("references"),

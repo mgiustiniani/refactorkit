@@ -4367,7 +4367,7 @@ class DaemonSession(
             val values = params ?: missing("params")
             return CCompilerSymbolSearch.search(snap, values) { discoverCToolchain(values) }
         }
-        val results = snapshotSymbolQueries(languageId).searchSymbols(snap, query)
+        val results = snapshotSymbolQueries(languageId, "snapshotSymbolSearch").searchSymbols(snap, query)
         return buildJsonArray {
             results.take(200).forEach { sym ->
                 add(buildJsonObject {
@@ -7201,9 +7201,9 @@ class DaemonSession(
         else "<outside-workspace>"
     }
 
-    private fun snapshotSymbolQueries(languageId: String, operation: String? = null): SnapshotSymbolQueries {
+    private fun snapshotSymbolQueries(languageId: String, operation: String): SnapshotSymbolQueries {
         val registry = JvmLanguageAdapters.registry(adapter, kotlinAdapter).withAdapters(activeTypeScriptRegistrations())
-        return (if (operation == null) registry.symbolQueries(languageId) else registry.symbolQueries(languageId, operation))
+        return registry.symbolQueries(languageId, operation)
             ?: throw unavailableSemanticAdapter(languageId)
     }
 

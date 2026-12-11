@@ -798,7 +798,7 @@ class McpSession(
         val snap = requireSnapshot()
         val languageId = args.string("languageId") ?: "java"
         if (languageId == "c") return CCompilerSymbolSearch.search(snap, args) { discoverCToolchain(args) }.toString()
-        val results = snapshotSymbolQueries(languageId).searchSymbols(snap, query)
+        val results = snapshotSymbolQueries(languageId, "snapshotSymbolSearch").searchSymbols(snap, query)
         if (results.isEmpty()) return "No symbols found for query: $query"
         return results.take(100).joinToString("\n") { "${it.kind} ${it.id.value} at ${it.location.path}:${it.location.range.start.line + 1}" }
     }
@@ -1844,12 +1844,12 @@ class McpSession(
         kotlinSemanticLease = null
     }
 
-    private fun snapshotSymbolQueries(languageId: String, operation: String? = null): SnapshotSymbolQueries {
+    private fun snapshotSymbolQueries(languageId: String, operation: String): SnapshotSymbolQueries {
         val activeRegistrations = semanticAdapters.map { (id, adapter) ->
             RegisteredLanguageAdapter(TypeScriptSemanticAdapter.descriptor(id), adapter)
         }
         val registry = JvmLanguageAdapters.registry(adapter, kotlinAdapter).withAdapters(activeRegistrations)
-        return (if (operation == null) registry.symbolQueries(languageId) else registry.symbolQueries(languageId, operation))
+        return registry.symbolQueries(languageId, operation)
             ?: throw unavailableSemanticAdapter(languageId)
     }
 

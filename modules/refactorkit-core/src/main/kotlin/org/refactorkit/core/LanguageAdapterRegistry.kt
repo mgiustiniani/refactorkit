@@ -192,7 +192,7 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
         byLanguage[languageId]?.adapter as? SnapshotSymbolQueries
 
     fun symbolQueries(languageId: String, operation: String): SnapshotSymbolQueries? =
-        if (operation in setOf("definition", "references"))
+        if (operation in setOf("definition", "references", "snapshotSymbolSearch"))
             admittedRead(languageId, operation)?.adapter as? SnapshotSymbolQueries
         else null
 
@@ -211,7 +211,7 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
         else null
 
     private fun admittedRead(languageId: String, operation: String): RegisteredLanguageAdapter? {
-        if (operation !in setOf("definition", "references", "snapshotSymbols")) return null
+        if (operation !in setOf("definition", "references", "snapshotSymbols", "snapshotSymbolSearch")) return null
         val registration = byLanguage[languageId] ?: return null
         val capability = registration.descriptor.capabilities.singleOrNull { it.operation == operation } ?: return null
         if (capability.stability in setOf(CapabilityStability.REFUSED, CapabilityStability.NOT_APPLICABLE)) return null
