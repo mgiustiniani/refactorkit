@@ -1439,6 +1439,30 @@ over 12 TypeScript files measured first-query times of 294/290 ms before and
 These small samples do not establish a general performance change. Synchronous
 transport writes and cleanup remain outside a hard end-to-end deadline.
 
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#saved-symbol-projection-can-be-cancelled-without-publishing-an-index`
+qualifies the additive `ExternalLspAdapter.buildSymbolProjection` overload
+accepting a `SemanticCancellationToken`. Observed cancellation before or
+during session admission returns `semantic.requestCancelled` without dispatch
+or disturbance to an active overlay. During a provider request, cancellation
+is forwarded; if the provider does not acknowledge it, the session is retired
+and the projection refuses with `semantic.cancellationUnacknowledged` instead
+of publishing an index. The existing overload retains its signature and uses
+the non-cancelling token. Linux archive
+`948d03832d97f87969176cf054c7b96057dba09bb2fd6950df897647004154f7`
+passed the three-case Story, preceding protocol Stories, 200-file packaged
+checks, real TypeScript reads and managed rename/WAL/rollback. A real
+TypeScript language-server probe confirmed pre-cancellation followed by a
+successful 12-symbol projection in the same session; eight concurrent overlay
+pairs retained their own types. The receipt and logs are under
+`.refactorkit/runs/strategic-realignment/external-lsp-symbol-cancel-evidence/`.
+On the host and toolchains identified below, two alternating six-query runs
+over 12 TypeScript files measured first-query times of 293/293 ms before and
+300/297 ms after; subsequent queries took 3–6 ms and 4–7 ms respectively.
+These small samples do not establish a general performance change. The
+TypeScript client and daemon lifecycle have not yet been migrated to this
+overload; cancellation remains cooperative and synchronous transport writes
+and cleanup do not have a hard end-to-end deadline.
+
 An exploratory source-only JDT LS 1.62.0 probe used the packaged generic
 adapter, a Java 25 server JVM and a temporary shadow workspace with build
 imports disabled. An open-call signature projection returned both overloads

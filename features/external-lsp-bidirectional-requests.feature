@@ -100,3 +100,15 @@ Feature: External LSP client distinguishes server requests from responses
       | action    |
       | timed out |
       | released  |
+
+  Scenario Outline: Saved symbol projection can be cancelled without publishing an index
+    Given a source-only external language server session with a saved document
+    When the saved symbol projection is cancelled "<phase>"
+    Then cancellation refuses the projection with the correct session outcome
+    And the external session preserves saved source bytes
+
+    Examples:
+      | phase        |
+      | before queue |
+      | in queue     |
+      | in flight    |

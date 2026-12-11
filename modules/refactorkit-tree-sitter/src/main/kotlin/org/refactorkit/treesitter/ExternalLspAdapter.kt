@@ -346,22 +346,30 @@ class ExternalLspAdapter(
         project: ProjectSnapshot,
         maxSymbols: Int,
         timeoutMillis: Long = requestTimeoutMillis,
+    ): ExternalSymbolProjection = buildSymbolProjection(project, maxSymbols, timeoutMillis, SemanticCancellationToken.NONE)
+
+    fun buildSymbolProjection(
+        project: ProjectSnapshot,
+        maxSymbols: Int,
+        timeoutMillis: Long,
+        cancellation: SemanticCancellationToken,
     ): ExternalSymbolProjection {
         require(maxSymbols in 1..org.refactorkit.core.ProtocolLimits.MAX_WORKSPACE_INDEX_PROVIDER_SYMBOLS) {
             "symbol projection limit is outside the safe range"
         }
         require(timeoutMillis in 100..MAX_REQUEST_TIMEOUT_MILLIS) { "symbol projection timeout is outside the safe range" }
-        return withSessionAdmission(SemanticCancellationToken.NONE, timeoutMillis, { failure ->
+        return withSessionAdmission(cancellation, timeoutMillis, { failure ->
             ExternalSymbolProjection.Unavailable(if (failure.code == "semantic.requestTimeout") symbolProjectionTimeout(timeoutMillis) else failure)
         }, "document-symbol") { deadline ->
-            buildSymbolProjectionLocked(project, maxSymbols, timeoutMillis, deadline)
+            buildSymbolProjectionLocked(project, maxSymbols, timeoutMillis, deadline, cancellation)
         }
     }
 
     private fun buildSymbolProjectionLocked(
-        project: ProjectSnapshot, maxSymbols: Int, timeoutMillis: Long, deadline: Long,
+        project: ProjectSnapshot, maxSymbols: Int, timeoutMillis: Long, deadline: Long, cancellation: SemanticCancellationToken,
     ): ExternalSymbolProjection = sessionQueue.withLock {
         lastFailure = null
+        cancelledSymbolProjection(cancellation)?.let { return it }
         if (!isRunning || !supportsServerCapability("documentSymbolProvider")) {
             return ExternalSymbolProjection.Unavailable(ExternalSemanticFailure(
                 "semantic.documentSymbolsUnavailable",
@@ -380,6 +388,7 @@ class ExternalLspAdapter(
         fun deadlineExceeded(): Boolean = deadline - System.nanoTime() <= 0
         val symbols = linkedMapOf<SymbolId, Symbol>()
         for (file in files) {
+            cancelledSymbolProjection(cancellation)?.let { return it }
             if (deadlineExceeded()) {
                 val failure = ExternalSemanticFailure(
                     "semantic.documentSymbolTimeout",
@@ -406,7 +415,7 @@ class ExternalLspAdapter(
                 return ExternalSymbolProjection.Unavailable(failure)
             }
             val remainingMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1)
-            val returned = requestDocumentSymbols(file, minOf(requestTimeoutMillis, remainingMillis))
+            val returned = requestDocumentSymbols(file, minOf(requestTimeoutMillis, remainingMillis), cancellation)
             if (lastFailure?.code == "semantic.requestTimeout") {
                 val failure = ExternalSemanticFailure(
                     "semantic.documentSymbolTimeout",
@@ -424,15 +433,18 @@ class ExternalLspAdapter(
                 return ExternalSymbolProjection.Unavailable(failure)
             }
             lastFailure?.let { return ExternalSymbolProjection.Unavailable(it) }
+            cancelledSymbolProjection(cancellation)?.let { return it }
             for (symbol in returned) {
                 symbols.putIfAbsent(symbol.id, symbol)
                 if (symbols.size > maxSymbols) {
+                    cancelledSymbolProjection(cancellation)?.let { return it }
                     val bounded = SymbolIndex(symbols.values.take(maxSymbols).sortedBy { it.id.value })
                     lastIndex.set(bounded)
                     return ExternalSymbolProjection.Available(bounded, truncated = true)
                 }
             }
         }
+        cancelledSymbolProjection(cancellation)?.let { return it }
         val index = SymbolIndex(symbols.values.sortedBy { it.id.value })
         lastIndex.set(index)
         return ExternalSymbolProjection.Available(index, truncated = false)
@@ -441,6 +453,13 @@ class ExternalLspAdapter(
     private fun symbolProjectionTimeout(timeoutMillis: Long) = ExternalSemanticFailure(
         "semantic.documentSymbolTimeout", "Document-symbol projection exceeded ${timeoutMillis}ms",
     )
+
+    private fun cancelledSymbolProjection(cancellation: SemanticCancellationToken): ExternalSymbolProjection.Unavailable? {
+        if (!cancellation.isCancellationRequested()) return null
+        val failure = ExternalSemanticFailure("semantic.requestCancelled", "Document-symbol projection was cancelled")
+        lastFailure = failure
+        return ExternalSymbolProjection.Unavailable(failure)
+    }
 
     /** Query one temporary immutable editor view and restore saved documents before returning. */
     fun buildOverlayDocumentSymbolProjection(

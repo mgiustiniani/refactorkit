@@ -53,6 +53,7 @@ class ExternalLspBidirectionalSteps {
     private var queuedRequest: Future<Any?>? = null
     private var queuedAction: String? = null
     private var queuedSymbols: Future<ExternalSymbolProjection>? = null
+    private var symbolCancellationPhase: String? = null
     private var queuedFailureCode: String? = null
     private val source = "export const value = 7;\n"
 
@@ -339,6 +340,59 @@ class ExternalLspBidirectionalSteps {
         assertTrue(requireNotNull(adapter).isRunning)
     }
 
+    @When("the saved symbol projection is cancelled {string}")
+    fun cancelSavedSymbols(phase: String) {
+        symbolCancellationPhase = phase
+        val signal = if (phase == "in flight") emptyMarker() else null
+        val pool = if (phase == "in flight") {
+            val provider = requireNotNull(adapter)
+            assertNotNull(provider.sendRequest("workspace/symbol", buildJsonObject {
+                put("query", "stall-next-symbol"); put("started", requireNotNull(signal).toString())
+            }.toString()))
+            Executors.newSingleThreadExecutor().also { stalledPool = it }
+        } else {
+            startStalledHover()
+            requireNotNull(stalledPool)
+        }
+        val cancelled = AtomicBoolean(phase == "before queue")
+        val entered = CountDownLatch(1)
+        queuedSymbols = pool.submit<ExternalSymbolProjection> {
+            entered.countDown()
+            val provider = requireNotNull(adapter)
+            val token = SemanticCancellationToken(cancelled::get)
+            val cancellable = provider.javaClass.methods.singleOrNull { it.name == "buildSymbolProjection" && it.parameterCount == 4 }
+            if (cancellable == null) provider.buildSymbolProjection(snapshot, 100, 5_000)
+            else cancellable.invoke(provider, snapshot, 100, 5_000L, token) as ExternalSymbolProjection
+        }
+        assertTrue(entered.await(2, TimeUnit.SECONDS))
+        if (phase == "in flight") {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!Files.exists(requireNotNull(signal)) && System.nanoTime() < deadline) Thread.sleep(10)
+            assertTrue(Files.exists(requireNotNull(signal)), "the symbol request did not reach the provider")
+        } else if (phase == "in queue") {
+            Thread.sleep(150)
+            assertTrue(!requireNotNull(queuedSymbols).isDone)
+        }
+        cancelled.set(true)
+    }
+
+    @Then("cancellation refuses the projection with the correct session outcome")
+    fun verifyCancelledSavedSymbols() {
+        val result = assertIs<ExternalSymbolProjection.Unavailable>(requireNotNull(queuedSymbols).get(3, TimeUnit.SECONDS))
+        if (symbolCancellationPhase == "in flight") {
+            assertEquals("semantic.cancellationUnacknowledged", result.failure.code)
+            assertTrue(!requireNotNull(adapter).isRunning)
+        } else {
+            assertEquals("semantic.requestCancelled", result.failure.code)
+            assertTrue(!requireNotNull(firstHover).isDone)
+            assertTrue(!Files.exists(requireNotNull(openedMarker)))
+            assertEquals(null, requireNotNull(adapter).lastFailure)
+            Files.writeString(requireNotNull(releaseMarker), "release")
+            assertIs<ExternalHoverProjection.Available>(requireNotNull(firstHover).get(5, TimeUnit.SECONDS))
+            assertTrue(requireNotNull(adapter).isRunning)
+        }
+    }
+
     @Then("the overlay is refused before the saved query finishes without opening its document")
     fun verifyOverlayBehindSavedQuery() {
         val result = assertIs<ExternalHoverProjection.Unavailable>(requireNotNull(queuedHover).get(2, TimeUnit.SECONDS))
@@ -401,6 +455,7 @@ object ExternalLspServerRequestFixture {
         val input = System.`in`
         var currentText = ""
         var queueSignals = emptyList<String>()
+        var stalledSymbol: Path? = null
         while (true) {
             val frame = readFrame(input) ?: return
             val method = frame["method"]?.jsonPrimitive?.content ?: continue
@@ -415,6 +470,11 @@ object ExternalLspServerRequestFixture {
                     if ("// SECOND" in currentText && queueSignals.size == 3) Files.writeString(Path.of(queueSignals[2]), "opened")
                 }
                 "textDocument/hover", "textDocument/completion", "textDocument/signatureHelp", "textDocument/documentSymbol" -> {
+                    if (method == "textDocument/documentSymbol" && stalledSymbol != null) {
+                        Files.writeString(requireNotNull(stalledSymbol), "started")
+                        stalledSymbol = null
+                        continue
+                    }
                     if (method == "textDocument/documentSymbol" && "// DEADLINE" !in currentText) {
                         if (queueSignals.size == 3) Files.writeString(Path.of(queueSignals[2]), "symbols")
                         send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", buildJsonArray {}) })
@@ -447,6 +507,11 @@ object ExternalLspServerRequestFixture {
                 }
                 "workspace/symbol" -> {
                     val mode = frame.getValue("params").jsonObject.getValue("query").jsonPrimitive.content
+                    if (mode == "stall-next-symbol") {
+                        stalledSymbol = Path.of(frame.getValue("params").jsonObject.getValue("started").jsonPrimitive.content)
+                        send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", "configured") })
+                        continue
+                    }
                     frame.getValue("params").jsonObject["seen"]?.jsonPrimitive?.content?.let { Files.writeString(Path.of(it), "seen") }
                     if (mode == "stalled-until-release") {
                         val params = frame.getValue("params").jsonObject
