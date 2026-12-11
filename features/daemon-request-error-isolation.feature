@@ -16,3 +16,10 @@ Feature: Daemon request failures preserve session liveness
     When overlapping reads are followed by a control request
     Then the interactive read completes while the background read is active
     And the control request waits for the reads to finish
+
+  @REQ-DAEMON-REQUEST-ISOLATION-001#parallel-java-signature-help-preserves-editor-authority
+  Scenario: Parallel Java signature help preserves editor authority
+    Given a Maven Java 21 daemon session and two captured documents
+    When two signature reads pin the confirmed Java capture
+    Then the prepared reads bind each cursor with the same authority
+    And a changed capture goes through serial admission

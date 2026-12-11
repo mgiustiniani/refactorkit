@@ -424,6 +424,7 @@
           "javaImmutableEditorOverlayDiagnostics": true,
           "javaUnifiedEditorRenameSelection": true,
           "javaImmutableEditorOverlaySignatureHelp": true,
+          "parallelJavaSignatureHelp": true,
           "javaEntryPointsClassicDeclared": true,
           "javaEntryPointsEnclosingType": true,
           "javaEntryPointsBoundedFrame": true,

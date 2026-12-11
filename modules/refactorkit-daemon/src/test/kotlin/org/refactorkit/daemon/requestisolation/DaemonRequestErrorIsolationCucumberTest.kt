@@ -14,7 +14,8 @@ import org.junit.platform.suite.api.Suite
 @ConfigurationParameter(
     key = FILTER_TAGS_PROPERTY_NAME,
     value = "@REQ-DAEMON-REQUEST-ISOLATION-001#non-fatal-handler-errors-receive-a-response-and-do-not-kill-the-daemon-worker or " +
-        "@REQ-DAEMON-REQUEST-ISOLATION-001#snapshot-reads-overlap-and-drain-before-control",
+        "@REQ-DAEMON-REQUEST-ISOLATION-001#snapshot-reads-overlap-and-drain-before-control or " +
+        "@REQ-DAEMON-REQUEST-ISOLATION-001#parallel-java-signature-help-preserves-editor-authority",
 )
 @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "org.refactorkit.daemon.requestisolation")
 @ConfigurationParameter(

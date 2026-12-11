@@ -36,10 +36,33 @@ class JavaEditorOverlaySession {
     private var root: Path? = null
     private var signatureBase: JavaSavedContextAnalysis? = null
 
+    private data class SignatureCapture(val context: JavaProjectContextRequest, val overlayHash: String)
+    private var confirmedSignature: SignatureCapture? = null
+
+    /** Forks only an already observed capture. All subsequent staging belongs to the fork. */
+    fun forkSignatureRead(
+        contextRequest: JavaProjectContextRequest, overlay: ImmutableEditorOverlay, path: Path,
+    ): JavaEditorOverlaySession? {
+        val capture = confirmedSignature ?: return null
+        val base = signatureBase ?: return null
+        if (capture.context != contextRequest || capture.overlayHash != overlay.overlayHash ||
+            overlay.providerSnapshot.workspace.root != root || overlay.document(path) == null) return null
+        val owner = overlay.providerSnapshot.owningJavaBuildSourceRoots(path).singleOrNull() ?: return null
+        if (owner.sourceSet.kind != SourceSetKind.MAIN) return null
+        val versions = observations(overlay)
+        if (versions.any { (file, value) -> observed[file] != value }) return null
+        return JavaEditorOverlaySession().also { isolated ->
+            isolated.root = root
+            isolated.signatureBase = base
+            isolated.observed.putAll(versions)
+        }
+    }
+
     fun clear() {
         observed.clear()
         root = null
         signatureBase = null
+        confirmedSignature = null
     }
 
     /** Application callback stays inside staging of this exact closed overlay and shared version history. */
@@ -111,7 +134,10 @@ class JavaEditorOverlaySession {
         val signatureHelp = request.kind == JavaEditorQueryKind.SIGNATURE_HELP
         val available = JavaBoundContext.acquire(contextRequest, scan, cancellation, signatureBase.takeIf { signatureHelp })
         if (available is JavaBoundContextResolution.Refused) {
-            if (signatureHelp) signatureBase = null
+            if (signatureHelp) {
+                signatureBase = null
+                confirmedSignature = null
+            }
             return refused(available.code, available.message)
         }
         val context = (available as JavaBoundContextResolution.Available).context
@@ -122,9 +148,7 @@ class JavaEditorOverlaySession {
         val selectedRoot = context.snapshot.workspace.root
         if (root != selectedRoot) clear()
         root = selectedRoot
-        val current = overlay.documents.associate { document ->
-            document.path to Observation(document.version, requireNotNull(overlay.authority(document.path)).contentSha256)
-        }
+        val current = observations(overlay)
         if (current.any { (path, version) -> observed[path]?.let { previous ->
                 version.version < previous.version || version.version == previous.version && version.hash != previous.hash
             } == true }) return refused("java.overlay.versionStale", "Editor document version or content identity is obsolete")
@@ -234,9 +258,11 @@ class JavaEditorOverlaySession {
                 JavaEditorQueryResult.Available(context, overlay, adapter, payload)
             }
             val drift = context.verifyAfterQuery(scan)
-            if (drift != null) refused(drift.code, drift.message)
-            else if (current.any { (path, value) -> observed[path] != value }) refused("java.overlay.versionStale", "Editor version changed during the query")
-            else result
+            if (drift != null) return refused(drift.code, drift.message)
+            if (current.any { (path, value) -> observed[path] != value })
+                return refused("java.overlay.versionStale", "Editor version changed during the query")
+            if (signatureHelp) confirmedSignature = confirmSignatureCapture(contextRequest, context, overlay)
+            result
         } catch (failure: JavaContextAuthorityException) { refused(failure.code, failure.message.orEmpty()) }
         catch (_: JdtJavaAnalysisCancelledException) { refused("intelligence.cancelled", "Java editor query was cancelled") }
         catch (_: Exception) { refused("java.overlay.analysisUnavailable", "Closed Java editor analysis could not be completed") }
@@ -247,6 +273,21 @@ class JavaEditorOverlaySession {
                 "java.context.dirtyMutationUnsupported", "Java editor mutations require a qualified editor-mediated apply contract")
         }
     }
+    private fun observations(overlay: ImmutableEditorOverlay): Map<Path, Observation> =
+        overlay.documents.associate { document ->
+            document.path to Observation(document.version, requireNotNull(overlay.authority(document.path)).contentSha256)
+        }
+
+    private fun confirmSignatureCapture(
+        request: JavaProjectContextRequest, context: JavaBoundContext, overlay: ImmutableEditorOverlay,
+    ): SignatureCapture? {
+        val sdk = context.view.sdk.singleOrNull() ?: return null
+        if (sdk.release != 21 || sdk.platformRelease != 21 || sdk.currentSystemModulesSha256 == null) return null
+        val providers = context.view.buildModels.map { it.providerId }
+        if (providers.isEmpty() || providers.any { it !in setOf("maven-effective-v1", "gradle-effective-v1") }) return null
+        return SignatureCapture(request, overlay.overlayHash)
+    }
+
     private fun retainedSignatureBase(context: JavaBoundContext): JavaSavedContextAnalysis? {
         val sources = context.snapshot.files.filter { it.languageId == "java" }
         if (sources.size > 1_000 || sources.sumOf { it.content.length.toLong() } > 8_388_608) return null

@@ -32,7 +32,7 @@ internal class DaemonRequestScheduler(
     private val prepareRead: (JsonObject, Boolean) -> DaemonPreparedRead? = { _, _ -> null },
 ) : AutoCloseable {
     constructor(session: DaemonSession, respond: (JsonRpcResponse) -> Unit) : this(
-        session::dispatch, respond, session::prepareParallelIndexRead,
+        session::dispatch, respond, session::prepareParallelRead,
     )
 
     private val sequence = AtomicLong()
@@ -127,7 +127,7 @@ internal class DaemonRequestScheduler(
         }
         val read = try {
             val params = task.params
-            if (task.request.method == "intelligence.query" && params?.get("parallelIndexRead") == JsonPrimitive(true)) {
+            if (task.request.method == "intelligence.query" && params != null && requestsParallelRead(params)) {
                 prepareRead(params, readSlots.availablePermits() == READ_WORKERS)
             } else null
         } catch (failure: Throwable) {
@@ -141,6 +141,9 @@ internal class DaemonRequestScheduler(
             launchRead(task, read)
         }
     }
+
+    private fun requestsParallelRead(params: JsonObject): Boolean =
+        params["parallelIndexRead"] == JsonPrimitive(true) || params["parallelJavaSignatureHelp"] == JsonPrimitive(true)
 
     private fun launchRead(task: ScheduledRequest, read: DaemonPreparedRead) {
         readSlots.acquire()

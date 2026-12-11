@@ -237,6 +237,7 @@ class DaemonSession(
     private val adapter = JavaLanguageAdapter()
     private val moveClassDispatcher = JavaMoveClassOperationDispatcher(adapter)
     private var scanJava: (Path) -> ProjectSnapshot = JavaProjectScanner()::scan
+    private var offlineJavaProjectScanner = false
     private val gradleContextSession = org.refactorkit.java.JavaGradleContextSession()
     private val javaEditorOverlaySession = org.refactorkit.java.JavaEditorOverlaySession()
     private val javaEditorMutationSession = org.refactorkit.java.JavaEditorMutationSession(javaEditorOverlaySession)
@@ -457,6 +458,7 @@ class DaemonSession(
         workspaceRoot = null
         workspaceIndex.clear()
         val root = params?.string("root") ?: missing("root")
+        offlineJavaProjectScanner = false
         val resolveDependencies = params.string("resolveDependencies")?.toBooleanStrictOrNull() ?: false
         val (selection, mavenRuntime) = try {
             fun profiles(key: String): Set<String> {
@@ -494,6 +496,7 @@ class DaemonSession(
             effectiveGradleEvidenceProvider = gradleContextSession::evidenceFor,
         )
         scanJava = { path -> scanner.scan(path, mavenRuntime) }
+        offlineJavaProjectScanner = !resolveDependencies && mavenRuntime == null
         val path = Paths.get(root).toAbsolutePath().normalize()
         withSourceCaptureRefusal { OwnedSourceInventoryReader.requireOwnedRoot(path) }
         val recoveryErrors = PatchEngine(path).inspectRecovery()
@@ -688,8 +691,9 @@ class DaemonSession(
         })
     }
 
-    internal fun prepareParallelIndexRead(params: JsonObject, canRefresh: Boolean): DaemonPreparedRead? {
+    internal fun prepareParallelRead(params: JsonObject, canRefresh: Boolean): DaemonPreparedRead? {
         validateParallelIndexRead(params)
+        validateParallelJavaSignatureHelp(params)
         if (canRefresh) {
             refreshSavedWorkspaceIfDirty()
         } else {
@@ -699,7 +703,47 @@ class DaemonSession(
         val index = workspaceIndex.snapshot() ?: throw JsonRpcException(
             JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open",
         )
+        if (params["parallelJavaSignatureHelp"] == JsonPrimitive(true)) return prepareParallelJavaSignatureHelp(params, index)
         return DaemonPreparedRead { cancellation -> intelligenceQuery(params, cancellation, frozenIndex = index) }
+    }
+
+    private fun prepareParallelJavaSignatureHelp(params: JsonObject, index: WorkspaceIndex): DaemonPreparedRead? {
+        if (!offlineJavaProjectScanner || kotlinToolchain != null ||
+            params.string("expectedSnapshotHash") != index.snapshotHash ||
+            params.string("expectedIndexGeneration")?.toLongOrNull() != index.generation) return null
+        val saved = requireSnapshot()
+        val root = saved.workspace.root
+        val path = protocolRelativePath(params.string("path") ?: missing("path"))
+        val documents = intelligenceOverlayDocuments(params.getValue("sourceAuthority").jsonObject)
+        val overlay = createIntelligenceOverlay(saved, documents, "java")
+        val isolated = javaEditorOverlaySession.forkSignatureRead(javaContextRequest(params), overlay, path) ?: return null
+        val scanner = scanJava
+        val requestId = params.string("requestId") ?: missing("requestId")
+        return DaemonPreparedRead { cancellation ->
+            javaEditorOverlayQuery(params, cancellation, requestId, "signatureHelp", index, root,
+                overlaySession = isolated, scan = { scanWorkspace(root, scanner, null) })
+        }
+    }
+
+    private fun validateParallelJavaSignatureHelp(params: JsonObject) {
+        when (params["parallelJavaSignatureHelp"]) {
+            null, JsonPrimitive(false) -> return
+            JsonPrimitive(true) -> Unit
+            else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "parallelJavaSignatureHelp must be boolean")
+        }
+        val generation = (params["expectedIndexGeneration"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.longOrNull
+        val allowed = setOf("parallelJavaSignatureHelp", "parallelIndexRead", "requestId", "kind", "languageId", "path",
+            "position", "expectedSnapshotHash", "expectedIndexGeneration", "javaContext", "sourceAuthority",
+            "expectedOverlayHash", "expectedDocumentVersion", "expectedDocumentSha256", "priority", "limit",
+            "triggerCharacter", "retrigger")
+        if (params.keys.any { it !in allowed } || params["parallelIndexRead"] == JsonPrimitive(true) ||
+            params.string("kind") != "signatureHelp" || params.string("languageId") != "java" || "javaContext" !in params ||
+            (params["sourceAuthority"] as? JsonObject)?.string("kind") != "immutable-editor-overlay" ||
+            generation == null || generation < 1
+        ) throw JsonRpcException(
+            JsonRpcErrorCodes.INVALID_PARAMS,
+            "parallelJavaSignatureHelp requires immutable Java signature help and an explicit positive expectedIndexGeneration",
+        )
     }
 
     private fun validateParallelIndexRead(params: JsonObject) {
@@ -730,6 +774,7 @@ class DaemonSession(
     ): JsonElement {
         val p = params ?: missing("params")
         validateParallelIndexRead(p)
+        validateParallelJavaSignatureHelp(p)
         if ("javaEditorRenameTargetSelection" in p) validateUnifiedJavaRenameSelection(p)
         if (frozenIndex == null && p.string("kind") == "entryPoints") return javaEntryPointQuery(p, cancellation)
         if (frozenIndex == null && p.string("kind") in setOf("implementations", "typeHierarchy", "callHierarchy") && p.string("languageId") == "kotlin") {
@@ -1670,7 +1715,9 @@ class DaemonSession(
     }
 
     private fun javaEditorOverlayQuery(params: JsonObject, cancellation: SemanticCancellationToken,
-                                       requestId: String, kind: String, index: WorkspaceIndex, root: Path): JsonElement {
+                                       requestId: String, kind: String, index: WorkspaceIndex, root: Path,
+                                       overlaySession: org.refactorkit.java.JavaEditorOverlaySession = javaEditorOverlaySession,
+                                       scan: () -> ProjectSnapshot = { scanWorkspace(root) }): JsonElement {
         if (kind in setOf("diagnostics", "signatureHelp") && (requestId.isBlank() || requestId.length > ProtocolLimits.MAX_DIAGNOSTICS_REQUEST_ID_CHARS ||
                 params.string("priority") !in setOf(null, "interactive", "normal", "background"))) throw JsonRpcException(
             JsonRpcErrorCodes.INVALID_PARAMS, "Java editor query request identity or priority is invalid")
@@ -1735,9 +1782,9 @@ class DaemonSession(
         } ?: false
         val selectionKind = if (params.string("javaEditorRenameTargetSelection") == "true")
             org.refactorkit.java.JavaEditorQueryKind.RENAME_TARGET_SELECTION else queryKind
-        return when (val result = javaEditorOverlaySession.query(javaContextRequest(params),
+        return when (val result = overlaySession.query(javaContextRequest(params),
             org.refactorkit.java.JavaEditorQueryRequest(selectionKind, path, position, limit, includeDeclaration, query, selectLocalVariable),
-            { scanWorkspace(root) }, { saved ->
+            scan, { saved ->
                 val captured = intelligenceOverlayDocuments(params.getValue("sourceAuthority").jsonObject)
                 val paths = captured.mapTo(mutableSetOf()) { it.path }
                 mixedCapture = kotlinToolchain != null &&
@@ -4281,11 +4328,14 @@ class DaemonSession(
             })
     }
 
-    private fun scanWorkspace(root: Path): ProjectSnapshot = withSourceCaptureRefusal {
-        val currentKotlinToolchain = kotlinToolchain
+    private fun scanWorkspace(root: Path): ProjectSnapshot = scanWorkspace(root, scanJava, kotlinToolchain)
+
+    private fun scanWorkspace(
+        root: Path, javaScanner: (Path) -> ProjectSnapshot, currentKotlinToolchain: KotlinSemanticToolchain?,
+    ): ProjectSnapshot = withSourceCaptureRefusal {
         val snapshot = WorkspaceSnapshotComposer().composeInventoryFirst(
             root = root,
-            authoritativeBaseScanner = scanJava,
+            authoritativeBaseScanner = javaScanner,
             sourceInventoryScanner = GenericProjectScanner(SCRIPT_EXTENSIONS)::scan,
             conditionalEvidenceAttacher = { snapshot -> TypeScriptBuildModelIntegration.attach(snapshot) },
             finalEvidenceAttacher = currentKotlinToolchain?.let { toolchain ->
@@ -7805,6 +7855,7 @@ class DaemonSession(
                     "javaImmutableEditorOverlayDiagnostics" to true,
                     "javaUnifiedEditorRenameSelection" to true,
                     "javaImmutableEditorOverlaySignatureHelp" to true,
+                    "parallelJavaSignatureHelp" to true,
                     "javaEntryPointsClassicDeclared" to true,
                     "javaEntryPointsEnclosingType" to true,
                     "javaEntryPointsBoundedFrame" to true,
