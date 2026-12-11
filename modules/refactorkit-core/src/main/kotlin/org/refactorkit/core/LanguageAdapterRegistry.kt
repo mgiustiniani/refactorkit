@@ -153,6 +153,33 @@ interface SnapshotSymbolQueries {
     fun findReferences(project: ProjectSnapshot, symbolId: SymbolId): List<Reference>
 }
 
+/** Restricts an operation-specific lookup to the capability that admitted it. */
+private class ScopedSnapshotSymbolQueries(
+    private val delegate: SnapshotSymbolQueries,
+    private val operation: String,
+) : SnapshotSymbolQueries {
+    override fun searchSymbols(project: ProjectSnapshot, query: String): List<Symbol> {
+        requireOperation("snapshotSymbolSearch")
+        return delegate.searchSymbols(project, query)
+    }
+
+    override fun findSymbol(project: ProjectSnapshot, symbolId: SymbolId): Symbol? {
+        requireOperation("definition")
+        return delegate.findSymbol(project, symbolId)
+    }
+
+    override fun findReferences(project: ProjectSnapshot, symbolId: SymbolId): List<Reference> {
+        requireOperation("references")
+        return delegate.findReferences(project, symbolId)
+    }
+
+    private fun requireOperation(requested: String) {
+        if (operation != requested) throw UnsupportedOperationException(
+            "Symbol provider admitted for '$operation' cannot perform '$requested'",
+        )
+    }
+}
+
 /** Cursor resolution in the exact snapshot owned by the caller. */
 interface SnapshotPositionQueries {
     fun resolveSymbol(project: ProjectSnapshot, location: SourceLocation): SymbolResolution
@@ -195,6 +222,12 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
         if (operation in setOf("definition", "references", "snapshotSymbolSearch"))
             admittedRead(languageId, operation)?.adapter as? SnapshotSymbolQueries
         else null
+
+    /** Restrict calls through this view to the operation admitted by the registry. */
+    fun scopedSymbolQueries(languageId: String, operation: String): SnapshotSymbolQueries? {
+        val provider = symbolQueries(languageId, operation) ?: return null
+        return ScopedSnapshotSymbolQueries(provider, operation)
+    }
 
     fun definitionLookup(languageId: String): SnapshotDefinitionLookup? =
         admittedRead(languageId, "definition")?.adapter as? SnapshotDefinitionLookup

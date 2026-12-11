@@ -7203,7 +7203,7 @@ class DaemonSession(
 
     private fun snapshotSymbolQueries(languageId: String, operation: String): SnapshotSymbolQueries {
         val registry = JvmLanguageAdapters.registry(adapter, kotlinAdapter).withAdapters(activeTypeScriptRegistrations())
-        return registry.symbolQueries(languageId, operation)
+        return registry.scopedSymbolQueries(languageId, operation)
             ?: throw unavailableSemanticAdapter(languageId)
     }
 

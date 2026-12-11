@@ -34,3 +34,9 @@ Feature: Saved snapshot symbol queries preserve language authority
     Given Java and TypeScript declare their snapshot symbol search capabilities
     When the registry selects the saved symbol search provider
     Then unavailable or unsupported search capabilities are refused
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  Scenario: Admitted symbol providers cannot perform a different operation
+    Given a Java snapshot and a registry with separately admitted symbol reads
+    When each admitted provider receives a different symbol operation
+    Then it refuses the mismatched call and its declared operation remains available

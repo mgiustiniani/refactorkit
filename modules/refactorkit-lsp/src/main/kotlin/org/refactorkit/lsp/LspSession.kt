@@ -487,7 +487,7 @@ class LspSession {
             ?: return JsonNull
         val queries = checkNotNull(languageAdapters.positionQueries("java", "references"))
         val symbol = queries.resolveSymbol(snap, pointLocation(file.path, line, char)).symbol ?: return JsonNull
-        val symbolQueries = checkNotNull(languageAdapters.symbolQueries("java", "references"))
+        val symbolQueries = checkNotNull(languageAdapters.scopedSymbolQueries("java", "references"))
         val refs = symbolQueries.findReferences(snap, symbol.id)
         return buildJsonArray {
             refs.forEach { ref ->

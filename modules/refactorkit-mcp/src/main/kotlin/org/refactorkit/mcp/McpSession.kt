@@ -1849,7 +1849,7 @@ class McpSession(
             RegisteredLanguageAdapter(TypeScriptSemanticAdapter.descriptor(id), adapter)
         }
         val registry = JvmLanguageAdapters.registry(adapter, kotlinAdapter).withAdapters(activeRegistrations)
-        return registry.symbolQueries(languageId, operation)
+        return registry.scopedSymbolQueries(languageId, operation)
             ?: throw unavailableSemanticAdapter(languageId)
     }
 
