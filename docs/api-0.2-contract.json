@@ -138,6 +138,22 @@
         }
       },
       {
+        "name": "kotlin.dependencySource",
+        "stability": "experimental",
+        "requiresProject": true,
+        "writesWorkspace": false,
+        "features": {
+          "typedSchemaV1": true,
+          "immutableEditorContext": true,
+          "exactJvmDeclarationRanges": true,
+          "providerOwnedAttachments": true,
+          "readOnly": true,
+          "javaAttachments": true,
+          "kotlinProperties": true,
+          "cooperativeCancellation": true
+        }
+      },
+      {
         "name": "java.dependencySource.declaration",
         "stability": "experimental",
         "requiresProject": true,
@@ -636,24 +652,6 @@
         }
       },
       {
-        "name": "kotlin.semantic.stop",
-        "stability": "experimental",
-        "requiresProject": true,
-        "writesWorkspace": false
-      },
-      {
-        "name": "kotlin.diagnostics",
-        "stability": "experimental",
-        "requiresProject": true,
-        "writesWorkspace": false,
-        "features": {
-          "compilerBacked": true,
-          "semanticLease": true,
-          "processAttestation": true,
-          "mixedJvmJavaContext": true
-        }
-      },
-      {
         "name": "kotlin.script.query",
         "stability": "experimental",
         "requiresProject": true,
@@ -686,6 +684,49 @@
         }
       },
       {
+        "name": "kotlin.semantic.stop",
+        "stability": "experimental",
+        "requiresProject": true,
+        "writesWorkspace": false
+      },
+      {
+        "name": "kotlin.diagnostics",
+        "stability": "experimental",
+        "requiresProject": true,
+        "writesWorkspace": false,
+        "features": {
+          "compilerBacked": true,
+          "semanticLease": true,
+          "processAttestation": true,
+          "mixedJvmJavaContext": true
+        }
+      },
+      {
+        "name": "kotlin.changeSignatureParameters",
+        "stability": "beta-contract",
+        "requiresProject": true,
+        "writesWorkspace": false,
+        "features": {
+          "savedCursor": true,
+          "declaredParameterOrder": true,
+          "semanticLease": true,
+          "kotlinSavedConstructorParameterOrder": true,
+          "kotlinSavedConstructorParameterAddRemove": true,
+          "kotlinSavedOverloadedConstructorParameterEdits": true,
+          "kotlinSavedPrivateMemberParameterEdits": true,
+          "kotlinSavedPrivateExtensionParameterEdits": true,
+          "kotlinSavedPrivateSuspendParameterEdits": true,
+          "kotlinSavedPrivateJvmNameParameterEdits": true,
+          "declaredTestParameterOrder": true,
+          "addIntParameterTargets": true,
+          "addTestIntParameterTargets": true,
+          "removeIntParameterTargets": true,
+          "removeTestIntParameterTargets": true,
+          "changeIntToLongParameterTargets": true,
+          "changeTestIntToLongParameterTargets": true
+        }
+      },
+      {
         "name": "kotlin.testSource",
         "stability": "experimental",
         "requiresProject": true,
@@ -714,6 +755,21 @@
           "exactUtf16Range": true,
           "documentFilter": true,
           "semanticLease": true
+        }
+      },
+      {
+        "name": "kotlin.entryPoints",
+        "stability": "experimental",
+        "requiresProject": true,
+        "writesWorkspace": false,
+        "features": {
+          "evaluatedMainSourceSet": true,
+          "compilerBacked": true,
+          "exactUtf16Range": true,
+          "semanticLease": true,
+          "verifiedJvmLauncher": true,
+          "cooperativeCancellation": true,
+          "sourceSelection": true
         }
       },
       {

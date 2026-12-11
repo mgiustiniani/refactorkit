@@ -82,7 +82,6 @@ import org.refactorkit.java.JavaMutationSelectionService
 import org.refactorkit.java.JavaMakeStaticPlanner
 import org.refactorkit.java.JavaJdtNavigationKind
 import org.refactorkit.java.JavaJdtNavigationProjection
-import org.refactorkit.java.JavaAdapterRegistration
 import org.refactorkit.java.JavaLanguageAdapter
 import org.refactorkit.treesitter.GenericOutline
 import org.refactorkit.treesitter.TreeSitterAdapter
@@ -104,7 +103,7 @@ import org.refactorkit.java.JavaRenameMavenModulePlanner
 import org.refactorkit.java.JavaRenameMemberPlanner
 import org.refactorkit.java.JavaSafeDeletePlanner
 import org.refactorkit.jvm.ManagedApplyDiagnosticsGateSelector
-import org.refactorkit.kotlin.KotlinAdapterRegistration
+import org.refactorkit.jvm.JvmLanguageAdapters
 import org.refactorkit.kotlin.KotlinLanguageAdapter
 import java.net.URI
 import java.nio.file.Files
@@ -236,10 +235,8 @@ class LspSession {
                 })
                 put("experimental", buildJsonObject {
                     put("refactorkitLanguageKernel", LanguageCapabilityProtocol.render(
-                        listOf(
-                            javaLspAdapterDescriptor(),
-                            KotlinAdapterRegistration.descriptor(),
-                        ) + TypeScriptAdapterDescriptors.descriptors(),
+                        JvmLanguageAdapters.descriptors(adapter, kotlinAdapter, ::javaLspAdapterDescriptor) +
+                            TypeScriptAdapterDescriptors.descriptors(),
                     ))
                     put("refactorkitSemanticOwnership", buildJsonObject {
                         put("java", "refactorkit-lsp")
@@ -293,8 +290,9 @@ class LspSession {
     }
 
     /** LSP-specific runtime projection: response output is bounded; synchronous reads are not cancellable. */
-    private fun javaLspAdapterDescriptor(): org.refactorkit.core.LanguageAdapterDescriptor {
-        val descriptor = JavaAdapterRegistration.create().descriptor
+    private fun javaLspAdapterDescriptor(
+        descriptor: org.refactorkit.core.LanguageAdapterDescriptor,
+    ): org.refactorkit.core.LanguageAdapterDescriptor {
         fun lspRuntime(runtime: org.refactorkit.core.LanguageAdapterRuntime) = runtime.copy(
             supportsCancellation = false,
             limits = runtime.limits.copy(

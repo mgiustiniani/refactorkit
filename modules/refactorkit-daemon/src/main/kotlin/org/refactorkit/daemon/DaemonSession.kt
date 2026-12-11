@@ -134,14 +134,13 @@ import org.refactorkit.java.JavaRenameGradleModulePlanner
 import org.refactorkit.java.JavaFormatFilePlanner
 import org.refactorkit.java.JavaImportTargetResolution
 import org.refactorkit.java.JavaImportTargetResolver
-import org.refactorkit.java.JavaAdapterRegistration
 import org.refactorkit.java.JavaSafeDeleteManagedApplyPolicy
 import org.refactorkit.java.JavaLanguageAdapter
 import org.refactorkit.java.JavaJdtDefinitionProjection
 import org.refactorkit.java.JavaJdtHoverProjection
 import org.refactorkit.java.JavaJdtReferencesProjection
 import org.refactorkit.java.JdtJavaAnalysisCache
-import org.refactorkit.kotlin.KotlinAdapterRegistration
+import org.refactorkit.jvm.JvmLanguageAdapters
 import org.refactorkit.kotlin.KotlinPlainPropertyKind
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
@@ -357,10 +356,8 @@ class DaemonSession(
             }
         })
         put("languageKernel", LanguageCapabilityProtocol.render(
-            listOf(
-                javaDaemonAdapterDescriptor(),
-                KotlinAdapterRegistration.descriptor(),
-            ) + TypeScriptAdapterDescriptors.descriptors(),
+            JvmLanguageAdapters.descriptors(adapter, kotlinAdapter, ::javaDaemonAdapterDescriptor) +
+                TypeScriptAdapterDescriptors.descriptors(),
         ))
         put("safety", buildJsonObject {
             put("previewBeforeApply", true)
@@ -425,8 +422,9 @@ class DaemonSession(
     }
 
     /** Daemon-only runtime projection: only scheduled JDT reads accept cooperative cancellation. */
-    private fun javaDaemonAdapterDescriptor(): org.refactorkit.core.LanguageAdapterDescriptor {
-        val descriptor = JavaAdapterRegistration.create().descriptor
+    private fun javaDaemonAdapterDescriptor(
+        descriptor: org.refactorkit.core.LanguageAdapterDescriptor,
+    ): org.refactorkit.core.LanguageAdapterDescriptor {
         fun daemonRuntime(runtime: org.refactorkit.core.LanguageAdapterRuntime, cancellable: Boolean) = runtime.copy(
             supportsCancellation = cancellable,
             limits = runtime.limits.copy(maxOutputBytes = ProtocolLimits.MAX_DAEMON_RESPONSE_BYTES.toLong()),

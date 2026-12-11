@@ -30,7 +30,6 @@ import org.refactorkit.core.RollbackPreflightDecision
 import org.refactorkit.core.RollbackPreflightGuard
 import org.refactorkit.core.TransactionLog
 import org.refactorkit.daemon.DaemonSession
-import org.refactorkit.java.JavaAdapterRegistration
 import org.refactorkit.java.JavaChangeSignaturePlanner
 import org.refactorkit.java.JavaExtractMethodPlanner
 import org.refactorkit.java.JavaFormatFilePlanner
@@ -55,7 +54,7 @@ import org.refactorkit.java.recipe.RecipeEngine
 import org.refactorkit.java.recipe.RecipeLoader
 import org.refactorkit.java.recipe.RecipeResult
 import org.refactorkit.jvm.ManagedApplyDiagnosticsGateSelector
-import org.refactorkit.kotlin.KotlinAdapterRegistration
+import org.refactorkit.jvm.JvmLanguageAdapters
 import org.refactorkit.kotlin.KotlinLanguageAdapter
 import org.refactorkit.testkit.GoldenTestLoader
 import org.refactorkit.testkit.GoldenTestRunner
@@ -1556,10 +1555,8 @@ class RefactorKitCli(
 
     private fun cmdCapabilities(): Int {
         cliOut().println(LanguageCapabilityProtocol.render(
-            listOf(
-                JavaAdapterRegistration.create(javaAdapter).descriptor,
-                KotlinAdapterRegistration.descriptor(),
-            ) + TypeScriptAdapterDescriptors.descriptors(),
+            JvmLanguageAdapters.descriptors(javaAdapter, kotlinAdapter) +
+                TypeScriptAdapterDescriptors.descriptors(),
         ))
         return 0
     }

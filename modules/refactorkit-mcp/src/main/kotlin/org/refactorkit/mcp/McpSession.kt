@@ -54,7 +54,6 @@ import org.refactorkit.c.ClangToolchainDiscoverer
 import org.refactorkit.c.ClangToolchainDiscovery
 import org.refactorkit.c.CReadOnlySdkRequestJson
 import org.refactorkit.c.ClangToolchainRequest
-import org.refactorkit.java.JavaAdapterRegistration
 import org.refactorkit.java.JavaSafeDeleteManagedApplyPolicy
 import org.refactorkit.java.JavaChangeSignaturePlanner
 import org.refactorkit.java.JavaExtractMethodPlanner
@@ -74,7 +73,7 @@ import org.refactorkit.java.JavaRenameMavenModulePlanner
 import org.refactorkit.java.JavaProjectScanner
 import org.refactorkit.java.JavaRefactoringPreviewCommand
 import org.refactorkit.java.JavaRefactoringPreviewDispatcher
-import org.refactorkit.kotlin.KotlinAdapterRegistration
+import org.refactorkit.jvm.JvmLanguageAdapters
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import org.refactorkit.kotlin.KotlinCompilerSymbolsResult
@@ -180,17 +179,16 @@ class McpSession(
             put("version", RefactorKitVersion.VERSION)
         })
         put("refactorkitLanguageKernel", LanguageCapabilityProtocol.render(
-            listOf(
-                mcpJavaAdapterDescriptor(),
-                KotlinAdapterRegistration.descriptor(),
-            ) + TypeScriptAdapterDescriptors.descriptors(),
+            JvmLanguageAdapters.descriptors(adapter, kotlinAdapter, ::mcpJavaAdapterDescriptor) +
+                TypeScriptAdapterDescriptors.descriptors(),
         ))
         }
     }
 
     /** MCP dispatch is synchronous and every response is subject to the stdio output ceiling. */
-    private fun mcpJavaAdapterDescriptor(): org.refactorkit.core.LanguageAdapterDescriptor {
-        val descriptor = JavaAdapterRegistration.create().descriptor
+    private fun mcpJavaAdapterDescriptor(
+        descriptor: org.refactorkit.core.LanguageAdapterDescriptor,
+    ): org.refactorkit.core.LanguageAdapterDescriptor {
         fun mcpRuntime(runtime: org.refactorkit.core.LanguageAdapterRuntime) = runtime.copy(
             supportsCancellation = false,
             limits = runtime.limits.copy(
