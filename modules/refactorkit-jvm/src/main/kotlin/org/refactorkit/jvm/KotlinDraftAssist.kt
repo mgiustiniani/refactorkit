@@ -30,6 +30,8 @@ import org.refactorkit.kotlin.KOTLIN_ARGUMENT_LABEL_PROBE
 import org.refactorkit.kotlin.KotlinCompilerDeclarationEvidence
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
+import org.refactorkit.kotlin.KotlinFileHeader
+import org.refactorkit.kotlin.KotlinInferredTypeHint
 import org.refactorkit.kotlin.KotlinCompilerExternalCallableUsage
 import org.refactorkit.kotlin.KotlinCompilerCursorProbe
 import org.refactorkit.kotlin.KotlinCompilerReceiverCandidate
@@ -78,8 +80,20 @@ data class KotlinDraftMutablePropertyReferences(
     val accesses: Map<SourceLocation, KotlinDraftPropertyReferenceAccess>,
 )
 
+data class KotlinDraftParameterHint(val position: SourcePosition, val name: String)
+
 sealed interface KotlinDraftAssistPayload {
+    data class OrganizeImports(val path: Path, val edit: TextEdit?) : KotlinDraftAssistPayload
     data class Format(val path: Path, val text: String) : KotlinDraftAssistPayload
+    data class Outline(
+        val path: Path,
+        val symbols: List<Symbol>,
+        val total: Int,
+        val references: List<Symbol>? = null,
+        val referenceTotal: Int = 0,
+        val parameterHints: List<KotlinDraftParameterHint>? = null,
+        val inferredTypeHints: List<KotlinInferredTypeHint>? = null,
+    ) : KotlinDraftAssistPayload
     data class Diagnostics(val path: Path, val items: List<Diagnostic>, val total: Int) : KotlinDraftAssistPayload
     data class AddMissingImport(val path: Path, val qualifiedName: String, val edit: TextEdit) : KotlinDraftAssistPayload
     data class Completion(val items: List<SemanticCompletionItem>) : KotlinDraftAssistPayload
@@ -102,11 +116,12 @@ sealed interface KotlinDraftAssistPayload {
         val sameModuleJavaDraftCallersAnalyzed: Boolean = false,
         val sameModuleMixedDraftCallersAnalyzed: Boolean = false,
         val javaMethodIdentity: JdtJavaJvmIdentity? = null,
-        val javaMethodSourceNames: Map<SourceLocation, String> = emptyMap(),
+        val referenceSourceNames: Map<SourceLocation, String> = emptyMap(),
         val namedIdentity: JdtJavaJvmIdentity? = null,
         val kotlinSourceName: String? = null,
-        val downstreamTypeIdentity: JdtJavaJvmIdentity? = null,
+        val downstreamIdentity: JdtJavaJvmIdentity? = null,
         val testMainDeclarationAnalyzed: Boolean = false,
+        val typeAliasReferences: Boolean = false,
     ) : KotlinDraftAssistPayload
     data class Definition(
         val location: SourceLocation,
@@ -118,9 +133,10 @@ sealed interface KotlinDraftAssistPayload {
         val isCompanionFunction: Boolean = false,
         val jvmStaticBridgeIdentity: JdtJavaJvmIdentity? = null,
         val sourceName: String? = null,
+        val typeAliasName: String? = null,
     ) : KotlinDraftAssistPayload {
         init {
-            require((identity == null) != (propertyIdentity == null)) { "A definition requires exactly one semantic identity" }
+            require(listOfNotNull(identity, propertyIdentity, typeAliasName).size == 1) { "A definition requires exactly one target" }
         }
     }
 }
@@ -177,6 +193,148 @@ object KotlinDraftAssist {
     private val plainCompanionFunctionHeader = Regex("""(?:public\s+)?fun\s+(?:/\*(?:[^*]|\*(?!/))*\*/\s*)*""")
     private val header = Regex("""($IDENTIFIER)[ \t]*\(([ \t]*(?:${parameter.pattern}(?:[ \t]*,[ \t]*${parameter.pattern}){0,7})?[ \t]*)\)[ \t]*:[ \t]*($TYPE)(?=[ \t\r\n={;]|$)""")
 
+    fun outline(
+        overlay: ImmutableEditorOverlay,
+        path: Path,
+        limit: Int,
+        context: JavaBoundContext,
+        cancellation: SemanticCancellationToken,
+        includeReferences: Boolean,
+        includeParameterHints: Boolean,
+        parameterHintLines: IntRange?,
+        analyze: (ProjectSnapshot) -> MixedKotlinReadResult,
+    ): KotlinDraftAssistResult {
+        val document = overlay.document(path)
+            ?: return refused("kotlin.draftDocumentMissing", "Draft outline requires the selected Kotlin document")
+        if (parameterHintLines != null && parameterHintLines.last > document.content.count { it == '\n' }) {
+            return refused("kotlin.draftParameterHintLinesUnavailable", "The requested lines are outside the captured Kotlin document")
+        }
+        if (cancellation.isCancellationRequested()) return cancelled()
+        val mixed = when (val result = analyze(overlay.providerSnapshot)) {
+            is MixedKotlinReadResult.Available -> result
+            is MixedKotlinReadResult.Refused -> return refused(result.code, result.message)
+        }
+        if (cancellation.isCancellationRequested()) return cancelled()
+        val compiler = mixed.compiler as? KotlinCompilerDiagnosticsResult.Available
+        val symbols = compiler?.symbols
+        if (compiler == null || symbols == null || compiler.symbolFailure != null || compiler.attestation.process == null ||
+            compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }
+        ) return refused("kotlin.draftOutlineUnavailable", "The compiler did not attest declarations in the captured Kotlin source set")
+
+        val declarations = symbols.symbols.filter { it.location.path == path }.sortedWith(
+            compareBy({ it.location.range.start.line }, { it.location.range.start.character }, { it.kind.name }, { it.id.value }),
+        )
+        val references = if (includeReferences) {
+            val declarationsById = symbols.symbols.filter { it.languageId == "kotlin" }.groupBy(Symbol::id)
+            val lines = document.content.lines()
+            val aliasesByLocation = symbols.symbols.filter { it.kind == Symbol.Kind.TYPE_ALIAS }.associateBy(Symbol::location)
+            val aliasReferences = compiler.typeAliasBindings.flatMap { binding ->
+                val declaration = aliasesByLocation[binding.location] ?: return@flatMap emptyList()
+                binding.references.filter { it.path == path }.map { declaration to it }
+            }
+            val aliasLocations = aliasReferences.mapTo(hashSetOf()) { (_, location) -> location }
+            val resolvedReferences = compiler.usages.asSequence().filterNot { it.location in aliasLocations }.mapNotNull { usage ->
+                val declaration = declarationsById[usage.targetId]?.singleOrNull() ?: return@mapNotNull null
+                declaration to usage.location
+            }
+            (resolvedReferences + aliasReferences).filter { (_, location) -> location.path == path }.mapNotNull { (declaration, location) ->
+                val range = location.range
+                val line = lines.getOrNull(range.start.line) ?: return@mapNotNull null
+                if (range.start.line != range.end.line || range.start.character < 0 ||
+                    range.end.character <= range.start.character || range.end.character > line.length ||
+                    location == declaration.location
+                ) return@mapNotNull null
+                val spelling = line.substring(range.start.character, range.end.character)
+                val name = spelling.removeSurrounding("`")
+                if (name.isBlank() || name.any(Char::isISOControl)) return@mapNotNull null
+                val kind = if (declaration.kind == Symbol.Kind.CONSTRUCTOR) Symbol.Kind.CLASS else declaration.kind
+                declaration.copy(name = name, kind = kind, location = location)
+            }.distinct().sortedWith(compareBy({ it.location.range.start.line }, { it.location.range.start.character },
+                { it.location.range.end.character }, { it.kind.name }, { it.id.value })).toList()
+        } else null
+        val parameterHints = if (includeParameterHints) {
+            val calls = compiler.signatureCalls.filter { it.location.path == path }
+            val javaNames = savedJavaParameterNames(context, overlay, mixed, calls.mapNotNull { it.javaIdentity }.toSet())
+            val javaLines by lazy(LazyThreadSafetyMode.NONE) { document.content.split('\n') }
+            calls.asSequence().flatMap { call ->
+                val names = call.javaIdentity?.let { identity ->
+                    javaNames[identity] ?: call.javaBinaryParameterNames ?: return@flatMap emptySequence()
+                }
+                if (names != null && names.size != call.signature.parameters.size) return@flatMap emptySequence()
+                call.arguments.asSequence().mapNotNull { value ->
+                    val start = value.hintPosition ?: return@mapNotNull null
+                    if (parameterHintLines != null && start.line !in parameterHintLines) return@mapNotNull null
+                    val name = if (names == null) {
+                        val parameter = call.signature.parameters.getOrNull(value.ordinal) ?: return@mapNotNull null
+                        call.signature.label.substring(parameter.labelStart, parameter.labelEnd).substringBefore(":")
+                    } else {
+                        val name = names.getOrNull(value.ordinal) ?: return@mapNotNull null
+                        val end = value.range.end
+                        if (start.line == end.line && end.character - start.character == name.length &&
+                            javaLines[start.line].regionMatches(start.character, name, 0, name.length)
+                        ) {
+                            return@mapNotNull null
+                        }
+                        name
+                    }
+                    name.takeIf { it.length <= 128 && identifier.matches(it) }?.let { KotlinDraftParameterHint(start, it) }
+                }
+            }
+                .groupBy(KotlinDraftParameterHint::position)
+                .values.mapNotNull { candidates -> candidates.distinct().singleOrNull() }
+                .sortedWith(compareBy({ it.position.line }, { it.position.character }))
+                .take(limit)
+        } else null
+        val proof = compiler.attestation
+        val provenance = hash(listOf(context.view.contextHash, overlay.baseSnapshotHash, overlay.overlayHash, if (includeReferences) "documentSymbolsWithReferences" else "documentSymbols",
+            path.toString(), proof.snapshotHash, proof.toolchainProjectionHash, proof.buildProjectionHash, proof.ephemeralClasspathHash) +
+            (if (includeParameterHints) listOf("parameterHints") else emptyList()) +
+            (parameterHintLines?.let { listOf(it.first.toString(), it.last.toString()) } ?: emptyList()))
+        return KotlinDraftAssistResult.Ready(
+            KotlinDraftAssistPayload.Outline(path, declarations.take(limit), declarations.size, references?.take(limit),
+                references?.size ?: 0, parameterHints, compiler.inferredTypeHints.take(limit).takeIf { parameterHintLines != null }),
+            provenance, mixed.javaEvidence.takeIf { mixed.testMainClasses != null },
+        )
+    }
+
+    private fun savedJavaParameterNames(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        mixed: MixedKotlinReadResult.Available,
+        requested: Set<String>,
+    ): Map<String, List<String>> {
+        if (requested.isEmpty() || mixed.javaPaths.isEmpty() || mixed.javaEvidence !in setOf(
+                MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES, MixedKotlinJavaEvidence.SAVED_MAIN_SOURCE_CLASSES,
+                MixedKotlinJavaEvidence.ATTESTED_MAIN_OUTPUT,
+            )
+        ) return emptyMap()
+        val analysis = context.view.analysis?.analysis ?: return emptyMap()
+        val savedSources = context.snapshot.files.associate { it.path to it.content }
+        val javaPaths = mixed.javaPaths.filterTo(hashSetOf()) { path ->
+            overlay.document(path)?.let { it.content == savedSources[path] } != false
+        }
+        val declarations = analysis.symbols.mapNotNull { symbol ->
+            if (symbol.path !in javaPaths || symbol.recovered || symbol.evidence != JdtJavaSemanticEvidence.JDT_BINDING ||
+                symbol.kind !in setOf(JdtJavaSemanticSymbolKind.METHOD, JdtJavaSemanticSymbolKind.CONSTRUCTOR)
+            ) return@mapNotNull null
+            val abi = symbol.jvmIdentity?.takeIf { it.kind == JdtJavaJvmIdentityKind.CALLABLE } ?: return@mapNotNull null
+            if (mixed.testMainClasses?.contains(abi.ownerBinaryName) == false) return@mapNotNull null
+            val identity = "${abi.ownerBinaryName}#${abi.memberName}${abi.descriptor}"
+            val key = symbol.bindingKey ?: return@mapNotNull null
+            if (identity in requested) identity to (symbol.path to key) else null
+        }.groupBy({ it.first }, { it.second })
+        val keys = declarations.values.mapNotNull { it.singleOrNull() }.toSet()
+        val parameters = analysis.parameters.filter {
+            it.evidence == JdtJavaSemanticEvidence.JDT_BINDING && (it.path to it.methodBindingKey) in keys
+        }.groupBy { it.path to it.methodBindingKey }
+        return declarations.mapNotNull { (identity, candidates) ->
+            val key = candidates.singleOrNull() ?: return@mapNotNull null
+            val ordered = parameters[key]?.sortedBy { it.index } ?: return@mapNotNull null
+            if (ordered.indices.any { ordered[it].index != it }) return@mapNotNull null
+            identity to ordered.map { it.name }
+        }.toMap()
+    }
+
     fun diagnostics(
         overlay: ImmutableEditorOverlay,
         path: Path,
@@ -228,14 +386,24 @@ object KotlinDraftAssist {
         cancellation: SemanticCancellationToken,
         documentAuthorityVerified: Boolean,
         includeDeclaration: Boolean = true,
+        includeAliases: Boolean = false,
+        includeCallableReferences: Boolean = false,
+        includeJavaMethodReferences: Boolean = false,
+        includeJavaDrafts: Boolean = false,
     ): KotlinDraftAssistResult? {
-        if (scopeRefusal(overlay, path) == null) return null
+        val sameSourceSet = scopeRefusal(overlay, path) == null
         if (kind == KotlinDraftAssistKind.REFERENCES) {
             if (MixedKotlinReadService.isOwnedTestSource(overlay.providerSnapshot, path)) return null
-            return KotlinDownstreamPublicTypeRename.draftTypeReferences(
+            return KotlinDownstreamPublicTypeRename.draftDownstreamReferences(
                 context, overlay, path, point, includeDeclaration, limit, toolchain, cancellation,
+                functionsOnly = sameSourceSet || includeJavaDrafts,
+                includeAliases = includeAliases,
+                includeCallableReferences = includeCallableReferences,
+                includeJavaMethodReferences = includeJavaMethodReferences,
+                includeJavaDrafts = includeJavaDrafts,
             )
         }
+        if (sameSourceSet) return null
         val text = overlay.document(path)?.content ?: return null
         val line = text.splitToSequence('\n').drop(point.line).firstOrNull()?.removeSuffix("\r") ?: return null
         if (point.character > line.length || line.length > MAX_LINE_LENGTH) return null
@@ -297,7 +465,7 @@ object KotlinDraftAssist {
             when {
                 navigation -> it.withPropertyNavigation()
                 missingImport -> it.withDraftDiagnosticRanges().withImportBindings()
-                else -> it.withSavedNavigation(KotlinCompilerSavedNavigation.SIGNATURE_HELP)
+                else -> it.withDocumentSignatures(path, focus = point.takeIf { kind == KotlinDraftAssistKind.SIGNATURE_HELP || kind == KotlinDraftAssistKind.HOVER })
             }
         }.let {
             if (importSite?.javaMemberQuery?.kind == JdtJavaJvmIdentityKind.FIELD) it.withExternalJavaFieldBindings() else it
@@ -440,7 +608,7 @@ object KotlinDraftAssist {
             compiler.attestation.ephemeralClasspathHash, javaOutputHash,
             bindings.identity.toString(), bindings.declaration.toString()) + locations.map { it.toString() })
         return KotlinDraftAssistResult.Ready(
-            references.copy(javaMethodIdentity = bindings.identity, javaMethodSourceNames = bindings.sourceNames), provenance, null,
+            references.copy(javaMethodIdentity = bindings.identity, referenceSourceNames = bindings.sourceNames), provenance, null,
         )
     }
 
@@ -640,7 +808,7 @@ object KotlinDraftAssist {
         return try {
             KotlinDownstreamPublicTypeRename.withProductionLocalJavaNavigation(
                 context, overlay.providerSnapshot, path, overlay.documents.map { it.path }.toSet(),
-                toolchain, cancellation, use,
+                toolchain, cancellation, consume = use,
             )
         } catch (failure: JavaContextAuthorityException) {
             if (failure.code !in setOf("intelligence.cancelled", "kotlin.mixedJavaBinaryAmbiguous")) throw failure
@@ -795,7 +963,8 @@ object KotlinDraftAssist {
                 val testScope = MixedKotlinReadService.isOwnedTestSource(project, path)
                 if (testScope && testJavaEvidence == null) return draftReferencesUnavailable()
                 val cursor = SourceLocation(path, SourceRange(point, point))
-                if (!testScope && includeNamedFunction && KotlinSavedJavaJvmStaticDefinitionService.selectsNamedFunction(compiler, cursor)) {
+                val selectsTypeAlias = compiler.typeAliasDefinition?.references != null
+                if (!selectsTypeAlias && !testScope && includeNamedFunction && KotlinSavedJavaJvmStaticDefinitionService.selectsNamedFunction(compiler, cursor)) {
                     val joined = KotlinSavedJavaJvmStaticDefinitionService.kotlinJavaDraftReferences(
                         boundContext, overlay, cursor, toolchain, cancellation, includeNamedFunction = true,
                     ) { _, _, _, _ -> }
@@ -804,14 +973,16 @@ object KotlinDraftAssist {
                         return refused(it.code, it.message)
                     }
                 }
-                if (!testScope && selectsJavaMethodCall(compiler, cursor)) {
+                if (!selectsTypeAlias && !testScope && selectsJavaMethodCall(compiler, cursor)) {
                     KotlinSavedJavaJvmStaticDefinitionService.kotlinLocalJavaMethodReferences(
                         boundContext, cursor, toolchain, cancellation, includeDeclaration, limit, kotlinDraft = overlay,
                     )?.let { return it }
                     workspaceLocalJavaReferences(boundContext, overlay, cursor, toolchain, cancellation, includeDeclaration, limit)
                         ?.let { return it }
                 }
-                sameSourceSetReferences(overlay, path, point, compiler, includeDeclaration, limit,
+                val alias = typeAliasReferences(overlay, path, compiler, includeDeclaration, limit)
+                if (selectsTypeAlias && alias == null) return draftReferencesUnavailable()
+                alias ?: sameSourceSetReferences(overlay, path, point, compiler, includeDeclaration, limit,
                     allowJvmStatic = !testScope, includePropertyCallableReferences = includePropertyCallableReferences) {
                     declaration, identity, bridge ->
                     KotlinSavedJavaJvmStaticDefinitionService.draftJavaCallers(
@@ -828,7 +999,8 @@ object KotlinDraftAssist {
                 val testScope = MixedKotlinReadService.isOwnedTestSource(project, path)
                 if (cancellation.isCancellationRequested()) return cancelled()
                 val local = if (mixed != null && compiler != null && (!testScope || testJavaEvidence != null)) {
-                    localDefinition(overlay, path, point, compiler, allowJvmStatic = !testScope)
+                    typeAliasDefinition(overlay, path, compiler)
+                        ?: localDefinition(overlay, path, point, compiler, allowJvmStatic = !testScope)
                         ?: localJavaDefinition(boundContext, overlay, path, point, mixed, compiler)
                         ?: mixed.testMainDefinition?.takeIf { overlay.document(it.location.path) == null }
                 } else null
@@ -1176,6 +1348,7 @@ object KotlinDraftAssist {
         val name: String,
         val start: SourcePosition,
         val offset: Int,
+        val insertion: SourcePosition,
         val eol: String,
         val call: ImportCall?,
         val receiverQualified: Boolean,
@@ -1262,9 +1435,22 @@ object KotlinDraftAssist {
         if (identifierNeighbor(line.getOrNull(token.range.first - 1)) ||
             identifierNeighbor(line.getOrNull(token.range.last + 1))
         ) return null
-        val headerEnd = text.indexOf('\n')
-        if (headerEnd < 0 || !packageDirective.matches(text.substring(0, headerEnd).removeSuffix("\r"))) return null
-        val eol = if (text[headerEnd - 1] == '\r') "\r\n" else "\n"
+        val firstToken = KotlinFileHeader.contentOffset(text) ?: return null
+        val firstLine = text.lastIndexOf('\n', firstToken - 1) + 1
+        if (text.substring(firstLine, firstToken).any { it != ' ' && it != '\t' }) return null
+        val headerEnd = text.indexOf('\n', firstToken).takeIf { it >= 0 } ?: text.length
+        val header = text.substring(firstLine, headerEnd)
+        val insertionOffset = if (packageDirective.matches(header.removeSuffix("\r"))) {
+            if (headerEnd == text.length) return null
+            headerEnd + 1
+        } else {
+            val head = header.trimStart()
+            if (head.startsWith("@file") || head.split(' ', '\t').firstOrNull() == "package") return null
+            firstLine
+        }
+        val insertion = TextEdits.positionForOffset(text, insertionOffset)
+        if (point.line < insertion.line) return null
+        val eol = if (header.endsWith('\r')) "\r\n" else "\n"
         val start = SourcePosition(point.line, token.range.first)
         val offset = TextEdits.offsetOf(text, start)
         val call = importCall(text, offset + token.value.length,
@@ -1288,7 +1474,7 @@ object KotlinDraftAssist {
                 else -> null
             }
         } else null
-        return MissingImportSite(token.value, start, offset, eol, call, receiverQualified, assignmentEnd, postfix,
+        return MissingImportSite(token.value, start, offset, insertion, eol, call, receiverQualified, assignmentEnd, postfix,
             assignmentOperator)
     }
 
@@ -1342,7 +1528,7 @@ object KotlinDraftAssist {
         compile: (String) -> KotlinCompilerDiagnosticsResult.Available?,
     ): KotlinDraftAssistPayload.AddMissingImport? {
         val owner = candidate.qualifiedName
-        val insertion = SourcePosition(1, 0)
+        val insertion = site.insertion
         val edit = TextEdit(SourceRange(insertion, insertion), "${site.eol}import $owner${site.eol}")
         val corrected = TextEdits.apply(text, listOf(edit))
         val importsProperty = site.kotlinMemberQuery?.kind in setOf(KotlinImportKind.PROPERTY, KotlinImportKind.EXTENSION_PROPERTY) &&
@@ -2692,6 +2878,39 @@ object KotlinDraftAssist {
             hash(listOf(source.content))
         }
         return KotlinDraftAssistPayload.References(returned, hashes, all.size)
+    }
+
+    private fun typeAliasReferences(
+        overlay: ImmutableEditorOverlay,
+        path: Path,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        includeDeclaration: Boolean,
+        limit: Int,
+    ): KotlinDraftAssistPayload.References? {
+        val alias = compiler.typeAliasDefinition ?: return null
+        val uses = alias.references ?: return null
+        val paths = (listOf(path, alias.location.path) + uses.map { it.path }).toSet()
+        if (MixedKotlinReadService.draftScopeRefusal(overlay.providerSnapshot, path, paths) != null) return null
+        val locations = uses + listOfNotNull(alias.location.takeIf { includeDeclaration })
+        return referencePayload(overlay.providerSnapshot, locations, limit)?.copy(typeAliasReferences = true)
+    }
+
+    private fun typeAliasDefinition(
+        overlay: ImmutableEditorOverlay,
+        path: Path,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+    ): KotlinDraftAssistPayload.Definition? {
+        val alias = compiler.typeAliasDefinition ?: return null
+        val target = alias.location.path
+        val snapshot = overlay.providerSnapshot
+        if (MixedKotlinReadService.draftScopeRefusal(snapshot, path, setOf(path, target)) != null) return null
+        val source = snapshot.files.singleOrNull { it.path == target && it.languageId == "kotlin" } ?: return null
+        val draft = overlay.document(target) != null
+        return KotlinDraftAssistPayload.Definition(
+            alias.location, null, savedContentSha256 = hash(listOf(source.content)).takeUnless { draft },
+            origin = if (draft) KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_DRAFT else KotlinDraftDefinitionOrigin.LOCAL_KOTLIN_SAVED,
+            typeAliasName = alias.name,
+        )
     }
 
     private fun localDefinition(

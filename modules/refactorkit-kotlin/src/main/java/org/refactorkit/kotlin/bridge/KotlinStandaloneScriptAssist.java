@@ -9,6 +9,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.jetbrains.kotlin.KtPsiSourceElement;
@@ -19,9 +20,12 @@ import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil;
 import org.jetbrains.kotlin.fir.FirElement;
 import org.jetbrains.kotlin.fir.declarations.FirFile;
 import org.jetbrains.kotlin.fir.declarations.FirFunction;
+import org.jetbrains.kotlin.fir.declarations.FirProperty;
+import org.jetbrains.kotlin.fir.declarations.FirSimpleFunction;
 import org.jetbrains.kotlin.fir.declarations.FirValueParameter;
 import org.jetbrains.kotlin.fir.expressions.FirExpression;
 import org.jetbrains.kotlin.fir.expressions.FirFunctionCall;
+import org.jetbrains.kotlin.fir.expressions.FirFunctionCallOrigin;
 import org.jetbrains.kotlin.fir.expressions.FirVarargArgumentsExpression;
 import org.jetbrains.kotlin.fir.expressions.impl.FirResolvedArgumentList;
 import org.jetbrains.kotlin.fir.pipeline.FirResult;
@@ -43,6 +47,7 @@ import org.jetbrains.kotlin.psi.KtClass;
 import org.jetbrains.kotlin.psi.KtClassOrObject;
 import org.jetbrains.kotlin.psi.KtConstructor;
 import org.jetbrains.kotlin.psi.KtDeclaration;
+import org.jetbrains.kotlin.psi.KtExpression;
 import org.jetbrains.kotlin.psi.KtFile;
 import org.jetbrains.kotlin.psi.KtFunction;
 import org.jetbrains.kotlin.psi.KtLambdaArgument;
@@ -94,6 +99,68 @@ final class KotlinStandaloneScriptAssist {
             return complete(contextHash, file, cursor, analyze, null);
         }
         return signatureHelp(contextHash, file, cursor, analyze, "signatureHelpOverloads".equals(kind));
+    }
+
+    static void parameterHints(StringBuilder response, FirResult result, TextRange window) {
+        Map<Integer, Set<String>> hints = new TreeMap<>();
+        KotlinCompilerUsageExtractor.InferredTypeHints inferredTypes = new KotlinCompilerUsageExtractor.InferredTypeHints(null, window);
+        FirVisitorVoid visitor = new FirVisitorVoid() {
+            @Override public void visitElement(FirElement element) { element.acceptChildren(this); }
+            @Override public Object visitElement(FirElement element, Object ignored) {
+                visitElement(element);
+                return null;
+            }
+            @Override public void visitProperty(FirProperty property) {
+                inferredTypes.collect(property);
+                visitElement(property);
+            }
+            @Override public void visitSimpleFunction(FirSimpleFunction function) {
+                inferredTypes.collect(function);
+                visitElement(function);
+            }
+            @Override public void visitValueParameter(FirValueParameter parameter) {
+                inferredTypes.collect(parameter);
+                visitElement(parameter);
+            }
+            @Override public void visitFunctionCall(FirFunctionCall candidate) {
+                if (candidate.getOrigin() == FirFunctionCallOrigin.Regular &&
+                    candidate.getCalleeReference() instanceof FirResolvedNamedReference) {
+                    FirResolvedNamedReference reference = (FirResolvedNamedReference) candidate.getCalleeReference();
+                    KtCallExpression call = callPsi(reference);
+                    if (call != null && window.intersectsStrict(call.getTextRange()) && localCallableName(reference, call) != null) {
+                        KtValueArgumentList list = call.getValueArgumentList();
+                        if (list != null && list.getRightParenthesis() != null && call.getValueArguments().size() <= MAX_PARAMETERS) {
+                            Map<KtValueArgument, FirValueParameter> bound = mappedArguments(candidate, call.getValueArguments());
+                            if (bound != null) {
+                                for (KtValueArgument argument : list.getArguments()) {
+                                    FirValueParameter parameter = bound.get(argument);
+                                    KtExpression expression = argument.getArgumentExpression();
+                                    if (parameter == null || expression == null || parameter.isVararg() ||
+                                        argument.isNamed() || argument.getSpreadElement() != null) continue;
+                                    int offset = expression.getTextRange().getStartOffset();
+                                    String name = parameter.getName().asString();
+                                    if (offset >= window.getStartOffset() && offset < window.getEndOffset() &&
+                                        identifier(name) && !KotlinCompilerUsageExtractor.namesArgument(expression, name)) {
+                                        hints.computeIfAbsent(offset, key -> new LinkedHashSet<>()).add(name);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                visitElement(candidate);
+            }
+        };
+        for (ModuleCompilerAnalyzedOutput output : result.getOutputs()) {
+            for (FirFile file : output.getFir()) file.accept(visitor);
+        }
+        hints.entrySet().stream().filter(entry -> entry.getValue().size() == 1).limit(200).forEach(entry ->
+            response.append("P\t").append(entry.getKey()).append('\t')
+                .append(entry.getValue().iterator().next()).append('\n'));
+        for (KotlinCompilerUsageExtractor.InferredTypeHint hint : inferredTypes.items()) {
+            response.append("T\t").append(hint.start).append('\t').append(hint.end).append('\t')
+                .append(hint.name).append('\t').append(hint.type).append('\n');
+        }
     }
 
     private static Set<String> receiverNames(KtFile file, TextRange marker, Function<KtFile, FirResult> analyze) {

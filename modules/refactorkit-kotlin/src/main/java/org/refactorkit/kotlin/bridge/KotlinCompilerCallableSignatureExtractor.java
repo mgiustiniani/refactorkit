@@ -23,7 +23,10 @@ import org.jetbrains.kotlin.config.LanguageVersion;
 import org.jetbrains.kotlin.config.LanguageVersionSettingsImpl;
 import org.jetbrains.kotlin.fileClasses.JvmFileClassUtil;
 import org.jetbrains.kotlin.fir.FirElement;
+import org.jetbrains.kotlin.fir.FirSession;
+import org.jetbrains.kotlin.fir.declarations.FirAnnotationUtilsKt;
 import org.jetbrains.kotlin.fir.declarations.FirConstructor;
+import org.jetbrains.kotlin.fir.expressions.FirAnnotation;
 import org.jetbrains.kotlin.fir.declarations.FirFunction;
 import org.jetbrains.kotlin.fir.declarations.FirRegularClass;
 import org.jetbrains.kotlin.fir.declarations.FirProperty;
@@ -38,6 +41,8 @@ import org.jetbrains.kotlin.fir.types.FirResolvedTypeRef;
 import org.jetbrains.kotlin.fir.types.FirTypeRef;
 import org.jetbrains.kotlin.fir.visitors.FirVisitorVoid;
 import org.jetbrains.kotlin.name.ClassId;
+import org.jetbrains.kotlin.name.FqName;
+import org.jetbrains.kotlin.name.Name;
 import org.jetbrains.kotlin.psi.KtClass;
 import org.jetbrains.kotlin.psi.KtClassOrObject;
 import org.jetbrains.kotlin.psi.KtConstructor;
@@ -62,6 +67,8 @@ import java.util.regex.Pattern;
 /** Exact K2 FIR-to-JVM callable signatures keyed by compiler PSI declaration locations. */
 final class KotlinCompilerCallableSignatureExtractor {
     private static final int MAX_CALLABLES = 500;
+    private static final ClassId JVM_NAME_ANNOTATION = ClassId.topLevel(new FqName("kotlin.jvm.JvmName"));
+    private static final Name JVM_NAME_ARGUMENT = Name.identifier("name");
     private static final int MAX_DESCRIPTOR_CHARS = 1_024;
     private static final Pattern JVM_NAME = Pattern.compile(KotlinJvmNames.RAW_MEMBER_NAME);
     private static final Pattern JVM_BINARY_NAME = Pattern.compile(KotlinJvmNames.BINARY_NAME);
@@ -119,6 +126,9 @@ final class KotlinCompilerCallableSignatureExtractor {
                 @Override public void visitProperty(FirProperty property) {
                     if (Boolean.getBoolean("refactorkit.kotlin.captureImportBindings")) {
                         collectExtensionProperty(property, signatures);
+                    }
+                    if (Boolean.getBoolean("refactorkit.kotlin.sourceOutline")) {
+                        collectOutlinePropertyGetter(property, signatures);
                     }
                     property.acceptChildren(this);
                 }
@@ -357,6 +367,36 @@ final class KotlinCompilerCallableSignatureExtractor {
         String name = declaration.getName();
         add(declaration.getContainingKtFile(), declaration.getNameIdentifier(), name, "PROPERTY", owner,
             JvmAbi.getterName(name) + descriptor, signatures);
+    }
+
+    private static void collectOutlinePropertyGetter(
+        FirProperty property,
+        Map<String, ExtractedCallableSignature> signatures
+    ) {
+        if (property.getReceiverParameter() != null || !property.getContextReceivers().isEmpty() ||
+            property.getGetter() == null) return;
+        KtProperty declaration = sourceDeclaration(property.getSource(), KtProperty.class);
+        if (declaration == null || declaration.isLocal() || declaration.hasDelegate() ||
+            declaration.getGetter() == null || !declaration.getGetter().hasBody() ||
+            declaration.getNameIdentifier() == null || declaration.getName() == null ||
+            KotlinCompilerSymbolExtractor.hasLocalOrAnonymousOwner(declaration)) return;
+        ClassId classId = property.getSymbol().getCallableId().getClassId();
+        if (classId != null && classId.isLocal()) return;
+        String owner = classId == null
+            ? binaryOwner(JvmFileClassUtil.getFileClassInternalName(declaration.getContainingKtFile()))
+            : binaryName(classId);
+        String name = declaration.getName();
+        FirSession session = property.getModuleData().getSession();
+        List<FirAnnotation> jvmNames = FirAnnotationUtilsKt.getAnnotationsByClassId(
+            property.getGetter(), JVM_NAME_ANNOTATION, session);
+        if (jvmNames.size() > 1) return;
+        String getterName = jvmNames.isEmpty() ? JvmAbi.getterName(name)
+            : FirAnnotationUtilsKt.getStringArgument(jvmNames.get(0), JVM_NAME_ARGUMENT, session);
+        String descriptor = KotlinJvmDescriptors.propertyGetter(property);
+        if (getterName == null || !JVM_NAME.matcher(getterName).matches() ||
+            descriptor == null || descriptor.equals("()V")) return;
+        add(declaration.getContainingKtFile(), declaration.getNameIdentifier(), name, "PROPERTY", owner,
+            getterName + descriptor, signatures);
     }
 
     private static void collectConstructor(

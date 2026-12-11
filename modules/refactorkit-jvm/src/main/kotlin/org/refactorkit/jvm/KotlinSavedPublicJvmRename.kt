@@ -4,6 +4,7 @@ import org.refactorkit.core.AuthoritativeDiagnosticsEvaluation
 import org.refactorkit.core.AuthoritativeDiagnosticsProvider
 import org.refactorkit.core.BuildModelStatus
 import org.refactorkit.core.DiagnosticsGate
+import org.refactorkit.core.FileEdit
 import org.refactorkit.core.OperationAuthorityLease
 import org.refactorkit.core.PatchPlan
 import org.refactorkit.core.PatchStatus
@@ -14,6 +15,8 @@ import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourceSetKind
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.Symbol
+import org.refactorkit.core.TextEdit
+import org.refactorkit.core.TextEdits
 import org.refactorkit.core.WorkspaceEdit
 import org.refactorkit.core.WorkspaceEditIdentity
 import org.refactorkit.core.WorkspaceEditSimulator
@@ -64,16 +67,19 @@ internal object KotlinSavedPublicJvmRename {
         val memberFunction = target.kind == Symbol.Kind.FUNCTION && !declaration.isTopLevelFunction
         val extensionFunction = target.kind == Symbol.Kind.FUNCTION && declaration.isTopLevelFunction && declaration.hasExtensionReceiver
         val fixedJvmFunction = target.kind == Symbol.Kind.FUNCTION && declaration.hasJvmNameEffect
-        val scopedOverloads = memberFunction || extensionFunction || fixedJvmFunction
+        val suspendFunction = target.kind == Symbol.Kind.FUNCTION && declaration.isSuspendFunction && !fixedJvmFunction
+        val scopedOverloads = memberFunction || extensionFunction || fixedJvmFunction || suspendFunction
         val targetKind = when (target.kind) {
             Symbol.Kind.CLASS -> if (declaration.isTopLevelDeclaration && '$' !in declaration.jvmOwner &&
                 declaration.jvmIdentity == declaration.jvmOwner && declaration.jvmDescriptor.isEmpty()
             ) KotlinSavedPublicJvmTargetKind.TYPE else return incomplete()
             Symbol.Kind.FUNCTION -> if (declaration.jvmDescriptor.startsWith("(") &&
                 (fixedJvmFunction && declaration.isTopLevelFunction && !declaration.hasExtensionReceiver ||
-                    !fixedJvmFunction && !declaration.isSuspendFunction && declaration.jvmName == target.name &&
+                    !fixedJvmFunction && (!declaration.isSuspendFunction || suspendFunction) && declaration.jvmName == target.name &&
                     (!declaration.hasExtensionReceiver ||
-                        extensionFunction && declaration.jvmDescriptor == KotlinJavaPublicTypeRenamePlanner.STRING_INT_EXTENSION_DESCRIPTOR))
+                        extensionFunction && KotlinJavaPublicTypeRenamePlanner.publicExtensionReceiver(
+                            declaration.jvmDescriptor, declaration.isSuspendFunction,
+                        ) != null))
             ) KotlinSavedPublicJvmTargetKind.FUNCTION else return incomplete()
             Symbol.Kind.PROPERTY -> if (declaration.plainPropertyKind?.isTopLevel == true &&
                 declaration.jvmDescriptor == "I" && declaration.jvmName == target.name
@@ -108,7 +114,7 @@ internal object KotlinSavedPublicJvmRename {
         }
         fun prove(snapshot: ProjectSnapshot, member: JdtJavaJvmIdentity, sourceName: String, token: SemanticCancellationToken):
             NonPropertyImage? {
-            val scoped = scopedMain(snapshot, path)
+            val scoped = scopedMain(snapshot, path, requireJavaSources = !suspendFunction)
             if (scoped == null) {
                 if (scopedOverloads) return null
                 return when (targetKind) {
@@ -123,11 +129,12 @@ internal object KotlinSavedPublicJvmRename {
             // K2 can bootstrap Java from source, but the rename catalogue needs stable binary JVM bindings.
             return KotlinSavedJvmCompiler.evaluate(
                 context, scoped, path, toolchain, token, propertyNavigation = propertyNavigation,
+                allowFunctionTypeAliases = targetKind == KotlinSavedPublicJvmTargetKind.FUNCTION,
             ) { adapter ->
                 val planner = KotlinJavaPublicTypeRenamePlanner(adapter)
                 if (scopedOverloads) planner.savedFunctionOverloadBindings(
                     snapshot, scoped, member, setOf(target.name, newName), extensionFunction,
-                    fixedSourceName = sourceName.takeIf { fixedJvmFunction },
+                    fixedSourceName = sourceName.takeIf { fixedJvmFunction }, allowSuspend = suspendFunction,
                 )
                 else planner.savedBindings(snapshot, scoped, member)
             }.value?.let { NonPropertyImage(it) }
@@ -162,6 +169,70 @@ internal object KotlinSavedPublicJvmRename {
             when (snapshot.hash) {
                 saved.hash -> prove(snapshot, identity, target.name, SemanticCancellationToken.NONE) == before
                 staged.hash -> prove(snapshot, renamedIdentity, newName, SemanticCancellationToken.NONE) == expected
+                else -> false
+            }
+        }
+    }
+
+    fun previewParameter(
+        context: JavaBoundContext, parameter: Symbol, owner: Symbol, declaration: KotlinCompilerDeclarationEvidence,
+        newName: String, acceptedRisk: Boolean, toolchain: KotlinSemanticToolchain, cancellation: SemanticCancellationToken,
+    ): KotlinSavedPrivateRenameResult {
+        if (!acceptedRisk) return KotlinSavedPrivateRenameResult.Refused(
+            "jvm.renameExternalConsumerApprovalRequired",
+            "Public Kotlin parameter rename requires explicit acceptance of unknown external-consumer risk",
+        )
+        val oldName = parameter.name
+        if (oldName == newName) return KotlinSavedPrivateRenameResult.Refused(
+            "jvm.renameNoChange", "Public Kotlin parameter name is unchanged",
+        )
+        val saved = context.snapshot
+        val path = owner.location.path
+        val identity = JdtJavaJvmIdentity(
+            JdtJavaJvmIdentityKind.CALLABLE, declaration.jvmOwner, declaration.jvmName, declaration.jvmDescriptor,
+        )
+        fun prove(snapshot: ProjectSnapshot, name: String, token: SemanticCancellationToken):
+            KotlinJavaPublicTypeRenamePlanner.SavedParameterBindings? {
+            val scoped = scopedMain(snapshot, path, requireJavaSources = false) ?: return null
+            return KotlinSavedJvmCompiler.evaluate(
+                context, scoped, path, toolchain, token,
+                captureInitializerExpressions = owner.kind == Symbol.Kind.CONSTRUCTOR,
+                allowFunctionTypeAliases = owner.kind == Symbol.Kind.FUNCTION,
+            ) { adapter ->
+                KotlinJavaPublicTypeRenamePlanner(adapter).savedParameterBindings(
+                    snapshot, scoped, identity, parameter.id, name, setOf(oldName, newName), owner, declaration,
+                )
+            }.value
+        }
+        val before = prove(saved, oldName, cancellation) ?: return incomplete()
+        if (before.bindings.getValue(newName).isNotEmpty()) return KotlinSavedPrivateRenameResult.Refused(
+            "jvm.renameConflict", "The requested parameter name already occurs in the selected Kotlin source set",
+        )
+        val tokens = before.locations(oldName)
+        val editsByPath = tokens.groupBy { it.path }.mapValues { (_, sites) -> sites.sortedBy { it.range.start } }
+        val edit = WorkspaceEdit(editsByPath.map { (file, sites) ->
+            FileEdit.Modify(file, sites.map { TextEdit(it.range, newName) })
+        })
+        val staged = WorkspaceEditSimulator.apply(saved, edit)
+        val oldText = saved.files.associate { it.path to it.content }
+        val stagedText = staged.files.associate { it.path to it.content }
+        val expected = before.relocate(oldName, newName) { location ->
+            val sites = editsByPath[location.path] ?: return@relocate location
+            val index = sites.binarySearchBy(location.range.start) { it.range.start }
+            val preceding = if (index < 0) -index - 1 else index
+            val source = oldText.getValue(location.path)
+            val offset = TextEdits.offsetOf(source, location.range.start)
+            val length = if (location in tokens) newName.length else TextEdits.offsetOf(source, location.range.end) - offset
+            SourceLocation(location.path, TextEdits.rangeForOffset(stagedText.getValue(location.path),
+                offset + preceding * (newName.length - oldName.length), length))
+        }
+        if (prove(staged, newName, cancellation) != expected) return incomplete()
+        val prepared = PreparedRename(KotlinSavedPublicJvmTargetKind.FUNCTION, staged, edit, tokens.size,
+            parameter.id.value, parameterRename = true)
+        return verifiedPlan(context, parameter, newName, prepared, toolchain, cancellation) { snapshot ->
+            when (snapshot.hash) {
+                saved.hash -> prove(snapshot, oldName, SemanticCancellationToken.NONE) == before
+                staged.hash -> prove(snapshot, newName, SemanticCancellationToken.NONE) == expected
                 else -> false
             }
         }
@@ -253,6 +324,7 @@ internal object KotlinSavedPublicJvmRename {
         val memberFunction: Boolean = false,
         val fixedJvmFunction: Boolean = false,
         val extensionBindings: KotlinExtensionRenameBindings? = null,
+        val parameterRename: Boolean = false,
     )
 
     private fun verifiedPlan(
@@ -299,9 +371,9 @@ internal object KotlinSavedPublicJvmRename {
         return KotlinSavedPrivateRenameResult.Ready(PatchPlan(
             operation = OPERATION, status = PatchStatus.PREVIEW, snapshotHash = saved.hash, confidence = 1.0,
             requiresUserApproval = true,
-            summary = "Rename public Kotlin JVM ${prepared.targetKind.protocolId} '${target.name}' to '$newName' across ${prepared.tokenCount} proven tokens.",
+            summary = "Rename public Kotlin JVM ${if (prepared.parameterRename) "parameter" else prepared.targetKind.protocolId} '${target.name}' to '$newName' across ${prepared.tokenCount} proven tokens.",
             affectedFiles = edit.affectedFiles(), workspaceEdit = edit,
-            warnings = listOf(if (prepared.fixedJvmFunction)
+            warnings = listOf(if (prepared.fixedJvmFunction || prepared.parameterRename)
                 "The JVM method signature is preserved. External Kotlin source callers may need to change."
             else "Public JVM API rename: unknown external consumers were explicitly accepted for this preview."),
             riskLevel = RiskLevel.HIGH, evidence = RefactoringEvidence.NATIVE_AST, authorityLease = lease,
@@ -330,6 +402,7 @@ internal object KotlinSavedPublicJvmRename {
         cursor: SourceLocation,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
+        allowFunctionTypeAliases: Boolean = false,
         action: (ProjectSnapshot, KotlinJavaPublicTypeRenamePlanner) -> T,
     ): T? {
         val java = snapshot.owningBuildSourceRoots(cursor.path).singleOrNull {
@@ -348,12 +421,17 @@ internal object KotlinSavedPublicJvmRename {
                 ?: return@mapNotNull null
             kotlinPath to scoped
         }.singleOrNull() ?: return null
-        return KotlinSavedJvmCompiler.evaluate(context, scoped, kotlinPath, toolchain, cancellation, propertyNavigation = true) {
+        return KotlinSavedJvmCompiler.evaluate(
+            context, scoped, kotlinPath, toolchain, cancellation, propertyNavigation = true,
+            allowFunctionTypeAliases = allowFunctionTypeAliases,
+        ) {
             action(scoped, KotlinJavaPublicTypeRenamePlanner(it))
         }.value
     }
 
-    internal fun scopedMain(snapshot: ProjectSnapshot, path: Path): ProjectSnapshot? {
+    internal fun scopedMain(
+        snapshot: ProjectSnapshot, path: Path, requireJavaSources: Boolean = true,
+    ): ProjectSnapshot? {
         val owner = snapshot.owningBuildSourceRoots(path).singleOrNull {
             it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && it.modelStatus == BuildModelStatus.AVAILABLE && !it.generated
         } ?: return null
@@ -395,7 +473,8 @@ internal object KotlinSavedPublicJvmRename {
             }
         }
         val javaSources = sources.filter { it.languageId == "java" }
-        if (javaSources.size !in 1..256 || javaSources.any { it.path.fileName.toString() == "module-info.java" } ||
+        if ((requireJavaSources && javaSources.isEmpty()) || javaSources.size > 256 ||
+            javaSources.any { it.path.fileName.toString() == "module-info.java" } ||
             sources.any { source -> snapshot.owningBuildSourceRoots(source.path).any { it.generated } }
         ) return null
 

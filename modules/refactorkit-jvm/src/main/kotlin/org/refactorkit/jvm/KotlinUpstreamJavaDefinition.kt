@@ -26,6 +26,7 @@ enum class KotlinUpstreamDefinitionOrigin(val protocolId: String) {
     JAVA_SOURCE("upstream-java-source"),
     LOCAL_JAVA_SOURCE("local-java-saved"),
     KOTLIN_SOURCE("upstream-kotlin-source"),
+    KOTLIN_DRAFT("upstream-kotlin-draft"),
 }
 
 enum class KotlinSavedPropertyAccess(val protocolId: String) {
@@ -47,6 +48,8 @@ sealed interface KotlinUpstreamDefinition {
         val identity: JdtJavaJvmIdentity,
         val origin: KotlinUpstreamDefinitionOrigin = KotlinUpstreamDefinitionOrigin.JAVA_SOURCE,
         val mainDependencyScope: KotlinDownstreamMainReferenceScope? = null,
+        val javaMethodReference: Boolean = false,
+        val kotlinSourceName: String? = null,
     ) : KotlinUpstreamDefinition
     data class Property(
         val declaration: KotlinSavedUpstreamProperty,

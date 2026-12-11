@@ -31,7 +31,7 @@ internal fun encodeJavaEditorPlatformSource(r: JavaEditorReadResult<JavaPlatform
     is JavaEditorReadResult.Available -> encodePlatform(r.value, r.context, r.overlay, op)
     is JavaEditorReadResult.Refused -> encodePlatform(JavaPlatformSourceResult.Refused(r.code, r.message), null, null, op)
 }
-private fun encodePlatform(value: JavaPlatformSourceResult, context: JavaBoundContext?, overlay: ImmutableEditorOverlay?, op: JavaPlatformSourceOperation): JsonObject = buildJsonObject {
+internal fun encodePlatform(value: JavaPlatformSourceResult, context: JavaBoundContext?, overlay: ImmutableEditorOverlay?, op: JavaPlatformSourceOperation): JsonObject = buildJsonObject {
     put("schemaVersion", if (op == JavaPlatformSourceOperation.DECLARATION) "java-platform-source-declaration-v1" else "java-platform-source-v1")
     fun reason(status: String, code: String, message: String) { put("status", status); put("reason", buildJsonObject { put("code", code); put("message", message) }) }
     if (context != null) {

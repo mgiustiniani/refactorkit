@@ -15,6 +15,7 @@ import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceRange
 import org.refactorkit.core.Symbol
+import org.refactorkit.core.SymbolId
 import org.refactorkit.core.TextEdit
 import org.refactorkit.core.TextEdits
 import org.refactorkit.core.WorkspaceEdit
@@ -35,6 +36,9 @@ object KotlinSavedPrivateFunctionSafeDelete {
     const val REBIND_CAPABILITY = "kotlinSavedPrivateFunctionSafeDeleteLeaseRebind"
     const val APPLY_CAPABILITY = "kotlinSavedPrivateFunctionSafeDeleteVerifiedApply"
     const val PROPERTY_PREVIEW_CAPABILITY = "kotlinSavedPrivatePropertySafeDelete"
+    const val TYPE_ALIAS_PREVIEW_CAPABILITY = "kotlinSavedPrivateTypeAliasSafeDelete"
+    const val TEST_TYPE_ALIAS_PREVIEW_CAPABILITY = "kotlinSavedTestPrivateTypeAliasSafeDelete"
+    const val TYPE_ALIAS_TARGET_ATTRIBUTE = "kotlinSafeDeleteTypeAliasTarget"
     const val TEST_PROPERTY_PREVIEW_CAPABILITY = "kotlinSavedTestPrivatePropertySafeDelete"
     const val TEST_PREVIEW_CAPABILITY = "kotlinSavedTestPrivateFunctionSafeDelete"
     const val TEST_APPLY_CAPABILITY = "kotlinSavedTestPrivateFunctionSafeDeleteVerifiedApply"
@@ -42,6 +46,7 @@ object KotlinSavedPrivateFunctionSafeDelete {
     const val TEST_EVIDENCE_ATTRIBUTE = "kotlinSafeDeleteTestSourceEvidence"
     const val TOOLCHAIN_ATTRIBUTE = "kotlinSavedPrivateFunctionSafeDeleteToolchain"
     const val LEASE_KIND = "kotlin-saved-private-function-safe-delete-v1"
+    private val typeAliasHeader = Regex("""\btypealias(?:\s|/\*(?:[^*]|\*(?!/))*\*/)+([A-Za-z_][A-Za-z0-9_]{0,127})\b""")
     private const val MAX_INSPECTED_CHARACTERS = 16L * 1024 * 1024
 
     fun preview(
@@ -63,12 +68,17 @@ object KotlinSavedPrivateFunctionSafeDelete {
         val source = saved.files.singleOrNull { it.path == path && it.languageId == "kotlin" && it.path.toString().endsWith(".kt") }
             ?: return refuse("kotlin.safeDeleteSavedSourceRequired", "Safe Delete requires a saved Kotlin source file")
 
+        val cursorOffset = runCatching { TextEdits.offsetOf(source.content, cursor) }.getOrNull()
+        val typeAliasMode = cursorOffset != null && typeAliasHeader.findAll(source.content).any {
+            cursorOffset in checkNotNull(it.groups[1]).range
+        }
         val testScope = MixedKotlinReadService.isOwnedTestSource(saved, path)
         fun analyze(snapshot: ProjectSnapshot, token: SemanticCancellationToken): Compilation {
             if (testScope) {
                 context.authority.requireCurrent()
                 val bound = MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, token,
                     testEditorDocuments = setOf(path), propertyNavigation = true, captureOrdinaryCommentRanges = true,
+                    captureTypeAliasBindings = typeAliasMode,
                 ) as? MixedKotlinReadResult.Available
                 context.authority.requireCurrent()
                 val compiler = (bound?.compiler as? KotlinCompilerDiagnosticsResult.Available)
@@ -79,6 +89,7 @@ object KotlinSavedPrivateFunctionSafeDelete {
             val projected = KotlinSavedJvmCompiler.withoutOwnOutputs(snapshot)
             val main = KotlinSavedJvmCompiler.evaluate(context, projected, path, toolchain, token,
                 propertyNavigation = true, captureOrdinaryCommentRanges = true,
+                captureTypeAliasBindings = typeAliasMode,
             ) { adapter ->
                 var cleanJava = false
                 val evidence = adapter.compilerDiagnosticsWithOutput(projected) { kotlinOutput ->
@@ -99,7 +110,106 @@ object KotlinSavedPrivateFunctionSafeDelete {
         }
         val before = previewEvidence(saved) ?: return incomplete()
         val compiler = before.value ?: return incomplete()
-        val cleanRollback = testScope && compiler.diagnostics.isEmpty()
+        val cleanRollback = (testScope || typeAliasMode) && compiler.diagnostics.isEmpty()
+        fun createPlan(
+            name: String,
+            kind: String,
+            range: SourceRange,
+            symbolId: SymbolId? = null,
+            requiredFacadeOwner: String? = null,
+        ): Pair<PatchPlan, DiagnosticsGate?> {
+            val edit = WorkspaceEdit(listOf(FileEdit.Modify(path, listOf(TextEdit(range, "")))))
+            val staged = WorkspaceEditSimulator.apply(saved, edit)
+            val stagedText = staged.files.single { it.path == path }.content
+            val removedStart = TextEdits.offsetOf(source.content, range.start)
+            val removedEnd = TextEdits.offsetOf(source.content, range.end)
+            fun survivor(location: SourceLocation): SourceLocation? {
+                if (location.path != path) return location
+                val start = TextEdits.offsetOf(source.content, location.range.start)
+                val end = TextEdits.offsetOf(source.content, location.range.end)
+                if (start >= removedStart && end <= removedEnd) return null
+                if (end <= removedStart) return location
+                check(start >= removedEnd) { "A compiler occurrence crosses the selected declaration" }
+                val mappedStart = start - (removedEnd - removedStart)
+                return SourceLocation(path, TextEdits.rangeForOffset(stagedText, mappedStart, end - start))
+            }
+            val originalBindings = bindings(compiler) { it }
+            val survivingBindings = runCatching { bindings(compiler, ::survivor) }.getOrElse { return incomplete() }
+            val after = previewEvidence(staged) ?: return incomplete()
+            val verified = after.value ?: return incomplete()
+            if (requiredFacadeOwner != null && verified.declarations.values.none {
+                    it.isTopLevelDeclaration && it.jvmOwner == requiredFacadeOwner
+                }
+            ) return refuse("kotlin.safeDeleteFacadeUnproven", "The file facade must remain after deleting this property")
+            if (!after.sameClasspath(before) ||
+                (symbolId != null && verified.declarations.containsKey(symbolId)) || bindings(verified) { it } != survivingBindings
+            ) return incomplete()
+
+            val editHash = WorkspaceEditIdentity.sha256(edit)
+            val evidenceHash = MessageDigest.getInstance("SHA-256").digest(listOf(
+                context.view.contextHash, saved.hash, staged.hash, symbolId?.value ?: "$path#$name", before.javaOutputHash.orEmpty(), editHash,
+            ).joinToString("\u0000").toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+            val lease = OperationAuthorityLease(
+                kind = LEASE_KIND, operation = "safeDelete", snapshotHash = saved.hash,
+                evidenceHash = evidenceHash, workspaceEditSha256 = editHash,
+                requiredClasspathEvidence = saved.classpathEvidence.distinctBy { it.path.normalize() to it.kind },
+                attributes = mapOf(
+                    TOOLCHAIN_ATTRIBUTE to toolchain.provenance.projectionHash,
+                    "javaContextHash" to context.view.contextHash,
+                    "javaContextSchemaVersion" to context.contextSchemaVersion,
+                ) + (before.testJavaEvidence?.let {
+                    mapOf(TEST_EVIDENCE_ATTRIBUTE to it.protocolId)
+                } ?: emptyMap()) + (if (testScope || typeAliasMode) {
+                    KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved, cleanRollback)
+                } else emptyMap()) + (if (typeAliasMode) mapOf(TYPE_ALIAS_TARGET_ATTRIBUTE to "typeAlias") else emptyMap()),
+            )
+            val gate = DiagnosticsGate.authoritative(LEASE_KIND, AuthoritativeDiagnosticsProvider { candidate ->
+                val expected = when (candidate.hash) {
+                    saved.hash -> originalBindings
+                    staged.hash -> survivingBindings
+                    else -> error("kotlin.safeDeleteEvidenceChanged: the workspace differs from the reviewed images")
+                }
+                val replay = analyze(candidate, SemanticCancellationToken.NONE)
+                val observation = checkNotNull(replay.value) { "kotlin.safeDeleteEvidenceChanged: compiler evidence is incomplete" }
+                check(replay.sameClasspath(before) && bindings(observation) { it } == expected &&
+                    (!cleanRollback || candidate.hash != saved.hash || observation.diagnostics.isEmpty())
+                ) {
+                    "kotlin.safeDeleteEvidenceChanged: compiler evidence differs from the reviewed images"
+                }
+                AuthoritativeDiagnosticsEvaluation(candidate, observation.diagnostics)
+            })
+            return PatchPlan(
+                operation = "safeDelete", status = PatchStatus.PREVIEW, snapshotHash = saved.hash, confidence = 1.0,
+                summary = "Delete unused private Kotlin $kind '$name'.",
+                affectedFiles = edit.affectedFiles(), workspaceEdit = edit, authorityLease = lease,
+                diagnosticsBefore = compiler.diagnostics, diagnosticsAfterPreview = verified.diagnostics,
+                evidence = RefactoringEvidence.NATIVE_AST,
+            ) to gate
+        }
+
+        if (typeAliasMode) {
+            val alias = compiler.typeAliasBindings.singleOrNull {
+                it.location.path == path && cursor >= it.location.range.start && cursor < it.location.range.end
+            }
+            val declaration = alias?.deletionRange ?: return refuse("kotlin.safeDeleteSelectionUnavailable",
+                "Select a file-private Kotlin type alias without annotations or extra modifiers")
+            val start = TextEdits.offsetOf(source.content, declaration.start)
+            val end = TextEdits.offsetOf(source.content, declaration.end)
+            val comments = compiler.ordinaryComments[path].orEmpty()
+            fun isSurviving(occurrence: IntRange): Boolean =
+                (occurrence.first < start || occurrence.last >= end) && !insideOrdinaryComment(occurrence, comments)
+            val name = Regex.escape(alias.name)
+            val callableReference = Regex("::\\s*`?$name`?(?![\\p{L}\\p{M}\\p{N}_])")
+            if (callableReference.findAll(source.content).any { isSurviving(it.range) }) {
+                return refuse("kotlin.safeDeleteCallableReferenceUnsupported",
+                    "The private Kotlin type alias has a surviving constructor reference")
+            }
+            if (alias.references.isNotEmpty()) return refuse("kotlin.safeDeleteTypeAliasReferencesExist",
+                "The private Kotlin type alias has compiler-proven usages")
+            val token = Regex("(?<![\\p{L}\\p{M}\\p{N}_])$name(?![\\p{L}\\p{M}\\p{N}_])")
+            if (token.findAll(source.content).any { isSurviving(it.range) }) return incomplete()
+            return createPlan(alias.name, "type alias", deletionRange(source.content, declaration))
+        }
         val selected = compiler.symbols?.symbols.orEmpty().singleOrNull {
             it.kind in setOf(Symbol.Kind.FUNCTION, Symbol.Kind.PROPERTY) && it.location.path == path &&
                 cursor >= it.location.range.start && cursor < it.location.range.end
@@ -189,71 +299,9 @@ object KotlinSavedPrivateFunctionSafeDelete {
                 provenReferenceNames, ::ignoredMatch)
         ) return incomplete()
 
-        val edit = WorkspaceEdit(listOf(FileEdit.Modify(path, listOf(TextEdit(range, "")))))
-        val staged = WorkspaceEditSimulator.apply(saved, edit)
-        val stagedText = staged.files.single { it.path == path }.content
-        val removedStart = TextEdits.offsetOf(source.content, range.start)
-        val removedEnd = TextEdits.offsetOf(source.content, range.end)
-        fun survivor(location: SourceLocation): SourceLocation? {
-            if (location.path != path) return location
-            val start = TextEdits.offsetOf(source.content, location.range.start)
-            val end = TextEdits.offsetOf(source.content, location.range.end)
-            if (start >= removedStart && end <= removedEnd) return null
-            if (end <= removedStart) return location
-            check(start >= removedEnd) { "A compiler occurrence crosses the selected declaration" }
-            val mappedStart = start - (removedEnd - removedStart)
-            return SourceLocation(path, TextEdits.rangeForOffset(stagedText, mappedStart, end - start))
-        }
-        val originalBindings = bindings(compiler) { it }
-        val survivingBindings = runCatching { bindings(compiler, ::survivor) }.getOrElse { return incomplete() }
-        val after = previewEvidence(staged) ?: return incomplete()
-        val verified = after.value ?: return incomplete()
-        if (property && propertyKind?.isTopLevel == true && verified.declarations.values.none {
-                it.isTopLevelDeclaration && it.jvmOwner == declaration.jvmOwner
-            }
-        ) return refuse("kotlin.safeDeleteFacadeUnproven", "The file facade must remain after deleting this property")
-        if (!after.sameClasspath(before) ||
-            verified.declarations.containsKey(selected.id) || bindings(verified) { it } != survivingBindings
-        ) return incomplete()
+        return createPlan(selected.name, kind, range, selected.id,
+            declaration.jvmOwner.takeIf { property && propertyKind?.isTopLevel == true })
 
-        val editHash = WorkspaceEditIdentity.sha256(edit)
-        val evidenceHash = MessageDigest.getInstance("SHA-256").digest(listOf(
-            context.view.contextHash, saved.hash, staged.hash, selected.id.value, before.javaOutputHash.orEmpty(), editHash,
-        ).joinToString("\u0000").toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-        val lease = OperationAuthorityLease(
-            kind = LEASE_KIND, operation = "safeDelete", snapshotHash = saved.hash,
-            evidenceHash = evidenceHash, workspaceEditSha256 = editHash,
-            requiredClasspathEvidence = saved.classpathEvidence.distinctBy { it.path.normalize() to it.kind },
-            attributes = mapOf(
-                TOOLCHAIN_ATTRIBUTE to toolchain.provenance.projectionHash,
-                "javaContextHash" to context.view.contextHash,
-                "javaContextSchemaVersion" to context.contextSchemaVersion,
-            ) + (before.testJavaEvidence?.let {
-                mapOf(TEST_EVIDENCE_ATTRIBUTE to it.protocolId) + KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(saved, cleanRollback)
-            } ?: emptyMap()),
-        )
-        val gate = DiagnosticsGate.authoritative(LEASE_KIND, AuthoritativeDiagnosticsProvider { candidate ->
-            val expected = when (candidate.hash) {
-                saved.hash -> originalBindings
-                staged.hash -> survivingBindings
-                else -> error("kotlin.safeDeleteEvidenceChanged: the workspace differs from the reviewed images")
-            }
-            val replay = analyze(candidate, SemanticCancellationToken.NONE)
-            val observation = checkNotNull(replay.value) { "kotlin.safeDeleteEvidenceChanged: compiler evidence is incomplete" }
-            check(replay.sameClasspath(before) && bindings(observation) { it } == expected &&
-                (!cleanRollback || candidate.hash != saved.hash || observation.diagnostics.isEmpty())
-            ) {
-                "kotlin.safeDeleteEvidenceChanged: compiler evidence differs from the reviewed images"
-            }
-            AuthoritativeDiagnosticsEvaluation(candidate, observation.diagnostics)
-        })
-        return PatchPlan(
-            operation = "safeDelete", status = PatchStatus.PREVIEW, snapshotHash = saved.hash, confidence = 1.0,
-            summary = "Delete unused private Kotlin $kind '${selected.name}'.",
-            affectedFiles = edit.affectedFiles(), workspaceEdit = edit, authorityLease = lease,
-            diagnosticsBefore = compiler.diagnostics, diagnosticsAfterPreview = verified.diagnostics,
-            evidence = RefactoringEvidence.NATIVE_AST,
-        ) to gate
     }
 
     private fun startAfterLeadingComments(
@@ -359,6 +407,11 @@ object KotlinSavedPrivateFunctionSafeDelete {
         }
         compiler.symbols?.symbols.orEmpty().forEach { addBound("declaration", it.id.value, it.location) }
         compiler.usages.forEach { addBound("source", it.targetId.value, it.location) }
+        compiler.typeAliasBindings.forEach { alias ->
+            val identity = "${alias.location.path}#${alias.name}"
+            addBound("typeAliasDeclaration", identity, alias.location)
+            alias.references.forEach { addBound("typeAliasUsage", identity, it) }
+        }
         compiler.callableReferences.orEmpty().forEach { reference ->
             reference.targetId?.let { addBound("callableReference", it.value, reference.location) }
         }

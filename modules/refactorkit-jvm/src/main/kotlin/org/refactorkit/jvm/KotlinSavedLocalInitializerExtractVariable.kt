@@ -2,6 +2,7 @@ package org.refactorkit.jvm
 
 import org.refactorkit.core.AuthoritativeDiagnosticsEvaluation
 import org.refactorkit.core.AuthoritativeDiagnosticsProvider
+import org.refactorkit.core.AuthoritativeDiagnosticsScope
 import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.DiagnosticsGate
 import org.refactorkit.core.FileEdit
@@ -154,8 +155,14 @@ internal class KotlinSavedLocalInitializerAuthority(
     private val cancellation: SemanticCancellationToken,
     private val captureInitializerExpressions: Boolean = true,
     private val captureJavaBindings: Boolean = false,
+    private val captureConsumerKotlin: Boolean = false,
 ) {
     private val testScope = MixedKotlinReadService.isOwnedTestSource(context.snapshot, path)
+
+    data class ConsumerKotlin(
+        val model: KotlinCompilerDiagnosticsResult.Available,
+        val paths: Set<Path>,
+    )
 
     data class Compilation(
         val value: KotlinCompilerDiagnosticsResult.Available?,
@@ -164,17 +171,25 @@ internal class KotlinSavedLocalInitializerAuthority(
         val java: List<JdtJavaSemanticAnalysisResult> = emptyList(),
         val localJavaPaths: Set<Path> = emptySet(),
         val downstreamScopes: List<KotlinSavedConstructorJavaCallers.DownstreamScope> = emptyList(),
+        val consumerKotlin: List<ConsumerKotlin> = emptyList(),
     ) {
+        val consumerKotlinPaths: Set<Path> get() = consumerKotlin.flatMap { it.paths }.toSet()
+
         fun sameClasspath(other: Compilation): Boolean =
             javaOutputHash == other.javaOutputHash && testEvidence == other.testEvidence &&
                 downstreamScopes == other.downstreamScopes
     }
 
-    private fun analyze(snapshot: ProjectSnapshot, token: SemanticCancellationToken): Compilation {
+    private fun analyze(
+        snapshot: ProjectSnapshot,
+        token: SemanticCancellationToken,
+        mainImageLease: KotlinTestSourceReads.MainImageLease? = null,
+    ): Compilation {
         if (testScope) {
             context.authority.requireCurrent()
-            val scope = MixedKotlinReadService.analyzeDraft(context, snapshot, path, toolchain, token,
-                testEditorDocuments = setOf(path), captureInitializerExpressions = captureInitializerExpressions)
+            val scope = MixedKotlinReadService.analyzeSavedTestRefactoringCandidate(
+                context, snapshot, path, toolchain, token, captureInitializerExpressions, mainImageLease,
+            )
             context.authority.requireCurrent()
             val bound = scope as? MixedKotlinReadResult.Available
             val compiler = (bound?.compiler as? KotlinCompilerDiagnosticsResult.Available)
@@ -182,9 +197,11 @@ internal class KotlinSavedLocalInitializerAuthority(
             val classpath = compiler?.attestation?.ephemeralClasspathHash?.takeIf(String::isNotBlank)
             return Compilation(compiler?.takeIf { classpath != null }, classpath, bound?.javaEvidence)
         }
-        if (captureJavaBindings) {
+        if (captureJavaBindings || captureConsumerKotlin) {
             context.authority.requireCurrent()
-            KotlinDownstreamPublicTypeRename.compileConstructorCallers(context, snapshot, path, toolchain, token)?.let {
+            KotlinDownstreamPublicTypeRename.compileConstructorCallers(
+                context, snapshot, path, toolchain, token, captureConsumerKotlin,
+            )?.let {
                 context.authority.requireCurrent()
                 return it
             }
@@ -211,8 +228,18 @@ internal class KotlinSavedLocalInitializerAuthority(
         compiler.attestation.process != null && compiler.symbols != null && compiler.symbolFailure == null &&
             compiler.diagnostics.none { it.severity == Diagnostic.Severity.ERROR }
 
-    fun previewEvidence(snapshot: ProjectSnapshot) = try {
-        analyze(snapshot, cancellation)
+    fun <T> withPreviewEvidence(useEvidence: (KotlinSavedLocalInitializerAuthority, (ProjectSnapshot) -> Compilation?) -> T): T {
+        val mainImage = if (testScope) KotlinTestSourceReads.MainImageLease() else null
+        return mainImage.use { lease ->
+            useEvidence(this) { candidate -> previewEvidence(candidate, lease) }
+        }
+    }
+
+    fun previewEvidence(
+        snapshot: ProjectSnapshot,
+        mainImageLease: KotlinTestSourceReads.MainImageLease? = null,
+    ) = try {
+        analyze(snapshot, cancellation, mainImageLease)
     } catch (failure: JavaContextAuthorityException) {
         if (failure.code.startsWith("java.context.") || failure.code == "intelligence.cancelled") throw failure
         null
@@ -229,6 +256,8 @@ internal class KotlinSavedLocalInitializerAuthority(
         verifiesAfter: (KotlinCompilerDiagnosticsResult.Available) -> Boolean,
         additionalAttributes: Map<String, String> = emptyMap(),
         verifiedJavaChange: KotlinSavedConstructorJavaCallers.Review? = null,
+        reuseTestMainImage: Boolean = false,
+        verifiesConsumers: ((Boolean, Compilation) -> Boolean)? = null,
     ): Pair<OperationAuthorityLease, DiagnosticsGate> {
         val saved = context.snapshot
         val editHash = WorkspaceEditIdentity.sha256(edit)
@@ -251,21 +280,39 @@ internal class KotlinSavedLocalInitializerAuthority(
             } ?: emptyMap()),
         )
         val changed = "kotlin.${operation}EvidenceChanged"
-        val gate = DiagnosticsGate.authoritative(leaseKind, AuthoritativeDiagnosticsProvider { candidate ->
-            val replay = analyze(candidate, SemanticCancellationToken.NONE)
+        fun evaluateCandidate(
+            candidate: ProjectSnapshot,
+            mainImage: KotlinTestSourceReads.MainImageLease? = null,
+        ): AuthoritativeDiagnosticsEvaluation {
+            val replay = analyze(candidate, SemanticCancellationToken.NONE, mainImage)
             val compiled = checkNotNull(replay.value) { "$changed: compiler evidence is incomplete" }
             val verified = when (candidate.hash) {
                 saved.hash -> verifiesBefore(compiled) && (!cleanRollback || compiled.diagnostics.isEmpty())
                 staged.hash -> verifiesAfter(compiled)
                 else -> false
             }
-            val bindings = verifiedJavaChange?.matches(candidate.hash == staged.hash, replay)
-                ?: replay.sameClasspath(before)
-            check(verified && bindings) {
+            val isStaged = candidate.hash == staged.hash
+            val consumers = verifiesConsumers?.invoke(isStaged, replay)
+            val bindings = verifiedJavaChange?.matches(isStaged, replay)
+                ?: consumers ?: replay.sameClasspath(before)
+            check(verified && bindings && consumers != false) {
                 "$changed: the Kotlin initializer differs from the reviewed evidence"
             }
-            AuthoritativeDiagnosticsEvaluation(candidate, compiled.diagnostics)
-        })
-        return lease to gate
+            return AuthoritativeDiagnosticsEvaluation(candidate, compiled.diagnostics)
+        }
+        val evaluator = if (reuseTestMainImage && before.testEvidence != null && edit.affectedFiles() == setOf(path)) {
+            object : AuthoritativeDiagnosticsProvider {
+                override fun evaluate(candidate: ProjectSnapshot) = evaluateCandidate(candidate)
+
+                override fun openEvaluationScope(): AuthoritativeDiagnosticsScope {
+                    val mainImage = KotlinTestSourceReads.MainImageLease()
+                    return AuthoritativeDiagnosticsScope(
+                        AuthoritativeDiagnosticsProvider { candidate -> evaluateCandidate(candidate, mainImage) },
+                        mainImage::close,
+                    )
+                }
+            }
+        } else AuthoritativeDiagnosticsProvider { candidate -> evaluateCandidate(candidate) }
+        return lease to DiagnosticsGate.authoritative(leaseKind, evaluator)
     }
 }

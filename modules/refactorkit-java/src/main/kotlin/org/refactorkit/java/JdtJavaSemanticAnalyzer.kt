@@ -956,6 +956,7 @@ class JdtJavaSemanticAnalyzer {
                     argumentLiteralFlags = arguments.map(::isSideEffectFreeJavaLiteral),
                     evidence = JdtJavaSemanticEvidence.JDT_BINDING,
                     receiverKind = if (node.expression == null) JdtJavaInvocationReceiverKind.IMPLICIT else JdtJavaInvocationReceiverKind.EXPLICIT,
+                    invocationRange = rangeFor(compilationUnit, node.startPosition, node.length),
                 )
                 return true
             }
@@ -2046,6 +2047,7 @@ class JdtJavaSemanticAnalysisResult(
             callerBindingRecovered = invocation.callerBindingRecovered,
             argumentTypes = invocation.argumentTypes,
             argumentCastOperandTypes = invocation.argumentCastOperandTypes,
+            invocationRange = invocation.invocationRange,
         )
     })
     private val methodReferenceState = detachedSemanticList(methodReferences)
@@ -2114,6 +2116,7 @@ class JdtJavaSemanticInvocation(
     val callerBindingRecovered: Boolean = false,
     argumentTypes: List<String?> = emptyList(),
     argumentCastOperandTypes: List<String?> = emptyList(),
+    val invocationRange: SourceRange? = null,
 ) {
     val argumentTypes = detachedSemanticList(argumentTypes)
     val argumentCastOperandTypes = detachedSemanticList(argumentCastOperandTypes)

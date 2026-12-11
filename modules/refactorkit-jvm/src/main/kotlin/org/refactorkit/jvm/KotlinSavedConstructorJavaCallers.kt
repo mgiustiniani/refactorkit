@@ -180,7 +180,7 @@ internal object KotlinSavedConstructorJavaCallers {
         return Plan(snapshot, bindings, target, selectedOrdinal, insertions)
     }
 
-    private fun capture(compilation: KotlinSavedLocalInitializerAuthority.Compilation, paths: Set<Path>): Bindings? {
+    fun capture(compilation: KotlinSavedLocalInitializerAuthority.Compilation, paths: Set<Path>): Bindings? {
         val java = compilation.java.takeIf { it.isNotEmpty() } ?: return null
         if (!compilation.localJavaPaths.containsAll(paths)) return null
         val invocations = java.flatMap { it.invocations }.filter { it.path in paths }.map { call ->

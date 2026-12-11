@@ -218,4 +218,15 @@ private fun <K, V> immutableMap(values: Map<K, V>): Map<K, V> =
  */
 fun interface AuthoritativeDiagnosticsProvider {
     fun evaluate(candidate: ProjectSnapshot): AuthoritativeDiagnosticsEvaluation
+
+    /** Opens the evaluator for one managed apply, including any compensation. */
+    fun openEvaluationScope(): AuthoritativeDiagnosticsScope = AuthoritativeDiagnosticsScope(this)
+}
+
+/** The engine owns the lifetime of the evaluator. The provider may release its temporary inputs on close. */
+class AuthoritativeDiagnosticsScope(
+    val evaluator: AuthoritativeDiagnosticsProvider,
+    private val release: () -> Unit = {},
+) : AutoCloseable {
+    override fun close() = release()
 }

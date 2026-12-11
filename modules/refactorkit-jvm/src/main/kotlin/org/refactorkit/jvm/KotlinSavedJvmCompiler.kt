@@ -30,7 +30,9 @@ internal object KotlinSavedJvmCompiler {
         captureInitializerExpressions: Boolean = false,
         propertyNavigation: Boolean = false,
         captureOrdinaryCommentRanges: Boolean = false,
+        captureTypeAliasBindings: Boolean = false,
         captureBinaryCallableReferences: Boolean = false,
+        allowFunctionTypeAliases: Boolean = false,
         action: (KotlinLanguageAdapter) -> T,
     ): Evaluation<T> {
         fun requireActive() {
@@ -44,7 +46,9 @@ internal object KotlinSavedJvmCompiler {
             val configured = if (captureInitializerExpressions) it.withInitializerExpressions() else it
             val properties = if (propertyNavigation) configured.withPropertyNavigation() else configured
             val comments = if (captureOrdinaryCommentRanges) properties.withOrdinaryCommentRanges() else properties
-            if (captureBinaryCallableReferences) comments.withBinaryCallableReferences() else comments
+            val aliasBindings = if (captureTypeAliasBindings) comments.withTypeAliasBindings() else comments
+            val references = if (captureBinaryCallableReferences) aliasBindings.withBinaryCallableReferences() else aliasBindings
+            if (allowFunctionTypeAliases) references.withFunctionTypeAliases() else references
         }
         val java = localJavaSnapshot(context, snapshot, selectionPath)
         if (java.files.isEmpty()) {

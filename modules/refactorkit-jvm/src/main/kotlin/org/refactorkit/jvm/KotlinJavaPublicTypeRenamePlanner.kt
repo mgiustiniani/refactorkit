@@ -261,11 +261,30 @@ class KotlinJavaPublicTypeRenamePlanner(
         val target = evidence.kotlin.declarations.values.singleOrNull {
             it.jvmOwner == identity.ownerBinaryName && it.jvmName == identity.memberName && it.jvmDescriptor == identity.descriptor
         } ?: return null
+        if (target.isTopLevelFunction && !target.hasExtensionReceiver && !target.isSuspendFunction) {
+            val declaration = evidence.kotlin.symbols?.symbols.orEmpty().singleOrNull {
+                it.kind == Symbol.Kind.FUNCTION && evidence.kotlin.declarations[it.id] == target
+            } ?: return null
+            val source = scoped.files.singleOrNull { it.path == declaration.location.path } ?: return null
+            if (!plainPublicFunctionDeclaration(source.content, declaration, target, identity)) return null
+            val location = evidence.java.bindingUses.filter {
+                !it.recovered && !it.isImport && it.isKotlinBinaryOwner && it.jvmIdentity == identity &&
+                    selects(it.path, it.sourceRange)
+            }.map { SourceLocation(it.path, it.sourceRange) }.distinct().singleOrNull() ?: return null
+            val callSource = scoped.files.singleOrNull { it.path == location.path } ?: return null
+            if (!directFunctionCall(callSource.content, location, identity.memberName)) return null
+            return JavaFunctionSelection(identity, SavedBindings(declaration.location, emptySet(), setOf(location), null), "top-level")
+        }
         val extension = target.hasExtensionReceiver
         val overload = savedFunctionOverloadBindings(snapshot, scoped, identity, setOf(identity.memberName),
-            extension, null, evidence) ?: return null
+            extension, null, evidence, allowSuspend = target.isSuspendFunction) ?: return null
         if (overload.javaUses.none { selects(it.path, it.range) }) return null
-        return JavaFunctionSelection(identity, overload, if (extension) "top-level-extension" else "member")
+        val kind = when {
+            extension -> "top-level-extension"
+            target.isTopLevelFunction -> "top-level"
+            else -> "member"
+        }
+        return JavaFunctionSelection(identity, overload, kind)
     }
 
     internal fun savedTypeAtJavaReference(
@@ -411,14 +430,16 @@ class KotlinJavaPublicTypeRenamePlanner(
 
     internal fun plainPublicFunctionDeclaration(
         source: String, symbol: Symbol, declaration: KotlinCompilerDeclarationEvidence, identity: JdtJavaJvmIdentity,
+        allowSuspend: Boolean = false,
     ): Boolean {
         if (declaration.visibility != KotlinDeclarationVisibility.PUBLIC || !declaration.isTopLevelFunction ||
-            declaration.hasExtensionReceiver || declaration.isSuspendFunction || declaration.hasJvmNameEffect ||
+            declaration.hasExtensionReceiver || !supportedSuspendShape(declaration, allowSuspend) || declaration.hasJvmNameEffect ||
             declaration.jvmOwner != identity.ownerBinaryName || declaration.jvmName != identity.memberName ||
             declaration.jvmDescriptor != identity.descriptor || fileAnnotation.containsMatchIn(source)
         ) return false
         val start = declaration.declarationRange?.start ?: return false
-        return plainPublicHeader.matches(source.substring(
+        val header = if (declaration.isSuspendFunction) publicSuspendHeader else plainPublicHeader
+        return header.matches(source.substring(
             TextEdits.offsetOf(source, start), TextEdits.offsetOf(source, symbol.location.range.start),
         ))
     }
@@ -430,9 +451,12 @@ class KotlinJavaPublicTypeRenamePlanner(
         names: Set<String>,
         extensionFunction: Boolean,
         fixedSourceName: String? = null,
+        allowSuspend: Boolean = false,
     ): SavedBindings? {
         val evidence = freshMixed(scoped, identity.ownerBinaryName) ?: return null
-        return savedFunctionOverloadBindings(snapshot, scoped, identity, names, extensionFunction, fixedSourceName, evidence)
+        return savedFunctionOverloadBindings(
+            snapshot, scoped, identity, names, extensionFunction, fixedSourceName, evidence, allowSuspend = allowSuspend,
+        )
     }
 
     private fun savedFunctionOverloadBindings(
@@ -443,6 +467,8 @@ class KotlinJavaPublicTypeRenamePlanner(
         extensionFunction: Boolean,
         fixedSourceName: String?,
         evidence: MixedEvidence.Available,
+        parameterRename: Boolean = false,
+        allowSuspend: Boolean = false,
     ): SavedBindings? {
         val compiler = evidence.kotlin
         val symbols = compiler.symbols?.symbols ?: return null
@@ -453,18 +479,27 @@ class KotlinJavaPublicTypeRenamePlanner(
         } ?: return null
         val declaration = compiler.declarations.getValue(target.id)
         val source = scoped.files.singleOrNull { it.path == target.location.path }?.content ?: return null
-        if (fixedSourceName != null) {
-            if (target.name != fixedSourceName ||
-                !KotlinSavedPrivateRename.fixedJvmNameFunction(target, declaration, source, KotlinDeclarationVisibility.PUBLIC)
-            ) return null
-        } else if (extensionFunction) {
-            if (!isOrdinaryPublicExtension(source, target, declaration)) return null
-        } else {
-            val owner = symbols.singleOrNull {
-                it.kind == Symbol.Kind.CLASS && it.location.path == target.location.path &&
-                    compiler.declarations[it.id]?.jvmIdentity == identity.ownerBinaryName
-            } ?: return null
-            if (!isOrdinaryPublicMember(source, owner, compiler.declarations.getValue(owner.id), target, declaration)) return null
+        val fixedJvmName = if (fixedSourceName == null) null else {
+            if (target.name != fixedSourceName) return null
+            KotlinSavedPrivateRename.fixedJvmNameLocation(target, declaration, source, KotlinDeclarationVisibility.PUBLIC)
+                ?: return null
+        }
+        if (fixedJvmName == null) when {
+            extensionFunction ->
+                if (!isOrdinaryPublicExtension(source, target, declaration, allowSuspend = parameterRename || allowSuspend)) return null
+            declaration.isTopLevelFunction && (parameterRename || allowSuspend && declaration.isSuspendFunction) ->
+                if (!plainPublicFunctionDeclaration(source, target, declaration, identity, allowSuspend = true)) return null
+            else -> {
+                val owner = symbols.singleOrNull {
+                    it.kind == Symbol.Kind.CLASS && it.location.path == target.location.path &&
+                        compiler.declarations[it.id]?.jvmIdentity == identity.ownerBinaryName
+                } ?: return null
+                if (!isOrdinaryPublicMember(
+                        source, owner, compiler.declarations.getValue(owner.id), target, declaration,
+                        allowSuspend = parameterRename || allowSuspend,
+                    )
+                ) return null
+            }
         }
 
         val references = compiler.callableReferences ?: return null
@@ -475,7 +510,8 @@ class KotlinJavaPublicTypeRenamePlanner(
         }.map { SourceLocation(it.path, it.sourceRange) }.toSet()
         val javaCalls = evidence.java.invocations.filter { !it.methodBindingRecovered && it.methodJvmIdentity == identity }
             .map { SourceLocation(it.path, it.nameRange) }.toSet()
-        if (kotlinUses.isEmpty() || javaUses.isEmpty() || javaUses != javaCalls) return null
+        val requireBothLanguages = !parameterRename && !(allowSuspend && declaration.isSuspendFunction)
+        if ((requireBothLanguages && (kotlinUses.isEmpty() || javaUses.isEmpty())) || javaUses != javaCalls) return null
         val sources = scoped.files.associate { it.path to it.content }
         if ((kotlinUses + javaUses).any {
                 val text = sources[it.path] ?: return null
@@ -492,13 +528,13 @@ class KotlinJavaPublicTypeRenamePlanner(
         } + evidence.java.symbols.filter { !it.recovered }.mapNotNull { symbol ->
             symbol.jvmIdentity?.let { SourceLocation(symbol.path, symbol.sourceRange) to it }
         }).groupBy({ it.first }, { it.second })
-        val editedJavaCalls = if (fixedSourceName == null) javaUses else emptySet()
-        val edited = kotlinUses + editedJavaCalls + target.location
+        val editedJavaCalls = if (fixedSourceName == null && !parameterRename) javaUses else emptySet()
+        val edited = kotlinUses + (if (parameterRename) javaUses else editedJavaCalls) + target.location
         val kotlinHomonyms = mutableMapOf<SourceLocation, SymbolId>()
         val javaHomonyms = mutableMapOf<SourceLocation, JdtJavaJvmIdentity>()
         val occurrences = snapshot.trackedFiles.flatMap { file -> names.flatMap { identifierOccurrences(file, it) } }.toSet()
         if (!occurrences.containsAll(edited)) return null
-        for (location in occurrences - edited) {
+        for (location in occurrences - edited - setOfNotNull(fixedJvmName)) {
             when {
                 location in kotlinNames -> {
                     val binding = kotlinNames.getValue(location).distinct().singleOrNull() ?: return null
@@ -517,35 +553,183 @@ class KotlinJavaPublicTypeRenamePlanner(
             javaHomonyms = javaHomonyms, preservedJavaCalls = javaUses - editedJavaCalls)
     }
 
+    internal data class SavedParameterBindings(
+        val target: SymbolId,
+        val bindings: Map<String, Map<SourceLocation, Set<SymbolId>>>,
+        val callable: SavedBindings,
+    ) {
+        fun locations(name: String): Set<SourceLocation> =
+            bindings.getValue(name).filterValues { it == setOf(target) }.keys
+
+        fun relocate(oldName: String, newName: String, move: (SourceLocation) -> SourceLocation): SavedParameterBindings {
+            val old = bindings.getValue(oldName)
+            return copy(
+                bindings = mapOf(
+                    oldName to old.filterValues { it != setOf(target) }.mapKeys { move(it.key) },
+                    newName to old.filterValues { it == setOf(target) }.mapKeys { move(it.key) },
+                ),
+                callable = callable.copy(
+                    declaration = move(callable.declaration),
+                    kotlinUses = callable.kotlinUses.map(move).toSet(),
+                    kotlinHomonyms = callable.kotlinHomonyms.mapKeys { move(it.key) },
+                ),
+            )
+        }
+    }
+
+    internal fun savedParameterBindings(
+        snapshot: ProjectSnapshot, scoped: ProjectSnapshot, identity: JdtJavaJvmIdentity, parameterId: SymbolId,
+        parameterName: String, names: Set<String>, owner: Symbol, ownerEvidence: KotlinCompilerDeclarationEvidence,
+    ): SavedParameterBindings? {
+        val evidence = freshMixed(scoped, identity.ownerBinaryName) ?: return null
+        val compiler = evidence.kotlin
+        val parameter = compiler.symbols?.symbols?.singleOrNull {
+            it.id == parameterId && it.kind == Symbol.Kind.PARAMETER && it.name == parameterName
+        } ?: return null
+        val declaration = compiler.declarations[parameter.id] ?: return null
+        if (declaration.visibility != KotlinDeclarationVisibility.PUBLIC || declaration.jvmOwner != identity.ownerBinaryName ||
+            declaration.jvmName != identity.memberName || declaration.jvmDescriptor.substringBeforeLast('@') != identity.descriptor
+        ) return null
+        val calls = (if (owner.kind == Symbol.Kind.CONSTRUCTOR) {
+            savedConstructorParameterBindings(snapshot, scoped, identity, owner.id, parameter, evidence)
+        } else savedFunctionOverloadBindings(snapshot, scoped, identity, setOf(owner.name, identity.memberName),
+            extensionFunction = ownerEvidence.hasExtensionReceiver,
+            fixedSourceName = owner.name.takeIf { ownerEvidence.hasJvmNameEffect },
+            evidence = evidence, parameterRename = true,
+        )) ?: return null
+        val bindings = names.associateWith { name ->
+            KotlinSavedPrivateRename.bindings(scoped, compiler, name, null,
+                normalizedParameter = null, includeCallableReferences = true) ?: return null
+        }
+        val parameterBindings = bindings.getValue(parameterName).filterValues { it == setOf(parameter.id) }.keys
+        if (parameter.location !in parameterBindings || compiler.usages.filter { it.targetId == parameter.id }
+                .map { it.location }.toSet() != parameterBindings - parameter.location) return null
+        return SavedParameterBindings(parameter.id, bindings, calls)
+    }
+
+    private fun savedConstructorParameterBindings(
+        snapshot: ProjectSnapshot,
+        scoped: ProjectSnapshot,
+        identity: JdtJavaJvmIdentity,
+        constructorId: SymbolId,
+        parameter: Symbol,
+        evidence: MixedEvidence.Available,
+    ): SavedBindings? {
+        val compiler = evidence.kotlin
+        val symbols = compiler.symbols?.symbols ?: return null
+        val constructor = symbols.singleOrNull { it.id == constructorId && it.kind == Symbol.Kind.CONSTRUCTOR }
+            ?: return null
+        val type = symbols.singleOrNull {
+            it.kind == Symbol.Kind.CLASS && compiler.declarations[it.id]?.jvmOwner == identity.ownerBinaryName
+        } ?: return null
+        val typeEvidence = compiler.declarations.getValue(type.id)
+        val constructorEvidence = compiler.declarations.getValue(constructor.id)
+        if (!typeEvidence.isTopLevelDeclaration || typeEvidence.visibility != KotlinDeclarationVisibility.PUBLIC ||
+            typeEvidence.isDataClass || typeEvidence.isValueClass || typeEvidence.isSealedClass ||
+            constructorEvidence.visibility != KotlinDeclarationVisibility.PUBLIC ||
+            constructorEvidence.jvmName != "<init>" || constructorEvidence.jvmDescriptor != identity.descriptor ||
+            constructor.location.path != type.location.path || parameter.location.path != type.location.path ||
+            symbols.any { it.kind == Symbol.Kind.PROPERTY && it.location == parameter.location }
+        ) return null
+        val sources = scoped.files.associate { it.path to it.content }
+        val text = sources[type.location.path] ?: return null
+        val typeStart = typeEvidence.declarationRange?.start ?: return null
+        if (fileAnnotation.containsMatchIn(text) || !finalClassHeader.matches(text.substring(
+                TextEdits.offsetOf(text, typeStart), TextEdits.offsetOf(text, type.location.range.start),
+            ))
+        ) return null
+
+        val references = compiler.callableReferences ?: return null
+        if (references.any { it.targetId in setOf(type.id, constructorId) } ||
+            evidence.java.methodReferences.any { it.methodJvmIdentity == identity }
+        ) return null
+
+        val constructorCalls = compiler.usages.filter { it.targetId == constructorId }.map { it.location }.toSet()
+        if (constructorCalls.any { call ->
+                val source = sources[call.path] ?: return null
+                val name = selectedText(source, call)
+                (name != type.name && (name != "this" || call.path != type.location.path)) ||
+                    directCall.matchAt(source, TextEdits.offsetOf(source, call.range.end)) == null
+            }
+        ) return null
+        val javaCalls = evidence.java.invocations.filter {
+            it.methodJvmIdentity == identity && !it.methodBindingRecovered
+        }.map { SourceLocation(it.path, it.nameRange) }.toSet()
+
+        // Close over the class name in tracked inputs and retain the resolved overload at each other site.
+        val constructorIds = symbols.filter {
+            it.kind == Symbol.Kind.CONSTRUCTOR && compiler.declarations[it.id]?.jvmOwner == identity.ownerBinaryName
+        }.map { it.id }.toSet()
+        val kotlinBindings = (symbols.map { it.location to it.id } + compiler.usages.map { it.location to it.targetId } +
+            references.mapNotNull { reference -> reference.targetId?.let { reference.location to it } })
+            .groupBy({ it.first }, { it.second })
+        val javaBindings = (evidence.java.bindingUses.filter { !it.recovered }.mapNotNull { use ->
+            use.jvmIdentity?.let { SourceLocation(use.path, use.sourceRange) to it }
+        } + evidence.java.invocations.filter { !it.methodBindingRecovered }.mapNotNull { call ->
+            call.methodJvmIdentity?.let { SourceLocation(call.path, call.nameRange) to it }
+        } + evidence.java.symbols.filter { !it.recovered }.mapNotNull { symbol ->
+            symbol.jvmIdentity?.let { SourceLocation(symbol.path, symbol.sourceRange) to it }
+        }).groupBy({ it.first }, { it.second })
+        val kotlinHomonyms = mutableMapOf<SourceLocation, SymbolId>()
+        val javaHomonyms = mutableMapOf<SourceLocation, JdtJavaJvmIdentity>()
+        val otherDelegations = compiler.usages.filter {
+            it.targetId in constructorIds && it.location.path == type.location.path && selectedText(text, it.location) == "this"
+        }.map { it.location }
+        val occurrences = snapshot.trackedFiles.flatMap { identifierOccurrences(it, type.name) }.toSet() + otherDelegations
+        for (location in occurrences - constructorCalls - javaCalls) {
+            val kotlin = kotlinBindings[location]?.distinct()
+            val java = javaBindings[location]?.distinct()
+            if (kotlin != null && java == null) {
+                val primaryBinding = kotlin.singleOrNull()
+                    ?: kotlin.singleOrNull { it in constructorIds }?.takeIf { kotlin.size == 2 && type.id in kotlin }
+                    ?: return null
+                kotlinHomonyms[location] = primaryBinding
+            } else if (java != null && kotlin == null) {
+                val primaryBinding = java.singleOrNull() ?: java.singleOrNull { candidate ->
+                    candidate.memberName == "<init>" && java.all { it == candidate ||
+                        it.kind == JdtJavaJvmIdentityKind.TYPE && it.ownerBinaryName == candidate.ownerBinaryName }
+                } ?: return null
+                javaHomonyms[location] = primaryBinding
+            } else return null
+        }
+        return SavedBindings(constructor.location, constructorCalls, emptySet(), null,
+            kotlinHomonyms = kotlinHomonyms, javaHomonyms = javaHomonyms, preservedJavaCalls = javaCalls)
+    }
+
     private fun isOrdinaryPublicExtension(
         source: String,
         target: Symbol,
         declaration: KotlinCompilerDeclarationEvidence,
+        allowSuspend: Boolean,
     ): Boolean {
         if (declaration.visibility != KotlinDeclarationVisibility.PUBLIC || !declaration.isTopLevelFunction ||
-            !declaration.hasExtensionReceiver || declaration.isSuspendFunction || declaration.hasJvmNameEffect ||
-            declaration.jvmName != target.name || declaration.jvmDescriptor != STRING_INT_EXTENSION_DESCRIPTOR ||
+            !declaration.hasExtensionReceiver || !supportedSuspendShape(declaration, allowSuspend) ||
+            declaration.hasJvmNameEffect || declaration.jvmName != target.name ||
             declaration.bodyRange == null || fileAnnotation.containsMatchIn(source)
         ) return false
+        val receiver = publicExtensionReceiver(declaration.jvmDescriptor, declaration.isSuspendFunction) ?: return false
         val range = declaration.declarationRange ?: return false
         val start = TextEdits.offsetOf(source, range.start)
         val nameStart = TextEdits.offsetOf(source, target.location.range.start)
         val nameEnd = TextEdits.offsetOf(source, target.location.range.end)
-        return start <= nameStart && publicExtensionHeader.matches(source.substring(start, nameStart)) &&
+        val header = if (declaration.isSuspendFunction) publicSuspendExtensionHeader else publicExtensionHeader
+        return start <= nameStart && header.matchEntire(source.substring(start, nameStart))?.groups?.get(1)?.value == receiver &&
             publicExtensionParameter.matchesAt(source, nameEnd)
     }
 
-    private fun isOrdinaryPublicMember(
+    internal fun isOrdinaryPublicMember(
         source: String,
         owner: Symbol,
         ownerDeclaration: KotlinCompilerDeclarationEvidence,
         target: Symbol,
         declaration: KotlinCompilerDeclarationEvidence,
+        allowSuspend: Boolean,
     ): Boolean {
         if (!ownerDeclaration.isTopLevelDeclaration || ownerDeclaration.isDataClass || ownerDeclaration.isValueClass ||
             ownerDeclaration.isSealedClass || declaration.visibility != KotlinDeclarationVisibility.PUBLIC ||
             declaration.isTopLevelFunction || declaration.isCompanion || declaration.isHierarchyMember ||
-            declaration.hasExternalHierarchyBoundary || declaration.hasExtensionReceiver || declaration.isSuspendFunction ||
+            declaration.hasExternalHierarchyBoundary || declaration.hasExtensionReceiver ||
+            !supportedSuspendShape(declaration, allowSuspend) ||
             declaration.hasJvmNameEffect || declaration.jvmName != target.name || declaration.bodyRange == null ||
             fileAnnotation.containsMatchIn(source)
         ) return false
@@ -554,9 +738,14 @@ class KotlinJavaPublicTypeRenamePlanner(
         if (member.start <= owner.location.range.end || member.end >= ownerRange.end) return false
         fun header(start: SourceLocation, from: SourcePosition): String =
             source.substring(TextEdits.offsetOf(source, from), TextEdits.offsetOf(source, start.range.start))
+        val memberHeader = if (declaration.isSuspendFunction) publicSuspendHeader else publicFinalFunctionHeader
         return finalClassHeader.matches(header(owner.location, ownerRange.start)) &&
-            publicFinalFunctionHeader.matches(header(target.location, member.start))
+            memberHeader.matches(header(target.location, member.start))
     }
+
+    private fun supportedSuspendShape(declaration: KotlinCompilerDeclarationEvidence, allowed: Boolean): Boolean =
+        !declaration.isSuspendFunction || (allowed &&
+            declaration.jvmDescriptor.endsWith("Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"))
 
     internal data class SavedPropertyBindings(
         val declaration: SourceLocation,
@@ -929,6 +1118,9 @@ class KotlinJavaPublicTypeRenamePlanner(
         private val publicFinalFunctionHeader =
             Regex("""(?:public\s+)?(?:final\s+)?fun\s+(?:/\*(?:[^*]++|\*(?!/))*+\*/\s*)*""")
 
+        private val publicSuspendHeader =
+            Regex("""(?:(?:public|final)\s+)*suspend\s+(?:(?:public|final)\s+)*fun\s+(?:/\*(?:[^*]++|\*(?!/))*+\*/\s*)*""")
+
         internal fun containsSavedName(snapshot: ProjectSnapshot, name: String): Boolean =
             snapshot.trackedFiles.any { identifierOccurrences(it, name).isNotEmpty() }
 
@@ -937,7 +1129,16 @@ class KotlinJavaPublicTypeRenamePlanner(
         private val plainPublicVarHeader = Regex("""(?:public\s+)?var\s+""")
         private val plainClassHeader = Regex("""(?:public\s+)?class\s+""")
         internal const val STRING_INT_EXTENSION_DESCRIPTOR = "(Ljava/lang/String;I)I"
-        private val publicExtensionHeader = Regex("""(?:public\s+)?fun\s+(?:kotlin\.)?String\s*\.\s*""")
+        private val publicExtensionHeader = Regex("""(?:public\s+)?fun\s+(?:kotlin\.)?(String)\s*\.\s*""")
+        private val publicSuspendExtensionHeader =
+            Regex("""(?:public\s+)?suspend\s+(?:public\s+)?fun\s+(?:kotlin\.)?(String|Int)\s*\.\s*""")
+
+        internal fun publicExtensionReceiver(descriptor: String, isSuspend: Boolean): String? =
+            if (isSuspend) when (descriptor) {
+                "(Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;" -> "String"
+                "(IILkotlin/coroutines/Continuation;)Ljava/lang/Object;" -> "Int"
+                else -> null
+            } else "String".takeIf { descriptor == STRING_INT_EXTENSION_DESCRIPTOR }
         private val publicExtensionParameter = Regex("""\s*\(\s*[A-Za-z_][A-Za-z_0-9]*\s*:\s*(?:kotlin\.)?Int\s*\)""")
         private val fileAnnotation = Regex("""@\s*file\s*:""")
         private val noArgumentCall = Regex("""\s*\(\s*\)""")

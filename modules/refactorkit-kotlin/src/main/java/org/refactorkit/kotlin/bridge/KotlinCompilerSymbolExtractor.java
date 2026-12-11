@@ -213,7 +213,8 @@ final class KotlinCompilerSymbolExtractor {
             if (type instanceof KtClass) {
                 KtClass klass = (KtClass) type;
                 KtPrimaryConstructor primary = klass.getPrimaryConstructor();
-                if (primary != null) {
+                if (primary != null &&
+                    !(klass.isAnnotation() && Boolean.getBoolean("refactorkit.kotlin.sourceOutline"))) {
                     if (!klass.hasModifier(KtTokens.VALUE_KEYWORD)) {
                         collectConstructor(
                             primary, source, outputDirectory, signatures, identities, methods, result
@@ -231,7 +232,7 @@ final class KotlinCompilerSymbolExtractor {
         }
     }
 
-    private static int deletionEnd(KtDeclaration declaration) {
+    static int deletionEnd(KtDeclaration declaration) {
         int start = declaration.getTextRange().getStartOffset();
         PsiElement leaf = PsiTreeUtil.getDeepestLast(declaration);
         while (leaf != null && leaf.getTextRange().getStartOffset() >= start) {
@@ -345,7 +346,9 @@ final class KotlinCompilerSymbolExtractor {
         collectParameters(
             function.getValueParameters(), source, owner, jvmName, descriptor, declaredVisibility,
             signature.overrideFamilyId(), signature.isHierarchyMember(),
-            "PRIVATE".equals(declaredVisibility) && function.getParent() instanceof KtFile, identities, result
+            (function.getParent() instanceof KtFile &&
+                ("PRIVATE".equals(declaredVisibility) || "PUBLIC".equals(declaredVisibility))) ||
+                privateMemberSignature(function) || publicFinalMemberSignature(function), identities, result
         );
     }
 
@@ -392,6 +395,26 @@ final class KotlinCompilerSymbolExtractor {
             constructor.getValueParameters(), source, owner, "<init>", descriptor,
             declaredVisibility, "", false, privateTopLevelConstructor(constructor), identities, result
         );
+    }
+
+    static boolean privateMemberSignature(KtNamedFunction function) {
+        PsiElement container = function.getParent();
+        return container instanceof KtClassBody && container.getParent() instanceof KtClass &&
+            isTopLevelDeclaration((KtClass) container.getParent()) &&
+            isOrdinarySafeDeleteClass((KtClass) container.getParent()) &&
+            "PRIVATE".equals(visibility(function));
+    }
+
+    static boolean publicFinalMemberSignature(KtNamedFunction function) {
+        PsiElement container = function.getParent();
+        if (!(container instanceof KtClassBody) || !(container.getParent() instanceof KtClass)) return false;
+        KtClass owner = (KtClass) container.getParent();
+        return isTopLevelDeclaration(owner) && isOrdinarySafeDeleteClass(owner) &&
+            "PUBLIC".equals(visibility(owner)) && !owner.hasModifier(KtTokens.OPEN_KEYWORD) &&
+            !owner.hasModifier(KtTokens.ABSTRACT_KEYWORD) &&
+            "PUBLIC".equals(visibility(function)) && function.getReceiverTypeReference() == null &&
+            !function.hasModifier(KtTokens.OVERRIDE_KEYWORD) && !function.hasModifier(KtTokens.OPEN_KEYWORD) &&
+            !function.hasModifier(KtTokens.ABSTRACT_KEYWORD) && !function.hasModifier(KtTokens.SUSPEND_KEYWORD);
     }
 
     static boolean privateTopLevelConstructor(KtConstructor<?> constructor) {
@@ -540,12 +563,16 @@ final class KotlinCompilerSymbolExtractor {
     ) {
         if (owner == null || property.isLocal()) return;
         boolean delegated = property.hasDelegate();
-        if (delegated && !Boolean.getBoolean("refactorkit.kotlin.propertyNavigation")) {
+        boolean sourceOutline = Boolean.getBoolean("refactorkit.kotlin.sourceOutline");
+        if (delegated && !sourceOutline && !Boolean.getBoolean("refactorkit.kotlin.propertyNavigation")) {
             throw new SymbolExtractionException("kotlin.symbolDelegatedPropertyUnsupported");
         }
         String name = property.getName();
         org.jetbrains.kotlin.com.intellij.psi.PsiElement identifier = property.getNameIdentifier();
-        if (name == null || identifier == null || !JVM_SEGMENT.matcher(name).matches()) return;
+        if (name == null || identifier == null) return;
+        boolean escapedOutlineName = sourceOutline &&
+            KotlinJvmNames.isEscapedSourceName(name, identifier.getText());
+        if (!JVM_SEGMENT.matcher(name).matches() && !escapedOutlineName) return;
         if (property.getReceiverTypeReference() != null) {
             String key = KotlinCompilerCallableSignatureExtractor.declarationKey(
                 source, identifier.getTextRange().getStartOffset());
@@ -586,9 +613,14 @@ final class KotlinCompilerSymbolExtractor {
         for (JvmField field : ownerFields) {
             if (field.name.equals(fieldName) && (companionClass == null || field.privateStatic)) matches.add(field);
         }
-        if (matches.size() != 1) return;
-        String descriptor = delegated ? delegatedPropertyDescriptor(property, outputDirectory, owner, name, matches.get(0))
-            : matches.get(0).descriptor;
+        if (matches.size() > 1) return;
+        JvmField field = matches.isEmpty() ? null : matches.get(0);
+        String descriptor = null;
+        if (field != null) {
+            descriptor = delegated ? delegatedPropertyDescriptor(property, outputDirectory, owner, name, field) : field.descriptor;
+        } else if (sourceOutline && !delegated) {
+            descriptor = outlineComputedPropertyDescriptor(property, source, outputDirectory, owner, signatures, methods);
+        }
         if (descriptor == null) return;
         String identity = owner + "#property:" + name + ":" + descriptor;
         if (!identities.add(identity)) throw new SymbolExtractionException("kotlin.symbolIdentityCollision");
@@ -604,8 +636,8 @@ final class KotlinCompilerSymbolExtractor {
             delegated, delegated && property.isVar(), false, false,
             plainPropertyKind(property)
         );
-        symbol.topLevelConstant = isTopLevelDeclaration(property) && property.hasModifier(KtTokens.CONST_KEYWORD) &&
-            matches.get(0).staticConstant;
+        symbol.topLevelConstant = field != null && isTopLevelDeclaration(property) &&
+            property.hasModifier(KtTokens.CONST_KEYWORD) && field.staticConstant;
         KtExpression initializer = property.getInitializer();
         boolean topLevel = isTopLevelDeclaration(property);
         symbol.safeDeleteMemberProperty = privateMemberProperty;
@@ -618,11 +650,30 @@ final class KotlinCompilerSymbolExtractor {
             initializer.getTextLength() <= 256 &&
             (isNonThrowingConstant(initializer, descriptor) ||
                 ("I".equals(descriptor) && evaluateIntConstant(initializer) != null));
-        if (delegated && !property.isVar() && "PRIVATE".equals(visibility(property)) &&
-            "Lkotlin/Lazy;".equals(matches.get(0).descriptor)) {
-            symbol.standardLazyDelegate = provesStandardLazyDelegate(property, outputDirectory, symbol, matches.get(0));
+        if (delegated && field != null && !property.isVar() && "PRIVATE".equals(visibility(property)) &&
+            "Lkotlin/Lazy;".equals(field.descriptor)) {
+            symbol.standardLazyDelegate = provesStandardLazyDelegate(property, outputDirectory, symbol, field);
         }
         result.add(symbol);
+    }
+
+    private static String outlineComputedPropertyDescriptor(
+        KtProperty property,
+        Path source,
+        Path outputDirectory,
+        String owner,
+        Map<String, KotlinCompilerCallableSignatureExtractor.ExtractedCallableSignature> signatures,
+        Map<String, List<JvmMethod>> methods
+    ) {
+        String key = KotlinCompilerCallableSignatureExtractor.declarationKey(
+            source, property.getNameIdentifier().getTextRange().getStartOffset());
+        KotlinCompilerCallableSignatureExtractor.ExtractedCallableSignature signature = signatures.get(key);
+        if (signature == null || !signature.kind().equals("PROPERTY") || !signature.owner().equals(owner) ||
+            !signature.sourceName().equals(property.getName()) || !signature.descriptor().startsWith("()")) return null;
+        if (methods.computeIfAbsent(owner, binaryOwner -> readMethods(outputDirectory, binaryOwner)).stream()
+            .noneMatch(method -> !method.synthetic && method.name.equals(signature.jvmName()) &&
+                method.descriptor.equals(signature.descriptor()))) return null;
+        return signature.descriptor().substring(2);
     }
 
     private static int integerExpressionParameterReads(KtNamedFunction function, KtExpression body, String descriptor) {
@@ -1254,6 +1305,14 @@ final class KotlinCompilerSymbolExtractor {
         private boolean topLevelConstant;
         private int integerExpressionParameterReads = -1;
         private int[] parameterSyntax;
+        private String inferredIntegerReturnType;
+        String inferredIntegerReturnType() { return inferredIntegerReturnType; }
+        void setInferredIntegerReturnType(String type) { inferredIntegerReturnType = type; }
+
+        private java.util.List<int[]> blockReturnValues;
+
+        java.util.List<int[]> blockReturnValues() { return blockReturnValues; }
+        void setBlockReturnValues(java.util.List<int[]> values) { blockReturnValues = values; }
 
         int[] parameterSyntax() {
             return parameterSyntax;

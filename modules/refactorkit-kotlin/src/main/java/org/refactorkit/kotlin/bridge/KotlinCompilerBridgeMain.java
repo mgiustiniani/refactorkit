@@ -6,6 +6,7 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Base64;
@@ -256,6 +257,17 @@ public final class KotlinCompilerBridgeMain {
             if (symbol.parameterSyntax() != null) {
                 json.append(",\"parameterSyntax\":").append(java.util.Arrays.toString(symbol.parameterSyntax()));
             }
+            if (symbol.inferredIntegerReturnType() != null) {
+                json.append(",\"inferredIntegerReturnType\":\"").append(symbol.inferredIntegerReturnType()).append('"');
+            }
+            if (symbol.blockReturnValues() != null) {
+                json.append(",\"blockReturnValues\":[");
+                for (int site = 0; site < symbol.blockReturnValues().size(); site++) {
+                    if (site > 0) json.append(',');
+                    json.append(java.util.Arrays.toString(symbol.blockReturnValues().get(site)));
+                }
+                json.append(']');
+            }
             if (symbol.safeDeleteEndOffset() >= 0) {
                 json.append(",\"safeDeleteEndOffset\":").append(symbol.safeDeleteEndOffset());
             }
@@ -282,6 +294,17 @@ public final class KotlinCompilerBridgeMain {
             json.append(",\"callableReferences\":");
             renderUsages(json, proof.callableReferences);
         }
+        if (proof.inferredTypeHints != null) {
+            json.append(",\"inferredTypeHints\":[");
+            for (int index = 0; index < proof.inferredTypeHints.size(); index++) {
+                if (index > 0) json.append(',');
+                KotlinCompilerUsageExtractor.InferredTypeHint hint = proof.inferredTypeHints.get(index);
+                json.append("{\"start\":").append(hint.start).append(",\"end\":").append(hint.end)
+                    .append(",\"name\":\"").append(escape(hint.name))
+                    .append("\",\"type\":\"").append(escape(hint.type)).append("\"}");
+            }
+            json.append(']');
+        }
         if (proof.signatureCalls != null) {
             json.append(",\"signatureCalls\":[");
             for (int index = 0; index < proof.signatureCalls.size(); index++) {
@@ -296,6 +319,18 @@ public final class KotlinCompilerBridgeMain {
                     .append(",\"variadicParameter\":").append(call.variadicParameter)
                     .append(",\"arguments\":");
                 renderOffsets(json, call.arguments);
+                if (!call.parameterHints.isEmpty()) {
+                    json.append(",\"parameterHints\":");
+                    renderOffsets(json, call.parameterHints);
+                }
+                if (!call.javaBinaryParameterNames.isEmpty()) {
+                    json.append(",\"javaBinaryParameterNames\":[");
+                    for (int parameter = 0; parameter < call.javaBinaryParameterNames.size(); parameter++) {
+                        if (parameter > 0) json.append(',');
+                        json.append('"').append(escape(call.javaBinaryParameterNames.get(parameter))).append('"');
+                    }
+                    json.append(']');
+                }
                 if (call.trailingPositionalSlot != null) {
                     json.append(",\"trailingPositionalSlot\":");
                     json.append('[').append(call.trailingPositionalSlot[0]).append(',')
@@ -346,6 +381,36 @@ public final class KotlinCompilerBridgeMain {
                 .append("\",\"type\":\"").append(escape(hover.type))
                 .append("\",\"kind\":\"").append(hover.kind).append("\"}");
         }
+        if (proof.typeDefinitionTarget != null) {
+            json.append(",\"typeDefinitionTarget\":\"").append(escape(proof.typeDefinitionTarget)).append('"');
+        }
+        if (proof.typeAliasDefinition != null) {
+            KotlinCompilerUsageExtractor.TypeAliasDefinition alias = proof.typeAliasDefinition;
+            json.append(",\"typeAliasDefinition\":{\"path\":\"").append(escape(alias.path))
+                .append("\",\"name\":\"").append(escape(alias.name)).append("\",\"start\":").append(alias.start)
+                .append(",\"end\":").append(alias.end).append(",\"useName\":\"").append(escape(alias.useName))
+                .append("\",\"useStart\":").append(alias.useStart).append(",\"useEnd\":").append(alias.useEnd)
+                .append(",\"filePrivate\":").append(alias.filePrivate).append('}');
+        }
+        if (proof.typeAliasReferences != null) {
+            json.append(",\"typeAliasReferences\":");
+            renderTypeAliasLocations(json, proof.typeAliasReferences);
+        }
+        if (proof.typeAliasBindings != null) {
+            json.append(",\"typeAliasBindings\":[");
+            for (int index = 0; index < proof.typeAliasBindings.size(); index++) {
+                if (index > 0) json.append(',');
+                KotlinCompilerUsageExtractor.TypeAliasBinding binding = proof.typeAliasBindings.get(index);
+                KotlinCompilerUsageExtractor.TypeAliasDefinition alias = binding.declaration;
+                json.append("{\"path\":\"").append(escape(alias.path))
+                    .append("\",\"name\":\"").append(escape(alias.name)).append("\",\"start\":").append(alias.start)
+                    .append(",\"end\":").append(alias.end).append(",\"deleteStart\":").append(alias.deleteStart)
+                    .append(",\"deleteEnd\":").append(alias.deleteEnd).append(",\"references\":");
+                renderTypeAliasLocations(json, binding.references);
+                json.append('}');
+            }
+            json.append(']');
+        }
         renderCompletionCandidates(json, "receiverCandidates", proof.receiverCandidates);
         renderCompletionCandidates(json, "lexicalFunctions", proof.lexicalFunctions);
         if (proof.lexicalCall != null) {
@@ -363,6 +428,18 @@ public final class KotlinCompilerBridgeMain {
             json.append(']');
         }
         return json.toString();
+    }
+
+    private static void renderTypeAliasLocations(StringBuilder json, List<KotlinCompilerUsageExtractor.TypeAliasReference> rows) {
+        json.append('[');
+        for (int index = 0; index < rows.size(); index++) {
+            if (index > 0) json.append(',');
+            KotlinCompilerUsageExtractor.TypeAliasReference reference = rows.get(index);
+            json.append("{\"path\":\"").append(escape(reference.path))
+                .append("\",\"name\":\"").append(escape(reference.name)).append("\",\"start\":")
+                .append(reference.start).append(",\"end\":").append(reference.end).append('}');
+        }
+        json.append(']');
     }
 
     private static void renderCompletionCandidates(
@@ -484,6 +561,11 @@ public final class KotlinCompilerBridgeMain {
                 json.append(",\"kotlinImportName\":\"").append(escape(usage.kotlinImportName()))
                     .append("\",\"kotlinImportHasReceiver\":").append(usage.kotlinImportHasReceiver());
             }
+            if (usage.directExternalCall() != null) {
+                int[] call = usage.directExternalCall();
+                json.append(",\"directExternalCall\":[").append(call[0]).append(',')
+                    .append(call[1]).append(',').append(call[2]).append(']');
+            }
             renderIntegerCall(json, "integerInlineCall", usage.integerInlineCall());
             renderIntegerCall(json, "parameterReorderCall", usage.parameterReorderCall());
             if (usage.constructorPropertyOperand() != null) {
@@ -499,7 +581,10 @@ public final class KotlinCompilerBridgeMain {
 
     private static void renderIntegerCall(StringBuilder json, String key, int[][] call) {
         if (call == null) return;
-        json.append(",\"").append(key).append("\":[").append(call[0][0]);
+        json.append(",\"").append(key).append("\":[");
+        int[] bounds = call[0];
+        if (bounds.length == 1) json.append(bounds[0]);
+        else json.append(java.util.Arrays.toString(bounds));
         for (int argument = 1; argument < call.length; argument++) {
             int[] proof = call[argument];
             json.append(",[").append(proof[0]);

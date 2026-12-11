@@ -176,17 +176,8 @@ class JavaDependencySources {
         val snapshot = context.snapshot
         if (!identity.ownerBinaryName.matches(Regex("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*")))
             return unavailable("java.sources.binaryNameUnsupported", "Binary identity cannot name a safe class entry")
-        val paths = classpath.map { snapshot.workspace.root.resolve(it).normalize() }.distinct()
-        if (paths.size > 128) fail("java.sources.limitExceeded", "Dependency lookup exceeds 128 scoped classpath entries")
         val entry = identity.ownerBinaryName.replace('.', '/') + ".class"
-        val binaries = paths.filter { binary ->
-            checkCancelled(cancellation)
-            when {
-                Files.isDirectory(binary, NOFOLLOW_LINKS) -> Files.isRegularFile(binary.resolve(entry), NOFOLLOW_LINKS)
-                Files.isRegularFile(binary, NOFOLLOW_LINKS) && binary.fileName.toString().endsWith(".jar") -> hasClass(binary, entry)
-                else -> false
-            }
-        }
+        val binaries = binaryOrigins(snapshot.workspace.root, classpath, entry, cancellation)
         if (binaries.size > 1) return JavaDependencySourceResult.Ambiguous("java.sources.binaryAmbiguous",
             "Multiple scoped classpath entries contain the exact bound binary; no source was selected", binaries)
         val binary = binaries.singleOrNull()
@@ -290,6 +281,20 @@ class JavaDependencySources {
         return mappings.singleOrNull()
     }
 
+    internal fun binaryOrigins(root: Path, classpath: List<Path>, classEntry: String,
+                               cancellation: SemanticCancellationToken): List<Path> {
+        val paths = classpath.map { root.resolve(it).normalize() }.distinct()
+        if (paths.size > 128) fail("java.sources.limitExceeded", "Dependency lookup exceeds 128 scoped classpath entries")
+        return paths.filter { binary ->
+            checkCancelled(cancellation)
+            when {
+                Files.isDirectory(binary, NOFOLLOW_LINKS) -> Files.isRegularFile(binary.resolve(classEntry), NOFOLLOW_LINKS)
+                Files.isRegularFile(binary, NOFOLLOW_LINKS) && binary.fileName.toString().endsWith(".jar") -> hasClass(binary, classEntry)
+                else -> false
+            }
+        }
+    }
+
     private fun hasClass(path: Path, name: String): Boolean = ZipFile(path.toFile()).use { zip ->
         if (zip.size() > 32768) fail("java.sources.limitExceeded", "Dependency archive exceeds 32768 entries")
         val matches = zip.entries().asSequence().count { it.name == name }
@@ -353,6 +358,31 @@ data class JavaMethodBindingSignature(val descriptor: String, val modifiers: Int
 
 /** Reads the overload, access and generic evidence that can affect an exact JVM method binding. */
 object JavaMethodBindingSignatures {
+    /** Correlates a Kotlin declaration with the runnable method emitted in the same class. */
+    fun kotlinLauncher(bytes: ByteArray, owner: String, sourceFile: String, declarationDescriptor: String): Boolean {
+        val launcherDescriptor = "([Ljava/lang/String;)V"
+        val ownerInternal = owner.replace('.', '/')
+        val reader = ToolFactory.createDefaultClassFileReader(ByteArrayInputStream(bytes), IClassFileReader.ALL)
+            ?: return false
+        if (String(reader.className) != ownerInternal || reader.sourceFileAttribute?.sourceFileName?.let(::String) != sourceFile ||
+            !java.lang.reflect.Modifier.isPublic(reader.accessFlags)) return false
+        fun method(descriptor: String) = reader.methodInfos.singleOrNull {
+            String(it.name) == "main" && String(it.descriptor) == descriptor &&
+                java.lang.reflect.Modifier.isStatic(it.accessFlags) && it.codeAttribute != null
+        }
+        val launcher = method(launcherDescriptor)
+            ?.takeIf { java.lang.reflect.Modifier.isPublic(it.accessFlags) } ?: return false
+        if (declarationDescriptor == launcherDescriptor) return !launcher.isSynthetic
+        if (declarationDescriptor != "()V" || method("()V") == null || !launcher.isSynthetic) return false
+        val code = launcher.codeAttribute.bytecodes
+        // The JVM wrapper must only invoke this declaration and return.
+        if (code.size != 4 || code[0] != 0xb8.toByte() || code[3] != 0xb1.toByte()) return false
+        val index = ((code[1].toInt() and 0xff) shl 8) or (code[2].toInt() and 0xff)
+        val target = reader.constantPool.decodeEntry(index)
+        return target.className?.let(::String) == ownerInternal &&
+            target.methodName?.let(::String) == "main" && target.methodDescriptor?.let(::String) == "()V"
+    }
+
     /** Reads public static methods declared by a public top-level class without loading it. */
     fun publicStaticDescriptors(
         bytes: ByteArray,

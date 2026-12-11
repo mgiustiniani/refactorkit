@@ -12,6 +12,7 @@ import org.jetbrains.kotlin.cli.jvm.compiler.VfsBasedProjectEnvironment;
 import org.jetbrains.kotlin.cli.jvm.config.JvmContentRootsKt;
 import org.jetbrains.kotlin.com.intellij.openapi.Disposable;
 import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer;
+import org.jetbrains.kotlin.com.intellij.openapi.util.TextRange;
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.VirtualFileManager;
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement;
 import org.jetbrains.kotlin.com.intellij.psi.PsiComment;
@@ -44,8 +45,11 @@ import org.jetbrains.kotlin.fir.declarations.FirTypeParameter;
 import org.jetbrains.kotlin.fir.declarations.FirTypeParameterRef;
 import org.jetbrains.kotlin.fir.expressions.FirDesugaredAssignmentValueReferenceExpression;
 import org.jetbrains.kotlin.fir.declarations.FirValueParameter;
+import org.jetbrains.kotlin.fir.expressions.FirComponentCall;
 import org.jetbrains.kotlin.fir.expressions.FirExpression;
+import org.jetbrains.kotlin.fir.expressions.FirReturnExpression;
 import org.jetbrains.kotlin.fir.expressions.FirPropertyAccessExpression;
+import org.jetbrains.kotlin.fir.expressions.FirSmartCastExpression;
 import org.jetbrains.kotlin.fir.expressions.FirVarargArgumentsExpression;
 import org.jetbrains.kotlin.fir.expressions.FirWrappedArgumentExpression;
 import org.jetbrains.kotlin.fir.expressions.FirCall;
@@ -93,10 +97,12 @@ import org.jetbrains.kotlin.fir.types.ConeTypeParameterType;
 import org.jetbrains.kotlin.fir.types.ConeTypeProjection;
 import org.jetbrains.kotlin.fir.types.FirResolvedTypeRef;
 import org.jetbrains.kotlin.fir.types.FirTypeRef;
+import org.jetbrains.kotlin.fir.types.FunctionalTypeUtilsKt;
 import org.jetbrains.kotlin.fir.symbols.impl.FirClassLikeSymbol;
 import org.jetbrains.kotlin.fir.declarations.FirConstructor;
 import org.jetbrains.kotlin.fir.declarations.FirTypeAlias;
 import org.jetbrains.kotlin.psi.KtTypeAlias;
+import org.jetbrains.kotlin.fir.symbols.impl.FirAnonymousFunctionSymbol;
 import org.jetbrains.kotlin.fir.symbols.impl.FirConstructorSymbol;
 import org.jetbrains.kotlin.fir.scopes.impl.TypeAliasConstructorsSubstitutingScopeKt;
 import org.jetbrains.kotlin.fir.symbols.impl.FirFunctionSymbol;
@@ -115,6 +121,8 @@ import org.jetbrains.kotlin.fir.scopes.FirContainingNamesAwareScope;
 import org.jetbrains.kotlin.fir.scopes.FirScope;
 import org.jetbrains.kotlin.fir.scopes.FirTypeScope;
 import kotlin.Unit;
+import org.jetbrains.kotlin.fir.expressions.FirAnnotation;
+import org.jetbrains.kotlin.fir.expressions.FirLiteralExpression;
 import org.jetbrains.kotlin.fir.java.declarations.FirJavaMethod;
 import org.jetbrains.kotlin.fir.java.declarations.FirJavaConstructor;
 import org.jetbrains.kotlin.fir.symbols.impl.FirPropertySymbol;
@@ -139,6 +147,9 @@ import org.jetbrains.kotlin.resolve.jvm.JvmClassName;
 import org.jetbrains.kotlin.serialization.deserialization.descriptors.DeserializedContainerSource;
 import org.jetbrains.kotlin.psi.KtBinaryExpression;
 import org.jetbrains.kotlin.psi.KtConstantExpression;
+import org.jetbrains.kotlin.psi.KtDestructuringDeclaration;
+import org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry;
+import org.jetbrains.kotlin.psi.KtElement;
 import org.jetbrains.kotlin.psi.KtExpression;
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression;
 import org.jetbrains.kotlin.psi.KtBlockExpression;
@@ -164,10 +175,12 @@ import org.jetbrains.kotlin.psi.KtNullableType;
 import org.jetbrains.kotlin.psi.KtObjectDeclaration;
 import org.jetbrains.kotlin.psi.KtOperationReferenceExpression;
 import org.jetbrains.kotlin.psi.KtParameter;
+import org.jetbrains.kotlin.psi.KtParameterList;
 import org.jetbrains.kotlin.psi.KtProperty;
 import org.jetbrains.kotlin.psi.KtPropertyAccessor;
 import org.jetbrains.kotlin.psi.KtReturnExpression;
 import org.jetbrains.kotlin.psi.KtQualifiedExpression;
+import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression;
 import org.jetbrains.kotlin.psi.KtUnaryExpression;
 import org.jetbrains.kotlin.psi.KtSimpleNameExpression;
 import org.jetbrains.kotlin.psi.KtTypeProjection;
@@ -204,8 +217,10 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.stream.Stream;
@@ -258,9 +273,23 @@ final class KotlinCompilerUsageExtractor {
             final boolean captureImplementations = "implementations".equals(navigation);
             final boolean captureCalls = "calls".equals(navigation);
             final List<SignatureCall> signatures = "signatureHelp".equals(navigation) ? new ArrayList<>() : null;
-            final List<SignatureCall> binarySignatures = signatures == null ? null : new ArrayList<>();
-            final Map<String, String> declarationSignatures = signatures == null ? null : new LinkedHashMap<>();
+            final String signaturePath = System.getProperty("refactorkit.kotlin.signaturePath");
+            final int signatureFocus = Integer.getInteger("refactorkit.kotlin.signatureFocus", -1);
+            final List<SignatureCall> focusedSignatures = signatureFocus >= 0 ? new ArrayList<>() : null;
+            final boolean parameterHintsOnly = Boolean.getBoolean("refactorkit.kotlin.parameterHintsOnly");
+            int jarCount = Integer.getInteger("refactorkit.kotlin.parameterHintDependencyCount", 0);
+            final JavaBinaryParameterNames javaBinaryParameters = parameterHintsOnly && jarCount > 0 && jarCount <= classpath.size()
+                ? JavaBinaryParameterNames.create(classpath, jarCount) : null;
+            final int hintStart = Integer.getInteger("refactorkit.kotlin.parameterHintStart", -1);
+            final int hintEnd = Integer.getInteger("refactorkit.kotlin.parameterHintEnd", -1);
+            final TextRange hintWindow = hintStart >= 0 && hintEnd >= hintStart ? new TextRange(hintStart, hintEnd) : null;
+            final InferredTypeHints inferredTypeHints = parameterHintsOnly && hintWindow != null
+                ? new InferredTypeHints(signaturePath, hintWindow) : null;
+            final List<SignatureCall> binarySignatures = signatures == null || parameterHintsOnly ? null : new ArrayList<>();
+            final Map<String, String> declarationSignatures = signatures == null || parameterHintsOnly
+                ? null : new LinkedHashMap<>();
             final ValueHoverCapture valueHover = ValueHoverCapture.requested(environment.getSourceFiles(), result.getOutputs().get(0).getSession());
+            final boolean sourceOutline = Boolean.getBoolean("refactorkit.kotlin.sourceOutline");
             final boolean javaDependencyNavigation = Boolean.getBoolean("refactorkit.kotlin.javaDependencyNavigation");
             final boolean captureImportBindings = Boolean.getBoolean("refactorkit.kotlin.captureImportBindings");
             final ExternalJavaFields externalFields = Boolean.getBoolean("refactorkit.kotlin.captureExternalJavaFields")
@@ -270,8 +299,10 @@ final class KotlinCompilerUsageExtractor {
             final Map<String, String> importAliases = new HashMap<String, String>();
             final boolean propertyNavigation = Boolean.getBoolean("refactorkit.kotlin.propertyNavigation");
             final boolean objectAliasNavigation = Boolean.getBoolean("refactorkit.kotlin.objectAliasNavigation");
-            final Map<String, FqName> topLevelImportAliases = propertyNavigation || captureImportBindings || valueHover != null ? new HashMap<>() : null;
+            final Map<String, FqName> topLevelImportAliases =
+                sourceOutline || propertyNavigation || captureImportBindings || valueHover != null ? new HashMap<>() : null;
             final boolean[] seenBoundedTypealias = { false };
+            boolean allowFunctionTypeAliases = Boolean.getBoolean("refactorkit.kotlin.allowFunctionTypeAliases");
             final FirSession usageSession = result.getOutputs().get(0).getSession();
             final ScopeSession usageScopes = result.getOutputs().get(0).getScopeSession();
             final FirSymbolProvider importProvider = topLevelImportAliases == null ? null :
@@ -303,6 +334,7 @@ final class KotlinCompilerUsageExtractor {
                     call.acceptChildren(this);
                 }
                 @Override public void visitResolvedImport(FirResolvedImport resolvedImport) {
+                    if (valueHover != null) valueHover.typeAliasImport(resolvedImport, usageSession);
                     collectImportAlias(resolvedImport, typeTargets, importAliases, topLevelImportAliases,
                         signatures != null ? usageSession : null, identities, usages);
                     if (valueHover != null) valueHover.importAlias(resolvedImport, usageSession, usageScopes);
@@ -313,11 +345,22 @@ final class KotlinCompilerUsageExtractor {
                 for (org.jetbrains.kotlin.fir.declarations.FirFile file : output.getFir()) file.accept(declarationEvidenceVisitor);
             }
             Set<FirReference> assignmentTargets = new HashSet<FirReference>();
+            Map<KtReturnExpression, Set<PsiElement>> returnTargets = initializerArithmetic == null ? null : new HashMap<>();
             FirVisitorVoid visitor = new FirVisitorVoid() {
                 @Override public void visitElement(FirElement element) { element.acceptChildren(this); }
                 @Override public Object visitElement(FirElement element, Object ignored) {
                     visitElement(element);
                     return null;
+                }
+                @Override public void visitReturnExpression(FirReturnExpression expression) {
+                    if (returnTargets != null && expression.getSource() instanceof KtPsiSourceElement &&
+                        ((KtPsiSourceElement) expression.getSource()).getPsi() instanceof KtReturnExpression &&
+                        expression.getTarget().getLabeledElement().getSource() instanceof KtPsiSourceElement) {
+                        KtReturnExpression source = (KtReturnExpression) ((KtPsiSourceElement) expression.getSource()).getPsi();
+                        PsiElement target = ((KtPsiSourceElement) expression.getTarget().getLabeledElement().getSource()).getPsi();
+                        returnTargets.computeIfAbsent(source, ignored -> new HashSet<>()).add(target);
+                    }
+                    expression.acceptChildren(this);
                 }
                 @Override public void visitRegularClass(FirRegularClass declaration) {
                     if (captureHierarchy || captureImplementations) {
@@ -337,19 +380,28 @@ final class KotlinCompilerUsageExtractor {
                 }
                 @Override public void visitProperty(FirProperty property) {
                     if (valueHover != null) valueHover.declaration(property);
+                    if (inferredTypeHints != null) inferredTypeHints.collect(property);
                     property.acceptChildren(this);
                 }
                 @Override public void visitValueParameter(FirValueParameter parameter) {
                     if (valueHover != null) valueHover.declaration(parameter);
+                    if (inferredTypeHints != null) inferredTypeHints.collect(parameter);
                     parameter.acceptChildren(this);
                 }
                 @Override public void visitResolvedNamedReference(FirResolvedNamedReference reference) {
+                    if (sourceOutline && (reference.getResolvedSymbol() instanceof FirFieldSymbol ||
+                        reference.getResolvedSymbol() instanceof FirEnumEntrySymbol)) {
+                        // Only Kotlin declarations represented in the catalogue can produce outline references.
+                        reference.acceptChildren(this);
+                        return;
+                    }
                     boolean completionField = false;
                     if (valueHover != null) {
                         valueHover.reference(reference);
                         completionField = valueHover.javaFieldCompletion(reference);
                     }
                     callableReferences.record(reference, declarationTargets, topLevelImportAliases);
+                    if (valueHover != null) valueHover.typeAliasConstructorReference(reference, topLevelImportAliases);
                     boolean objectAlias = valueHover != null && valueHover.provesObjectMemberAlias(reference);
                     // Cursor assistance can use alias bindings even when the source declaration is unavailable.
                     boolean skipAliasProperty = objectAlias && reference.getResolvedSymbol() instanceof FirPropertySymbol &&
@@ -363,12 +415,15 @@ final class KotlinCompilerUsageExtractor {
                 }
                 @Override public void visitResolvedCallableReference(FirResolvedCallableReference reference) {
                     callableReferences.record(reference, declarationTargets, topLevelImportAliases);
+                    if (valueHover != null) valueHover.typeAliasConstructorReference(reference, topLevelImportAliases);
                     reference.acceptChildren(this);
                 }
                 @Override public void visitSimpleFunction(FirSimpleFunction function) {
+                    if (inferredTypeHints != null) inferredTypeHints.collect(function);
+                    if (returnTargets != null) collectInferredIntegerReturn(function, declarationTargets);
                     if (valueHover != null) valueHover.lexicalFunction(function);
                     if (declarationSignatures != null && declarationSignatures.size() < 512) {
-                        collectDeclarationSignature(function, declarationTargets, declarationSignatures);
+                        collectDeclarationSignature(function, declarationTargets, declarationSignatures, signaturePath);
                     }
                     function.acceptChildren(this);
                 }
@@ -380,10 +435,23 @@ final class KotlinCompilerUsageExtractor {
                     if (reorderCalls != null) collectConstructorDelegation(call, declarationTargets, reorderCalls, identities, usages);
                     call.acceptChildren(this);
                 }
+                @Override public void visitPropertyAccessExpression(FirPropertyAccessExpression access) {
+                    if (valueHover != null) valueHover.typeDefinition(access, access.getConeTypeOrNull(), 0, usageSession, typeTargets);
+                    access.acceptChildren(this);
+                }
+                @Override public void visitSmartCastExpression(FirSmartCastExpression cast) {
+                    if (valueHover != null && cast.getOriginalExpression() instanceof FirQualifiedAccessExpression) {
+                        valueHover.typeDefinition((FirQualifiedAccessExpression) cast.getOriginalExpression(),
+                            cast.isStable() ? cast.getConeTypeOrNull() : null, 1, usageSession, typeTargets);
+                    }
+                    cast.acceptChildren(this);
+                }
                 @Override public void visitFunctionCall(FirFunctionCall call) {
                     if (valueHover != null) {
+                        valueHover.typeDefinition(call, call.getConeTypeOrNull(), 0, usageSession, typeTargets);
                         valueHover.receiverCatalogue(call, usageSession, usageScopes);
                         valueHover.lexicalCall(call);
+                        valueHover.typeAliasConstructor(call, topLevelImportAliases);
                     }
                     collectNamedArguments(call, declarationTargets, identities, usages);
                     collectIntegerCalls(call, declarationTargets, inlineCalls, reorderCalls);
@@ -393,13 +461,17 @@ final class KotlinCompilerUsageExtractor {
                         collectImplicitFunctionBinding(call, declarationTargets, identities, usages);
                     }
                     if (captureCalls) collectCallSite(call, declarationTargets, identities, usages);
-                    if (signatures != null && signatures.size() < 512) {
+                    if (signatures != null && (signatures.size() < 512 ||
+                            (focusedSignatures != null && focusedSignatures.size() < 512))) {
                         SignatureCall signature = signatureCall(
-                            call, declarationTargets, typeTargets, identities, usages, usageSession, usageScopes, friendPath);
+                            call, declarationTargets, typeTargets, identities, usages, usageSession, usageScopes, friendPath,
+                            signaturePath, parameterHintsOnly, javaBinaryParameters, hintWindow, signatureFocus, signatures.size() >= 512);
                         if (signature != null) {
-                            if (signature.origin == SignatureOrigin.KOTLIN_BINARY) {
-                                if (binarySignatures.size() < 512) binarySignatures.add(signature);
-                            } else {
+                            if (signature.focused && focusedSignatures != null && focusedSignatures.size() < 512) {
+                                focusedSignatures.add(signature);
+                            } else if (signature.origin == SignatureOrigin.KOTLIN_BINARY && !parameterHintsOnly) {
+                                if (binarySignatures != null && binarySignatures.size() < 512) binarySignatures.add(signature);
+                            } else if (signatures.size() < 512) {
                                 signatures.add(signature);
                             }
                         }
@@ -417,11 +489,13 @@ final class KotlinCompilerUsageExtractor {
                 }
                 @Override public void visitTypeAlias(FirTypeAlias alias) {
                     if (signatures != null) collectConstructorAlias(alias, typeTargets, identities, usages);
+                    if (valueHover != null) valueHover.typeAliasDeclaration(alias);
                     alias.acceptChildren(this);
                 }
                 @Override public void visitResolvedTypeRef(FirResolvedTypeRef typeRef) {
+                    if (valueHover != null) valueHover.typeAliasUse(typeRef, usageSession, importAliases);
                     collectTypeReference(typeRef, typeTargets, typeParameters, importAliases, identities, usages,
-                        usageSession, seenBoundedTypealias, signatures != null);
+                        usageSession, seenBoundedTypealias, signatures != null, allowFunctionTypeAliases);
                     if (captureImportBindings && typeRef.getSource() instanceof KtPsiSourceElement) {
                         collectImportTypeArguments(typeRef.getType(), ((KtPsiSourceElement) typeRef.getSource()).getPsi(),
                             typeTargets, importAliases, identities, usages, 0);
@@ -443,6 +517,9 @@ final class KotlinCompilerUsageExtractor {
             for (ModuleCompilerAnalyzedOutput output : result.getOutputs()) {
                 for (org.jetbrains.kotlin.fir.declarations.FirFile file : output.getFir()) file.accept(visitor);
             }
+            if (returnTargets != null) {
+                collectBlockReturnValues(environment.getSourceFiles(), declarationTargets, returnTargets);
+            }
             if (initializerArithmetic != null) {
                 collectInitializerExpressions(environment.getSourceFiles(), initializerArithmetic, usages);
                 collectPureIntExpressions(initializerArithmetic, usages);
@@ -450,7 +527,11 @@ final class KotlinCompilerUsageExtractor {
             // A bounded typealias usage (a typealias that the callable identity depends on but whose
             // expansion chain is not excessive) makes the file unsupported: kotlin.usageTypeAliasUnsupported.
             // Excessive typealias traversal throws kotlin.usageTypeDepthLimitExceeded earlier.
-            if (seenBoundedTypealias[0]) throw failure("kotlin.usageTypeAliasUnsupported");
+            TypeAliasDefinition alias = valueHover == null || valueHover.typeAliasAmbiguous
+                ? null : valueHover.selectedTypeAlias;
+            if (seenBoundedTypealias[0] && alias == null && (valueHover == null || !valueHover.captureTypeAliasBindings)) {
+                throw failure("kotlin.usageTypeAliasUnsupported");
+            }
             if (propertyNavigation) callableReferences.appendPropertyUsages(symbols, identities, usages);
             for (ExtractedUsage usage : usages) {
                 int[][] proof = inlineCalls.get(usage.inlineCallKey());
@@ -461,7 +542,13 @@ final class KotlinCompilerUsageExtractor {
             usages.sort(Comparator.comparing(ExtractedUsage::path)
                 .thenComparingInt(ExtractedUsage::startOffset)
                 .thenComparing(ExtractedUsage::targetIdentity));
-            if (signatures != null) {
+            if (focusedSignatures != null && !focusedSignatures.isEmpty()) {
+                int available = Math.min(512 - focusedSignatures.size(), signatures.size());
+                focusedSignatures.addAll(signatures.subList(0, available));
+                signatures.clear();
+                signatures.addAll(focusedSignatures);
+            }
+            if (binarySignatures != null) {
                 int available = Math.min(512 - signatures.size(), binarySignatures.size());
                 signatures.addAll(binarySignatures.subList(0, available));
             }
@@ -470,10 +557,14 @@ final class KotlinCompilerUsageExtractor {
             return new UsageProof(usages, callableReferences.evidence(), signatures, declarationSignatures, ordinaryComments,
                 importDirectiveRanges(environment.getSourceFiles()),
                 valueHover == null ? null : valueHover.uniqueHover(),
+                valueHover == null || valueHover.typeDefinitionAmbiguous ? null : valueHover.typeDefinitionTarget, alias,
+                alias == null ? null : valueHover.selectedTypeAliasReferences(),
+                valueHover == null ? null : valueHover.typeAliasBindings(),
                 valueHover == null ? null : valueHover.receiverCandidates,
                 valueHover == null ? null : valueHover.lexicalNames(),
                 valueHover == null ? null : valueHover.lexicalFunctionCandidates(),
-                valueHover == null ? null : valueHover.uniqueLexicalCall());
+                valueHover == null ? null : valueHover.uniqueLexicalCall(),
+                inferredTypeHints == null ? null : inferredTypeHints.items());
         } catch (KotlinCompilerSymbolExtractor.SymbolExtractionException problem) {
             throw problem;
         } catch (Throwable problem) {
@@ -965,7 +1056,9 @@ final class KotlinCompilerUsageExtractor {
     private static SignatureCall signatureCall(
         FirFunctionCall call, Map<String, KotlinCompilerSymbolExtractor.ExtractedSymbol> targets,
         Map<String, KotlinCompilerSymbolExtractor.ExtractedSymbol> identityTargets,
-        Set<String> usageIdentities, List<ExtractedUsage> usages, FirSession session, ScopeSession scopeSession, Path friendPath
+        Set<String> usageIdentities, List<ExtractedUsage> usages, FirSession session, ScopeSession scopeSession, Path friendPath,
+        String signaturePath, boolean parameterHintsOnly, JavaBinaryParameterNames javaBinaryParameters,
+        TextRange hintWindow, int signatureFocus, boolean focusOnly
     ) {
         if (call.getOrigin() != FirFunctionCallOrigin.Regular || call instanceof FirImplicitInvokeCall ||
             !(call.getArgumentList() instanceof FirResolvedArgumentList) ||
@@ -976,6 +1069,14 @@ final class KotlinCompilerUsageExtractor {
         PsiElement source = ((KtPsiSourceElement) reference.getSource()).getPsi();
         if (!(source instanceof KtNameReferenceExpression) || !(source.getParent() instanceof KtCallExpression)) return null;
         KtCallExpression invocation = (KtCallExpression) source.getParent();
+        if (!inSignatureDocument(invocation, signaturePath)) {
+            return null;
+        }
+        TextRange invocationRange = invocation.getTextRange();
+        if (hintWindow != null && !hintWindow.intersectsStrict(invocationRange)) return null;
+        boolean focused = signatureFocus >= invocationRange.getStartOffset() &&
+            signatureFocus <= invocationRange.getEndOffset();
+        if (focusOnly && !focused) return null;
         KtValueArgumentList list = invocation.getValueArgumentList();
         if (invocation.getCalleeExpression() != source ||
             (list != null && (list.getLeftParenthesis() == null || list.getRightParenthesis() == null)) ||
@@ -990,6 +1091,7 @@ final class KotlinCompilerUsageExtractor {
         FirFunctionSymbol<?> function = (FirFunctionSymbol<?>) reference.getResolvedSymbol();
         SignatureDeclaration declaration = signatureDeclaration(function, targets, friendPath);
         if (declaration == null || (declaration.origin == SignatureOrigin.JAVA && trailing != null)) return null;
+        boolean captureHints = parameterHintsOnly || declaration.origin == SignatureOrigin.KOTLIN_SOURCE;
         FirResolvedArgumentList resolved = (FirResolvedArgumentList) call.getArgumentList();
         List<FirValueParameter> firParameters = function.getFir().getValueParameters();
         if (firParameters.size() != declaration.parameters.size() || firParameters.size() > 32) return null;
@@ -1009,9 +1111,21 @@ final class KotlinCompilerUsageExtractor {
         }
 
         List<int[]> arguments = new ArrayList<>();
+        List<int[]> parameterHints = new ArrayList<>();
         for (KtValueArgument argument : sourceArguments) {
             Integer ordinal = ordinals.get(argument);
             if (ordinal == null) return null;
+            if (captureHints && argument != trailing &&
+                ordinal != declaration.variadicParameter && !argument.isNamed() && argument.getSpreadElement() == null) {
+                KtExpression expression = argument.getArgumentExpression();
+                if (expression != null && (declaration.origin == SignatureOrigin.JAVA ||
+                    !namesArgument(expression, firParameters.get(ordinal).getName().asString()))) {
+                    int start = expression.getTextRange().getStartOffset();
+                    if (hintWindow == null || (start >= hintWindow.getStartOffset() && start < hintWindow.getEndOffset())) {
+                        parameterHints.add(new int[] { arguments.size(), start });
+                    }
+                }
+            }
             arguments.add(new int[] {
                 argument.getTextRange().getStartOffset(), argument.getTextRange().getEndOffset(), ordinal
             });
@@ -1030,15 +1144,31 @@ final class KotlinCompilerUsageExtractor {
             collectConstructorSignatureNamedArguments(declaration.identity, firParameters, ordinals,
                 identityTargets, usageIdentities, usages);
         }
+        if (parameterHintsOnly && parameterHints.isEmpty()) return null;
+        List<String> binaryNames = javaBinaryParameters != null && declaration.origin == SignatureOrigin.JAVA
+            ? javaBinaryParameters.forCallable(declaration.identity) : Collections.emptyList();
         return new SignatureCall(
             canonicalPath(invocation.getContainingKtFile()).toString(), declaration.identity, label,
-            start, end, parenthesizedEnd, lambdaStart, declaration.variadicParameter, trailingPositionalSlot, arguments, labels,
+            start, end, parenthesizedEnd, lambdaStart, declaration.variadicParameter, trailingPositionalSlot, arguments, parameterHints, labels,
             new int[] { source.getTextRange().getStartOffset(), source.getTextRange().getEndOffset() },
-            declaration.origin,
-            declaration.origin == SignatureOrigin.JAVA ? javaContinuation(call, function, resolved, session, scopeSession) : JavaContinuation.EMPTY,
-            declaration.origin == SignatureOrigin.KOTLIN_BINARY ?
-                kotlinBinaryContinuation(call, invocation, function, resolved, sourceArguments, session, scopeSession) : -1
+            declaration.origin, binaryNames,
+            declaration.origin == SignatureOrigin.JAVA && !parameterHintsOnly ?
+                javaContinuation(call, function, resolved, session, scopeSession) : JavaContinuation.EMPTY,
+            declaration.origin == SignatureOrigin.KOTLIN_BINARY && !parameterHintsOnly ?
+                kotlinBinaryContinuation(call, invocation, function, resolved, sourceArguments, session, scopeSession) : -1,
+            focused
         );
+    }
+
+    static boolean namesArgument(KtExpression expression, String parameterName) {
+        while (expression instanceof KtParenthesizedExpression) {
+            expression = ((KtParenthesizedExpression) expression).getExpression();
+        }
+        if (expression instanceof KtQualifiedExpression) {
+            expression = ((KtQualifiedExpression) expression).getSelectorExpression();
+        }
+        return expression instanceof KtNameReferenceExpression &&
+            ((KtNameReferenceExpression) expression).getReferencedName().equals(parameterName);
     }
 
     private static void collectConstructorSignatureNamedArguments(
@@ -1125,6 +1255,20 @@ final class KotlinCompilerUsageExtractor {
         private final String path;
         private final int offset;
         private ValueHover selection;
+        private final boolean captureTypeDefinition = Boolean.getBoolean("refactorkit.kotlin.captureTypeDefinition");
+        private final boolean captureTypeAliasBindings = Boolean.getBoolean("refactorkit.kotlin.captureTypeAliasBindings");
+        private final boolean captureTypeAliasReferences = captureTypeAliasBindings ||
+            Boolean.getBoolean("refactorkit.kotlin.captureTypeAliasReferences");
+        private final Map<String, TypeAliasDefinition> aliasDeclarations = new HashMap<>();
+        private final boolean captureTypeAlias = captureTypeAliasReferences ||
+            Boolean.getBoolean("refactorkit.kotlin.captureTypeAliasDefinition");
+        private final Map<String, Map<String, TypeAliasReference>> aliasSites = new HashMap<>();
+        private int aliasSiteCount;
+        private TypeAliasDefinition selectedTypeAlias;
+        private boolean typeAliasAmbiguous;
+        private int typeDefinitionRank = -1;
+        private String typeDefinitionTarget;
+        private boolean typeDefinitionAmbiguous;
         private boolean ambiguous;
         private final String receiverPrefix;
         private final String lexicalPrefix;
@@ -1170,7 +1314,182 @@ final class KotlinCompilerUsageExtractor {
         static ValueHoverCapture requested(List<KtFile> files, FirSession session) {
             String path = System.getProperty("refactorkit.kotlin.valueHoverPath");
             int offset = Integer.getInteger("refactorkit.kotlin.valueHoverOffset", -1);
-            return path != null && offset >= 0 ? new ValueHoverCapture(path, offset, files, session) : null;
+            if (path != null && offset >= 0) return new ValueHoverCapture(path, offset, files, session);
+            if (Boolean.getBoolean("refactorkit.kotlin.captureTypeAliasBindings")) {
+                return new ValueHoverCapture("", -1, files, session);
+            }
+            return null;
+        }
+
+        private void typeAliasConstructor(FirFunctionCall call, Map<String, FqName> importAliases) {
+            if (!captureTypeAlias || call.getOrigin() != FirFunctionCallOrigin.Regular ||
+                !(call.getCalleeReference() instanceof FirResolvedNamedReference)) return;
+            FirResolvedNamedReference reference = (FirResolvedNamedReference) call.getCalleeReference();
+            if (!(reference.getResolvedSymbol() instanceof FirConstructorSymbol) ||
+                !(reference.getSource() instanceof KtPsiSourceElement)) return;
+            PsiElement source = ((KtPsiSourceElement) reference.getSource()).getPsi();
+            if (!(source instanceof KtNameReferenceExpression) ||
+                !(source.getParent() instanceof KtCallExpression) ||
+                ((KtCallExpression) source.getParent()).getCalleeExpression() != source) return;
+            recordTypeAliasConstructor((FirConstructorSymbol) reference.getResolvedSymbol(),
+                (KtNameReferenceExpression) source, importAliases);
+        }
+
+        private void typeAliasConstructorReference(FirResolvedNamedReference reference, Map<String, FqName> importAliases) {
+            if (!captureTypeAlias || !(reference.getResolvedSymbol() instanceof FirConstructorSymbol) ||
+                !(reference.getSource() instanceof KtPsiSourceElement)) return;
+            PsiElement source = ((KtPsiSourceElement) reference.getSource()).getPsi();
+            KtCallableReferenceExpression expression = source instanceof KtCallableReferenceExpression
+                ? (KtCallableReferenceExpression) source : parent(source, KtCallableReferenceExpression.class);
+            if (expression == null) return;
+            KtSimpleNameExpression callable = expression.getCallableReference();
+            if (source != expression && source != callable && source != callable.getReferencedNameElement()) return;
+            recordTypeAliasConstructor((FirConstructorSymbol) reference.getResolvedSymbol(), callable, importAliases);
+        }
+
+        private void recordTypeAliasConstructor(
+            FirConstructorSymbol constructor, KtSimpleNameExpression callable, Map<String, FqName> importAliases
+        ) {
+            FirTypeAliasSymbol alias = TypeAliasConstructorsSubstitutingScopeKt.getTypeAliasForConstructor(constructor);
+            if (alias == null || !(callable.getContainingFile() instanceof KtFile)) return;
+            PsiElement use = callable.getReferencedNameElement();
+            if (!captureTypeAliasReferences && !selectsTypeAliasToken(use)) return;
+            ClassId id = alias.getClassId();
+            String key = KotlinCompilerUsageExtractor.aliasKey(
+                canonicalPath((KtFile) callable.getContainingFile()), callable.getReferencedName());
+            if (use.getText().equals(id.getShortClassName().asString()) ||
+                id.asSingleFqName().equals(importAliases.get(key))) {
+                recordTypeAlias(use, alias.getFir(), false);
+            }
+        }
+
+        private void typeAliasUse(FirResolvedTypeRef typeRef, FirSession session, Map<String, String> importAliases) {
+            if (!captureTypeAlias || !(typeRef.getSource() instanceof KtPsiSourceElement)) return;
+            typeAliasType(typeRef.getType(), ((KtPsiSourceElement) typeRef.getSource()).getPsi(), session, importAliases, 0);
+        }
+
+        private void typeAliasType(ConeKotlinType resolved, PsiElement syntax, FirSession session,
+                                  Map<String, String> importAliases, int depth) {
+            if (syntax == null || depth >= MAX_TYPE_ARGUMENT_DEPTH) return;
+            PsiElement use = typeIdentifier(syntax);
+            ConeKotlinType abbreviated = AbbreviatedTypeAttributeKt.getAbbreviatedType(resolved);
+            ConeKotlinType candidate = abbreviated != null ? abbreviated : resolved;
+            if (use != null && (captureTypeAliasReferences || selectsTypeAliasToken(use)) &&
+                candidate instanceof ConeClassLikeType) {
+                ConeClassLikeType alias = (ConeClassLikeType) candidate;
+                FirClassLikeSymbol<?> symbol = LookupTagUtilsKt.toSymbol(alias.getLookupTag(), session);
+                ClassId id = alias.getLookupTag().getClassId();
+                if (symbol instanceof FirTypeAliasSymbol &&
+                    (use.getText().equals(id.getShortClassName().asString()) ||
+                        matchesAliasIdentity(use, externalTypeIdentity(binaryName(id)), importAliases))) {
+                    recordTypeAlias(use, ((FirTypeAliasSymbol) symbol).getFir(), false);
+                }
+            }
+            if (!captureTypeAliasReferences) return;
+            PsiElement element = syntax instanceof KtTypeReference ? ((KtTypeReference) syntax).getTypeElement() : syntax;
+            if (element instanceof KtNullableType) element = ((KtNullableType) element).getInnerType();
+            if (!(element instanceof KtUserType)) return;
+            List<KtTypeProjection> arguments = ((KtUserType) element).getTypeArguments();
+            ConeTypeProjection[] types = candidate.getTypeArguments();
+            if (arguments.size() != types.length) return;
+            for (int index = 0; index < types.length; index++) {
+                if (types[index] instanceof ConeKotlinTypeProjection) typeAliasType(
+                    ((ConeKotlinTypeProjection) types[index]).getType(), arguments.get(index).getTypeReference(),
+                    session, importAliases, depth + 1
+                );
+            }
+        }
+
+        private void typeAliasImport(FirResolvedImport imported, FirSession session) {
+            if (!captureTypeAliasReferences || imported.isAllUnder() || imported.getImportedFqName() == null ||
+                imported.getResolvedParentClassId() != null || !(imported.getSource() instanceof KtPsiSourceElement)) return;
+            FirClassLikeSymbol<?> symbol = FirSymbolProviderKt.getSymbolProvider(session)
+                .getClassLikeSymbolByClassId(ClassId.topLevel(imported.getImportedFqName()));
+            if (!(symbol instanceof FirTypeAliasSymbol)) return;
+            PsiElement use = typeIdentifier(((KtPsiSourceElement) imported.getSource()).getPsi());
+            if (use != null && use.getText().equals(imported.getImportedFqName().shortName().asString())) {
+                recordTypeAlias(use, ((FirTypeAliasSymbol) symbol).getFir(), false);
+            }
+        }
+
+        private void typeAliasDeclaration(FirTypeAlias declaration) {
+            if (!captureTypeAlias || !(declaration.getSource() instanceof KtPsiSourceElement)) return;
+            PsiElement source = ((KtPsiSourceElement) declaration.getSource()).getPsi();
+            if (!(source instanceof KtTypeAlias)) return;
+            PsiElement identifier = ((KtTypeAlias) source).getNameIdentifier();
+            if (identifier != null && (captureTypeAliasBindings || selectsTypeAliasToken(identifier))) recordTypeAlias(identifier, declaration, true);
+        }
+
+        private boolean selectsTypeAliasToken(PsiElement token) {
+            return token != null && token.getContainingFile() instanceof KtFile &&
+                path.equals(canonicalPath((KtFile) token.getContainingFile()).toString()) &&
+                offset >= token.getTextRange().getStartOffset() && offset < token.getTextRange().getEndOffset();
+        }
+
+        private void recordTypeAlias(PsiElement use, FirTypeAlias declaration, boolean atDeclaration) {
+            if (!(declaration.getSource() instanceof KtPsiSourceElement)) return;
+            PsiElement source = ((KtPsiSourceElement) declaration.getSource()).getPsi();
+            if (!(source instanceof KtTypeAlias) || !(source.getParent() instanceof KtFile)) return;
+            PsiElement name = ((KtTypeAlias) source).getNameIdentifier();
+            if (name == null || !signatureIdentifier(name.getText()) || !signatureIdentifier(use.getText())) return;
+            TypeAliasDefinition proof = new TypeAliasDefinition(
+                canonicalPath((KtFile) source.getParent()).toString(), name.getText(), name.getTextRange().getStartOffset(),
+                name.getTextRange().getEndOffset(), use.getText(), use.getTextRange().getStartOffset(),
+                use.getTextRange().getEndOffset(),
+                org.jetbrains.kotlin.descriptors.Visibilities.INSTANCE.isPrivate(declaration.getStatus().getVisibility())
+            );
+            if (captureTypeAliasBindings && atDeclaration) {
+                KtTypeAlias syntax = (KtTypeAlias) source;
+                PsiElement modifiers = syntax.getModifierList();
+                if (proof.filePrivate && modifiers != null && "private".equals(modifiers.getText()) &&
+                    syntax.getTypeReference() != null) {
+                    int start = modifiers.getTextRange().getStartOffset();
+                    PsiElement doc = syntax.getDocComment();
+                    int syntaxStart = syntax.getTextRange().getStartOffset();
+                    if (doc != null && doc.getTextRange().getStartOffset() >= syntaxStart &&
+                        doc.getTextRange().getEndOffset() <= start &&
+                        syntax.getText().substring(doc.getTextRange().getEndOffset() - syntaxStart, start - syntaxStart)
+                            .chars().allMatch(Character::isWhitespace)) {
+                        start = doc.getTextRange().getStartOffset();
+                    }
+                    proof.deleteStart = start;
+                    proof.deleteEnd = KotlinCompilerSymbolExtractor.deletionEnd(syntax);
+                }
+                if (aliasDeclarations.putIfAbsent(aliasKey(proof), proof) == null && aliasDeclarations.size() > 10_000) {
+                    throw failure("kotlin.usageTypeAliasDeclarationLimitExceeded");
+                }
+            }
+            if (captureTypeAliasReferences && !atDeclaration) {
+                String usePath = canonicalPath((KtFile) use.getContainingFile()).toString();
+                TypeAliasReference reference = new TypeAliasReference(usePath, proof.useName, proof.useStart, proof.useEnd);
+                String site = usePath + ":" + reference.start + ":" + reference.end;
+                if (aliasSites.computeIfAbsent(aliasKey(proof), unused -> new HashMap<>()).putIfAbsent(site, reference) == null &&
+                    ++aliasSiteCount > 10_000) throw failure("kotlin.usageTypeAliasReferenceLimitExceeded");
+            }
+            if (!selectsTypeAliasToken(use)) return;
+            if (selectedTypeAlias == null) selectedTypeAlias = proof;
+            else if (!selectedTypeAlias.path.equals(proof.path) || selectedTypeAlias.start != proof.start ||
+                selectedTypeAlias.end != proof.end || selectedTypeAlias.useStart != proof.useStart ||
+                selectedTypeAlias.useEnd != proof.useEnd) typeAliasAmbiguous = true;
+        }
+
+        private static String aliasKey(TypeAliasDefinition alias) {
+            return alias.path + ":" + alias.start + ":" + alias.end;
+        }
+
+        private List<TypeAliasReference> selectedTypeAliasReferences() {
+            if (!captureTypeAliasReferences) return null;
+            return new ArrayList<>(aliasSites.getOrDefault(aliasKey(selectedTypeAlias), Collections.emptyMap()).values());
+        }
+
+        private List<TypeAliasBinding> typeAliasBindings() {
+            if (!captureTypeAliasBindings) return null;
+            List<TypeAliasBinding> result = new ArrayList<>();
+            for (Map.Entry<String, TypeAliasDefinition> row : aliasDeclarations.entrySet()) {
+                result.add(new TypeAliasBinding(row.getValue(),
+                    new ArrayList<>(aliasSites.getOrDefault(row.getKey(), Collections.emptyMap()).values())));
+            }
+            return result;
         }
 
         private void addLexicalCandidate(String name, int rank) {
@@ -1491,6 +1810,53 @@ final class KotlinCompilerUsageExtractor {
                 path.equals(((KtFile) element.getContainingFile()).getVirtualFilePath());
         }
 
+        void typeDefinition(
+            FirQualifiedAccessExpression access, ConeKotlinType type, int rank, FirSession session,
+            Map<String, KotlinCompilerSymbolExtractor.ExtractedSymbol> targets
+        ) {
+            if (!captureTypeDefinition || rank < typeDefinitionRank ||
+                !(access.getCalleeReference() instanceof FirResolvedNamedReference)) return;
+            KtSourceElement source = access.getCalleeReference().getSource();
+            if (!(source instanceof KtPsiSourceElement)) return;
+            PsiElement element = ((KtPsiSourceElement) source).getPsi();
+            if (!(element instanceof KtNameReferenceExpression) ||
+                !selected(((KtNameReferenceExpression) element).getReferencedNameElement()) ||
+                parent(element, KtCallableReferenceExpression.class) != null) return;
+            String target = typeDeclarationIdentity(type, session, targets);
+            if (rank > typeDefinitionRank) {
+                typeDefinitionRank = rank;
+                typeDefinitionTarget = target;
+                typeDefinitionAmbiguous = false;
+            } else if (!Objects.equals(typeDefinitionTarget, target)) {
+                typeDefinitionAmbiguous = true;
+            }
+        }
+
+        private static String typeDeclarationIdentity(
+            ConeKotlinType type, FirSession session, Map<String, KotlinCompilerSymbolExtractor.ExtractedSymbol> targets
+        ) {
+            ConeKotlinType lower = type instanceof ConeFlexibleType ? ((ConeFlexibleType) type).getLowerBound() : type;
+            ConeKotlinType upper = type instanceof ConeFlexibleType ? ((ConeFlexibleType) type).getUpperBound() : type;
+            if (!(lower instanceof ConeClassLikeType) || !(upper instanceof ConeClassLikeType)) return null;
+            ConeClassLikeType nominal = (ConeClassLikeType) lower;
+            ClassId id = nominal.getLookupTag().getClassId();
+            if (id.isLocal() || !id.equals(((ConeClassLikeType) upper).getLookupTag().getClassId())) return null;
+            String binary = binaryName(id);
+            FirClassLikeSymbol<?> symbol = LookupTagUtilsKt.toSymbol(nominal.getLookupTag(), session);
+            if (!(symbol instanceof FirRegularClassSymbol)) return null;
+            FirDeclarationOrigin origin = symbol.getFir().getOrigin();
+            if (origin instanceof FirDeclarationOrigin.Library || origin instanceof FirDeclarationOrigin.Java) {
+                return "binary:" + binary;
+            }
+            KotlinCompilerSymbolExtractor.ExtractedSymbol target = targets.get(binary);
+            if (target == null || !isHierarchyType(target) || !(symbol.getSource() instanceof KtPsiSourceElement)) return null;
+            PsiElement psi = ((KtPsiSourceElement) symbol.getSource()).getPsi();
+            if (!(psi instanceof KtClassOrObject)) return null;
+            KtClassOrObject declaration = (KtClassOrObject) psi;
+            return id.equals(declaration.getClassId()) &&
+                canonicalPath(declaration.getContainingKtFile()).toString().equals(target.path()) ? binary : null;
+        }
+
         void declaration(FirVariable variable) {
             if (!(variable.getSource() instanceof KtPsiSourceElement)) return;
             PsiElement source = ((KtPsiSourceElement) variable.getSource()).getPsi();
@@ -1603,14 +1969,142 @@ final class KotlinCompilerUsageExtractor {
         }
     }
 
+    static final class InferredTypeHint {
+        final int start;
+        final int end;
+        final String name;
+        final String type;
+
+        InferredTypeHint(int start, int end, String name, String type) {
+            this.start = start;
+            this.end = end;
+            this.name = name;
+            this.type = type;
+        }
+    }
+
+    /** Source-level declaration types, limited to the requested document window. */
+    static final class InferredTypeHints {
+        private static final int LIMIT = 200;
+        private final String path;
+        private final TextRange window;
+        private final NavigableMap<Integer, InferredTypeHint> hints = new TreeMap<>();
+
+        InferredTypeHints(String path, TextRange window) {
+            this.path = path;
+            this.window = window;
+        }
+
+        void collect(FirProperty declaration) {
+            if (!(declaration.getSource() instanceof KtPsiSourceElement)) return;
+            PsiElement element = ((KtPsiSourceElement) declaration.getSource()).getPsi();
+            if (element instanceof KtDestructuringDeclarationEntry) {
+                collectComponent((KtDestructuringDeclarationEntry) element, declaration);
+                return;
+            }
+            if (!(element instanceof KtProperty)) return;
+            KtProperty source = (KtProperty) element;
+            PsiElement identifier = source.getNameIdentifier();
+            if (identifier == null || !inSignatureDocument(source, path) || source.getTypeReference() != null ||
+                source.getInitializer() == null || source.hasDelegate() || source.getReceiverTypeReference() != null) return;
+            collectName(identifier, declaration.getName().asString(), declaration.getReturnTypeRef());
+        }
+
+        private void collectComponent(KtDestructuringDeclarationEntry entry, FirProperty declaration) {
+            PsiElement identifier = entry.getNameIdentifier();
+            if (identifier == null || !inSignatureDocument(entry, path) || entry.getTypeReference() != null ||
+                !(entry.getParent() instanceof KtDestructuringDeclaration) ||
+                !(declaration.getInitializer() instanceof FirComponentCall)) return;
+            KtDestructuringDeclaration group = (KtDestructuringDeclaration) entry.getParent();
+            int ordinal = group.getEntries().indexOf(entry) + 1;
+            FirComponentCall component = (FirComponentCall) declaration.getInitializer();
+            if (ordinal <= 0 || component.getComponentIndex() != ordinal ||
+                !(component.getCalleeReference() instanceof FirResolvedNamedReference)) return;
+            FirResolvedNamedReference binding = (FirResolvedNamedReference) component.getCalleeReference();
+            if (!(binding.getResolvedSymbol() instanceof FirFunctionSymbol) ||
+                !binding.getName().asString().equals("component" + ordinal)) return;
+            collectName(identifier, declaration.getName().asString(), declaration.getReturnTypeRef());
+        }
+
+        void collect(FirValueParameter declaration) {
+            if (!(declaration.getSource() instanceof KtPsiSourceElement) ||
+                !(declaration.getSymbol().getContainingFunctionSymbol() instanceof FirAnonymousFunctionSymbol)) return;
+            PsiElement element = ((KtPsiSourceElement) declaration.getSource()).getPsi();
+            if (!(element instanceof KtParameter)) return;
+            KtParameter parameter = (KtParameter) element;
+            PsiElement owner = parameter.getOwnerFunction();
+            PsiElement identifier = parameter.getNameIdentifier();
+            if (!(owner instanceof KtFunctionLiteral) || identifier == null || !inSignatureDocument(parameter, path) ||
+                parameter.getTypeReference() != null || parameter.getDestructuringDeclaration() != null) return;
+            KtFunctionLiteral literal = (KtFunctionLiteral) owner;
+            if (!literal.hasParameterSpecification() || !literal.getValueParameters().contains(parameter)) return;
+
+            FirAnonymousFunctionSymbol symbol = (FirAnonymousFunctionSymbol) declaration.getSymbol().getContainingFunctionSymbol();
+            if (!(symbol.getSource() instanceof KtPsiSourceElement)) return;
+            PsiElement resolved = ((KtPsiSourceElement) symbol.getSource()).getPsi();
+            if (!literal.equals(resolved) && !(resolved instanceof KtLambdaExpression &&
+                literal.equals(((KtLambdaExpression) resolved).getFunctionLiteral()))) return;
+            collectName(identifier, declaration.getName().asString(), declaration.getReturnTypeRef());
+        }
+
+        private void collectName(PsiElement identifier, String semanticName, FirTypeRef type) {
+            String name = identifier.getText();
+            if (!"_".equals(name) && name.length() <= 128 && signatureIdentifier(name) && name.equals(semanticName)) {
+                collect(identifier, type);
+            }
+        }
+
+        void collect(FirSimpleFunction declaration) {
+            if (!(declaration.getSource() instanceof KtPsiSourceElement)) return;
+            PsiElement element = ((KtPsiSourceElement) declaration.getSource()).getPsi();
+            if (!(element instanceof KtNamedFunction)) return;
+            KtNamedFunction source = (KtNamedFunction) element;
+            if (!inSignatureDocument(source, path) || source.getNameIdentifier() == null ||
+                source.getTypeReference() != null || source.getEqualsToken() == null || source.getBodyExpression() == null) return;
+            KtParameterList parameters = source.getValueParameterList();
+            PsiElement closing = parameters == null ? null : parameters.getRightParenthesis();
+            if (closing != null) collect(closing, declaration.getReturnTypeRef());
+        }
+
+        private void collect(PsiElement anchor, FirTypeRef returnType) {
+            int start = anchor.getTextRange().getStartOffset();
+            int end = anchor.getTextRange().getEndOffset();
+            if (end < window.getStartOffset() || end >= window.getEndOffset() ||
+                (hints.size() >= LIMIT && end > hints.lastKey())) return;
+            String name = anchor.getText();
+            String type = ValueHoverCapture.renderJavaValueType(returnType);
+            if (type == null || type.length() > 256) return;
+            InferredTypeHint previous = hints.get(end);
+            if (previous == null) {
+                hints.put(end, new InferredTypeHint(start, end, name, type));
+                if (hints.size() > LIMIT) hints.pollLastEntry();
+            } else if (previous.start != start || !previous.type.equals(type)) {
+                hints.put(end, new InferredTypeHint(start, end, name, ""));
+            }
+        }
+
+        List<InferredTypeHint> items() {
+            List<InferredTypeHint> result = new ArrayList<>();
+            for (InferredTypeHint hint : hints.values()) {
+                if (!hint.type.isEmpty()) result.add(hint);
+            }
+            return result;
+        }
+    }
+
+    private static boolean inSignatureDocument(KtElement element, String signaturePath) {
+        return signaturePath == null || signaturePath.equals(element.getContainingKtFile().getVirtualFilePath());
+    }
+
     private static void collectDeclarationSignature(
         FirSimpleFunction function, Map<String, KotlinCompilerSymbolExtractor.ExtractedSymbol> targets,
-        Map<String, String> signatures
+        Map<String, String> signatures, String signaturePath
     ) {
         if (!(function.getSource() instanceof KtPsiSourceElement) || !function.getContextReceivers().isEmpty()) return;
         PsiElement psi = ((KtPsiSourceElement) function.getSource()).getPsi();
         if (!(psi instanceof KtNamedFunction)) return;
         KtNamedFunction source = (KtNamedFunction) psi;
+        if (!inSignatureDocument(source, signaturePath)) return;
         KotlinCompilerSymbolExtractor.ExtractedSymbol target = callFunction(source, targets);
         if (target == null || source.getNameIdentifier() == null) return;
         String name = source.getNameIdentifier().getText();
@@ -2427,7 +2921,6 @@ final class KotlinCompilerUsageExtractor {
         Map<String, int[][]> reorderCalls
     ) {
         if (call.getOrigin() != FirFunctionCallOrigin.Regular || call instanceof FirImplicitInvokeCall ||
-            !(call.getArgumentList() instanceof FirResolvedArgumentList) ||
             !(call.getCalleeReference() instanceof FirResolvedNamedReference)) return;
         FirResolvedNamedReference reference = (FirResolvedNamedReference) call.getCalleeReference();
         if (!(reference.getResolvedSymbol() instanceof FirFunctionSymbol<?>) ||
@@ -2438,6 +2931,7 @@ final class KotlinCompilerUsageExtractor {
         KotlinCompilerSymbolExtractor.ExtractedSymbol function;
         List<KtParameter> sourceParameters;
         boolean constructor = symbol instanceof FirConstructorSymbol;
+        boolean member = false;
         if (constructor) {
             KtConstructor<?> primary = sourceConstructor(resolved);
             if (primary == null || !KotlinCompilerSymbolExtractor.privateTopLevelConstructor(primary) ||
@@ -2450,16 +2944,30 @@ final class KotlinCompilerUsageExtractor {
         } else {
             if (!(symbol instanceof FirNamedFunctionSymbol) || !(resolved instanceof KtNamedFunction)) return;
             KtNamedFunction namedFunction = (KtNamedFunction) resolved;
+            member = KotlinCompilerSymbolExtractor.privateMemberSignature(namedFunction) ||
+                KotlinCompilerSymbolExtractor.publicFinalMemberSignature(namedFunction);
             function = callFunction(namedFunction, targets);
             sourceParameters = namedFunction.getValueParameters();
         }
         if (function == null) return;
-        boolean canInline = !constructor && inlineCalls.size() < 512 && function.getIntegerExpressionParameterReads() >= 0;
+        boolean canInline = !constructor && !function.isSuspendFunction() &&
+            inlineCalls.size() < 512 && function.getIntegerExpressionParameterReads() >= 0;
+        // A JVM receiver and a suspend continuation are absent from FIR value argument ordinals.
+        boolean extension = function.hasExtensionReceiver();
+        boolean receiverFunction = member || extension;
+        int maxJvmParameters = extension ? 17 : 16;
+        String suffix = function.isSuspendFunction()
+            ? "Lkotlin/coroutines/Continuation;\\)Ljava/lang/Object;"
+            : "\\)(?:[ZBCSIJFDV]|Ljava/lang/(?:String|Integer|Long);)";
+        boolean topLevelFunction = function.isTopLevelFunction() &&
+            ("PRIVATE".equalsIgnoreCase(function.visibility()) || "PUBLIC".equalsIgnoreCase(function.visibility()));
         boolean canReorder = reorderCalls != null && reorderCalls.size() < 512 &&
-            (constructor || function.isTopLevelFunction() && "PRIVATE".equalsIgnoreCase(function.visibility())) &&
-            !function.hasExtensionReceiver() && !function.isSuspendFunction() &&
-            function.descriptor().matches("\\((?:[ZBCSIJFD]|Ljava/lang/String;){1,16}\\)(?:[ZBCSIJFDV]|Ljava/lang/String;)");
-        if (!canInline && !canReorder) return;
+            (constructor || member || topLevelFunction) &&
+            function.descriptor().matches("\\((?:[ZBCSIJFD]|Ljava/lang/String;){1," + maxJvmParameters + "}" + suffix);
+        boolean parameterless = reorderCalls != null && reorderCalls.size() < 512 &&
+            (member || topLevelFunction) &&
+            sourceParameters.isEmpty() && function.descriptor().matches("\\(" + (extension ? "(?:I|Ljava/lang/String;)" : "") + suffix);
+        if (!canInline && !canReorder && !parameterless) return;
 
         PsiElement source = ((KtPsiSourceElement) reference.getSource()).getPsi();
         if (!(source instanceof KtNameReferenceExpression) || !(source.getParent() instanceof KtCallExpression)) return;
@@ -2468,12 +2976,30 @@ final class KotlinCompilerUsageExtractor {
         if (invocation.getCalleeExpression() != source || invocation.getTypeArgumentList() != null ||
             !invocation.getLambdaArguments().isEmpty() || list == null ||
             list.getLeftParenthesis() == null || list.getRightParenthesis() == null ||
-            invocation.getTextLength() > 2048 || invocation.getParent() instanceof KtQualifiedExpression &&
-                ((KtQualifiedExpression) invocation.getParent()).getSelectorExpression() == invocation) return;
+            invocation.getTextLength() > 2048) return;
+        int callStart = receiverFunction ? invocation.getTextRange().getStartOffset() : -1;
+        boolean safeCall = false;
+        if (invocation.getParent() instanceof KtQualifiedExpression &&
+            ((KtQualifiedExpression) invocation.getParent()).getSelectorExpression() == invocation) {
+            if (!receiverFunction || (!canReorder && !parameterless)) return;
+            canInline = false;
+            safeCall = invocation.getParent() instanceof KtSafeQualifiedExpression;
+            callStart = invocation.getParent() instanceof KtDotQualifiedExpression || safeCall
+                ? invocation.getParent().getTextRange().getStartOffset() : -1;
+        }
         PsiElement identifier = ((KtNameReferenceExpression) source).getReferencedNameElement();
         if (!function.name().equals(identifier.getText())) return;
+        if (parameterless) {
+            if (list.getArguments().isEmpty() && call.getArgumentList().getArguments().isEmpty()) {
+                String key = inlineCallKey(canonicalPath((KtFile) invocation.getContainingFile()).toString(),
+                    identifier.getTextRange().getStartOffset(), function.identity());
+                mergeIntegerCall(reorderCalls, key, new int[][] { reorderCallBounds(invocation, callStart, safeCall) });
+            }
+            return;
+        }
+        if (!(call.getArgumentList() instanceof FirResolvedArgumentList)) return;
         collectIntegerArguments((FirResolvedArgumentList) call.getArgumentList(), symbol, function, sourceParameters,
-            invocation, identifier, list, canInline, canReorder, inlineCalls, reorderCalls);
+            invocation, identifier, list, canInline, canReorder, callStart, safeCall, inlineCalls, reorderCalls);
     }
 
     private static void collectImmediateConstructorInvocation(
@@ -2579,7 +3105,13 @@ final class KotlinCompilerUsageExtractor {
         if (!KotlinCompilerSymbolExtractor.privateTopLevelConstructor(constructor) || reorderCalls.size() >= 512 ||
             invocation.getTextLength() > 2048) return;
         collectIntegerArguments((FirResolvedArgumentList) call.getArgumentList(), symbol, target, constructor.getValueParameters(),
-            invocation, identifier, list, false, true, Collections.emptyMap(), reorderCalls);
+            invocation, identifier, list, false, true, -1, false, Collections.emptyMap(), reorderCalls);
+    }
+
+    private static int[] reorderCallBounds(PsiElement invocation, int callStart, boolean safeCall) {
+        int end = invocation.getTextRange().getEndOffset();
+        if (callStart < 0 || end - callStart > 2048) return new int[] { end };
+        return safeCall ? new int[] { end, callStart, 1 } : new int[] { end, callStart };
     }
 
     private static void collectIntegerArguments(
@@ -2592,6 +3124,8 @@ final class KotlinCompilerUsageExtractor {
         KtValueArgumentList list,
         boolean canInline,
         boolean canReorder,
+        int callStart,
+        boolean safeCall,
         Map<String, int[][]> inlineCalls,
         Map<String, int[][]> reorderCalls
     ) {
@@ -2624,7 +3158,7 @@ final class KotlinCompilerUsageExtractor {
         int[][] proof = new int[arguments.size() + 1][];
         int[][] reorderProof = canReorder ? new int[proof.length][] : null;
         proof[0] = new int[] { invocation.getTextRange().getEndOffset() };
-        if (canReorder) reorderProof[0] = proof[0];
+        if (canReorder) reorderProof[0] = reorderCallBounds(invocation, callStart, safeCall);
         for (int index = 0; index < arguments.size(); index++) {
             KtValueArgument argument = arguments.get(index);
             KtExpression expression = argument.getArgumentExpression();
@@ -2730,6 +3264,84 @@ final class KotlinCompilerUsageExtractor {
         return null;
     }
 
+    private static void collectInferredIntegerReturn(
+        FirSimpleFunction function,
+        Map<String, KotlinCompilerSymbolExtractor.ExtractedSymbol> targets
+    ) {
+        if (!(function.getSource() instanceof KtPsiSourceElement) ||
+            !(function.getReturnTypeRef() instanceof FirResolvedTypeRef)) return;
+        PsiElement source = ((KtPsiSourceElement) function.getSource()).getPsi();
+        if (!(source instanceof KtNamedFunction)) return;
+        KtNamedFunction declaration = (KtNamedFunction) source;
+        if (declaration.getTypeReference() != null || declaration.hasBlockBody() ||
+            declaration.getBodyExpression() == null) return;
+        KotlinCompilerSymbolExtractor.ExtractedSymbol symbol = callFunction(declaration, targets);
+        if (symbol == null) return;
+        ConeKotlinType type = ((FirResolvedTypeRef) function.getReturnTypeRef()).getType();
+        if (!(type instanceof ConeClassLikeType) || type.getNullability() == ConeNullability.UNKNOWN) return;
+        String name = ((ConeClassLikeType) type).getLookupTag().getClassId().asSingleFqName().asString();
+        boolean privateFunction = "PRIVATE".equalsIgnoreCase(symbol.visibility());
+        boolean publicTopLevel = publicNumericReturnTarget(declaration, symbol);
+        if ((privateFunction || publicTopLevel) && ("kotlin.Int".equals(name) || "kotlin.Long".equals(name))) {
+            symbol.setInferredIntegerReturnType(name.substring("kotlin.".length()) +
+                (type.getNullability() == ConeNullability.NULLABLE ? "?" : ""));
+        }
+    }
+
+    private static boolean publicNumericReturnTarget(
+        KtNamedFunction function, KotlinCompilerSymbolExtractor.ExtractedSymbol symbol
+    ) {
+        if (!"PUBLIC".equalsIgnoreCase(symbol.visibility())) return false;
+        if (!symbol.isTopLevelFunction()) {
+            return KotlinCompilerSymbolExtractor.publicFinalMemberSignature(function);
+        }
+        KtTypeReference receiver = function.getReceiverTypeReference();
+        if (!symbol.hasExtensionReceiver()) return receiver == null;
+        return !symbol.isSuspendFunction() && receiver != null && receiver.getText().matches("(?:kotlin\\.)?(?:String|Int)");
+    }
+
+    private static void collectBlockReturnValues(
+        List<KtFile> files,
+        Map<String, KotlinCompilerSymbolExtractor.ExtractedSymbol> targets,
+        Map<KtReturnExpression, Set<PsiElement>> returnTargets
+    ) {
+        for (KtFile file : files) {
+            for (KtNamedFunction function : PsiTreeUtil.findChildrenOfType(file, KtNamedFunction.class)) {
+                if (!(function.getBodyExpression() instanceof KtBlockExpression)) continue;
+                KotlinCompilerSymbolExtractor.ExtractedSymbol symbol = callFunction(function, targets);
+                if (symbol == null) continue;
+                KtTypeReference result = function.getTypeReference();
+                boolean publicTopLevel = publicNumericReturnTarget(function, symbol) &&
+                    result != null && result.getText().matches("(?:Int|Long)[?]?") &&
+                    (symbol.isSuspendFunction() || symbol.descriptor().matches(".*\\)(?:[IJ]|Ljava/lang/(?:Integer|Long);)"));
+                if (!"PRIVATE".equalsIgnoreCase(symbol.visibility()) && !publicTopLevel) continue;
+                if (symbol.isSuspendFunction()) {
+                    if (result == null || !result.getText().matches("(?:Int|Long)[?]?")) continue;
+                } else if (!symbol.descriptor().matches(".*\\)(?:[IJ]|Ljava/lang/(?:Integer|Long);)")) continue;
+                List<int[]> values = blockReturnValues(function, returnTargets);
+                if (values != null) symbol.setBlockReturnValues(values);
+            }
+        }
+    }
+
+    private static List<int[]> blockReturnValues(
+        KtNamedFunction function, Map<KtReturnExpression, Set<PsiElement>> returnTargets
+    ) {
+        Collection<KtReturnExpression> sites = PsiTreeUtil.findChildrenOfType(function.getBodyExpression(), KtReturnExpression.class);
+        if (sites.size() > 512) return null;
+        List<int[]> values = new ArrayList<>();
+        for (KtReturnExpression site : sites) {
+            Set<PsiElement> targets = returnTargets.get(site);
+            if (targets == null || targets.size() != 1) return null;
+            if (!targets.contains(function)) continue;
+            KtExpression value = site.getReturnedExpression();
+            if (value == null || value.getTextLength() == 0) return null;
+            values.add(new int[] { value.getTextRange().getStartOffset(), value.getTextRange().getEndOffset() });
+        }
+        values.sort(Comparator.comparingInt(value -> value[0]));
+        return values;
+    }
+
     private static KotlinCompilerSymbolExtractor.ExtractedSymbol callFunction(
         KtNamedFunction function,
         Map<String, KotlinCompilerSymbolExtractor.ExtractedSymbol> targets
@@ -2827,6 +3439,46 @@ final class KotlinCompilerUsageExtractor {
         return result;
     }
 
+    static final class TypeAliasDefinition {
+        final String path, name, useName;
+        final int start, end, useStart, useEnd;
+        final boolean filePrivate;
+        int deleteStart = -1, deleteEnd = -1;
+
+        TypeAliasDefinition(String path, String name, int start, int end, String useName, int useStart, int useEnd, boolean filePrivate) {
+            this.path = path;
+            this.name = name;
+            this.start = start;
+            this.end = end;
+            this.useName = useName;
+            this.useStart = useStart;
+            this.useEnd = useEnd;
+            this.filePrivate = filePrivate;
+        }
+    }
+
+    static final class TypeAliasReference {
+        final String path, name;
+        final int start, end;
+
+        TypeAliasReference(String path, String name, int start, int end) {
+            this.path = path;
+            this.name = name;
+            this.start = start;
+            this.end = end;
+        }
+    }
+
+    static final class TypeAliasBinding {
+        final TypeAliasDefinition declaration;
+        final List<TypeAliasReference> references;
+
+        TypeAliasBinding(TypeAliasDefinition declaration, List<TypeAliasReference> references) {
+            this.declaration = declaration;
+            this.references = references;
+        }
+    }
+
     static final class UsageProof {
         final List<ExtractedUsage> usages;
         final List<ExtractedUsage> callableReferences;
@@ -2836,15 +3488,22 @@ final class KotlinCompilerUsageExtractor {
         final List<SignatureCall> signatureCalls;
         final Map<String, String> declarationSignatures;
         final ValueHover valueHover;
+        final String typeDefinitionTarget;
+        final TypeAliasDefinition typeAliasDefinition;
+        final List<TypeAliasReference> typeAliasReferences;
+        final List<TypeAliasBinding> typeAliasBindings;
         final List<ReceiverCandidate> receiverCandidates;
         final List<String> lexicalCandidates;
         final List<ReceiverCandidate> lexicalFunctions;
         final LexicalCall lexicalCall;
+        final List<InferredTypeHint> inferredTypeHints;
 
         UsageProof(List<ExtractedUsage> usages, List<ExtractedUsage> callableReferences, List<SignatureCall> signatureCalls,
                    Map<String, String> declarationSignatures, Map<String, List<int[]>> ordinaryComments,
-                   Map<String, List<int[]>> importDirectives, ValueHover valueHover, List<ReceiverCandidate> receiverCandidates,
-                   List<String> lexicalCandidates, List<ReceiverCandidate> lexicalFunctions, LexicalCall lexicalCall) {
+                   Map<String, List<int[]>> importDirectives, ValueHover valueHover, String typeDefinitionTarget, TypeAliasDefinition typeAliasDefinition, List<TypeAliasReference> typeAliasReferences,
+                   List<TypeAliasBinding> typeAliasBindings, List<ReceiverCandidate> receiverCandidates,
+                   List<String> lexicalCandidates, List<ReceiverCandidate> lexicalFunctions, LexicalCall lexicalCall,
+                   List<InferredTypeHint> inferredTypeHints) {
             this.usages = usages;
             this.callableReferences = callableReferences;
             this.ordinaryComments = ordinaryComments;
@@ -2852,10 +3511,15 @@ final class KotlinCompilerUsageExtractor {
             this.signatureCalls = signatureCalls;
             this.declarationSignatures = declarationSignatures;
             this.valueHover = valueHover;
+            this.typeDefinitionTarget = typeDefinitionTarget;
+            this.typeAliasDefinition = typeAliasDefinition;
+            this.typeAliasReferences = typeAliasReferences;
+            this.typeAliasBindings = typeAliasBindings;
             this.receiverCandidates = receiverCandidates;
             this.lexicalCandidates = lexicalCandidates;
             this.lexicalFunctions = lexicalFunctions;
             this.lexicalCall = lexicalCall;
+            this.inferredTypeHints = inferredTypeHints;
         }
     }
 
@@ -2907,16 +3571,19 @@ final class KotlinCompilerUsageExtractor {
         final int variadicParameter;
         final int[] trailingPositionalSlot;
         final List<int[]> arguments;
+        final List<int[]> parameterHints;
         final List<int[]> parameters;
         final int[] calleeRange;
         final SignatureOrigin origin;
+        final List<String> javaBinaryParameterNames;
         final JavaContinuation javaContinuation;
         final int kotlinBinaryContinuation;
+        final boolean focused;
 
         SignatureCall(
             String path, String identity, String label, int start, int end, int parenthesizedEnd, int lambdaStart, int variadicParameter, int[] trailingPositionalSlot,
-            List<int[]> arguments, List<int[]> parameters, int[] calleeRange, SignatureOrigin origin,
-            JavaContinuation javaContinuation, int kotlinBinaryContinuation
+            List<int[]> arguments, List<int[]> parameterHints, List<int[]> parameters, int[] calleeRange, SignatureOrigin origin,
+            List<String> javaBinaryParameterNames, JavaContinuation javaContinuation, int kotlinBinaryContinuation, boolean focused
         ) {
             this.path = path;
             this.identity = identity;
@@ -2928,11 +3595,14 @@ final class KotlinCompilerUsageExtractor {
             this.variadicParameter = variadicParameter;
             this.trailingPositionalSlot = trailingPositionalSlot;
             this.arguments = arguments;
+            this.parameterHints = parameterHints;
             this.parameters = parameters;
             this.calleeRange = calleeRange;
             this.origin = origin;
+            this.javaBinaryParameterNames = javaBinaryParameterNames;
             this.javaContinuation = javaContinuation;
             this.kotlinBinaryContinuation = kotlinBinaryContinuation;
+            this.focused = focused;
         }
     }
 
@@ -3280,18 +3950,20 @@ final class KotlinCompilerUsageExtractor {
             }
         }
         KtClassOrObject constructorType = sourceConstructor == null ? null : sourceConstructor.getContainingClassOrObject();
-        boolean valueClassConstructor = constructorType instanceof KtClass && constructorType.hasModifier(KtTokens.VALUE_KEYWORD);
-        if (valueClassConstructor) {
+        boolean constructorUsesType = constructorType instanceof KtClass &&
+            (constructorType.hasModifier(KtTokens.VALUE_KEYWORD) ||
+                ((KtClass) constructorType).isAnnotation() && Boolean.getBoolean("refactorkit.kotlin.sourceOutline"));
+        if (constructorUsesType) {
             ClassId sourceClass = constructorType.getClassId();
             ClassId resolvedClass = ((FirConstructorSymbol) reference.getResolvedSymbol()).getCallableId().getClassId();
             if (sourceClass == null || sourceClass.isLocal() || !sourceClass.equals(resolvedClass) ||
                 sourceConstructor != ((KtClass) constructorType).getPrimaryConstructor()) {
                 throw failure("kotlin.usageTargetMissing");
             }
-            // A value class construction refers to the source type. The JVM lowering is not an ordinary constructor.
+            // These source constructors do not have an ordinary matching JVM constructor.
             targetIdentifier = typeIdentifier(constructorType);
             targetFile = constructorType.getContainingKtFile();
-            targetKind = "CLASS";
+            targetKind = typeKind(constructorType);
         } else if (sourceConstructor != null) {
             targetIdentifier = constructorIdentifier(sourceConstructor);
             targetFile = sourceConstructor.getContainingKtFile();
@@ -3337,19 +4009,19 @@ final class KotlinCompilerUsageExtractor {
             !targets.containsKey(declarationTargetKey(targetPath, targetOffset, "PARAMETER")) &&
             !targets.containsKey(declarationTargetKey(targetPath, targetOffset, "PROPERTY"))) return;
         if (target == null && ("VARIABLE".equals(targetKind) ||
-            targetPsi instanceof KtProperty && ((KtProperty) targetPsi).hasDelegate() &&
-                Boolean.getBoolean("refactorkit.kotlin.propertyNavigation"))) return;
+            targetPsi instanceof KtProperty && (Boolean.getBoolean("refactorkit.kotlin.sourceOutline") ||
+                ((KtProperty) targetPsi).hasDelegate() && Boolean.getBoolean("refactorkit.kotlin.propertyNavigation")))) return;
         if (target == null) throw failure("kotlin.usageTargetMissing");
         PsiElement usageIdentifier = ((KtSimpleNameExpression) usagePsi).getReferencedNameElement();
         if (usageIdentifier == null) throw failure("kotlin.usageLocationUnavailable");
-        String resolvedSourceName = valueClassConstructor || "CONSTRUCTOR".equals(target.kind())
+        String resolvedSourceName = constructorUsesType || "CONSTRUCTOR".equals(target.kind())
             ? target.name() : reference.getName().asString();
         boolean constructorAlias = reference.getResolvedSymbol() instanceof FirConstructorSymbol &&
             matchesAliasIdentity(usageIdentifier, target.owner(), importAliases);
         boolean propertyAlias = "PROPERTY".equals(target.kind()) && target.isTopLevelDeclaration() &&
             reference.getResolvedSymbol() instanceof FirPropertySymbol &&
             matchesPropertyImportAlias(usagePsi, (FirPropertySymbol) reference.getResolvedSymbol(), topLevelImportAliases);
-        if (!constructorAlias && !propertyAlias && !objectMemberAlias && (!usageIdentifier.getText().equals(resolvedSourceName) ||
+        if (!constructorAlias && !propertyAlias && !objectMemberAlias && (!identifierName(usageIdentifier).equals(resolvedSourceName) ||
             !matchesTargetName(usageIdentifier, target, importAliases))) {
             if (reference.getResolvedSymbol() instanceof FirNamedFunctionSymbol && "FUNCTION".equals(target.kind())) {
                 addUsage(usageIdentifier, target, identities, usages);
@@ -3693,11 +4365,19 @@ final class KotlinCompilerUsageExtractor {
             String descriptor = jvmDescriptor(binary.getFir(), name);
             String memberName = library == null ? name : friendJvmMemberName(friendPath, library, owner, name, descriptor);
             if (memberName == null) throw failure("kotlin.usageTargetMissing");
-            addExternalCallableUsage(
-                location, owner, memberName, descriptor, identities, usages, PropertyAccess.NONE,
-                library == null || hasJvmName(library.getFir()) ? null :
-                    binaryKotlinImport(library.getCallableId(), library.getFir(), owner)
-            );
+            BinaryKotlinImport importBinding = library == null ? null :
+                binaryKotlinImport(library.getCallableId(), library.getFir(), owner);
+            if (library != null && hasJvmName(library.getFir())) {
+                String namedMember = importBinding != null &&
+                    Boolean.getBoolean("refactorkit.kotlin.captureInitializerExpressions")
+                    ? binaryJvmName(library.getFir(), owner, descriptor) : null;
+                if (namedMember == null) importBinding = null;
+                else memberName = namedMember;
+            }
+            boolean binaryMember = library != null && library.getFir().getContainerSource() instanceof KotlinJvmBinarySourceElement &&
+                library.getFir().getDispatchReceiverType() != null && library.getFir().getReceiverParameter() == null;
+            addExternalCallableUsage(location, owner, memberName, descriptor, identities, usages, PropertyAccess.NONE,
+                importBinding, binaryMember);
         }
     }
 
@@ -3819,11 +4499,12 @@ final class KotlinCompilerUsageExtractor {
         List<ExtractedUsage> usages,
         FirSession session,
         boolean[] seenBoundedTypealias,
-        boolean signatureAnalysis
+        boolean signatureAnalysis,
+        boolean allowFunctionTypeAliases
     ) {
         KtSourceElement source = typeRef.getSource();
         if (!(source instanceof KtPsiSourceElement)) return;
-        if (unsupportedTypeAlias(typeRef.getType(), session)) {
+        if (unsupportedTypeAlias(typeRef.getType(), 0, session, allowFunctionTypeAliases)) {
             // A bounded typealias usage (chain depth within the guard) makes the file unsupported;
             // the refusal is deferred so an excessive typealias traversal elsewhere in the same
             // callable can still report kotlin.usageTypeDepthLimitExceeded. Excessive traversal
@@ -3898,11 +4579,9 @@ final class KotlinCompilerUsageExtractor {
         }
     }
 
-    private static boolean unsupportedTypeAlias(ConeKotlinType type, FirSession session) {
-        return unsupportedTypeAlias(type, 0, session);
-    }
-
-    private static boolean unsupportedTypeAlias(ConeKotlinType type, int depth, FirSession session) {
+    private static boolean unsupportedTypeAlias(
+        ConeKotlinType type, int depth, FirSession session, boolean allowFunctionTypeAliases
+    ) {
         if (depth > MAX_TYPE_ARGUMENT_DEPTH) throw failure("kotlin.usageTypeDepthLimitExceeded");
         if (AbbreviatedTypeAttributeKt.isTypealiasExpansion(type)) {
             // A typealias usage is unsupported (kotlin.usageTypeAliasUnsupported) unless its
@@ -3917,11 +4596,14 @@ final class KotlinCompilerUsageExtractor {
                     refuseTypeAliasDepth((FirTypeAliasSymbol) symbol, session);
                 }
             }
-            return true;
+            // A function type alias affects callable types through expansion. It does not name
+            // a Kotlin function. Keep scanning the arguments for aliases to nominal types.
+            if (!allowFunctionTypeAliases || !(FunctionalTypeUtilsKt.isBasicFunctionType(type, session) ||
+                    FunctionalTypeUtilsKt.isSuspendOrKSuspendFunctionType(type, session))) return true;
         }
         for (ConeTypeProjection argument : type.getTypeArguments()) {
-            if (argument instanceof ConeKotlinTypeProjection &&
-                unsupportedTypeAlias(((ConeKotlinTypeProjection) argument).getType(), depth + 1, session)) {
+            if (argument instanceof ConeKotlinTypeProjection && unsupportedTypeAlias(
+                ((ConeKotlinTypeProjection) argument).getType(), depth + 1, session, allowFunctionTypeAliases)) {
                 return true;
             }
         }
@@ -4136,7 +4818,7 @@ final class KotlinCompilerUsageExtractor {
     ) {
         if (!(identifier.getContainingFile() instanceof KtFile)) return false;
         return targetIdentity.equals(importAliases.get(aliasKey(
-            canonicalPath((KtFile) identifier.getContainingFile()), identifier.getText()
+            canonicalPath((KtFile) identifier.getContainingFile()), identifierName(identifier)
         )));
     }
 
@@ -4149,8 +4831,17 @@ final class KotlinCompilerUsageExtractor {
         KotlinCompilerSymbolExtractor.ExtractedSymbol target,
         Map<String, String> importAliases
     ) {
-        if (identifier.getText().equals(target.name())) return true;
+        if (identifierName(identifier).equals(target.name())) return true;
         return matchesAliasIdentity(identifier, target.identity(), importAliases);
+    }
+
+    private static String identifierName(PsiElement identifier) {
+        String text = identifier.getText();
+        if (Boolean.getBoolean("refactorkit.kotlin.sourceOutline") && text.length() > 2 &&
+            text.charAt(0) == '`' && text.charAt(text.length() - 1) == '`') {
+            return text.substring(1, text.length() - 1);
+        }
+        return text;
     }
 
     private static String aliasKey(Path path, String alias) {
@@ -4197,6 +4888,8 @@ final class KotlinCompilerUsageExtractor {
         int[] constructorPropertyOperand,
         int[] constructorPropertyUpdate
     ) {
+        if (Boolean.getBoolean("refactorkit.kotlin.sourceOutline") &&
+            (identifier.getNode() == null || identifier.getNode().getElementType() != KtTokens.IDENTIFIER)) return;
         if (!(identifier.getContainingFile() instanceof KtFile)) throw failure("kotlin.usageLocationUnavailable");
         Path path = canonicalPath((KtFile) identifier.getContainingFile());
         int start = identifier.getTextRange().getStartOffset();
@@ -4271,6 +4964,21 @@ final class KotlinCompilerUsageExtractor {
         PropertyAccess propertyAccess,
         BinaryKotlinImport importBinding
     ) {
+        addExternalCallableUsage(identifier, jvmOwner, callableName, jvmDescriptor, identities, usages, propertyAccess,
+            importBinding, false);
+    }
+
+    private static void addExternalCallableUsage(
+        PsiElement identifier,
+        String jvmOwner,
+        String callableName,
+        String jvmDescriptor,
+        Set<String> identities,
+        List<ExtractedUsage> usages,
+        PropertyAccess propertyAccess,
+        BinaryKotlinImport importBinding,
+        boolean binaryMember
+    ) {
         if (!(identifier.getContainingFile() instanceof KtFile)) throw failure("kotlin.usageLocationUnavailable");
         Path path = canonicalPath((KtFile) identifier.getContainingFile());
         int start = identifier.getTextRange().getStartOffset();
@@ -4281,6 +4989,23 @@ final class KotlinCompilerUsageExtractor {
         if (usages.size() >= MAX_USAGES) throw failure("kotlin.usageLimitExceeded");
         ExtractedUsage usage = new ExtractedUsage(path.toString(), targetIdentity, identifier.getText(), start, end, propertyAccess);
         usage.binaryKotlinImport = importBinding;
+        PsiElement callee = identifier instanceof KtNameReferenceExpression ? identifier : identifier.getParent();
+        if (Boolean.getBoolean("refactorkit.kotlin.captureInitializerExpressions") &&
+            propertyAccess == PropertyAccess.NONE && (importBinding != null || binaryMember) &&
+            callee instanceof KtNameReferenceExpression && callee.getParent() instanceof KtCallExpression) {
+            KtCallExpression call = (KtCallExpression) callee.getParent();
+            KtValueArgumentList arguments = call.getValueArgumentList();
+            PsiElement parent = call.getParent();
+            boolean qualified = parent instanceof KtQualifiedExpression &&
+                ((KtQualifiedExpression) parent).getSelectorExpression() == call;
+            PsiElement invocation = qualified ? parent : call;
+            if ((binaryMember || qualified == importBinding.hasReceiver) && call.getCalleeExpression() == callee &&
+                call.getTypeArgumentList() == null && call.getLambdaArguments().isEmpty() && arguments != null &&
+                arguments.getRightParenthesis() != null && invocation.getTextLength() <= 2048) {
+                usage.directExternalCall = new int[] { invocation.getTextRange().getStartOffset(),
+                    invocation.getTextRange().getEndOffset(), invocation instanceof KtSafeQualifiedExpression ? 1 : 0 };
+            }
+        }
         usages.add(usage);
     }
 
@@ -4434,13 +5159,30 @@ final class KotlinCompilerUsageExtractor {
     }
 
     static boolean hasJvmName(FirCallableDeclaration declaration) {
-        return declaration != null && declaration.getAnnotations().stream().anyMatch(annotation -> {
-            FirTypeRef ref = annotation.getAnnotationTypeRef();
-            return ref instanceof FirResolvedTypeRef
-                && ((FirResolvedTypeRef) ref).getType() instanceof ConeClassLikeType
-                && "kotlin.jvm.JvmName".equals(((ConeClassLikeType) ((FirResolvedTypeRef) ref).getType())
-                    .getLookupTag().getClassId().asSingleFqName().asString());
-        });
+        return declaration != null && declaration.getAnnotations().stream().anyMatch(KotlinCompilerUsageExtractor::isJvmName);
+    }
+
+    private static boolean isJvmName(FirAnnotation annotation) {
+        FirTypeRef ref = annotation.getAnnotationTypeRef();
+        return ref instanceof FirResolvedTypeRef
+            && ((FirResolvedTypeRef) ref).getType() instanceof ConeClassLikeType
+            && "kotlin.jvm.JvmName".equals(((ConeClassLikeType) ((FirResolvedTypeRef) ref).getType())
+                .getLookupTag().getClassId().asSingleFqName().asString());
+    }
+
+    private static String binaryJvmName(FirSimpleFunction function, String owner, String descriptor) {
+        if (!(function.getContainerSource() instanceof JvmPackagePartSource)) return null;
+        KotlinJvmBinaryClass image = ((JvmPackagePartSource) function.getContainerSource()).getKnownJvmBinaryClass();
+        if (image == null || !owner.equals(binaryName(image.getClassId()))) return null;
+        List<FirAnnotation> annotations = function.getAnnotations().stream()
+            .filter(KotlinCompilerUsageExtractor::isJvmName).collect(java.util.stream.Collectors.toList());
+        if (annotations.size() != 1) return null;
+        FirExpression argument = annotations.get(0).getArgumentMapping().getMapping().get(Name.identifier("name"));
+        if (!(argument instanceof FirLiteralExpression)) return null;
+        Object literal = ((FirLiteralExpression) argument).getValue();
+        if (!(literal instanceof String) || !((String) literal).matches(KotlinJvmNames.RAW_MEMBER_NAME)) return null;
+        String member = (String) literal;
+        return hasBinaryMethod(image, member, descriptor) ? member : null;
     }
 
     private static String requirePropertyGetterDescriptor(FirProperty property) {
@@ -4580,6 +5322,9 @@ final class KotlinCompilerUsageExtractor {
         private int[] constructorPropertyOperand;
         private int[] constructorPropertyUpdate;
         private BinaryKotlinImport binaryKotlinImport;
+        private int[] directExternalCall;
+
+        int[] directExternalCall() { return directExternalCall; }
 
         String kotlinImportName() { return binaryKotlinImport == null ? null : binaryKotlinImport.name; }
         boolean kotlinImportHasReceiver() { return binaryKotlinImport != null && binaryKotlinImport.hasReceiver; }

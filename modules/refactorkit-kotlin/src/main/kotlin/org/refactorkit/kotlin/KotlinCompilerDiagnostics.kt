@@ -90,7 +90,11 @@ data class KotlinCompilerReorderCall(
     val targetId: SymbolId,
     val arguments: List<KotlinCompilerReorderArgument>,
     val end: SourcePosition,
+    val callStart: SourcePosition?,
+    val safeCall: Boolean,
 )
+
+data class KotlinCompilerDirectCall(val range: SourceRange, val safeCall: Boolean)
 
 data class KotlinCompilerCallableReference(
     val targetId: SymbolId?,
@@ -154,6 +158,8 @@ data class KotlinCompilerDeclarationEvidence(
     val sourceTopLevelDeclarationCount: Int = 0,
     val declarationRange: SourceRange? = null,
     val bodyRange: SourceRange? = null,
+    val blockReturnValues: List<SourceRange>? = null,
+    val inferredIntegerReturnType: String? = null,
     val isSimpleIntegerExpressionBody: Boolean = false,
     val hasExtensionReceiver: Boolean = false,
     val isSuspendFunction: Boolean = false,
@@ -201,7 +207,11 @@ data class KotlinCompilerCallSite(
     val location: SourceLocation,
 )
 
-data class KotlinCompilerSignatureArgument(val range: SourceRange, val ordinal: Int)
+data class KotlinCompilerSignatureArgument(
+    val range: SourceRange,
+    val ordinal: Int,
+    val hintPosition: SourcePosition? = null,
+)
 
 data class KotlinCompilerJavaContinuationProbe(val ordinal: Int, val type: String, val identity: String)
 
@@ -240,17 +250,37 @@ data class KotlinCompilerSignatureCall(
     val kotlinBinaryContinuation: Int? = null,
     val kotlinCallee: SourceLocation? = null,
     val javaCallee: SourceLocation? = null,
+    val javaBinaryParameterNames: List<String>? = null,
 )
+
+data class KotlinInferredTypeHint(val position: SourcePosition, val type: String)
 
 data class KotlinCompilerValueHover(val location: SourceLocation, val label: String, val kind: Symbol.Kind)
 
 data class KotlinCompilerReceiverCandidate(val name: String, val property: Boolean, val argumentTypes: List<String>)
 data class KotlinCompilerLexicalCall(val location: SourceLocation, val label: String)
+data class KotlinCompilerTypeAliasDefinition(
+    val name: String,
+    val filePrivate: Boolean,
+    val location: SourceLocation,
+    val references: List<SourceLocation>? = null,
+)
+
+data class KotlinCompilerTypeAliasBinding(
+    val name: String,
+    val location: SourceLocation,
+    val deletionRange: SourceRange?,
+    val references: Set<SourceLocation>,
+)
+
 data class KotlinCompilerCursorProbe(
     val location: SourceLocation,
     val receiverPrefix: String? = null,
     val lexicalPrefix: String? = null,
     val objectAliasNavigation: Boolean = false,
+    val typeDefinition: Boolean = false,
+    val typeAliasDefinition: Boolean = false,
+    val typeAliasReferences: Boolean = false,
 )
 
 private data class ParsedKotlinSymbols(
@@ -263,12 +293,18 @@ private data class ParsedKotlinSymbols(
     val initializerExpressions: List<KotlinCompilerInitializerExpression>,
     val pureIntExpressions: List<KotlinCompilerInitializerExpression>,
     val parameterReorderCalls: Map<SourceLocation, KotlinCompilerReorderCall>,
+    val directExternalCalls: Map<SourceLocation, KotlinCompilerDirectCall>,
     val typeInheritance: List<KotlinCompilerTypeInheritance>,
     val callSites: List<KotlinCompilerCallSite>,
     val callableReferences: List<KotlinCompilerCallableReference>?,
     val signatureCalls: List<KotlinCompilerSignatureCall>,
+    val inferredTypeHints: List<KotlinInferredTypeHint>,
     val declarationSignatures: Map<SymbolId, String>,
     val valueHover: KotlinCompilerValueHover?,
+    val typeDefinitionTarget: SymbolId?,
+    val typeDefinitionBinaryOwner: String?,
+    val typeAliasDefinition: KotlinCompilerTypeAliasDefinition?,
+    val typeAliasBindings: List<KotlinCompilerTypeAliasBinding>,
     val receiverCandidates: List<KotlinCompilerReceiverCandidate>?,
     val lexicalCandidates: List<String>?,
     val lexicalFunctions: List<KotlinCompilerReceiverCandidate>?,
@@ -293,12 +329,18 @@ sealed interface KotlinCompilerDiagnosticsResult {
         val initializerExpressions: List<KotlinCompilerInitializerExpression> = emptyList(),
         val pureIntExpressions: List<KotlinCompilerInitializerExpression> = emptyList(),
         val parameterReorderCalls: Map<SourceLocation, KotlinCompilerReorderCall> = emptyMap(),
+        val directExternalCalls: Map<SourceLocation, KotlinCompilerDirectCall> = emptyMap(),
         val typeInheritance: List<KotlinCompilerTypeInheritance>? = null,
         val callSites: List<KotlinCompilerCallSite>? = null,
         val callableReferences: List<KotlinCompilerCallableReference>? = null,
         val signatureCalls: List<KotlinCompilerSignatureCall> = emptyList(),
+        val inferredTypeHints: List<KotlinInferredTypeHint> = emptyList(),
         val declarationSignatures: Map<SymbolId, String> = emptyMap(),
         val valueHover: KotlinCompilerValueHover? = null,
+        val typeDefinitionTarget: SymbolId? = null,
+        val typeDefinitionBinaryOwner: String? = null,
+        val typeAliasDefinition: KotlinCompilerTypeAliasDefinition? = null,
+        val typeAliasBindings: List<KotlinCompilerTypeAliasBinding> = emptyList(),
         val receiverCandidates: List<KotlinCompilerReceiverCandidate>? = null,
         val lexicalCandidates: List<String>? = null,
         val lexicalFunctions: List<KotlinCompilerReceiverCandidate>? = null,
@@ -376,6 +418,9 @@ class KotlinCompilerDiagnostics private constructor(
         requestTimeoutMillis: Long,
         bridgeClass: Class<*>,
     ) : this(toolchain, ExecutionConfiguration(requestTimeoutMillis, bridgeClass))
+    fun withSourceOutline(): KotlinCompilerDiagnostics =
+        KotlinCompilerDiagnostics(toolchain, execution.copy(sourceOutline = true, captureTypeAliasBindings = true))
+
     fun withJavaDependencyNavigation(): KotlinCompilerDiagnostics =
         KotlinCompilerDiagnostics(toolchain, execution.copy(captureExternalJavaFields = true, javaDependencyNavigation = true))
 
@@ -384,6 +429,20 @@ class KotlinCompilerDiagnostics private constructor(
 
     fun withSavedNavigation(mode: KotlinCompilerSavedNavigation): KotlinCompilerDiagnostics =
         KotlinCompilerDiagnostics(toolchain, execution.copy(savedNavigation = mode))
+
+    fun withDocumentSignatures(
+        path: Path,
+        hintsOnly: Boolean = false,
+        hintLines: IntRange? = null,
+        focus: SourcePosition? = null,
+    ): KotlinCompilerDiagnostics =
+        KotlinCompilerDiagnostics(toolchain, execution.copy(
+            savedNavigation = KotlinCompilerSavedNavigation.SIGNATURE_HELP,
+            signaturePath = path.normalize(),
+            signatureFocus = focus,
+            parameterHintsOnly = hintsOnly,
+            parameterHintLines = hintLines,
+        ))
 
     fun withCursorProbe(probe: KotlinCompilerCursorProbe): KotlinCompilerDiagnostics =
         KotlinCompilerDiagnostics(toolchain, execution.copy(cursorProbe = probe))
@@ -397,6 +456,12 @@ class KotlinCompilerDiagnostics private constructor(
 
     fun withOrdinaryCommentRanges(): KotlinCompilerDiagnostics =
         KotlinCompilerDiagnostics(toolchain, execution.copy(captureOrdinaryCommentRanges = true))
+
+    fun withTypeAliasBindings(): KotlinCompilerDiagnostics =
+        KotlinCompilerDiagnostics(toolchain, execution.copy(captureTypeAliasBindings = true))
+
+    fun withFunctionTypeAliases(): KotlinCompilerDiagnostics =
+        KotlinCompilerDiagnostics(toolchain, execution.copy(allowFunctionTypeAliases = true))
 
     fun withPropertyNavigation(): KotlinCompilerDiagnostics =
         KotlinCompilerDiagnostics(toolchain, execution.copy(propertyNavigation = true))
@@ -658,7 +723,10 @@ class KotlinCompilerDiagnostics private constructor(
                 add("-d"); add(outputDirectory.toString())
                 addAll(overlaySources.map(Path::toString))
             }
-            val execution = execute(snapshot.hash, overlay, compilerArguments, execution.cancellation)
+            val execution = execute(snapshot.hash, overlay, compilerArguments, execution.cancellation, projectClasspath.size)
+            if (this.execution.parameterHintsOnly && projectClasspath.isNotEmpty()) {
+                validateClasspathEvidence(snapshot)?.let { return KotlinCompilerDiagnosticsResult.Refused(it, attestation(execution.provenance)) }
+            }
             val mutations = overlay.verifySourcesUnchanged()
             if (mutations.isNotEmpty()) return KotlinCompilerDiagnosticsResult.Error(mutations.first(), attestation(execution.provenance))
             val parsed = parse(execution.output, snapshot, overlay, attestation(execution.provenance))
@@ -749,6 +817,7 @@ class KotlinCompilerDiagnostics private constructor(
         overlay: SemanticWorkspaceOverlay,
         compilerArguments: List<String>,
         cancellation: SemanticCancellationToken? = null,
+        dependencyCount: Int = 0,
     ): CompilerExecution {
         val bridgeLocation = Path.of(execution.bridgeClass.protectionDomain.codeSource.location.toURI())
             .toAbsolutePath().normalize()
@@ -764,6 +833,31 @@ class KotlinCompilerDiagnostics private constructor(
         writeLauncherClasspathJar(launcherClasspath, processClasspath)
         val evidenceOptions = buildList {
             execution.savedNavigation?.let { add("-Drefactorkit.kotlin.savedNavigation=${it.wire}") }
+            execution.signaturePath?.let { source ->
+                val path = requireNotNull(overlay.toOverlayPath(source)) { "Signature source is absent from the compiler overlay" }
+                add("-Drefactorkit.kotlin.signaturePath=${path.toRealPath()}")
+                if (execution.signatureFocus != null || execution.parameterHintLines != null) {
+                    val text = Files.readString(path)
+                    val mapper = CompilerOffsetMapper(text)
+                    execution.signatureFocus?.let { point ->
+                        val offset = runCatching { TextEdits.offsetOf(text, point) }.getOrNull()
+                        offset?.let(mapper::compilerOffset)?.let { cursor ->
+                            add("-Drefactorkit.kotlin.signatureFocus=$cursor")
+                        }
+                    }
+                    execution.parameterHintLines?.let { lines ->
+                        val start = TextEdits.offsetOf(text, SourcePosition(lines.first, 0))
+                        val end = if (lines.last == text.count { it == '\n' }) text.length
+                            else TextEdits.offsetOf(text, SourcePosition(lines.last + 1, 0))
+                        add("-Drefactorkit.kotlin.parameterHintStart=${checkNotNull(mapper.compilerOffset(start))}")
+                        add("-Drefactorkit.kotlin.parameterHintEnd=${checkNotNull(mapper.compilerOffset(end))}")
+                    }
+                }
+            }
+            if (execution.parameterHintsOnly) {
+                add("-Drefactorkit.kotlin.parameterHintsOnly=true")
+                if (dependencyCount > 0) add("-Drefactorkit.kotlin.parameterHintDependencyCount=$dependencyCount")
+            }
             execution.cursorProbe?.let { probe ->
                 val selection = probe.location
                 overlay.toOverlayPath(selection.path)?.let { file ->
@@ -775,18 +869,24 @@ class KotlinCompilerDiagnostics private constructor(
                         probe.receiverPrefix?.let { add("-Drefactorkit.kotlin.receiverCompletionPrefix=$it") }
                         probe.lexicalPrefix?.let { add("-Drefactorkit.kotlin.lexicalCompletionPrefix=$it") }
                         if (probe.objectAliasNavigation) add("-Drefactorkit.kotlin.objectAliasNavigation=true")
+                        if (probe.typeDefinition) add("-Drefactorkit.kotlin.captureTypeDefinition=true")
+                        if (probe.typeAliasDefinition) add("-Drefactorkit.kotlin.captureTypeAliasDefinition=true")
+                        if (probe.typeAliasReferences) add("-Drefactorkit.kotlin.captureTypeAliasReferences=true")
                     }
                 }
             }
+            if (execution.allowFunctionTypeAliases) add("-Drefactorkit.kotlin.allowFunctionTypeAliases=true")
             if (execution.captureDeclarationsOnly) add("-Drefactorkit.kotlin.captureDeclarationsOnly=true")
             if (execution.captureImportBindings) add("-Drefactorkit.kotlin.captureImportBindings=true")
             if (execution.captureBinaryCallableReferences) add("-Drefactorkit.kotlin.captureBinaryCallableReferences=true")
             if (execution.captureOrdinaryCommentRanges) add("-Drefactorkit.kotlin.ordinaryCommentRanges=true")
+            if (execution.captureTypeAliasBindings) add("-Drefactorkit.kotlin.captureTypeAliasBindings=true")
             if (execution.propertyNavigation) add("-Drefactorkit.kotlin.propertyNavigation=true")
             if (execution.captureInitializerExpressions) add("-Drefactorkit.kotlin.captureInitializerExpressions=true")
             if (execution.captureLocalVariables) add("-Drefactorkit.kotlin.captureLocalVariables=true")
             if (execution.captureExternalJavaFields) add("-Drefactorkit.kotlin.captureExternalJavaFields=true")
             if (execution.javaDependencyNavigation) add("-Drefactorkit.kotlin.javaDependencyNavigation=true")
+            if (execution.sourceOutline) add("-Drefactorkit.kotlin.sourceOutline=true")
         }
         val arguments = evidenceOptions + listOf(
             "-Xmx${COMPILER_HEAP_MIB}m",
@@ -936,6 +1036,7 @@ class KotlinCompilerDiagnostics private constructor(
             initializerExpressions = symbols.getOrNull()?.initializerExpressions.orEmpty(),
             pureIntExpressions = symbols.getOrNull()?.pureIntExpressions.orEmpty(),
             parameterReorderCalls = symbols.getOrNull()?.parameterReorderCalls.orEmpty(),
+            directExternalCalls = symbols.getOrNull()?.directExternalCalls.orEmpty(),
             typeInheritance = symbols.getOrNull()?.typeInheritance?.takeIf {
                 execution.savedNavigation == KotlinCompilerSavedNavigation.IMPLEMENTATIONS ||
                     execution.savedNavigation == KotlinCompilerSavedNavigation.HIERARCHY
@@ -951,8 +1052,13 @@ class KotlinCompilerDiagnostics private constructor(
             } else null,
             callableReferences = symbols.getOrNull()?.callableReferences,
             signatureCalls = symbols.getOrNull()?.signatureCalls.orEmpty(),
+            inferredTypeHints = symbols.getOrNull()?.inferredTypeHints.orEmpty(),
             declarationSignatures = symbols.getOrNull()?.declarationSignatures.orEmpty(),
             valueHover = symbols.getOrNull()?.valueHover,
+            typeDefinitionTarget = symbols.getOrNull()?.typeDefinitionTarget,
+            typeDefinitionBinaryOwner = symbols.getOrNull()?.typeDefinitionBinaryOwner,
+            typeAliasDefinition = symbols.getOrNull()?.typeAliasDefinition,
+            typeAliasBindings = symbols.getOrNull()?.typeAliasBindings.orEmpty(),
             receiverCandidates = symbols.getOrNull()?.receiverCandidates,
             lexicalCandidates = symbols.getOrNull()?.lexicalCandidates,
             lexicalFunctions = symbols.getOrNull()?.lexicalFunctions,
@@ -1020,17 +1126,20 @@ class KotlinCompilerDiagnostics private constructor(
         val declarations = linkedMapOf<SymbolId, KotlinCompilerDeclarationEvidence>()
         val symbols = encoded.map { item ->
             val value = item as? JsonObject ?: error("Kotlin compiler symbol is not an object")
-            check(value.keys - "jvmStaticBridgeOwner" - "standardLazyDelegate" - "safeDeleteConstantInitializer" - "safeDeleteMemberProperty" - "integerExpressionParameterReads" - "parameterSyntax" - "topLevelConstant" - "safeDeleteEndOffset" - "safeDeleteKDocOffsets" - "safeDeleteExtensionHeaderOffset" - "mangledInternalMember" == SYMBOL_FIELDS) {
+            check(value.keys - "jvmStaticBridgeOwner" - "standardLazyDelegate" - "safeDeleteConstantInitializer" - "safeDeleteMemberProperty" - "integerExpressionParameterReads" - "parameterSyntax" - "topLevelConstant" - "safeDeleteEndOffset" - "safeDeleteKDocOffsets" - "safeDeleteExtensionHeaderOffset" - "mangledInternalMember" - "blockReturnValues" - "inferredIntegerReturnType" == SYMBOL_FIELDS) {
                 "Kotlin compiler symbol fields are invalid"
             }
             val identity = value.string("identity")?.takeIf { it.length in 1..MAX_SYMBOL_IDENTITY_CHARS }
                 ?: error("Kotlin compiler symbol identity is invalid")
-            val name = value.string("name")?.takeIf {
-                it.length in 1..MAX_SYMBOL_NAME_CHARS && JVM_NAME.matches(it)
-            } ?: error("Kotlin compiler symbol name is invalid")
             val kind = value.string("kind")?.let { runCatching { Symbol.Kind.valueOf(it) }.getOrNull() }
                 ?.takeIf { it in SYMBOL_KINDS || (execution.captureLocalVariables && it == Symbol.Kind.VARIABLE) }
                 ?: error("Kotlin compiler symbol kind is invalid")
+            val selectionText = value.string("selectionText")?.takeIf { it.length in 1..MAX_SYMBOL_NAME_CHARS }
+                ?: error("Kotlin compiler symbol selection text is invalid")
+            val name = value.string("name")?.takeIf {
+                it.length in 1..MAX_SYMBOL_NAME_CHARS && (JVM_NAME.matches(it) ||
+                    execution.sourceOutline && kind == Symbol.Kind.PROPERTY && KotlinJvmNames.isEscapedSourceName(it, selectionText))
+            } ?: error("Kotlin compiler symbol name is invalid")
             val owner = value.string("owner")?.takeIf {
                 it.length in 1..MAX_SYMBOL_IDENTITY_CHARS && SYMBOL_IDENTITY.matches(it)
             } ?: error("Kotlin compiler symbol owner is invalid")
@@ -1137,9 +1246,8 @@ class KotlinCompilerDiagnostics private constructor(
                 (!isMovePlainFunction || isTopLevelFunction)) {
                 "Kotlin compiler declaration-shape evidence is invalid"
             }
-            val selectionText = value.string("selectionText")?.takeIf { it.length in 1..MAX_SYMBOL_NAME_CHARS }
-                ?: error("Kotlin compiler symbol selection text is invalid")
             check(selectionText == name ||
+                (execution.sourceOutline && KotlinJvmNames.isEscapedSourceName(name, selectionText)) ||
                 (kind == Symbol.Kind.OBJECT && name == "Companion" && selectionText == "object") ||
                 (kind == Symbol.Kind.CONSTRUCTOR && selectionText in setOf("constructor", "("))) {
                 "Kotlin compiler symbol selection does not match its identity"
@@ -1294,11 +1402,53 @@ class KotlinCompilerDiagnostics private constructor(
             val bodyRange = bodyOffsets?.let { (bodyStart, bodyEnd) ->
                 SourceRange(position(source.content, bodyStart), position(source.content, bodyEnd))
             }
+            val publicNumericReturnTarget = visibility == KotlinDeclarationVisibility.PUBLIC &&
+                if (isTopLevelFunction) {
+                    !hasExtensionReceiver || !isSuspendFunction &&
+                        (descriptor.startsWith("(Ljava/lang/String;") || descriptor.startsWith("(I"))
+                } else {
+                    !isSuspendFunction && !isCompanion && !isHierarchyMember &&
+                        !hasExternalHierarchyBoundary && !hasExtensionReceiver
+                }
+            val inferredIntegerReturnType = value["inferredIntegerReturnType"]?.let { payload ->
+                val type = (payload as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
+                val resultDescriptor = when (type) {
+                    "Int" -> "I"
+                    "Long" -> "J"
+                    "Int?" -> "Ljava/lang/Integer;"
+                    "Long?" -> "Ljava/lang/Long;"
+                    else -> null
+                }
+                check(resultDescriptor != null && kind == Symbol.Kind.FUNCTION && bodyOffsets != null &&
+                    (visibility == KotlinDeclarationVisibility.PRIVATE || publicNumericReturnTarget) &&
+                    (isSuspendFunction || descriptor.endsWith(")$resultDescriptor"))) {
+                    "Kotlin compiler inferred return type is invalid"
+                }
+                checkNotNull(type)
+            }
+            val blockReturnValues = value["blockReturnValues"]?.let { payload ->
+                val ranges = payload as? JsonArray ?: error("Kotlin compiler return ranges are invalid")
+                val (bodyStart, bodyEnd) = checkNotNull(bodyOffsets)
+                val publicTopLevel = publicNumericReturnTarget &&
+                    (isSuspendFunction || descriptor.substringAfter(')') in setOf("I", "J", "Ljava/lang/Integer;", "Ljava/lang/Long;"))
+                check(kind == Symbol.Kind.FUNCTION &&
+                    (visibility == KotlinDeclarationVisibility.PRIVATE || publicTopLevel) &&
+                    ranges.size <= 512 && source.content[bodyStart] == '{' && source.content[bodyEnd - 1] == '}')
+                var previousStart = bodyStart
+                ranges.map { entry ->
+                    val offsets = entry as? JsonArray ?: error("Kotlin compiler return range is invalid")
+                    check(offsets.size == 2 && offsets.all { it is JsonPrimitive && !it.isString })
+                    val start = checkNotNull(offsetMapper.sourceOffset(offsets[0].jsonPrimitive.content.toInt()))
+                    val end = checkNotNull(offsetMapper.sourceOffset(offsets[1].jsonPrimitive.content.toInt()))
+                    check(start > previousStart && end > start && end < bodyEnd)
+                    previousStart = start
+                    SourceRange(position(source.content, start), position(source.content, end))
+                }
+            }
             val parameterSyntax = value["parameterSyntax"]?.let { field ->
                 val offsets = field as? JsonArray ?: error("Kotlin compiler parameter syntax is invalid")
                 check(kind == Symbol.Kind.PARAMETER &&
-                    (visibility == KotlinDeclarationVisibility.PRIVATE ||
-                        (jvmName == "<init>" && visibility == KotlinDeclarationVisibility.PUBLIC)) &&
+                    visibility in setOf(KotlinDeclarationVisibility.PRIVATE, KotlinDeclarationVisibility.PUBLIC) &&
                     offsets.size in setOf(2, 5)) {
                     "Kotlin compiler parameter syntax is invalid"
                 }
@@ -1341,6 +1491,8 @@ class KotlinCompilerDiagnostics private constructor(
                     sourceTopLevelDeclarationCount = sourceTopLevelDeclarationCount,
                     declarationRange = declarationRange,
                     bodyRange = bodyRange,
+                    blockReturnValues = blockReturnValues,
+                    inferredIntegerReturnType = inferredIntegerReturnType,
                     isSimpleIntegerExpressionBody = simpleIntegerExpressionBody,
                     hasExtensionReceiver = hasExtensionReceiver,
                     isSuspendFunction = isSuspendFunction,
@@ -1374,7 +1526,15 @@ class KotlinCompilerDiagnostics private constructor(
                 languageId = "kotlin",
             )
         }.sortedBy { it.id.value }
-        val index = SymbolIndex(symbols)
+        val aliasBindings = parseTypeAliasBindings(payload, sourcePaths, overlayRoot)
+        val aliases = if (execution.sourceOutline) aliasBindings.map { binding ->
+            val path = binding.location.path.toString().replace('\\', '/')
+            val id = SymbolId("kotlin-source-type-alias-v1:" + sha256("kotlin-source-type-alias-v1\u0000$path\u0000${binding.name}"))
+            check(ids.add(id)) { "Kotlin source alias identity is duplicated" }
+            Symbol(id = id, name = binding.name, kind = Symbol.Kind.TYPE_ALIAS, location = binding.location, languageId = "kotlin")
+        } else emptyList()
+        check(symbols.size + aliases.size <= MAX_SYMBOLS) { "Kotlin compiler symbol limit exceeded" }
+        val index = SymbolIndex((symbols + aliases).sortedBy { it.id.value })
         val usages = parseUsages(payload, sourcePaths, overlayRoot, identityIds, offsetMappers)
         val signatureCalls = if (execution.savedNavigation == KotlinCompilerSavedNavigation.SIGNATURE_HELP) {
             val callableSymbols = symbols.filter { it.kind == Symbol.Kind.FUNCTION || it.kind == Symbol.Kind.CONSTRUCTOR }
@@ -1386,13 +1546,132 @@ class KotlinCompilerDiagnostics private constructor(
             val functions = symbols.filter { it.kind == Symbol.Kind.FUNCTION }.mapTo(hashSetOf()) { it.id }
             parseDeclarationSignatures(payload, identityIds, functions)
         } else emptyMap()
+        val typeSelection = payload["typeDefinitionTarget"]?.let { raw ->
+            (raw as? JsonPrimitive)?.takeIf { it.isString && execution.cursorProbe?.typeDefinition == true }?.content
+                ?: throw SymbolPayloadException("kotlin.compilerTypeDefinitionInvalid")
+        }
+        val typeDefinitionBinaryOwner = typeSelection?.takeIf { it.startsWith("binary:") }?.substringAfter(':')?.also { owner ->
+            if (owner.length !in 1..1024 || owner.split('.').any { part ->
+                    part.isEmpty() || part.any { it.isWhitespace() || it.isISOControl() || it in "/;[:" }
+                }) throw SymbolPayloadException("kotlin.compilerTypeDefinitionInvalid")
+        }
+        val typeDefinitionTarget = typeSelection?.takeIf { typeDefinitionBinaryOwner == null }?.let { identity ->
+            val target = identityIds[identity]
+            if (target == null || symbols.none {
+                    it.id == target && it.kind in setOf(Symbol.Kind.CLASS, Symbol.Kind.INTERFACE, Symbol.Kind.ENUM, Symbol.Kind.OBJECT)
+                }) throw SymbolPayloadException("kotlin.compilerTypeDefinitionInvalid")
+            target
+        }
         ParsedKotlinSymbols(index, usages.internal, usages.externalTypes, usages.externalCallables, declarations.toMap(),
-            usages.externalFields, usages.initializerExpressions, usages.pureIntExpressions, usages.parameterReorderCalls, usages.typeInheritance, usages.callSites, usages.callableReferences,
-            signatureCalls, declarationSignatures, parseValueHover(payload, sourcePaths),
+            usages.externalFields, usages.initializerExpressions, usages.pureIntExpressions, usages.parameterReorderCalls, usages.directExternalCalls, usages.typeInheritance, usages.callSites, usages.callableReferences,
+            signatureCalls, parseInferredTypeHints(payload, sourcePaths, offsetMappers),
+            declarationSignatures, parseValueHover(payload, sourcePaths), typeDefinitionTarget, typeDefinitionBinaryOwner,
+            parseTypeAliasDefinition(payload, sourcePaths, overlayRoot),
+            aliasBindings,
             parseCompletionCandidates(payload["receiverCandidates"], execution.cursorProbe?.receiverPrefix),
             parseLexicalCandidates(payload),
             parseCompletionCandidates(payload["lexicalFunctions"], execution.cursorProbe?.lexicalPrefix),
             parseLexicalCall(payload, sourcePaths))
+    }
+
+    private fun parseTypeAliasDefinition(
+        payload: JsonObject,
+        sources: Map<Path, org.refactorkit.core.SourceFile>,
+        overlayRoot: Path,
+    ): KotlinCompilerTypeAliasDefinition? {
+        val raw = payload["typeAliasDefinition"] ?: return null
+        fun invalid(): Nothing = throw SymbolPayloadException("kotlin.compilerTypeAliasDefinitionInvalid")
+        val item = (raw as? JsonObject)?.takeIf {
+            it.keys == setOf("path", "name", "start", "end", "useName", "useStart", "useEnd", "filePrivate")
+        } ?: invalid()
+        val probe = execution.cursorProbe?.takeIf { it.typeAliasDefinition || it.typeAliasReferences }?.location ?: invalid()
+        fun relativePath(row: JsonObject): Path {
+            val reported = runCatching { Path.of(row.string("path") ?: invalid()).toRealPath() }.getOrNull()
+                ?.takeIf { it.startsWith(overlayRoot) && it != overlayRoot } ?: invalid()
+            return overlayRoot.relativize(reported)
+        }
+        val path = relativePath(item)
+        fun tokenRange(row: JsonObject, path: Path, name: String, start: String, end: String): SourceRange {
+            val text = sources[path]?.takeIf { it.languageId == "kotlin" }?.content ?: invalid()
+            val mapper = CompilerOffsetMapper(text)
+            val a = row.int(start)?.let(mapper::sourceOffset) ?: invalid()
+            val b = row.int(end)?.let(mapper::sourceOffset) ?: invalid()
+            if (a !in 0 until b || b > text.length || text.substring(a, b) != name) invalid()
+            return SourceRange(position(text, a), position(text, b))
+        }
+        val name = item.string("name")?.takeIf(JVM_NAME::matches) ?: invalid()
+        val useName = item.string("useName")?.takeIf(JVM_NAME::matches) ?: invalid()
+        val use = tokenRange(item, probe.path, useName, "useStart", "useEnd")
+        if (probe.range.start < use.start || probe.range.start >= use.end) invalid()
+        val references = payload["typeAliasReferences"]?.let { raw ->
+            if (execution.cursorProbe?.typeAliasReferences != true) invalid()
+            val rows = (raw as? JsonArray)?.takeIf { it.size <= 10_000 } ?: invalid()
+            rows.map { value ->
+                val row = (value as? JsonObject)?.takeIf { it.keys == setOf("path", "name", "start", "end") } ?: invalid()
+                val referencePath = relativePath(row)
+                val token = row.string("name")?.takeIf(JVM_NAME::matches) ?: invalid()
+                SourceLocation(referencePath, tokenRange(row, referencePath, token, "start", "end"))
+            }.distinct()
+        }
+        val filePrivate = (item["filePrivate"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.booleanOrNull ?: invalid()
+        return KotlinCompilerTypeAliasDefinition(
+            name, filePrivate, SourceLocation(path, tokenRange(item, path, name, "start", "end")), references,
+        )
+    }
+
+    private fun parseTypeAliasBindings(
+        payload: JsonObject,
+        sources: Map<Path, org.refactorkit.core.SourceFile>,
+        overlayRoot: Path,
+    ): List<KotlinCompilerTypeAliasBinding> {
+        fun invalid(): Nothing = throw SymbolPayloadException("kotlin.compilerTypeAliasBindingsInvalid")
+        val raw = payload["typeAliasBindings"]
+        if (!execution.captureTypeAliasBindings) {
+            if (raw != null) invalid()
+            return emptyList()
+        }
+        val rows = (raw as? JsonArray)?.takeIf { it.size <= 10_000 } ?: invalid()
+        val mappers = mutableMapOf<Path, CompilerOffsetMapper>()
+        fun offsets(row: JsonObject, path: Path, a: String, b: String): Pair<Int, Int> {
+            val text = sources[path]?.content ?: invalid()
+            val mapper = mappers.getOrPut(path) { CompilerOffsetMapper(text) }
+            val start = row.int(a)?.let(mapper::sourceOffset) ?: invalid()
+            val end = row.int(b)?.let(mapper::sourceOffset) ?: invalid()
+            if (start !in 0 until end || end > text.length) invalid()
+            return start to end
+        }
+        fun location(row: JsonObject): SourceLocation {
+            val reported = runCatching { Path.of(row.string("path") ?: invalid()).toRealPath() }.getOrNull()
+                ?.takeIf { it.startsWith(overlayRoot) && it != overlayRoot } ?: invalid()
+            val path = overlayRoot.relativize(reported)
+            val text = sources[path]?.takeIf { it.languageId == "kotlin" }?.content ?: invalid()
+            val (start, end) = offsets(row, path, "start", "end")
+            val name = row.string("name")?.takeIf(JVM_NAME::matches) ?: invalid()
+            if (text.substring(start, end) != name) invalid()
+            return SourceLocation(path, SourceRange(position(text, start), position(text, end)))
+        }
+        var references = 0
+        val declarations = mutableSetOf<SourceLocation>()
+        return rows.map { rawRow ->
+            val row = (rawRow as? JsonObject)?.takeIf {
+                it.keys == setOf("path", "name", "start", "end", "deleteStart", "deleteEnd", "references")
+            } ?: invalid()
+            val declaration = location(row)
+            if (!declarations.add(declaration)) invalid()
+            val deletion = if (row.int("deleteStart") == -1 && row.int("deleteEnd") == -1) null else {
+                val text = sources.getValue(declaration.path).content
+                val (start, end) = offsets(row, declaration.path, "deleteStart", "deleteEnd")
+                SourceRange(position(text, start), position(text, end)).also {
+                    if (it.start > declaration.range.start || it.end < declaration.range.end) invalid()
+                }
+            }
+            val uses = row["references"] as? JsonArray ?: invalid()
+            references += uses.size
+            if (references > 10_000) invalid()
+            KotlinCompilerTypeAliasBinding(checkNotNull(row.string("name")), declaration, deletion, uses.mapTo(linkedSetOf()) { use ->
+                location((use as? JsonObject)?.takeIf { it.keys == setOf("path", "name", "start", "end") } ?: invalid())
+            })
+        }
     }
 
     private fun parseLexicalCandidates(payload: JsonObject): List<String>? {
@@ -1595,6 +1874,34 @@ class KotlinCompilerDiagnostics private constructor(
         }.distinct()
     }
 
+    private fun parseInferredTypeHints(
+        payload: JsonObject,
+        sourcePaths: Map<Path, org.refactorkit.core.SourceFile>,
+        offsetMappers: MutableMap<Path, CompilerOffsetMapper>,
+    ): List<KotlinInferredTypeHint> {
+        val raw = payload["inferredTypeHints"] ?: return emptyList()
+        fun invalid(): Nothing = throw SymbolPayloadException("kotlin.compilerInferredTypeHintInvalid")
+        val lines = execution.parameterHintLines ?: invalid()
+        if (!execution.parameterHintsOnly) invalid()
+        val path = execution.signaturePath ?: invalid()
+        val text = sourcePaths[path]?.content ?: invalid()
+        val mapper = offsetMappers.getOrPut(path) { CompilerOffsetMapper(text) }
+        val rows = (raw as? JsonArray)?.takeIf { it.size <= 200 } ?: invalid()
+        val reader = KotlinInferredTypeHintsReader(text, lines)
+        var previous = -1
+        return rows.map { row ->
+            val item = row as? JsonObject ?: invalid()
+            if (item.keys != setOf("start", "end", "name", "type")) invalid()
+            val start = item.int("start")?.let(mapper::sourceOffset) ?: invalid()
+            val end = item.int("end")?.let(mapper::sourceOffset)?.takeIf { it > start && it > previous } ?: invalid()
+            val name = item.string("name") ?: invalid()
+            val type = item.string("type") ?: invalid()
+            val hint = reader.read(start, end, name, type) ?: invalid()
+            previous = end
+            hint
+        }
+    }
+
     private fun parseSignatureCalls(
         payload: JsonObject,
         sourcePaths: Map<Path, org.refactorkit.core.SourceFile>,
@@ -1616,6 +1923,7 @@ class KotlinCompilerDiagnostics private constructor(
             if (!path.isAbsolute || Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) invalid()
             val canonical = runCatching { path.toRealPath() }.getOrNull()?.takeIf { it.startsWith(overlayRoot) } ?: invalid()
             val relative = overlayRoot.relativize(canonical)
+            if (execution.signaturePath?.let { it != relative } == true) invalid()
             val text = sourcePaths[relative]?.content ?: invalid()
             val mapper = offsetMappers.getOrPut(relative) { CompilerOffsetMapper(text) }
             val start = value.int("start")?.let(mapper::sourceOffset) ?: invalid()
@@ -1679,6 +1987,16 @@ class KotlinCompilerDiagnostics private constructor(
             val ordinals = hashSetOf<Int>()
             val argumentRows = (value["arguments"] as? JsonArray)?.takeIf { it.size <= 64 } ?: invalid()
             if (lambdaStart != null && argumentRows.isEmpty()) invalid()
+            val hintOffsets = mutableMapOf<Int, Int>()
+            value["parameterHints"]?.let { hints ->
+                if (calleeId == null && !execution.parameterHintsOnly) invalid()
+                val items = (hints as? JsonArray)?.takeIf { it.size <= argumentRows.size } ?: invalid()
+                for (item in items) {
+                    val (argument, offset) = offsets(item, 2)
+                    if (argument !in argumentRows.indices ||
+                        hintOffsets.put(argument, mapper.sourceOffset(offset) ?: invalid()) != null) invalid()
+                }
+            }
             val arguments = argumentRows.mapIndexed { index, row ->
                 val (first, last, ordinal) = offsets(row, 3)
                 val begin = mapper.sourceOffset(first) ?: invalid()
@@ -1691,7 +2009,12 @@ class KotlinCompilerDiagnostics private constructor(
                         (parenthesizedEnd != null && begin <= parenthesizedEnd)) invalid()
                 } else if (parenthesizedEnd == null || finish > parenthesizedEnd) invalid()
                 previousArgumentEnd = finish
-                KotlinCompilerSignatureArgument(range(begin, finish), ordinal)
+                val hint = hintOffsets[index]?.let { offset ->
+                    if (offset !in begin until finish || ordinal == variadic ||
+                        parenthesizedEnd == null || finish > parenthesizedEnd) invalid()
+                    position(text, offset)
+                }
+                KotlinCompilerSignatureArgument(range(begin, finish), ordinal, hint)
             }
             val trailingPositionalSlot = value["trailingPositionalSlot"]?.let { item ->
                 val (offset, ordinal) = offsets(item, 2)
@@ -1745,11 +2068,19 @@ class KotlinCompilerDiagnostics private constructor(
                 ) invalid()
                 ordinal
             }
+            val javaBinaryParameterNames = value["javaBinaryParameterNames"]?.let { row ->
+                if (!execution.parameterHintsOnly || javaCallee == null) invalid()
+                val items = (row as? JsonArray)?.takeIf { it.isNotEmpty() && it.size == parameters.size } ?: invalid()
+                items.map { item ->
+                    (item as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
+                        ?.takeIf { it.matches(JAVA_BINARY_PARAMETER_NAME) } ?: invalid()
+                }
+            }
             val callEnd = if (lambdaStart != null) end - 1 else end
             KotlinCompilerSignatureCall(calleeId, SourceLocation(relative, range(start, callEnd)),
                 SemanticSignature(label, parameters = parameters), arguments, javaContinuationOrdinals,
                 variadic.takeIf { it >= 0 }, trailingPositionalSlot, identity.takeIf { javaCallee != null }, javaContinuationProbes,
-                kotlinBinaryContinuation, kotlinCallee, binaryLocation.takeIf { javaCallee != null })
+                kotlinBinaryContinuation, kotlinCallee, binaryLocation.takeIf { javaCallee != null }, javaBinaryParameterNames)
         }.distinct()
     }
 
@@ -1761,6 +2092,7 @@ class KotlinCompilerDiagnostics private constructor(
         val initializerExpressions: List<KotlinCompilerInitializerExpression>,
         val pureIntExpressions: List<KotlinCompilerInitializerExpression>,
         val parameterReorderCalls: Map<SourceLocation, KotlinCompilerReorderCall>,
+        val directExternalCalls: Map<SourceLocation, KotlinCompilerDirectCall>,
         val typeInheritance: List<KotlinCompilerTypeInheritance>,
         val callSites: List<KotlinCompilerCallSite>,
         val callableReferences: List<KotlinCompilerCallableReference>?,
@@ -1785,6 +2117,7 @@ class KotlinCompilerDiagnostics private constructor(
                 initializerExpressions = emptyList(),
                 pureIntExpressions = emptyList(),
                 parameterReorderCalls = emptyMap(),
+                directExternalCalls = emptyMap(),
                 typeInheritance = emptyList(),
                 callSites = emptyList(),
                 callableReferences = null,
@@ -1804,6 +2137,7 @@ class KotlinCompilerDiagnostics private constructor(
         val initializerExpressions = mutableListOf<KotlinCompilerInitializerExpression>()
         val pureIntExpressions = mutableListOf<KotlinCompilerInitializerExpression>()
         val parameterReorderCalls = mutableMapOf<SourceLocation, KotlinCompilerReorderCall>()
+        val directExternalCalls = mutableMapOf<SourceLocation, KotlinCompilerDirectCall>()
         val typeInheritance = mutableListOf<KotlinCompilerTypeInheritance>()
         val calls = mutableListOf<KotlinCompilerCallSite>()
         val callableEntries = (payload["callableReferences"] as? JsonArray)?.takeIf { it.size <= 512 }
@@ -1816,7 +2150,7 @@ class KotlinCompilerDiagnostics private constructor(
             val objectMemberAlias = "objectMemberAlias" in value
             val expectedFields = if (objectMemberAlias) USAGE_FIELDS + "objectMemberAlias" else USAGE_FIELDS
             val optionalFields = setOf("integerInlineCall", "parameterReorderCall", "constructorPropertyOperand",
-                "constructorPropertyUpdate", "kotlinImportName", "kotlinImportHasReceiver")
+                "constructorPropertyUpdate", "kotlinImportName", "kotlinImportHasReceiver", "directExternalCall")
             if (value.keys - optionalFields != expectedFields || objectMemberAlias &&
                 (execution.cursorProbe?.objectAliasNavigation != true || callableReference ||
                     value["objectMemberAlias"] != JsonPrimitive(true))
@@ -2028,7 +2362,16 @@ class KotlinCompilerDiagnostics private constructor(
                     objectMemberAlias || propertyAccess != null || data.size !in 1..17) invalid()
                 fun integer(item: JsonElement?): Int =
                     (item as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: invalid()
-                val callEnd = offsetMapper.sourceOffset(integer(data.first())) ?: invalid()
+                val bounds = data.first() as? JsonArray
+                if (bounds != null && bounds.size !in 2..3) invalid()
+                val safeCall = bounds?.size == 3
+                if (safeCall && integer(bounds?.get(2)) != 1) invalid()
+                val callEnd = offsetMapper.sourceOffset(integer(bounds?.first() ?: data.first())) ?: invalid()
+                val callStart = bounds?.let {
+                    val offset = offsetMapper.sourceOffset(integer(it[1])) ?: invalid()
+                    if (offset !in 0..start || callEnd - offset > 4096) invalid()
+                    position(source.content, offset)
+                }
                 if (callEnd !in end + 1..source.content.length || callEnd - start > 4096 ||
                     source.content[callEnd - 1] != ')') invalid()
                 var previousEnd = end
@@ -2054,8 +2397,27 @@ class KotlinCompilerDiagnostics private constructor(
                         discardable == 1,
                     )
                 }
-                val proof = KotlinCompilerReorderCall(targetId, arguments, position(source.content, callEnd))
+                val proof = KotlinCompilerReorderCall(targetId, arguments, position(source.content, callEnd), callStart, safeCall)
                 if (parameterReorderCalls.put(location, proof) != null) invalid()
+            }
+            if ("directExternalCall" in value) {
+                fun invalid(): Nothing = throw SymbolPayloadException("kotlin.compilerExternalCallRangeInvalid")
+                fun integer(item: JsonElement) = (item as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: invalid()
+                fun offset(component: JsonElement) = offsetMapper.sourceOffset(integer(component)) ?: invalid()
+                val encoded = value["directExternalCall"] as? JsonArray ?: invalid()
+                if (encoded.size != 3) invalid()
+                val callStart = offset(encoded[0])
+                val callEnd = offset(encoded[1])
+                val safeCall = integer(encoded[2])
+                val qualified = callStart < start
+                if (!execution.captureInitializerExpressions || externalCallableIdentity == null || callableReference ||
+                    externalCallableIdentity.second == "<init>" || propertyAccess != null || safeCall !in 0..1 ||
+                    callStart !in 0..start || !qualified && safeCall != 0 ||
+                    kotlinImportHasReceiver != null && (kotlinImportHasReceiver == JsonPrimitive(true)) != qualified ||
+                    callEnd !in end + 1..source.content.length || callEnd - callStart > 4096 ||
+                    source.content[callEnd - 1] != ')') invalid()
+                val range = SourceRange(position(source.content, callStart), position(source.content, callEnd))
+                if (directExternalCalls.put(location, KotlinCompilerDirectCall(range, safeCall == 1)) != null) invalid()
             }
             when {
                 callableReference -> {
@@ -2120,6 +2482,7 @@ class KotlinCompilerDiagnostics private constructor(
             initializerExpressions.toList(),
             pureIntExpressions.sortedWith(compareBy({ it.location.path.toString() }, { it.location.range.start }, { it.location.range.end })),
             parameterReorderCalls.toMap(),
+            directExternalCalls.toMap(),
             typeInheritance.toList(),
             calls.toList(), references?.toList(),
         )
@@ -2483,6 +2846,8 @@ class KotlinCompilerDiagnostics private constructor(
     }
 
     private fun jdkMajor(value: String): Int? = value.substringBefore('.').toIntOrNull()
+    private val JAVA_BINARY_PARAMETER_NAME = Regex("[A-Za-z_][A-Za-z_0-9]{0,127}")
+
     private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)
         ?.takeIf(JsonPrimitive::isString)?.content
     private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)
@@ -2497,17 +2862,24 @@ class KotlinCompilerDiagnostics private constructor(
         val captureLocalVariables: Boolean = false,
         val captureExternalJavaFields: Boolean = false,
         val javaDependencyNavigation: Boolean = false,
+        val sourceOutline: Boolean = false,
         val ephemeralClasspath: List<Path> = emptyList(),
         val ephemeralFriendPath: Path? = null,
         val captureInitializerExpressions: Boolean = false,
         val savedNavigation: KotlinCompilerSavedNavigation? = null,
+        val signaturePath: Path? = null,
+        val signatureFocus: SourcePosition? = null,
+        val parameterHintsOnly: Boolean = false,
+        val parameterHintLines: IntRange? = null,
         val cursorProbe: KotlinCompilerCursorProbe? = null,
         val captureDraftDiagnosticRanges: Boolean = false,
         val captureImportBindings: Boolean = false,
         val propertyNavigation: Boolean = false,
         val captureOrdinaryCommentRanges: Boolean = false,
+        val captureTypeAliasBindings: Boolean = false,
         val captureBinaryCallableReferences: Boolean = false,
         val captureDeclarationsOnly: Boolean = false,
+        val allowFunctionTypeAliases: Boolean = false,
         val cancellation: SemanticCancellationToken? = null,
     ) {
         init {

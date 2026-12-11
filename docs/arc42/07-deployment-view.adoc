@@ -2,6 +2,8 @@
 :toc:
 :sectnums:
 
+The packaged daemon launcher accepts `REFRACTORKIT_DAEMON_TMPDIR` from its host. The host supplies a private existing directory and owns its cleanup. The launcher passes it as the single JVM option `-Djava.io.tmpdir`, which directs compiler overlays and Gradle export files to the host directory without adding ambient JVM launch options to the process environment. With the variable unset, the launcher uses the JVM default.
+
 Status: implementation-informed for local runtime/package facts, the published `v0.3.0` deployment, and exact revision-bound Maven move-class run `31336067318`. Four hosts passed public REQ-001 plus the complete production-JAR matrix; all operation rows are `PASSED`. Stable release/archive/SBOM/publication verification remains planned.
 
 == Deployment Overview

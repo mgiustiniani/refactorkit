@@ -41,12 +41,14 @@ object KotlinStandaloneScriptQuery {
         DIAGNOSTICS("diagnostics"), DEFINITION("definition", true), OUTLINE("outline"), HOVER("hover", true),
         COMPLETION("completion", true), SIGNATURE_HELP("signatureHelp", true), REFERENCES("references", true),
         CALL_HIERARCHY("callHierarchy", true), IMPLEMENTATIONS("implementations", true), TYPE_HIERARCHY("typeHierarchy", true),
-        FORMAT("format");
+        FORMAT("format"), PARAMETER_HINTS("parameterHints");
 
         val isCallAssist: Boolean get() = this == COMPLETION || this == SIGNATURE_HELP
         val isCallSearch: Boolean get() = this == REFERENCES || this == CALL_HIERARCHY
         val isTypeNavigation: Boolean get() = this == IMPLEMENTATIONS || this == TYPE_HIERARCHY
     }
+
+    data class KotlinParameterHint(val name: String, val position: SourcePosition)
 
     data class OutlineSymbol(val name: String, val kind: String, val range: SourceRange, val containerRange: SourceRange?)
     data class Hover(val text: String, val range: SourceRange)
@@ -100,6 +102,7 @@ object KotlinStandaloneScriptQuery {
         val includeTypes: Boolean = false,
         val includeNestedTypes: Boolean = false,
         val includeOverloads: Boolean = false,
+        val parameterHintLines: IntRange? = null,
     )
 
     data class Draft(
@@ -134,6 +137,8 @@ object KotlinStandaloneScriptQuery {
             val typeNavigation: TypeNavigation? = null,
             val definitionTargetKind: String? = null,
             val formattedText: String? = null,
+            val parameterHints: List<KotlinParameterHint> = emptyList(),
+            val inferredTypeHints: List<KotlinInferredTypeHint> = emptyList(),
         ) : Result
         data class Refused(val code: String, val message: String) : Result
     }
@@ -222,6 +227,15 @@ object KotlinStandaloneScriptQuery {
                 }
             }
         }
+        val hintWindow = if (request.kind == Kind.PARAMETER_HINTS) {
+            val lines = request.parameterHintLines ?: return bindingUnavailable(request.kind)
+            val lastLine = logicalText.count { it == '\n' }
+            if (lines.first < 0 || lines.last !in lines.first..lastLine) return bindingUnavailable(request.kind)
+            val first = TextEdits.offsetOf(logicalText, SourcePosition(lines.first, 0))
+            val end = if (lines.last == lastLine) logicalText.length
+                else TextEdits.offsetOf(logicalText, SourcePosition(lines.last + 1, 0))
+            "$first:$end"
+        } else null
         val stdlib = compilerJar(toolchain, "kotlin-stdlib-2.0.21.jar") ?: return toolchainUnavailable()
         val scriptRuntime = compilerJar(toolchain, "kotlin-script-runtime-2.0.21.jar") ?: return toolchainUnavailable()
         val jdkModules = toolchain.jdkHome.resolve("lib/modules")
@@ -250,8 +264,11 @@ object KotlinStandaloneScriptQuery {
                 }
                 val arguments = listOf(file, toolchain.jdkHome, stdlib, scriptRuntime).map(Path::toString) + workerKind
                 val payload = compiler.standaloneScriptWorker(contextHash, overlay,
-                    if (request.kind.isCallAssist || request.kind.isTypeNavigation) arguments + requireNotNull(selected).toString()
-                    else arguments, cancellation)
+                    when {
+                        hintWindow != null -> arguments + hintWindow
+                        request.kind.isCallAssist || request.kind.isTypeNavigation -> arguments + requireNotNull(selected).toString()
+                        else -> arguments
+                    }, cancellation)
                 if (cancellation.isCancellationRequested()) return cancelled()
                 if (payload == null || overlay.verifySourcesUnchanged().isNotEmpty()) return unavailable()
                 parse(payload, contextHash, logicalText, request, selected)
@@ -281,12 +298,40 @@ object KotlinStandaloneScriptQuery {
             "REFUSED\tkotlin.scriptEvidenceLimit" -> return evidenceLimit()
             "REFUSED\tkotlin.scriptTypeEvidenceUnavailable" -> return bindingUnavailable(request.kind)
             "REFUSED\tkotlin.scriptCompletionUnavailable" -> return bindingUnavailable(Kind.COMPLETION)
+            "REFUSED\tkotlin.scriptParameterHintsUnavailable" -> return bindingUnavailable(Kind.PARAMETER_HINTS)
             "REFUSED\tkotlin.scriptSignatureHelpUnavailable" -> return bindingUnavailable(Kind.SIGNATURE_HELP)
             "READY\t$contextHash" -> Unit
             else -> return unavailable()
         }
         if (request.kind.isCallAssist) {
             return parseCallAssist(lines.drop(1), contextHash, text, request, requireNotNull(selected))
+        }
+        if (request.kind == Kind.PARAMETER_HINTS) {
+            val window = requireNotNull(request.parameterHintLines)
+            if (lines.size > 401) return evidenceLimit()
+            var previous = -1
+            var previousType = -1
+            val inferredTypes = KotlinInferredTypeHintsReader(text, window)
+            val hints = mutableListOf<KotlinParameterHint>()
+            val types = mutableListOf<KotlinInferredTypeHint>()
+            for (row in lines.drop(1)) {
+                val fields = row.split('\t')
+                if (fields.size == 5 && fields[0] == "T") {
+                    val start = fields[1].toIntOrNull() ?: return unavailable()
+                    val end = fields[2].toIntOrNull()?.takeIf { it > previousType } ?: return unavailable()
+                    types += inferredTypes.read(start, end, fields[3], fields[4]) ?: return unavailable()
+                    previousType = end
+                    continue
+                }
+                if (fields.size != 3 || fields[0] != "P") return unavailable()
+                val offset = fields[1].toIntOrNull()?.takeIf { it > previous && it < text.length } ?: return unavailable()
+                val position = range(text, fields[1], fields[1])?.start?.takeIf { it.line in window } ?: return unavailable()
+                val name = fields[2].takeIf(parameterName::matches) ?: return unavailable()
+                previous = offset
+                hints += KotlinParameterHint(name, position)
+            }
+            if (hints.size > 200 || types.size > 200) return evidenceLimit()
+            return Result.Ready(contextHash, emptyList(), null, parameterHints = hints, inferredTypeHints = types)
         }
         val diagnostics = mutableListOf<ScriptDiagnostic>()
         val destinations = mutableSetOf<SourceLocation>()
@@ -658,6 +703,7 @@ object KotlinStandaloneScriptQuery {
     private fun evidenceLimit() = Result.Refused("kotlin.scriptEvidenceLimit", "Standalone Kotlin script evidence exceeded its limit")
     private fun toolchainUnavailable() = Result.Refused("kotlin.scriptToolchainUnavailable", "The explicit standalone Kotlin compiler toolchain is unavailable")
     private fun bindingUnavailable(kind: Kind) = when (kind) {
+        Kind.PARAMETER_HINTS -> Result.Refused("kotlin.scriptParameterHintsUnavailable", "The requested script parameter hints could not be verified")
         Kind.HOVER -> Result.Refused("kotlin.scriptHoverUnavailable", "No unique local binding was proven for this script position")
         Kind.COMPLETION -> Result.Refused("kotlin.scriptCompletionUnavailable", "No qualified local function prefix was found at this position")
         Kind.SIGNATURE_HELP -> Result.Refused("kotlin.scriptSignatureHelpUnavailable", "No unique local positional call was proven at this position")
@@ -667,5 +713,6 @@ object KotlinStandaloneScriptQuery {
         Kind.TYPE_HIERARCHY -> Result.Refused("kotlin.scriptTypeHierarchyUnavailable", "No qualified script type was proven at this position")
         else -> definitionUnavailable()
     }
+    private val parameterName = Regex("[A-Za-z_][A-Za-z_0-9]{0,127}")
     private fun definitionUnavailable() = Result.Refused("kotlin.scriptDefinitionUnavailable", "No unique local declaration was proven for this script position")
 }

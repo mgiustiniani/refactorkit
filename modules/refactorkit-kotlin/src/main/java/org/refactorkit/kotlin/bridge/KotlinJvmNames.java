@@ -9,5 +9,13 @@ public final class KotlinJvmNames {
     public static final String IMPORT_NAME = IDENTIFIER + "(?:\\." + IDENTIFIER + ")+";
     public static final String INTERNAL_NAME = "[\\p{L}\\p{Nd}_$/]+";
 
+    /** Exact escaped spelling for read-only source navigation with separate JVM evidence. */
+    public static boolean isEscapedSourceName(String name, String spelling) {
+        return spelling.equals("`" + name + "`") &&
+            name.codePoints().anyMatch(character -> !Character.isWhitespace(character)) &&
+            name.codePoints().noneMatch(character -> Character.isISOControl(character) ||
+                ".;[/`".indexOf(character) >= 0);
+    }
+
     private KotlinJvmNames() {}
 }

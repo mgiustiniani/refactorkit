@@ -17,6 +17,7 @@ import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.java.JdtJavaSemanticEvidence
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
+import org.refactorkit.kotlin.KotlinLanguageAdapter
 import org.refactorkit.kotlin.KotlinPlainPropertyKind
 import org.refactorkit.kotlin.KotlinCompilerPropertyAccess
 import org.refactorkit.kotlin.KotlinSemanticToolchain
@@ -48,6 +49,9 @@ data class MixedKotlinReferenceResult(
     val objectAliasPropertyAccesses: Map<SourceLocation, KotlinCompilerPropertyAccess>? = null,
     val downstreamMainScopes: List<KotlinDownstreamReferenceGraphScope> = emptyList(),
     val testMainDeclarationAnalyzed: Boolean = false,
+    val typeAliasReferences: Boolean = false,
+    val downstreamFunctionIdentity: JdtJavaJvmIdentity? = null,
+    val sourceNames: Map<SourceLocation, String> = emptyMap(),
 )
 
 /** Reuse only compiler-resolved locations and require binary origin before adding a Java consumer. */
@@ -58,6 +62,30 @@ object MixedKotlinReferences {
     private const val MAX_CLASSPATH = 128
     private const val MAX_JAR_ENTRIES = 50_000
     private val JVM_BINARY_NAME = Regex("[A-Za-z_$][A-Za-z_0-9$]*(\\.[A-Za-z_$][A-Za-z_0-9$]*)*")
+
+    fun findFromDownstreamKotlinCall(
+        context: JavaBoundContext,
+        cursor: SourceLocation,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        includeAliases: Boolean,
+        includeCallableReferences: Boolean = false,
+        includeJavaMethodReferences: Boolean = false,
+    ): Pair<MixedKotlinReadResult.Available, MixedKotlinReferenceResult>? {
+        if (MixedKotlinReadService.isOwnedTestSource(context.snapshot, cursor.path)) return null
+        val proof = KotlinDownstreamPublicTypeRename.graphFunctionReferencesFromCall(
+            context, context.snapshot, cursor, toolchain, cancellation, includeAliases = includeAliases,
+            includeCallableReferences = includeCallableReferences,
+            includeJavaMethodReferences = includeJavaMethodReferences,
+        ) ?: return null
+        val compiler = proof.callerCompiler ?: return null
+        return MixedKotlinReadResult.Available(compiler, emptySet(), null, MixedKotlinJavaEvidence.NO_JAVA_SOURCES) to
+            MixedKotlinReferenceResult(
+                proof.declaration, proof.uses.toList(), sameModuleKotlinTestsAnalyzed = false,
+                downstreamMainScopes = proof.scopes, downstreamFunctionIdentity = proof.identity,
+                sourceNames = proof.sourceNames,
+            )
+    }
 
     fun fingerprints(output: Path): Map<String, String> = runCatching {
         var total = 0L
@@ -81,8 +109,17 @@ object MixedKotlinReferences {
         compiler: KotlinCompilerDiagnosticsResult.Available,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
+        includeAliases: Boolean = false,
+        includeCallableReferences: Boolean = false,
+        includeJavaMethodReferences: Boolean = false,
     ): MixedKotlinReferenceResult? {
         if (compiler.symbolFailure != null || compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return null
+        compiler.typeAliasDefinition?.let { alias ->
+            val uses = alias.references ?: return null
+            val paths = (listOf(cursor.path, alias.location.path) + uses.map { it.path }).toSet()
+            if (MixedKotlinReadService.draftScopeRefusal(context.snapshot, cursor.path, paths) != null) return null
+            return MixedKotlinReferenceResult(alias.location, uses, false, typeAliasReferences = true)
+        }
         fun contains(location: SourceLocation) = location.path == cursor.path &&
             cursor.range.start >= location.range.start && cursor.range.start < location.range.end
         val selectedUses = compiler.usages.filter { contains(it.location) }.map { it.targetId }.toSet()
@@ -130,7 +167,31 @@ object MixedKotlinReferences {
         }
         val javaUses = javaConsumers(context, target, compiler, evidence.kotlinBinaries, cancellation)
         val tests = testConsumers(target, compiler, evidence.testReferenceEvidence)
-        val typeIdentity = compiler.declarations[target.id]?.takeIf {
+        val declaration = compiler.declarations[target.id]
+        if (target.kind == Symbol.Kind.FUNCTION && contains(target.location) && declaration != null &&
+            declaration.isTopLevelFunction && declaration.visibility == KotlinDeclarationVisibility.PUBLIC &&
+            !declaration.hasExtensionReceiver && !declaration.isSuspendFunction && !declaration.hasJvmNameEffect &&
+            declaration.jvmOwner.isNotEmpty() && declaration.jvmName == target.name && declaration.jvmDescriptor.startsWith('(')
+        ) {
+            val identity = JdtJavaJvmIdentity(
+                JdtJavaJvmIdentityKind.CALLABLE, declaration.jvmOwner, declaration.jvmName, declaration.jvmDescriptor,
+            )
+            val function = KotlinDownstreamPublicTypeRename.graphFunctionReferences(
+                context, target.location.path, identity, toolchain, cancellation, includeAliases, includeCallableReferences, includeJavaMethodReferences,
+            )?.takeIf { it.declaration == target.location }
+            if (function != null) {
+                val sources = context.snapshot.files.associate { it.path to it.content }
+                val planner = KotlinJavaPublicTypeRenamePlanner(KotlinLanguageAdapter())
+                val local = (kotlinUses + javaUses + tests.orEmpty()).filter {
+                    val source = sources[it.path] ?: return@filter false
+                    planner.directFunctionCall(source, it, identity.memberName)
+                }
+                return MixedKotlinReferenceResult(target.location, (local + function.uses).distinct(), tests != null,
+                    downstreamMainScopes = function.scopes, downstreamFunctionIdentity = identity,
+                    sourceNames = function.sourceNames)
+            }
+        }
+        val typeIdentity = declaration?.takeIf {
             target.kind == Symbol.Kind.CLASS && contains(target.location) && it.isTopLevelDeclaration &&
                 it.visibility == KotlinDeclarationVisibility.PUBLIC && it.jvmIdentity == it.jvmOwner
         }?.let { declaration ->

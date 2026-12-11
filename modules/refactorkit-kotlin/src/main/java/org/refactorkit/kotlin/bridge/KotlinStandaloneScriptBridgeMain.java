@@ -125,8 +125,9 @@ public final class KotlinStandaloneScriptBridgeMain {
         boolean callSearch = hierarchy || references;
         boolean signatureHelp = "signatureHelp".equals(args[7]) || "signatureHelpOverloads".equals(args[7]);
         boolean assist = "completion".equals(args[7]) || signatureHelp;
-        if ((assist || typeNavigation ? args.length != 9 : args.length != 8) ||
-            (!definition && !hover && !outline && !assist && !callSearch && !typeNavigation && !gradleSyntax && !"diagnostics".equals(args[7]))) {
+        boolean parameterHints = "parameterHints".equals(args[7]);
+        if ((assist || typeNavigation || parameterHints ? args.length != 9 : args.length != 8) ||
+            (!definition && !hover && !outline && !assist && !parameterHints && !callSearch && !typeNavigation && !gradleSyntax && !"diagnostics".equals(args[7]))) {
             throw new IllegalArgumentException("Invalid script query kind");
         }
 
@@ -182,6 +183,17 @@ public final class KotlinStandaloneScriptBridgeMain {
             FirResult result = frontend.runFrontend(context, environment.getSourceFiles(), reporter, "refactorkit-script",
                 Collections.emptyList());
             if (result == null && !reporter.getHasErrors()) throw new IllegalStateException("Script frontend unavailable");
+            if (parameterHints) {
+                if (result == null || reporter.getHasErrors()) return "REFUSED\tkotlin.scriptParameterHintsUnavailable\n";
+                String[] offsets = args[8].split(":", -1);
+                if (offsets.length != 2) throw new IllegalArgumentException("Invalid parameter hint window");
+                TextRange window = new TextRange(Integer.parseInt(offsets[0]), Integer.parseInt(offsets[1]));
+                if (window.getEndOffset() > environment.getSourceFiles().get(0).getTextLength()) {
+                    throw new IllegalArgumentException("Invalid parameter hint window");
+                }
+                KotlinStandaloneScriptAssist.parameterHints(response, result, window);
+                return response.toString();
+            }
             if (reporter.getDiagnostics().stream().mapToLong(d -> d.getTextRanges().size()).sum() > MAX_DIAGNOSTICS) {
                 return "REFUSED\tkotlin.scriptEvidenceLimit\n";
             }

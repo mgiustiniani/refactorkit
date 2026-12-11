@@ -11,15 +11,19 @@ import org.refactorkit.core.Module
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourceLocation
+import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceSetKind
 import org.refactorkit.core.owningBuildSourceRoots
 import org.refactorkit.java.JavaBoundContext
+import org.refactorkit.java.JavaContextAuthorityException
+import org.refactorkit.java.JdtJavaAnalysisCancelledException
 import org.refactorkit.java.JavaBuildSourceSetContext
 import org.refactorkit.java.JavaEffectiveProjectContextProvider
 import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.java.JdtJavaSemanticAnalysisResult
 import org.refactorkit.java.JdtJavaSemanticEvidence
+import org.refactorkit.java.JdtJavaSemanticSymbol
 import org.refactorkit.java.JdtJavaSemanticSymbolKind
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerCursorProbe
@@ -41,6 +45,7 @@ enum class MixedKotlinJavaEvidence(val protocolId: String) {
     ATTESTED_MAIN_OUTPUT("attested-main-output"),
     SAVED_MAIN_SOURCE_CLASSES("saved-main-source-classes"),
     SAVED_SOURCE_CLASSES("saved-source-classes"),
+    DRAFT_SOURCE_CLASSES("draft-source-classes"),
     CHECKED_JAVA_CONSUMER("checked-java-consumer"),
     KOTLIN_ERRORS_BEFORE_JAVA("kotlin-errors-before-java"),
 }
@@ -58,6 +63,14 @@ data class KotlinImportCompileScope(
     val testMainExtensionSetterBindings: Set<JdtJavaJvmIdentity>? = null,
 )
 
+data class KotlinExpressionTypeDeclaration(val location: SourceLocation, val name: String, val languageId: String)
+
+internal fun isBoundJavaType(symbol: JdtJavaSemanticSymbol, identity: JdtJavaJvmIdentity): Boolean =
+    symbol.jvmIdentity == identity && !symbol.recovered && symbol.bindingKey != null &&
+        symbol.evidence == JdtJavaSemanticEvidence.JDT_BINDING &&
+        symbol.kind in setOf(JdtJavaSemanticSymbolKind.CLASS, JdtJavaSemanticSymbolKind.INTERFACE,
+            JdtJavaSemanticSymbolKind.ENUM, JdtJavaSemanticSymbolKind.RECORD, JdtJavaSemanticSymbolKind.ANNOTATION)
+
 sealed interface MixedKotlinReadResult {
     data class Available(
         val compiler: KotlinCompilerDiagnosticsResult,
@@ -73,6 +86,7 @@ sealed interface MixedKotlinReadResult {
         val testMainReferences: MixedKotlinReferenceResult? = null,
         val draftMainDependencyScope: KotlinDownstreamMainReferenceScope? = null,
         val testLocalJavaNavigation: KotlinDraftAssistResult.Ready? = null,
+        val expressionTypeDefinition: KotlinExpressionTypeDeclaration? = null,
     ) : MixedKotlinReadResult
 
     data class Refused(val code: String, val message: String) : MixedKotlinReadResult
@@ -143,6 +157,7 @@ object MixedKotlinReadService {
         val references: Boolean,
         val includeDeclaration: Boolean,
         val limit: Int,
+        val expressionType: Boolean = false,
     )
 
     fun testLocalJavaNavigation(
@@ -178,7 +193,7 @@ object MixedKotlinReadService {
     ): MixedKotlinReadResult {
         val local = analyzeSnapshot(context, context.snapshot, cursor.path, toolchain, cancellation,
             captureReferenceBinaries = false, propertyNavigation = true,
-            cursorProbe = KotlinCompilerCursorProbe(cursor, objectAliasNavigation = true), definitionCursor = cursor)
+            cursorProbe = KotlinCompilerCursorProbe(cursor, objectAliasNavigation = true, typeAliasDefinition = true), definitionCursor = cursor)
         val available = local as? MixedKotlinReadResult.Available
         val compiler = available?.compiler as? KotlinCompilerDiagnosticsResult.Available
         val localDestination = if (available != null && compiler != null) definition(context, cursor, available, compiler)
@@ -300,7 +315,9 @@ object MixedKotlinReadService {
         javaDependencyNavigation: Boolean = false,
         cursorProbe: KotlinCompilerCursorProbe? = null,
         captureOrdinaryCommentRanges: Boolean = false,
+        captureTypeAliasBindings: Boolean = false,
         definitionCursor: SourceLocation? = null,
+        allowFunctionTypeAliases: Boolean = false,
     ): MixedKotlinReadResult {
         requireDraftContext(context, draft)
         return analyzeSnapshot(context, draft, path, toolchain, cancellation, captureReferenceBinaries = false,
@@ -309,7 +326,25 @@ object MixedKotlinReadService {
             captureInitializerExpressions = captureInitializerExpressions, captureDraftDiagnosticRanges = captureDraftDiagnosticRanges,
             savedNavigation = savedNavigation, propertyNavigation = propertyNavigation, javaDependencyNavigation = javaDependencyNavigation,
             cursorProbe = cursorProbe, captureOrdinaryCommentRanges = captureOrdinaryCommentRanges,
-            definitionCursor = definitionCursor)
+            captureTypeAliasBindings = captureTypeAliasBindings,
+            definitionCursor = definitionCursor, allowFunctionTypeAliases = allowFunctionTypeAliases)
+    }
+
+    internal fun analyzeSavedTestRefactoringCandidate(
+        context: JavaBoundContext,
+        candidate: ProjectSnapshot,
+        path: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        captureInitializerExpressions: Boolean,
+        mainImageLease: KotlinTestSourceReads.MainImageLease?,
+    ): MixedKotlinReadResult {
+        requireDraftContext(context, candidate)
+        return analyzeSnapshot(
+            context, candidate, path, toolchain, cancellation, captureReferenceBinaries = false,
+            testEditorDocuments = setOf(path), captureInitializerExpressions = captureInitializerExpressions,
+            mainImageLease = mainImageLease,
+        )
     }
 
     fun analyzeSavedDiagnostics(
@@ -323,6 +358,184 @@ object MixedKotlinReadService {
         context, context.snapshot, path, toolchain, cancellation, captureReferenceBinaries = false,
         includeSavedJavaDependencies = true, testCompilerRead = MixedTestCompilerRead(emptySet(), allowSourceDiagnosticErrors = true),
     )
+
+    internal fun analyzeDocumentEdit(
+        context: JavaBoundContext,
+        snapshot: ProjectSnapshot,
+        path: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        documents: Set<Path>,
+        javaDocuments: Set<Path>,
+        captureExternalJavaFields: Boolean = false,
+        captureDraftDiagnosticRanges: Boolean = false,
+        mainImageLease: KotlinTestSourceReads.MainImageLease? = null,
+        productionDependencies: KotlinDownstreamPublicTypeRename.ProductionDependencyArchives? = null,
+    ): MixedKotlinReadResult {
+        requireDraftContext(context, snapshot)
+        return analyzeSnapshot(
+            context, snapshot, path, toolchain, cancellation, captureReferenceBinaries = false,
+            captureExternalJavaFields = captureExternalJavaFields, testEditorDocuments = documents - javaDocuments,
+            javaDraftDocuments = javaDocuments, captureDraftDiagnosticRanges = captureDraftDiagnosticRanges,
+            testCompilerRead = MixedTestCompilerRead(documents),
+            mainImageLease = mainImageLease, productionDependencies = productionDependencies,
+        )
+    }
+
+    /** Keep saved MAIN dependencies alive for the lifetime of a read-only TEST edit proposal. */
+    internal fun <T : Any> withTestDocumentEditAnalyzer(
+        context: JavaBoundContext,
+        path: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        documents: Set<Path>,
+        javaDocuments: Set<Path>,
+        useAnalyzer: ((ProjectSnapshot, SemanticCancellationToken) -> MixedKotlinReadResult) -> T,
+    ): T {
+        fun read(dependencies: KotlinDownstreamPublicTypeRename.ProductionDependencyArchives?): T =
+            KotlinTestSourceReads.MainImageLease().use { lease ->
+                useAnalyzer { candidate, token ->
+                    analyzeDocumentEdit(
+                        context, candidate, path, toolchain, token, documents, javaDocuments,
+                        captureExternalJavaFields = true, mainImageLease = lease, productionDependencies = dependencies,
+                    )
+                }
+            }
+        return withTestProductionDependencies(context, path, toolchain, cancellation, ::read) ?: read(null)
+    }
+
+    fun analyzeTestKotlinNavigation(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        kind: KotlinDraftAssistKind,
+        cursor: SourceLocation,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        includeDeclaration: Boolean,
+        includePropertyCallableReferences: Boolean,
+        limit: Int,
+    ): KotlinDraftAssistResult? {
+        if (!isOwnedTestSource(context.snapshot, cursor.path)) return null
+        val documents = overlay.documents.mapTo(linkedSetOf()) { it.path }
+        val javaDocuments = context.snapshot.files.filter { it.languageId == "java" && it.path in documents }
+            .mapTo(mutableSetOf()) { it.path }
+        return KotlinDraftAssist.query(
+            overlay, kind, cursor.path, cursor.range.start, limit, context.view.contextHash, cancellation,
+            boundContext = context, toolchain = toolchain,
+            analyze = { snapshot ->
+                requireDraftContext(context, snapshot)
+                analyzeSnapshot(context, snapshot, cursor.path, toolchain, cancellation,
+                    captureReferenceBinaries = false, propertyNavigation = true, definitionCursor = cursor,
+                    cursorProbe = KotlinCompilerCursorProbe(cursor, objectAliasNavigation = true),
+                    testEditorDocuments = documents - javaDocuments, javaDraftDocuments = javaDocuments,
+                    testCompilerRead = MixedTestCompilerRead(documents),
+                )
+            },
+            includeDeclaration = includeDeclaration,
+            includePropertyCallableReferences = includePropertyCallableReferences,
+            includeJavaDrafts = true,
+        )
+    }
+
+    fun analyzeStructuralNavigation(
+        context: JavaBoundContext,
+        snapshot: ProjectSnapshot,
+        path: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        documents: Set<Path>,
+        mode: KotlinCompilerSavedNavigation,
+        cursorProbe: KotlinCompilerCursorProbe?,
+    ): MixedKotlinReadResult {
+        requireDraftContext(context, snapshot)
+        if (snapshot === context.snapshot && !isOwnedTestSource(snapshot, path)) {
+            return analyze(context, path, toolchain, cancellation, captureReferenceBinaries = false,
+                savedNavigation = mode, cursorProbe = cursorProbe)
+        }
+        val javaDocuments = context.snapshot.files.filter { it.languageId == "java" && it.path in documents }
+            .mapTo(mutableSetOf()) { it.path }
+        return analyzeSnapshot(context, snapshot, path, toolchain, cancellation, captureReferenceBinaries = false,
+            testEditorDocuments = documents - javaDocuments, javaDraftDocuments = javaDocuments,
+            testCompilerRead = MixedTestCompilerRead(documents), savedNavigation = mode, cursorProbe = cursorProbe,
+        )
+    }
+
+    fun analyzeDocumentOutline(
+        context: JavaBoundContext,
+        snapshot: ProjectSnapshot,
+        path: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        documents: Set<Path>,
+        cursorProbe: KotlinCompilerCursorProbe? = null,
+        includeParameterHints: Boolean = false,
+        parameterHintLines: IntRange? = null,
+        compiledSymbols: ((Path, KotlinCompilerDiagnosticsResult.Available) -> Unit)? = null,
+    ): MixedKotlinReadResult {
+        requireDraftContext(context, snapshot)
+        val javaDocuments = context.snapshot.files.filter { it.languageId == "java" && it.path in documents }
+            .mapTo(mutableSetOf()) { it.path }
+        return analyzeSnapshot(context, snapshot, path, toolchain, cancellation, captureReferenceBinaries = false,
+            testEditorDocuments = documents - javaDocuments, sourceOutline = true, cursorProbe = cursorProbe,
+            javaDraftDocuments = javaDocuments,
+            testCompilerRead = MixedTestCompilerRead(documents),
+            includeParameterHints = includeParameterHints, parameterHintLines = parameterHintLines,
+            compiledSymbols = compiledSymbols,
+        )
+    }
+
+
+    fun analyzeJavaOverlayExpressionType(
+        context: JavaBoundContext,
+        overlay: ImmutableEditorOverlay,
+        probe: KotlinCompilerCursorProbe,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+    ): MixedKotlinReadResult {
+        val path = probe.location.path
+        val snapshot = KotlinJvmBuildModelIntegration.attach(overlay.providerSnapshot, toolchain)
+        val scopeRefusal = MixedKotlinReadResult.Refused(
+            "kotlin.draftSourceSetScopeUnavailable", "The captured sources must belong to the selected evaluated Kotlin and Java MAIN",
+        )
+        return try {
+            if (isOwnedTestSource(snapshot, path)) {
+                val query = TestLocalJavaNavigation(probe.location, overlay, references = false, includeDeclaration = false,
+                    limit = 1, expressionType = true)
+                analyzeSnapshot(context, snapshot, path, toolchain, cancellation, captureReferenceBinaries = false,
+                    sourceOutline = true, cursorProbe = probe, testLocalJavaNavigation = query)
+            } else {
+                KotlinDownstreamPublicTypeRename.withProductionLocalJavaNavigation(
+                    context, snapshot, path, overlay.documents.map { it.path }.toSet(), toolchain, cancellation, probe,
+                ) { view, compiler, analysis, javaHash ->
+                    javaOverlayExpressionType(view, compiler, analysis, javaHash, MixedKotlinJavaEvidence.DRAFT_SOURCE_CLASSES)
+                } ?: scopeRefusal
+            }
+        } catch (failure: JavaContextAuthorityException) {
+            if (failure.code !in setOf("intelligence.cancelled", "kotlin.mixedJavaBinaryAmbiguous")) throw failure
+            MixedKotlinReadResult.Refused(failure.code, failure.message.orEmpty())
+        } catch (_: JdtJavaAnalysisCancelledException) {
+            cancelled()
+        }
+    }
+
+    internal fun javaOverlayExpressionType(
+        view: ProjectSnapshot,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        analysis: JdtJavaSemanticAnalysisResult,
+        javaHash: String,
+        evidence: MixedKotlinJavaEvidence,
+        testMainClasses: Set<String>? = null,
+    ): MixedKotlinReadResult.Available {
+        val javaPaths = view.files.filter { it.languageId == "java" }.mapTo(mutableSetOf()) { it.path }
+        val java = compiler.typeDefinitionBinaryOwner?.let { owner ->
+            val identity = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.TYPE, owner, "", "L${owner.replace('.', '/')};")
+            analysis.symbols.singleOrNull { it.path in javaPaths && isBoundJavaType(it, identity) }
+        }
+        return MixedKotlinReadResult.Available(compiler, javaPaths, javaHash, evidence, testMainClasses = testMainClasses,
+            expressionTypeDefinition = java?.let {
+                KotlinExpressionTypeDeclaration(SourceLocation(it.path, it.sourceRange), it.simpleName, "java")
+            })
+    }
 
     fun analyzeDraftDiagnostics(
         context: JavaBoundContext,
@@ -364,6 +577,7 @@ object MixedKotlinReadService {
         testMainPropertyImport: KotlinPropertyImportQuery?,
         savedNavigation: KotlinCompilerSavedNavigation?,
         cursorProbe: KotlinCompilerCursorProbe?,
+        signatureFocus: SourcePosition?,
         includeTestJavaSources: Boolean,
         useAnalyzer: (analyze: (ProjectSnapshot) -> MixedKotlinReadResult,
             analyzeClean: (ProjectSnapshot) -> MixedKotlinReadResult) -> T,
@@ -384,6 +598,7 @@ object MixedKotlinReadService {
                             captureImportScope = captureImportScope, testEditorDocuments = editorDocuments - javaDocuments,
                             captureDraftDiagnosticRanges = mixedImport,
                             savedNavigation = savedNavigation, mainImageLease = lease, cursorProbe = cursorProbe,
+                            signatureFocus = signatureFocus,
                             javaDraftDocuments = javaDocuments, javaImageLease = javaImage, javaImportMember = javaImportMember,
                             testMainPropertyImport = testMainPropertyImport,
                             testCompilerRead = testCompilerRead?.copy(requireErrorEvidence = requireErrorEvidence),
@@ -392,19 +607,27 @@ object MixedKotlinReadService {
                     useAnalyzer({ analyze(it, true) }, { analyze(it, false) })
                 }
             }
-        if (testCompilerRead != null) {
-            val owner = saved.owningBuildSourceRoots(path).singleOrNull {
-                it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && it.modelStatus == BuildModelStatus.AVAILABLE && !it.generated
-            }
-            val model = saved.buildModels.singleOrNull { it.providerId == owner?.module?.attributes?.get("baseModelProvider") }
-            val module = model?.modules?.singleOrNull { it.id == owner?.module?.attributes?.get("baseModuleId") }
-            if (model != null && module != null) {
-                KotlinDownstreamPublicTypeRename.withProductionDependencies(
-                    context, model, module, toolchain, cancellation, ::read,
-                )?.let { return it }
-            }
-        }
-        return read(null)
+        return if (testCompilerRead == null) read(null)
+        else withTestProductionDependencies(context, path, toolchain, cancellation, ::read) ?: read(null)
+    }
+
+    private fun <T : Any> withTestProductionDependencies(
+        context: JavaBoundContext,
+        path: Path,
+        toolchain: KotlinSemanticToolchain,
+        cancellation: SemanticCancellationToken,
+        read: (KotlinDownstreamPublicTypeRename.ProductionDependencyArchives) -> T,
+    ): T? {
+        val saved = context.snapshot
+        val owner = saved.owningBuildSourceRoots(path).singleOrNull {
+            it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && it.modelStatus == BuildModelStatus.AVAILABLE && !it.generated
+        } ?: return null
+        val model = saved.buildModels.singleOrNull { it.providerId == owner.module.attributes["baseModelProvider"] }
+            ?: return null
+        val module = model.modules.singleOrNull { it.id == owner.module.attributes["baseModuleId"] } ?: return null
+        return KotlinDownstreamPublicTypeRename.withProductionDependencies(
+            context, model, module, toolchain, cancellation, consume = read,
+        )
     }
 
     private fun requireDraftContext(context: JavaBoundContext, draft: ProjectSnapshot) {
@@ -439,11 +662,18 @@ object MixedKotlinReadService {
         javaImportMember: KotlinJavaImportQuery? = null,
         testMainPropertyImport: KotlinPropertyImportQuery? = null,
         captureOrdinaryCommentRanges: Boolean = false,
+        captureTypeAliasBindings: Boolean = false,
         definitionCursor: SourceLocation? = null,
         productionDependencies: KotlinDownstreamPublicTypeRename.ProductionDependencyArchives? = null,
         testLocalJavaNavigation: TestLocalJavaNavigation? = null,
         testCompilerRead: MixedTestCompilerRead? = null,
         testClassfileConsumer: ((Path, KotlinCompilerDiagnosticsResult.Available) -> Unit)? = null,
+        sourceOutline: Boolean = false,
+        compiledSymbols: ((Path, KotlinCompilerDiagnosticsResult.Available) -> Unit)? = null,
+        allowFunctionTypeAliases: Boolean = false,
+        includeParameterHints: Boolean = false,
+        parameterHintLines: IntRange? = null,
+        signatureFocus: SourcePosition? = null,
     ): MixedKotlinReadResult {
         if (cancellation.isCancellationRequested()) return cancelled()
         val kotlinOwner = snapshot.owningBuildSourceRoots(path).singleOrNull {
@@ -472,9 +702,10 @@ object MixedKotlinReadService {
         if (testRead && snapshot !== context.snapshot && testEditorDocuments == null && testLocalJavaNavigation == null) {
             return unavailable("This Kotlin query requires a qualified MAIN source set")
         }
-        if (testEditorDocuments != null) {
-            draftScopeRefusal(context.snapshot, path, testEditorDocuments)?.let { return it }
-        }
+        val localDraftScopeRefusal = testEditorDocuments?.let { draftScopeRefusal(context.snapshot, path, it) }
+        val admitDependencyDrafts = localDraftScopeRefusal != null && !testRead && sourceOutline &&
+            cursorProbe?.typeDefinition == true && productionDependencies == null
+        if (localDraftScopeRefusal != null && !admitDependencyDrafts) return localDraftScopeRefusal
         val expectedKind = if (testRead) SourceSetKind.TEST else SourceSetKind.MAIN
         val javaSet = when {
             sourceSet.kind == expectedKind -> sourceSet
@@ -495,35 +726,58 @@ object MixedKotlinReadService {
         }
 
         val compiler = KotlinCompilerDiagnostics(toolchain, captureLocalVariables, captureExternalJavaFields).let { base ->
-            val sourceCompiler = if (javaDependencyNavigation) base.withJavaDependencyNavigation() else base
+            val sourceCompiler = when {
+                sourceOutline -> base.withSourceOutline()
+                javaDependencyNavigation -> base.withJavaDependencyNavigation()
+                else -> base
+            }
             val diagnosticCompiler = if (captureDraftDiagnosticRanges) sourceCompiler.withDraftDiagnosticRanges() else sourceCompiler
             val configured = if (captureInitializerExpressions) diagnosticCompiler.withInitializerExpressions() else diagnosticCompiler
-            val navigation = savedNavigation?.let(configured::withSavedNavigation) ?: configured
+            val navigation = when {
+                includeParameterHints -> configured.withDocumentSignatures(path, hintsOnly = true, hintLines = parameterHintLines)
+                savedNavigation == KotlinCompilerSavedNavigation.SIGNATURE_HELP ->
+                    configured.withDocumentSignatures(path, focus = signatureFocus)
+                savedNavigation != null -> configured.withSavedNavigation(savedNavigation)
+                else -> configured
+            }
             val properties = if (propertyNavigation) navigation.withPropertyNavigation() else navigation
             val imports = if (captureImportScope) properties.withImportBindings().withDraftDiagnosticRanges() else properties
             val fields = if (javaImportMember?.kind == JdtJavaJvmIdentityKind.FIELD) {
                 imports.withExternalJavaFieldBindings()
             } else imports
             val syntax = if (captureOrdinaryCommentRanges) fields.withOrdinaryCommentRanges() else fields
-            cursorProbe?.let(syntax::withCursorProbe) ?: syntax
+            val aliasBindings = if (captureTypeAliasBindings) syntax.withTypeAliasBindings() else syntax
+            val callable = if (allowFunctionTypeAliases) aliasBindings.withFunctionTypeAliases() else aliasBindings
+            cursorProbe?.let(callable::withCursorProbe) ?: callable
         }.withCancellation(cancellation).let {
             if (productionDependencies == null) it else it.withEphemeralClasspath(productionDependencies.archives)
         }
         if (testRead) {
+            val compilerRead = testCompilerRead ?: if (testLocalJavaNavigation == null && propertyNavigation && definitionCursor != null) {
+                MixedTestCompilerRead(testEditorDocuments.orEmpty())
+            } else null
             fun analyzeTest(dependencies: KotlinDownstreamPublicTypeRename.ProductionDependencyArchives? = null) =
                 KotlinTestSourceReads.analyze(
                     context, model, module, sourceSet, javaSet, kotlinOwner.sourceSet.sourceRoots,
                     kotlinEnvironment, toolchain, cancellation, snapshot, captureImportScope, compiler, mainImageLease,
                     allowVerifiedJavaTestOutputs, javaImportMember, testMainPropertyImport, definitionCursor, dependencies,
-                    testLocalJavaNavigation, testCompilerRead, path, testClassfileConsumer,
+                    testLocalJavaNavigation, compilerRead, path, testClassfileConsumer,
                 )
             if (productionDependencies != null) return analyzeTest(productionDependencies)
             if ((definitionCursor != null || testLocalJavaNavigation != null || testCompilerRead != null) &&
                 mainImageLease == null
             ) {
                 KotlinDownstreamPublicTypeRename.withProductionDependencies(
-                    context, model, module, toolchain, cancellation, ::analyzeTest,
-                )?.let { return it }
+                    context, model, module, toolchain, cancellation, captureExpressionTypes = cursorProbe?.typeDefinition == true,
+                ) { dependencies ->
+                    val analysis = analyzeTest(dependencies)
+                    if (cursorProbe?.typeDefinition != true) return@withProductionDependencies analysis
+                    val visibleOutputs = (environment.classpathEntries + kotlinEnvironment.classpathEntries)
+                        .map { snapshot.workspace.root.resolve(it).normalize() }.toSet()
+                    KotlinDownstreamPublicTypeRename.expressionTypeDefinition(
+                        dependencies, visibleOutputs, emptySet(), analysis, javaOnly = true,
+                    )
+                }?.let { return it }
             }
             return analyzeTest()
         }
@@ -531,21 +785,37 @@ object MixedKotlinReadService {
         val compileScopes = setOf(DependencyScope.COMPILE, DependencyScope.PROVIDED, DependencyScope.SYSTEM)
         val declaredUpstream = (sourceSet.moduleDependencies + javaSet.moduleDependencies)
             .filter { it.scope in compileScopes && it.targetModuleId != module.id }.map { it.targetModuleId }.toSet()
-        if (captureReferenceBinaries && snapshot === context.snapshot && productionDependencies == null &&
+        val savedDependencyImagesAllowed = snapshot === context.snapshot || sourceOutline && cursorProbe?.typeDefinition == true
+        val dependencyDocuments = if (admitDependencyDrafts) testEditorDocuments.orEmpty().filterTo(linkedSetOf()) { document ->
+            draftScopeRefusal(context.snapshot, path, setOf(path, document)) != null
+        } else emptySet()
+        if ((captureReferenceBinaries || sourceOutline) && savedDependencyImagesAllowed && productionDependencies == null &&
             declaredUpstream.isNotEmpty()
         ) {
             KotlinDownstreamPublicTypeRename.withProductionDependencies(
                 context, model, module, toolchain, cancellation,
+                captureExpressionTypes = cursorProbe?.typeDefinition == true,
+                expressionDraft = snapshot.takeIf { dependencyDocuments.isNotEmpty() },
+                capturedDependencyDocuments = dependencyDocuments,
             ) { dependencies ->
-                analyzeSnapshot(context, snapshot, path, toolchain, cancellation, captureReferenceBinaries,
-                    captureLocalVariables, captureExternalJavaFields, captureImportScope, testEditorDocuments,
+                val analysis = analyzeSnapshot(context, snapshot, path, toolchain, cancellation, captureReferenceBinaries,
+                    captureLocalVariables, captureExternalJavaFields, captureImportScope, testEditorDocuments?.minus(dependencyDocuments),
                     savedNavigation, upstreamCursor, captureInitializerExpressions, captureDraftDiagnosticRanges,
                     mainImageLease, allowVerifiedJavaTestOutputs, propertyNavigation, javaDependencyNavigation,
                     cursorProbe, javaDraftDocuments, javaImageLease, includeSavedJavaDependencies, javaImportMember,
-                    testMainPropertyImport, captureOrdinaryCommentRanges, definitionCursor,
-                    productionDependencies = dependencies)
+                    testMainPropertyImport, captureOrdinaryCommentRanges, captureTypeAliasBindings, definitionCursor,
+                    productionDependencies = dependencies, sourceOutline = sourceOutline, compiledSymbols = compiledSymbols)
+                if (cursorProbe?.typeDefinition != true) return@withProductionDependencies analysis
+                val visibleOutputs = (environment.classpathEntries + kotlinEnvironment.classpathEntries)
+                    .map { snapshot.workspace.root.resolve(it).normalize() }.toSet()
+                KotlinDownstreamPublicTypeRename.expressionTypeDefinition(
+                    dependencies, visibleOutputs, dependencyDocuments, analysis,
+                )
             }?.let { return it }
+            if (sourceOutline && localDraftScopeRefusal == null)
+                return unavailable("The outline requires verified workspace dependency classes")
         }
+        if (localDraftScopeRefusal != null) return localDraftScopeRefusal
         if (upstreamCursor != null && declaredUpstream.isEmpty()) {
             return MixedKotlinReadResult.Refused(KotlinUpstreamJavaDefinition.NOT_APPLICABLE, "No declared upstream compile module")
         }
@@ -638,8 +908,9 @@ object MixedKotlinReadService {
         val ownJavaOutputs = javaSet.outputDirectories.map { workspace.resolve(it).normalize() }.toSet()
         val dependencyOutputs = productionDependencies?.replacedOutputs.orEmpty()
         val dependencyArchives = productionDependencies?.archives.orEmpty()
+        val expressionTypeNavigation = cursorProbe?.typeDefinition == true
         val replacedOutputs = ownOutputs + upstreamOutputs + dependencyOutputs +
-            if (captureImportScope || productionDependencies != null) ownJavaOutputs else emptySet()
+            if (captureImportScope || productionDependencies != null || expressionTypeNavigation) ownJavaOutputs else emptySet()
         val compilerSet = sourceSet.copy(
             classpathEntries = kotlinEnvironment.classpathEntries.filterNot { workspace.resolve(it).normalize() in replacedOutputs },
             // The evaluated classpath and admitted source roots carry the compiler inputs.
@@ -648,7 +919,7 @@ object MixedKotlinReadService {
         )
         if (compilerSet.classpathEntries.size > 128) return unavailable("The Kotlin compiler classpath exceeds the read limit")
         val replacedJavaOutputs = if (savedNavigation != null || evaluatedUpstream || javaDraftDocuments.isNotEmpty() ||
-            captureImportScope || productionDependencies != null
+            captureImportScope || productionDependencies != null || expressionTypeNavigation
         ) {
             replacedOutputs + ownJavaOutputs
         } else upstreamOutputs
@@ -702,6 +973,9 @@ object MixedKotlinReadService {
         var kotlinBinaries: KotlinReferenceBinaries? = null
         var testReferenceEvidence: KotlinTestReferenceEvidence? = null
         fun compileKotlin(javaClasspath: List<Path>): KotlinCompilerDiagnosticsResult {
+            if (compiledSymbols != null) {
+                return compiler.analyzeWithCompiledSymbolOutput(kotlinSnapshot, javaClasspath, compiledSymbols)
+            }
             if (referenceModuleName == null) {
                 if (captureImportScope) return compiler.analyzeWithNamedDiagnostics(kotlinSnapshot, javaClasspath)
                 return if (javaClasspath.isEmpty()) compiler.analyze(kotlinSnapshot)
@@ -796,7 +1070,7 @@ object MixedKotlinReadService {
                     )
                 }
                 kotlinBeforeJava(scoped, kotlinSnapshot, compiler, ownOutputs, binaryClasspath, cancellation,
-                    ::compileKotlin, captureReferenceBinaries, captureDraftDiagnosticRanges, ::collectJavaImportTypes,
+                    ::compileKotlin, captureReferenceBinaries || compiledSymbols != null, captureDraftDiagnosticRanges, ::collectJavaImportTypes,
                 )?.let {
                     if (it !is MixedKotlinReadResult.Available) return it
                     if (it.javaOutputHash != null || javaDraftDocuments.isEmpty() && javaImportMember == null) {
@@ -1074,6 +1348,25 @@ object MixedKotlinReadService {
         compiler: KotlinCompilerDiagnosticsResult.Available,
     ): SourceLocation? = definition(context, cursor, evidence.javaPaths, compiler, evidence.testMainClasses)
 
+    fun expressionJavaType(
+        context: JavaBoundContext,
+        evidence: MixedKotlinReadResult.Available,
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+    ): JdtJavaSemanticSymbol? {
+        val owner = compiler.typeDefinitionBinaryOwner ?: return null
+        val mainClasses = evidence.testMainClasses
+        if (mainClasses == null) {
+            if (evidence.javaEvidence != MixedKotlinJavaEvidence.SAVED_SOURCE_CLASSES || evidence.javaOutputHash == null) return null
+        } else if (owner !in mainClasses || evidence.javaEvidence !in setOf(
+                MixedKotlinJavaEvidence.SAVED_MAIN_SOURCE_CLASSES, MixedKotlinJavaEvidence.ATTESTED_MAIN_OUTPUT,
+            )
+        ) return null
+        val identity = JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.TYPE, owner, "", "L${owner.replace('.', '/')};")
+        return context.view.analysis?.analysis?.symbols.orEmpty().singleOrNull {
+            it.path in evidence.javaPaths && isBoundJavaType(it, identity)
+        }
+    }
+
     internal fun localDraftJavaMethod(
         context: JavaBoundContext,
         evidence: MixedKotlinReadResult.Available,
@@ -1116,6 +1409,7 @@ object MixedKotlinReadService {
         mainClasses: Set<String>? = null,
     ): SourceLocation? {
         if (compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR } || compiler.symbolFailure != null) return null
+        compiler.typeAliasDefinition?.let { return it.location }
         fun contains(location: SourceLocation) = location.path == cursor.path &&
             cursor.range.start >= location.range.start && cursor.range.start < location.range.end
         val javaIdentities = buildSet {

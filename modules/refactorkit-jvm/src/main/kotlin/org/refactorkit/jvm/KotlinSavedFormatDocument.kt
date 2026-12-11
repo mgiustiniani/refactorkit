@@ -76,28 +76,29 @@ object KotlinSavedFormatDocument {
         val owners = snapshot.owningBuildSourceRoots(path)
         if (source == null || owners.map { it.root.normalize() }.distinct().size != 1 ||
             owners.any { it.generated || it.modelStatus != BuildModelStatus.AVAILABLE } ||
-            '\r' in source.content || source.content.toByteArray(Charsets.UTF_8).size > MAX_SOURCE_BYTES
-        ) return refuse("kotlin.formatDocumentSourceUnsupported", "Format Document requires one bounded saved LF .kt file in a non-generated source root")
+            source.content.toByteArray(Charsets.UTF_8).size > MAX_SOURCE_BYTES
+        ) return refuse("kotlin.formatDocumentSourceUnsupported", "Format Document requires one bounded saved .kt file in a non-generated source root")
 
         val style = style(snapshot, path) ?: return refuse(
-            "kotlin.formatDocumentStyleUnsupported", "Provide one captured ancestor .editorconfig with a supported Kotlin layout",
+            "kotlin.formatDocumentStyleUnsupported", "Provide captured ancestor .editorconfig files with a supported Kotlin layout",
         )
         if (!verifiedFormatter(formatterJar)) return refuse(
             "kotlin.formatDocumentFormatterUnverified", "Provide the qualified KtLint 1.5.0 JAR with the expected SHA-256",
         )
         val testScope = MixedKotlinReadService.isOwnedTestSource(snapshot, path)
-        val testDocument = setOf(path).takeIf { testScope }
         fun analyze(candidate: ProjectSnapshot, token: SemanticCancellationToken): Compilation? {
             context.authority.requireCurrent()
-            val bound = MixedKotlinReadService.analyzeDraft(context, candidate, path, toolchain, token,
-                testEditorDocuments = testDocument)
+            val bound = if (testScope) {
+                MixedKotlinReadService.analyzeDocumentEdit(context, candidate, path, toolchain, token,
+                    documents = setOf(path), javaDocuments = emptySet())
+            } else MixedKotlinReadService.analyzeDraft(context, candidate, path, toolchain, token)
             context.authority.requireCurrent()
             val available = bound as? MixedKotlinReadResult.Available ?: return null
             val compiler = (available.compiler as? KotlinCompilerDiagnosticsResult.Available)
                 ?.takeIf { it.attestation.process != null && it.diagnostics.none { issue -> issue.severity == Diagnostic.Severity.ERROR } }
                 ?: return null
             if (testScope && (available.testMainClasses == null || compiler.attestation.ephemeralClasspathHash.isBlank())) return null
-            return Compilation(compiler, available.javaEvidence.takeIf { testScope })
+            return Compilation(compiler, available.javaEvidence.takeIf { testScope }, available.javaOutputHash)
         }
         val before = analyze(snapshot, cancellation) ?: return refuse(
             "kotlin.formatDocumentEvidenceUnavailable", "K2 could not validate the saved Kotlin source",
@@ -126,11 +127,9 @@ object KotlinSavedFormatDocument {
                 "javaContextHash" to context.view.contextHash, "javaContextSchemaVersion" to context.contextSchemaVersion,
                 TOOLCHAIN_ATTRIBUTE to toolchain.provenance.projectionHash,
                 "kotlinFormatterId" to FORMATTER_ID, "kotlinFormatterSha256" to FORMATTER_SHA256,
-                "kotlinFormatterStylePath" to ProtocolPath.serialize(style.path), "kotlinFormatterStyleSha256" to style.digest,
-            ) + (before.testEvidence?.let {
-                mapOf(TEST_EVIDENCE_ATTRIBUTE to it.protocolId) +
-                    KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(snapshot, before.compiler.diagnostics.isEmpty())
-            } ?: emptyMap()),
+                "kotlinFormatterStylePath" to ProtocolPath.serialize(style.nearest.path), "kotlinFormatterStyleSha256" to style.nearest.digest,
+            ) + KotlinVerifiedRollbackDiagnostics.cleanPreimageAttributes(snapshot, before.compiler.diagnostics.isEmpty()) +
+                (before.testEvidence?.let { mapOf(TEST_EVIDENCE_ATTRIBUTE to it.protocolId) } ?: emptyMap()),
         )
         val gate = DiagnosticsGate.authoritative(LEASE_KIND, AuthoritativeDiagnosticsProvider { candidate ->
             fun exactInputs() = candidate.hash in setOf(snapshot.hash, staged.hash) &&
@@ -151,7 +150,7 @@ object KotlinSavedFormatDocument {
             affectedFiles = edit.affectedFiles(), workspaceEdit = edit, riskLevel = RiskLevel.LOW,
             evidence = RefactoringEvidence.NATIVE_AST, authorityLease = lease,
             diagnosticsBefore = before.compiler.diagnostics, diagnosticsAfterPreview = after.compiler.diagnostics,
-            warnings = listOf("Kotlin formatting style is bound to ${ProtocolPath.serialize(style.path)}"),
+            warnings = listOf("Kotlin formatting style is bound to ${style.paths}"),
         ) to gate
     }
 
@@ -162,6 +161,7 @@ object KotlinSavedFormatDocument {
         formatterJar: Path,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
+        lines: IntRange? = null,
     ): KotlinDraftAssistResult {
         val selected = overlay.documents.singleOrNull()?.takeIf { it.path == path }
         val source = overlay.providerSnapshot.files.singleOrNull { it.path == path && it.languageId == "kotlin" }
@@ -169,19 +169,19 @@ object KotlinSavedFormatDocument {
         if (selected == null || source == null || !path.toString().endsWith(".kt") ||
             owners.map { it.root.normalize() }.distinct().size != 1 ||
             owners.any { it.generated || it.modelStatus != BuildModelStatus.AVAILABLE } ||
-            '\r' in source.content || source.content.toByteArray(Charsets.UTF_8).size > MAX_SOURCE_BYTES
+            source.content.toByteArray(Charsets.UTF_8).size > MAX_SOURCE_BYTES
         ) return KotlinDraftAssistResult.Refused(
-            "kotlin.formatDocumentSourceUnsupported", "Format Document requires one bounded LF Kotlin buffer in a non-generated source root",
+            "kotlin.formatDocumentSourceUnsupported", "Format Document requires one bounded Kotlin buffer in a non-generated source root",
         )
         val style = style(context.snapshot, path) ?: return KotlinDraftAssistResult.Refused(
-            "kotlin.formatDocumentStyleUnsupported", "Provide one captured ancestor .editorconfig with a supported Kotlin layout",
+            "kotlin.formatDocumentStyleUnsupported", "Provide captured ancestor .editorconfig files with a supported Kotlin layout",
         )
         if (!verifiedFormatter(formatterJar)) return KotlinDraftAssistResult.Refused(
             "kotlin.formatDocumentFormatterUnverified", "Provide the qualified KtLint 1.5.0 JAR with the expected SHA-256",
         )
         context.authority.requireCurrent()
         val formatted = try {
-            format(source.content, style, formatterJar, toolchain, cancellation)
+            format(source.content, style, formatterJar, toolchain, cancellation, lines = lines)
         } catch (failure: FormatRefusal) {
             return KotlinDraftAssistResult.Refused(failure.code, failure.message.orEmpty())
         }
@@ -200,22 +200,23 @@ object KotlinSavedFormatDocument {
         formatterJar: Path,
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
+        lines: IntRange? = null,
     ): FormatOutcome {
-        if ('\r' in source) return FormatOutcome.Refused(
-            "kotlin.formatDocumentSourceUnsupported", "Script formatting requires LF line endings",
+        if (source.toByteArray(Charsets.UTF_8).size > MAX_SOURCE_BYTES) return FormatOutcome.Refused(
+            "kotlin.formatDocumentSourceUnsupported", "Script formatting requires a bounded Kotlin buffer",
         )
-        val style = style(snapshot, path, script = true) ?: return FormatOutcome.Refused(
-            "kotlin.formatDocumentStyleUnsupported", "Provide one captured ancestor .editorconfig with a supported Kotlin script layout",
+        val style = style(snapshot, path) ?: return FormatOutcome.Refused(
+            "kotlin.formatDocumentStyleUnsupported", "Provide captured ancestor .editorconfig files with a supported Kotlin script layout",
         )
         if (!verifiedFormatter(formatterJar)) return FormatOutcome.Refused(
             "kotlin.formatDocumentFormatterUnverified", "Provide the qualified KtLint 1.5.0 JAR with the expected SHA-256",
         )
         val formatted = try {
-            format(source, style, formatterJar, toolchain, cancellation, script = true)
+            format(source, style, formatterJar, toolchain, cancellation, script = true, lines = lines)
         } catch (failure: FormatRefusal) {
             return FormatOutcome.Refused(failure.code, failure.message.orEmpty())
         }
-        if (style(snapshot, path, script = true) != style || !verifiedFormatter(formatterJar)) return FormatOutcome.Refused(
+        if (style(snapshot, path) != style || !verifiedFormatter(formatterJar)) return FormatOutcome.Refused(
             "kotlin.formatDocumentEvidenceChanged", "The Kotlin style or formatter changed during formatting",
         )
         return FormatOutcome.Verified(formatted, hash(listOf(style.digest, FORMATTER_SHA256,
@@ -225,53 +226,136 @@ object KotlinSavedFormatDocument {
     private data class Compilation(
         val compiler: KotlinCompilerDiagnosticsResult.Available,
         val testEvidence: MixedKotlinJavaEvidence?,
+        val javaOutputHash: String?,
     ) {
         fun sameTestClasspath(baseline: Compilation): Boolean =
             baseline.testEvidence == null || testEvidence == baseline.testEvidence &&
+                javaOutputHash == baseline.javaOutputHash &&
                 compiler.attestation.ephemeralClasspathHash == baseline.compiler.attestation.ephemeralClasspathHash
     }
 
-    private data class Style(val path: Path, val digest: String, val indentSize: Int, val finalNewline: Boolean)
+    private data class StyleInput(val path: Path, val digest: String)
 
-    private fun style(snapshot: ProjectSnapshot, path: Path, script: Boolean = false): Style? {
-        val root = snapshot.workspace.root.toAbsolutePath().normalize()
-        val directory = root.resolve(path).normalize().parent
-        val file = generateSequence(directory) { it.parent }.takeWhile { it.startsWith(root) }
-            .map { it.resolve(".editorconfig") }.filterNot { Files.notExists(it, LinkOption.NOFOLLOW_LINKS) }
-            .toList().singleOrNull() ?: return null
+    private data class EditorConfig(
+        val input: StyleInput,
+        val isRoot: Boolean,
+        val values: Map<String, String>,
+    )
+
+    private data class Style(
+        val inputs: List<StyleInput>,
+        val digest: String,
+        val indentSize: Int,
+        val finalNewline: Boolean,
+        val lineEnding: String,
+        val formatFunctionSignatures: Boolean,
+        val maxLineLength: String?,
+    ) {
+        val nearest: StyleInput get() = inputs.last()
+        val paths: String get() = inputs.joinToString { ProtocolPath.serialize(it.path) }
+    }
+
+    private val settingKeys = setOf("indent_style", "indent_size", "end_of_line", "insert_final_newline",
+        "charset", "trim_trailing_whitespace", "ktlint_code_style", "ij_kotlin_imports_layout",
+        "ktlint_standard_function-signature", "max_line_length")
+    private val suffix = Regex("""(?:\.[A-Za-z0-9_-]+)+""")
+    private val basename = Regex("[A-Za-z0-9_.-]+")
+
+    private fun matchesSection(pattern: String, filename: String): Boolean? {
+        if (pattern == "*") return true
+        if (pattern.startsWith("*.{") && pattern.endsWith('}')) {
+            val extensions = pattern.substring(3, pattern.lastIndex).split(',').map { ".$it" }
+            if (extensions.size < 2 || !extensions.all(suffix::matches)) return null
+            return extensions.any(filename::endsWith)
+        }
+        if (pattern.startsWith('*') && suffix.matches(pattern.substring(1))) return filename.endsWith(pattern.substring(1))
+        if (basename.matches(pattern)) return pattern == filename
+        return null
+    }
+
+    private fun editorConfig(snapshot: ProjectSnapshot, root: Path, file: Path, filename: String): EditorConfig? {
         val evidence = snapshot.classpathEvidence.singleOrNull {
             it.kind == ClasspathEvidenceKind.DECLARATION_FILE && root.resolve(it.path).normalize() == file
         } ?: return null
         val bytes = runCatching {
-            if (ClasspathEvidence.fingerprint(file, ClasspathEvidenceKind.DECLARATION_FILE) != evidence.fingerprint) return null
+            if (file.toRealPath() != file || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null
             Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(MAX_STYLE_BYTES + 1) }
         }.getOrNull() ?: return null
         if (bytes.size > MAX_STYLE_BYTES) return null
         val content = bytes.toString(Charsets.UTF_8)
-        if (!content.toByteArray(Charsets.UTF_8).contentEquals(bytes)) return null
+        if (!content.toByteArray(Charsets.UTF_8).contentEquals(bytes) ||
+            evidence.stagedDeclaration(content).fingerprint != evidence.fingerprint || '\u0000' in content) return null
+
+        var rootValue: Boolean? = null
+        var matches: Boolean? = null
         val settings = mutableMapOf<String, String>()
-        val sections = if (script) setOf("[*.kts]", "[*.{kt,kts}]") else setOf("[*.kt]", "[*.{kt,kts}]")
-        var inKotlinSection = false
         for (line in content.lineSequence().map(String::trim)) {
             if (line.isEmpty() || line.startsWith('#') || line.startsWith(';')) continue
-            if (!inKotlinSection && line == "root = true") continue
-            if (!inKotlinSection && line in sections) {
-                inKotlinSection = true
+            if (line.startsWith('[') && line.endsWith(']')) {
+                matches = matchesSection(line.substring(1, line.lastIndex), filename) ?: return null
                 continue
             }
-            val key = line.substringBefore('=', "").trim()
-            val value = line.substringAfter('=', "").trim()
-            if (!inKotlinSection || key !in setOf("indent_style", "indent_size", "end_of_line", "insert_final_newline",
-                    "charset", "ktlint_code_style", "ij_kotlin_imports_layout") || settings.put(key, value) != null
-            ) return null
+            val delimiter = line.indexOf('=').takeIf { it > 0 } ?: return null
+            val key = line.substring(0, delimiter).trim().lowercase()
+            val value = line.substring(delimiter + 1).trim().lowercase()
+            when (matches) {
+                null -> {
+                    if (key != "root" || rootValue != null) return null
+                    rootValue = value.toBooleanStrictOrNull() ?: return null
+                }
+                true -> {
+                    if (key !in settingKeys) return null
+                    settings[key] = value
+                }
+                false -> Unit
+            }
+        }
+        return EditorConfig(StyleInput(root.relativize(file), hash(bytes)), rootValue == true, settings)
+    }
+
+    private fun style(snapshot: ProjectSnapshot, path: Path): Style? {
+        val root = snapshot.workspace.root.toAbsolutePath().normalize()
+        val source = root.resolve(path).normalize().takeIf { it.startsWith(root) } ?: return null
+        val configs = mutableListOf<EditorConfig>()
+        for (directory in generateSequence(source.parent) { it.parent }.takeWhile { it.startsWith(root) }) {
+            val file = directory.resolve(".editorconfig")
+            if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) continue
+            val config = editorConfig(snapshot, root, file, source.fileName.toString()) ?: return null
+            configs.add(config)
+            if (config.isRoot) break
+        }
+        if (configs.isEmpty()) return null
+        val settings = mutableMapOf<String, String>()
+        for (config in configs.asReversed()) {
+            for ((key, value) in config.values) {
+                if (value == "unset") settings.remove(key) else settings[key] = value
+            }
         }
         val indent = settings["indent_size"]?.toIntOrNull()?.takeIf { it in setOf(2, 4, 8) } ?: return null
-        if (settings["indent_style"] != "space" || settings["end_of_line"] != "lf" ||
+        val lineEnding = when (settings["end_of_line"]) {
+            "lf" -> "\n"
+            "crlf" -> "\r\n"
+            else -> return null
+        }
+        if (settings["indent_style"] != "space" ||
             settings["charset"]?.let { it != "utf-8" } == true ||
+            settings["trim_trailing_whitespace"]?.let { it != "true" } == true ||
             settings["ktlint_code_style"]?.let { it != "ktlint_official" } == true
         ) return null
         val finalNewline = settings["insert_final_newline"]?.let { it.toBooleanStrictOrNull() ?: return null } ?: true
-        return Style(root.relativize(file), hash(bytes), indent, finalNewline)
+        val formatFunctionSignatures = when (settings["ktlint_standard_function-signature"]) {
+            "enabled" -> true
+            null, "disabled" -> false
+            else -> return null
+        }
+        val maxLineLength = settings["max_line_length"]
+        if (maxLineLength != null && maxLineLength != "off"
+            && maxLineLength.toIntOrNull()?.let { it > 0 } != true) return null
+        val inputs = configs.asReversed().map(EditorConfig::input)
+        val digest = inputs.singleOrNull()?.digest ?: hash(inputs.joinToString("\u0000") {
+            ProtocolPath.serialize(it.path) + "\u0000" + it.digest
+        }.toByteArray(Charsets.UTF_8))
+        return Style(inputs, digest, indent, finalNewline, lineEnding, formatFunctionSignatures, maxLineLength)
     }
 
     private fun format(
@@ -281,15 +365,29 @@ object KotlinSavedFormatDocument {
         toolchain: KotlinSemanticToolchain,
         cancellation: SemanticCancellationToken,
         script: Boolean = false,
+        lines: IntRange? = null,
     ): String {
+        val lineEnding = if ('\r' in source) "\r\n" else "\n"
+        if (style.lineEnding != lineEnding || lineEnding == "\r\n" && source.indices.any { index ->
+                source[index] == '\r' && source.getOrNull(index + 1) != '\n' ||
+                    source[index] == '\n' && source.getOrNull(index - 1) != '\r'
+            }) {
+            throw FormatRefusal(
+                "kotlin.formatDocumentLineEndingsUnsupported",
+                "The source must use uniform LF or CRLF line endings that match .editorconfig",
+            )
+        }
+        // The formatter and parser see the same LF projection. Restore CRLF only after the
+        // proof so physical line endings in comments and multiline literals round-trip as well.
+        val normalized = if (lineEnding == "\r\n") source.replace("\r\n", "\n") else source
         val extension = if (script) "kts" else "kt"
         val scratch = Files.createTempDirectory("rk-kotlin-format-")
         try {
             val input = scratch.resolve("before.$extension")
             val document = scratch.resolve("document.$extension")
             val snapshotJar = scratch.resolve("ktlint.jar")
-            Files.writeString(input, source)
-            Files.writeString(document, source)
+            Files.writeString(input, normalized)
+            Files.writeString(document, normalized)
             Files.writeString(scratch.resolve(".editorconfig"), buildString {
                 appendLine("root = true")
                 appendLine("[*.$extension]")
@@ -300,6 +398,10 @@ object KotlinSavedFormatDocument {
                 appendLine("insert_final_newline = ${style.finalNewline}")
                 appendLine("ktlint_standard = disabled")
                 layoutRules.forEach { appendLine("ktlint_standard_$it = enabled") }
+                if (style.formatFunctionSignatures) {
+                    appendLine("ktlint_standard_function-signature = enabled")
+                    style.maxLineLength?.let { appendLine("max_line_length = $it") }
+                }
             })
             Files.newInputStream(formatter, LinkOption.NOFOLLOW_LINKS).use { artifact ->
                 Files.newOutputStream(snapshotJar).use { copy ->
@@ -323,16 +425,44 @@ object KotlinSavedFormatDocument {
                 throw FormatRefusal("kotlin.formatDocumentFormatterFailed", "KtLint could not format the isolated Kotlin file")
             }
             if (!Files.isRegularFile(document, LinkOption.NOFOLLOW_LINKS) ||
-                Files.size(document) > MAX_SOURCE_BYTES * 2L || hash(Files.readAllBytes(input)) != hash(source.toByteArray(Charsets.UTF_8))
+                Files.size(document) > MAX_SOURCE_BYTES * 2L || hash(Files.readAllBytes(input)) != hash(normalized.toByteArray(Charsets.UTF_8))
             ) throw FormatRefusal("kotlin.formatDocumentContentChanged", "The isolated formatter output did not preserve the expected file images")
+            val formatted = Files.readString(document)
+            if ('\r' in formatted || '\u0000' in formatted) throw FormatRefusal(
+                "kotlin.formatDocumentContentChanged", "The formatter changed the normalized file's line endings",
+            )
+            if (lines != null && !style.formatFunctionSignatures) {
+                val original = normalized.removeSuffix("\n").split('\n')
+                val proposed = formatted.removeSuffix("\n").split('\n')
+                if (lines.first < 0 || lines.last !in original.indices || lines.isEmpty() || proposed.size != original.size) {
+                    throw FormatRefusal("kotlin.formatSelectionUnsupported", "Format Selection requires unchanged line boundaries")
+                }
+                val selected = original.mapIndexed { line, text -> if (line in lines) proposed[line] else text }
+                Files.writeString(document, selected.joinToString("\n") + if (normalized.endsWith('\n')) "\n" else "")
+            }
             val parser = KotlinFormatAstProof::class.java
             val bridge = Path.of(parser.protectionDomain.codeSource.location.toURI())
             val parserClasspath = (listOf(bridge) + toolchain.compilerClasspath).distinct().joinToString(File.pathSeparator)
-            val parserArgs = listOf("-cp", parserClasspath, parser.name) + if (script) listOf("--script") else emptyList()
-            if (run(toolchain, scratch, parserArgs, cancellation)?.trim() != "verified") {
+            val parserArgs = buildList {
+                addAll(listOf("-cp", parserClasspath, parser.name))
+                if (script) add("--script")
+                if (lines != null && style.formatFunctionSignatures) {
+                    addAll(listOf("--selection", lines.first.toString(), lines.last.toString()))
+                }
+            }
+            val proof = run(toolchain, scratch, parserArgs, cancellation)?.trim()
+            if (proof == "selection-boundary-unavailable") throw FormatRefusal(
+                "kotlin.formatSelectionUnsupported", "Format Selection would change text outside the selected lines",
+            )
+            if (proof != "verified") {
                 throw FormatRefusal("kotlin.formatDocumentContentChanged", "Kotlin parser could not prove identical structure, comments and literals")
             }
-            return Files.readString(document)
+            val verified = Files.readString(document)
+            val restored = if (lineEnding == "\r\n") verified.replace("\n", "\r\n") else verified
+            if (restored.toByteArray(Charsets.UTF_8).size > MAX_SOURCE_BYTES * 2) throw FormatRefusal(
+                "kotlin.formatDocumentContentChanged", "The verified Kotlin layout exceeds the output limit",
+            )
+            return restored
         } catch (failure: FormatRefusal) {
             throw failure
         } catch (_: Exception) {

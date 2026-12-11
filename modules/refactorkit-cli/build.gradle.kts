@@ -240,7 +240,7 @@ tasks.register("writeBundledLaunchers") {
             |#!/usr/bin/env sh
             |set -e
             |APP_HOME="${'$'}(CDPATH= cd -- "${'$'}(dirname -- "${'$'}0")/.." && pwd)"
-            |exec "${'$'}APP_HOME/runtime/bin/java" -Drefactorkit.java.platform.home="${'$'}APP_HOME/runtime" -cp "${'$'}APP_HOME/lib/*" org.refactorkit.daemon.RefactorKitDaemonKt "${'$'}@"
+            |exec "${'$'}APP_HOME/runtime/bin/java" ${'$'}{REFRACTORKIT_DAEMON_TMPDIR:+"-Djava.io.tmpdir=${'$'}REFRACTORKIT_DAEMON_TMPDIR"} -Drefactorkit.java.platform.home="${'$'}APP_HOME/runtime" -cp "${'$'}APP_HOME/lib/*" org.refactorkit.daemon.RefactorKitDaemonKt "${'$'}@"
             |
             """.trimMargin(),
         )
@@ -282,9 +282,11 @@ tasks.register("writeBundledLaunchers") {
         out.resolve("refactorkit-daemon.bat").writeText(
             """
             |@echo off
-            |setlocal
+            |setlocal DisableDelayedExpansion
             |set "APP_HOME=%~dp0.."
-            |"%APP_HOME%\runtime\bin\java.exe" -Drefactorkit.java.platform.home="%APP_HOME%\runtime" -cp "%APP_HOME%\lib\*" org.refactorkit.daemon.RefactorKitDaemonKt %*
+            |set "DAEMON_TMP_OPTION="
+            |if defined REFRACTORKIT_DAEMON_TMPDIR set DAEMON_TMP_OPTION="-Djava.io.tmpdir=%REFRACTORKIT_DAEMON_TMPDIR%"
+            |"%APP_HOME%\runtime\bin\java.exe" %DAEMON_TMP_OPTION% -Drefactorkit.java.platform.home="%APP_HOME%\runtime" -cp "%APP_HOME%\lib\*" org.refactorkit.daemon.RefactorKitDaemonKt %*
             |exit /b %ERRORLEVEL%
             |
             """.trimMargin(),

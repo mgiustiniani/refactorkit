@@ -16,6 +16,7 @@ import org.refactorkit.core.RiskLevel
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourceFile
 import org.refactorkit.core.SourceLocation
+import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceRange
 import org.refactorkit.core.TextEdit
 import org.refactorkit.core.TextEdits
@@ -33,7 +34,17 @@ class KotlinOrganizeImportsPlanner(
     fun diagnostics(snapshot: ProjectSnapshot): List<Diagnostic> = kotlin.diagnostics(snapshot)
 
     fun preview(snapshot: ProjectSnapshot, path: Path): PatchPlan =
-        plan(snapshot, path, kotlin::compilerDiagnostics)
+        plan(snapshot, path, requireCapturedStyle = false) { source, block ->
+            prove(snapshot, source, block, kotlin::compilerDiagnostics)
+        }
+
+    fun previewDraft(
+        snapshot: ProjectSnapshot,
+        path: Path,
+        withAnalyzer: ((analyze: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult?) -> PatchPlan) -> PatchPlan,
+    ): PatchPlan = plan(snapshot, path, requireCapturedStyle = true) { source, block ->
+        withAnalyzer { analyze -> prove(snapshot, source, block, analyze) }
+    }
 
     /** Replays one compiler and one binding proof inside PatchEngine's authoritatively locked phases. */
     fun previewWithGate(
@@ -43,7 +54,9 @@ class KotlinOrganizeImportsPlanner(
         analyze: (ProjectSnapshot, SemanticCancellationToken) -> KotlinCompilerDiagnosticsResult?,
     ): Pair<PatchPlan, DiagnosticsGate?> {
         var previewFingerprint: SemanticFingerprint? = null
-        val plan = plan(snapshot, path, { analyze(it, cancellation) }) { previewFingerprint = it }
+        val plan = plan(snapshot, path, requireCapturedStyle = true) { source, block ->
+            prove(snapshot, source, block, { analyze(it, cancellation) }) { previewFingerprint = it }
+        }
         val expected = previewFingerprint ?: return plan to null
         val staged = WorkspaceEditSimulator.apply(snapshot, plan.workspaceEdit)
         val gate = DiagnosticsGate.authoritative("kotlin-saved-organize-imports-v1", AuthoritativeDiagnosticsProvider { candidate ->
@@ -66,8 +79,8 @@ class KotlinOrganizeImportsPlanner(
     private fun plan(
         snapshot: ProjectSnapshot,
         path: Path,
-        analyze: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult?,
-        confirm: ((SemanticFingerprint) -> Unit)? = null,
+        requireCapturedStyle: Boolean,
+        proveEdit: (SourceFile, ImportBlock) -> PatchPlan,
     ): PatchPlan {
         val normalizedPath = path.normalize()
         val source = snapshot.files.singleOrNull { it.path.normalize() == normalizedPath }
@@ -81,9 +94,27 @@ class KotlinOrganizeImportsPlanner(
             snapshot, "kotlin.organizeImportsSourceOwnershipUnavailable",
             "Kotlin organize imports requires one authoritative non-generated source root",
         )
-        if (confirm != null && hasUncapturedStyle(snapshot, source)) return refused(
+        if (requireCapturedStyle && hasUncapturedStyle(snapshot, source)) return refused(
             snapshot, "kotlin.organizeImportsStyleUnavailable", "An ancestor style file has no captured project evidence",
         )
+        val block = importBlock(source) ?: return refused(
+            snapshot, "kotlin.organizeImportsShapeUnsupported",
+            "Kotlin organize imports requires one uncommented bounded import block",
+        )
+        if (block.imports.size > MAX_IMPORTS) return refused(
+            snapshot, "kotlin.organizeImportsLimit",
+            "Kotlin organize imports accepts at most $MAX_IMPORTS directives",
+        )
+        return proveEdit(source, block)
+    }
+
+    private fun prove(
+        snapshot: ProjectSnapshot,
+        source: SourceFile,
+        block: ImportBlock,
+        analyze: (ProjectSnapshot) -> KotlinCompilerDiagnosticsResult?,
+        confirm: ((SemanticFingerprint) -> Unit)? = null,
+    ): PatchPlan {
         val before = when (val result = analyze(snapshot)) {
             null -> return refused(snapshot, "kotlin.organizeImportsEvidenceUnavailable", "Bound K2 evidence is unavailable")
             is KotlinCompilerDiagnosticsResult.Available -> result
@@ -103,14 +134,6 @@ class KotlinOrganizeImportsPlanner(
         if (before.symbols == null || before.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return refused(
             snapshot, "kotlin.organizeImportsBaselineIncomplete",
             "Kotlin organize imports requires complete error-free K2 declaration and usage evidence", before.diagnostics,
-        )
-        val block = importBlock(source) ?: return refused(
-            snapshot, "kotlin.organizeImportsShapeUnsupported",
-            "Kotlin organize imports requires one uncommented bounded import block",
-        )
-        if (block.imports.size > MAX_IMPORTS) return refused(
-            snapshot, "kotlin.organizeImportsLimit",
-            "Kotlin organize imports accepts at most $MAX_IMPORTS directives",
         )
         val style = when (val result = projectStyle(snapshot, source)) {
             is StyleResult.Available -> result.style
@@ -373,36 +396,35 @@ class KotlinOrganizeImportsPlanner(
     }
 
     private fun importBlock(source: SourceFile): ImportBlock? {
-        val packageMatch = Regex("(?m)^[ \\t]*package\\s+[A-Za-z_][A-Za-z0-9_.]*[ \\t]*$").find(source.content)
-            ?: return null
-        val matches = IMPORT_REGEX.findAll(source.content).toList()
-        if (matches.isEmpty()) return null
-        val lines = source.content.lineSequence().toList()
-        if (lines.any { it.trimStart().startsWith("import ") && !IMPORT_LINE.matches(it) }) return null
-        val aliases = matches.mapNotNull { it.groups[3]?.value }
-        if (aliases.size != aliases.distinct().size || matches.any {
-                it.groups[2]!!.value.endsWith(".*") && it.groups[3] != null
-            }) return null
-        val imports = matches.map { match ->
-            val start = match.range.first
-            val line = TextEdits.positionForOffset(source.content, start).line
-            val identity = match.groups[2]!!.value
-            ImportLine(
-                match.groups[1]!!.value, identity, identity.endsWith(".*"), match.groups[3] != null,
-                line, start, match.range.last + 1,
-            )
+        val content = source.content
+        val firstToken = KotlinFileHeader.contentOffset(content) ?: return null
+        val firstLine = TextEdits.positionForOffset(content, firstToken).line
+        val lines = content.lineSequence().toList()
+        val header = lines.getOrNull(firstLine) ?: return null
+        // A directive must start on its own physical line, after any header comments.
+        val headerOffset = TextEdits.offsetOf(content, SourcePosition(firstLine, 0))
+        if (content.substring(headerOffset, firstToken).any { it != ' ' && it != '\t' }) return null
+        val firstImportLine = if (PACKAGE_LINE.matches(header)) firstLine + 1 else firstLine
+        val imports = mutableListOf<ImportLine>()
+        val aliases = hashSetOf<String>()
+        for (line in firstImportLine until lines.size) {
+            val text = lines[line]
+            if (text.isBlank()) continue
+            val match = IMPORT_LINE.matchEntire(text)
+            if (match == null) {
+                val token = text.trimStart()
+                if (token.startsWith("//") || token.startsWith("/*") ||
+                    token == "import" || token.startsWith("import ") || token.startsWith("import\t")) return null
+                break
+            }
+            val identity = match.groupValues[1]
+            val alias = match.groups[2]?.value
+            val star = identity.endsWith(".*")
+            if (alias != null && (star || !aliases.add(alias))) return null
+            val offset = TextEdits.offsetOf(content, SourcePosition(line, 0))
+            imports += ImportLine(text, identity, star, alias != null, offset, offset + text.length)
         }
-        val packageLine = TextEdits.positionForOffset(source.content, packageMatch.range.first).line
-        if (imports.first().line <= packageLine ||
-            lines.subList(packageLine + 1, imports.first().line).any { it.isNotBlank() }) return null
-        val importsByLine = imports.associateBy(ImportLine::line)
-        if ((imports.first().line..imports.last().line).any { line ->
-                lines[line].isNotBlank() && line !in importsByLine
-            }) return null
-        val previous = lines.getOrNull(imports.first().line - 1)?.trimStart().orEmpty()
-        val nextNonBlank = lines.drop(imports.last().line + 1).firstOrNull { it.isNotBlank() }
-        if (previous.startsWith("//") || previous.startsWith("/*") ||
-            nextNonBlank?.trimStart()?.let { it.startsWith("//") || it.startsWith("/*") } == true) return null
+        if (imports.isEmpty()) return null
         return ImportBlock(imports, imports.first().startOffset, imports.last().endOffset)
     }
 
@@ -437,7 +459,6 @@ class KotlinOrganizeImportsPlanner(
         val identity: String,
         val star: Boolean,
         val alias: Boolean,
-        val line: Int,
         val startOffset: Int,
         val endOffset: Int,
     )
@@ -488,13 +509,115 @@ class KotlinOrganizeImportsPlanner(
         private val STYLE_FILES = setOf(".editorconfig", "gradle.properties")
         private val SUPPORTED_KOTLIN_SECTIONS = setOf("*.kt", "**.kt", "*.{kt,kts}")
         private val PACKAGE_LAYOUT = Regex("[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*\\.\\*\\*")
-        private val IMPORT_REGEX = Regex(
-            "(?m)^([ \\t]*import\\s+([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)+(?:\\.\\*)?)" +
-                "(?:\\s+as\\s+([A-Za-z_][A-Za-z0-9_]*))?[ \\t]*)$",
-        )
+        private val PACKAGE_LINE = Regex("[ \\t]*package[ \\t]+[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*[ \\t]*")
         private val IMPORT_LINE = Regex(
-            "[ \\t]*import\\s+[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)+(?:\\.\\*)?" +
-                "(?:\\s+as\\s+[A-Za-z_][A-Za-z0-9_]*)?[ \\t]*",
+            "[ \\t]*import[ \\t]+([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)+(?:\\.\\*)?)" +
+                "(?:[ \\t]+as[ \\t]+([A-Za-z_][A-Za-z0-9_]*))?[ \\t]*",
         )
+    }
+}
+
+object KotlinFileHeader {
+    private fun skipComments(text: String, start: Int): Int? {
+        var offset = start
+        while (offset < text.length) {
+            when {
+                text[offset] in " \t\r\n" -> offset++
+                text.startsWith("//", offset) -> {
+                    offset = text.indexOf('\n', offset + 2).takeIf { it >= 0 } ?: return null
+                }
+                text.startsWith("/*", offset) -> {
+                    offset += 2
+                    var depth = 1
+                    while (depth > 0) {
+                        if (offset >= text.length) return null
+                        when {
+                            text.startsWith("/*", offset) -> {
+                                depth++
+                                offset += 2
+                            }
+                            text.startsWith("*/", offset) -> {
+                                depth--
+                                offset += 2
+                            }
+                            else -> offset++
+                        }
+                    }
+                }
+                else -> return offset
+            }
+        }
+        return null
+    }
+
+    private val annotationName = Regex("[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*")
+
+    /** Offset of the first token after comments and supported file annotations. */
+    fun contentOffset(text: String): Int? {
+        var offset = 0
+        while (true) {
+            offset = skipComments(text, offset) ?: return null
+            if (!text.startsWith("@file", offset)) return offset
+            val colon = horizontalWhitespaceEnd(text, offset + 5)
+            if (text.getOrNull(colon) != ':') return offset
+            val annotation = horizontalWhitespaceEnd(text, colon + 1)
+            val end = if (text.getOrNull(annotation) == '[') {
+                argumentsEnd(text, annotation) ?: return null
+            } else {
+                val name = annotationName.matchAt(text, annotation) ?: return null
+                val afterName = horizontalWhitespaceEnd(text, name.range.last + 1)
+                if (text.getOrNull(afterName) == '(') argumentsEnd(text, afterName) ?: return null else afterName
+            }
+            offset = horizontalWhitespaceEnd(text, end)
+            if (text.getOrNull(offset) == '\r') offset++
+            if (text.getOrNull(offset) != '\n' && !text.startsWith("//", offset)) return null
+        }
+    }
+
+    private fun horizontalWhitespaceEnd(text: String, from: Int): Int {
+        var offset = from
+        while (text.getOrNull(offset) == ' ' || text.getOrNull(offset) == '\t') offset++
+        return offset
+    }
+
+    private fun argumentsEnd(text: String, from: Int): Int? {
+        val closing = ArrayDeque<Char>()
+        var offset = from
+        while (offset < text.length) {
+            if (text.startsWith("//", offset) || text.startsWith("/*", offset)) {
+                offset = skipComments(text, offset) ?: return null
+                continue
+            }
+            when (val ch = text[offset++]) {
+                '(' -> closing.addLast(')')
+                '[' -> closing.addLast(']')
+                ')', ']' -> {
+                    if (closing.removeLastOrNull() != ch) return null
+                    if (closing.isEmpty()) return offset
+                }
+                '"', '\'' -> offset = literalEnd(text, offset - 1, ch) ?: return null
+                '{', '}', '`' -> return null
+            }
+        }
+        return null
+    }
+
+    private fun literalEnd(text: String, start: Int, quote: Char): Int? {
+        if (text.startsWith("\"\"\"", start)) {
+            val end = text.indexOf("\"\"\"", start + 3)
+            return (end + 3).takeIf { end >= 0 && !text.substring(start + 3, end).contains("\${") }
+        }
+        var escaped = false
+        for (offset in start + 1 until text.length) {
+            val ch = text[offset]
+            if (ch == '\r' || ch == '\n') return null
+            when {
+                escaped -> escaped = false
+                ch == quote -> return offset + 1
+                ch == '\\' -> escaped = true
+                quote == '"' && ch == '$' && text.getOrNull(offset + 1) == '{' -> return null
+            }
+        }
+        return null
     }
 }

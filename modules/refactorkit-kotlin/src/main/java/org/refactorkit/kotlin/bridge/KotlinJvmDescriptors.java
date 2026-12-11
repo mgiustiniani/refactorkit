@@ -21,6 +21,7 @@ import org.jetbrains.kotlin.fir.types.ConeKotlinType;
 import org.jetbrains.kotlin.fir.types.ConeNullability;
 import org.jetbrains.kotlin.fir.types.FirResolvedTypeRef;
 import org.jetbrains.kotlin.fir.types.FirTypeRef;
+import org.jetbrains.kotlin.fir.types.FunctionalTypeUtilsKt;
 import org.jetbrains.kotlin.load.kotlin.TypeMappingMode;
 import org.jetbrains.org.objectweb.asm.Type;
 
@@ -71,18 +72,19 @@ final class KotlinJvmDescriptors {
         List<FirValueParameter> parameters = function.getValueParameters();
         boolean constructor = "<init>".equals(name);
         ConeKotlinType result = constructor ? null : resolvedType(function.getReturnTypeRef());
-        if (!requiresBackendMapping(result) && parameters.stream().noneMatch(
-            parameter -> requiresBackendMapping(resolvedType(parameter.getReturnTypeRef())))) return signature;
+        FirSession session = function.getModuleData().getSession();
+        if (!requiresBackendMapping(result, session) && parameters.stream().noneMatch(
+            parameter -> requiresBackendMapping(resolvedType(parameter.getReturnTypeRef()), session))) return signature;
 
         Type existing = Type.getMethodType(signature.substring(name.length()));
         Type[] arguments = existing.getArgumentTypes();
         if (arguments.length != parameters.size()) return null;
-        FirJvmTypeMapper mapper = new FirJvmTypeMapper(function.getModuleData().getSession());
+        FirJvmTypeMapper mapper = new FirJvmTypeMapper(session);
         for (int index = 0; index < arguments.length; index++) {
             ConeKotlinType type = resolvedType(parameters.get(index).getReturnTypeRef());
-            if (requiresBackendMapping(type)) arguments[index] = map(type, mapper);
+            if (requiresBackendMapping(type, session)) arguments[index] = map(type, mapper);
         }
-        Type returnType = requiresBackendMapping(result) ? map(result, mapper) : existing.getReturnType();
+        Type returnType = requiresBackendMapping(result, session) ? map(result, mapper) : existing.getReturnType();
         return name + Type.getMethodDescriptor(returnType, arguments);
     }
 
@@ -107,15 +109,17 @@ final class KotlinJvmDescriptors {
     static String type(FirTypeRef ref, FirSession session) {
         ConeKotlinType type = resolvedType(ref);
         if (type == null) return null;
-        if (requiresBackendMapping(type)) return map(type, new FirJvmTypeMapper(session)).getDescriptor();
+        if (requiresBackendMapping(type, session)) return map(type, new FirJvmTypeMapper(session)).getDescriptor();
         String descriptor = SignatureUtilsKt.computeJvmDescriptorRepresentation(type, RESOLVE);
         return descriptor == null ? null : descriptor.replace('.', '$');
     }
 
-    private static boolean requiresBackendMapping(ConeKotlinType type) {
+    private static boolean requiresBackendMapping(ConeKotlinType type, FirSession session) {
         if (!(type instanceof ConeClassLikeType)) return false;
         String name = ((ConeClassLikeType) type).getLookupTag().getClassId().asSingleFqName().asString();
-        return name.equals("kotlin.Array")
+        // The JVM backend lowers suspend function values to runtime function interfaces.
+        return FunctionalTypeUtilsKt.isSuspendOrKSuspendFunctionType(type, session)
+            || name.equals("kotlin.Array")
             || (type.getNullability() == ConeNullability.NULLABLE && NULLABLE_BOXED_TYPES.contains(name));
     }
 

@@ -168,6 +168,10 @@ internal object KotlinTestSourceReads {
         val tests = testSnapshot.files.filter { it.languageId == "kotlin" && kotlinRoots.any(it.path::startsWith) }
         val javaMain = saved.files.filter { it.languageId == "java" && mainRoots.any(it.path::startsWith) }
         val javaTests = saved.files.filter { it.languageId == "java" && javaTest.sourceRoots.any(it.path::startsWith) }
+        if (localJavaNavigation?.expressionType == true && javaTests.isEmpty()) {
+            return MixedKotlinReadResult.Refused("kotlin.testDraftScopeUnavailable",
+                "The calling Kotlin TEST has no Java sources in its owning TEST")
+        }
         if (localJavaNavigation != null && javaTests.isEmpty()) {
             return MixedKotlinReadResult.Refused("kotlin.testLocalJavaMethodNotApplicable", "The owning TEST has no Java sources")
         }
@@ -355,7 +359,10 @@ internal object KotlinTestSourceReads {
                 }
                 if (cancellation.isCancellationRequested()) return cancelled()
                 if (!outputsCurrent() || !current(image.fingerprints)) return unavailable("MAIN class evidence changed during analysis")
-                return proof ?: if (mixedCompilerRead) {
+                return proof ?: if (localJavaNavigation?.expressionType == true) {
+                    MixedKotlinReadResult.Refused("kotlin.expressionTypeDefinitionUnavailable",
+                        "The Java and Kotlin TEST sources could not be verified together")
+                } else if (mixedCompilerRead) {
                     when {
                         classfileConsumer != null -> MixedKotlinReadResult.Refused("kotlin.testTargetMixedCompilationUnavailable",
                             "The saved Java and Kotlin TEST compiler inputs could not be verified")

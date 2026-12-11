@@ -272,39 +272,46 @@ class PatchEngine(
                     )
                 } else applied
             } else {
-                val gateValidation = validateAuthoritativeDiagnosticsGate(
-                    currentSnapshot,
-                    normalizedPlan,
-                    diagnosticsGate.id,
-                    authoritativeProvider,
-                )
-                if (gateValidation.diagnostics.isNotEmpty()) {
-                    return@withWorkspaceLock ApplyResult.Refused(gateValidation.diagnostics)
+                val scope = try {
+                    authoritativeProvider.openEvaluationScope()
+                } catch (error: Exception) {
+                    return@withWorkspaceLock ApplyResult.Refused(listOf(authoritativeUnavailable(diagnosticsGate.id, "setup", error)))
                 }
-                val approval = ApprovalRecord(
-                    kind = if (normalizedPlan.requiresUserApproval) ApprovalKind.EXPLICIT_APPLY else ApprovalKind.NOT_REQUIRED,
-                    surface = authorization.surface,
-                    actor = authorization.actor,
-                    recordedAt = java.time.Instant.now(),
-                )
-                val stagedEvaluation = requireNotNull(gateValidation.stagedEvaluation)
-                val applied = applyPrepared(
-                    normalizedPlan,
-                    currentSnapshot,
-                    approval,
-                    requireNotNull(gateValidation.stagedWorkspaceEdit),
-                    stagedEvaluation.snapshot.hash,
-                    stagedEvaluation.rollbackEmptyDirectories,
-                    stagedEvaluation.sourceDirectoryToRetire,
-                )
-                if (applied is ApplyResult.Applied) {
-                    validatePostApplyAuthoritativeDiagnostics(
+                scope.use { evaluation ->
+                    val gateValidation = validateAuthoritativeDiagnosticsGate(
                         currentSnapshot,
-                        applied.transaction,
-                        gateValidation,
+                        normalizedPlan,
                         diagnosticsGate.id,
+                        evaluation.evaluator,
                     )
-                } else applied
+                    if (gateValidation.diagnostics.isNotEmpty()) {
+                        return@use ApplyResult.Refused(gateValidation.diagnostics)
+                    }
+                    val approval = ApprovalRecord(
+                        kind = if (normalizedPlan.requiresUserApproval) ApprovalKind.EXPLICIT_APPLY else ApprovalKind.NOT_REQUIRED,
+                        surface = authorization.surface,
+                        actor = authorization.actor,
+                        recordedAt = java.time.Instant.now(),
+                    )
+                    val stagedEvaluation = requireNotNull(gateValidation.stagedEvaluation)
+                    val applied = applyPrepared(
+                        normalizedPlan,
+                        currentSnapshot,
+                        approval,
+                        requireNotNull(gateValidation.stagedWorkspaceEdit),
+                        stagedEvaluation.snapshot.hash,
+                        stagedEvaluation.rollbackEmptyDirectories,
+                        stagedEvaluation.sourceDirectoryToRetire,
+                    )
+                    if (applied is ApplyResult.Applied) {
+                        validatePostApplyAuthoritativeDiagnostics(
+                            currentSnapshot,
+                            applied.transaction,
+                            gateValidation,
+                            diagnosticsGate.id,
+                        )
+                    } else applied
+                }
             }
         }
     }

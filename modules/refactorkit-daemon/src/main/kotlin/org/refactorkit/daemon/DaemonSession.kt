@@ -84,6 +84,9 @@ import org.refactorkit.core.TransactionLog
 import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.java.JavaBoundContext
+import org.refactorkit.java.JavaDependencySourceResult
+import org.refactorkit.java.JavaPlatformSourceOperation
+import org.refactorkit.java.JavaPlatformSourceResult
 import org.refactorkit.java.JavaBoundReadResult
 import org.refactorkit.jvm.KotlinUpstreamDefinition
 import org.refactorkit.jvm.KotlinUpstreamDefinitionOrigin
@@ -94,6 +97,7 @@ import org.refactorkit.jvm.KotlinSavedJavaPropertyDefinition
 import org.refactorkit.jvm.KotlinSavedJavaRenameDefinitionService
 import org.refactorkit.jvm.KotlinPublicJvmAccessorRole
 import org.refactorkit.jvm.KotlinSavedJavaPropertyDefinitionService
+import org.refactorkit.jvm.KotlinDependencySource
 import org.refactorkit.jvm.MixedKotlinReadResult
 import org.refactorkit.jvm.MixedKotlinReadService
 import org.refactorkit.jvm.KotlinSavedTestSource
@@ -145,8 +149,10 @@ import org.refactorkit.kotlin.KotlinCompilerSymbolsResult
 import org.refactorkit.kotlin.KotlinJvmBuildModelIntegration
 import org.refactorkit.kotlin.KotlinLanguageAdapter
 import org.refactorkit.kotlin.KotlinCompilerSavedNavigation
+import org.refactorkit.core.owningBuildSourceRoots
 import org.refactorkit.kotlin.KotlinCompilerCursorProbe
 import org.refactorkit.kotlin.KotlinCompilerPropertyAccess
+import org.refactorkit.kotlin.KotlinInferredTypeHint
 import org.refactorkit.kotlin.KotlinStandaloneScriptQuery
 import org.refactorkit.kotlin.KotlinExtractMethodPlanner
 import org.refactorkit.kotlin.KotlinInlineMethodPlanner
@@ -157,6 +163,7 @@ import org.refactorkit.jvm.KotlinJavaPublicTypeRenamePlanner
 import org.refactorkit.jvm.KotlinJvmChangeSignaturePlanner
 import org.refactorkit.jvm.KotlinJvmMoveDeclarationPlanner
 import org.refactorkit.jvm.KotlinManagedDeclarationRenamePlanner
+import org.refactorkit.jvm.KotlinWorkspaceSymbols
 import org.refactorkit.kotlin.KotlinSemanticToolchain
 import org.refactorkit.kotlin.KotlinToolchainDiscoverer
 import org.refactorkit.kotlin.KotlinToolchainDiscovery
@@ -294,7 +301,8 @@ class DaemonSession(
         "kotlin.semantic.stop" -> kotlinSemanticStop()
         "kotlin.diagnostics" -> kotlinDiagnostics(params, cancellation)
         KotlinStandaloneScriptQuery.METHOD -> kotlinScriptQuery(params ?: missing("params"), cancellation)
-        "kotlin.symbols" -> kotlinSymbols(params)
+        "kotlin.symbols" -> kotlinSymbols(params, cancellation)
+        "kotlin.entryPoints" -> kotlinWorkspaceSymbols(params ?: missing("params"), cancellation, entryPoints = true)
         KotlinSavedReorderParameters.PARAMETERS_METHOD -> kotlinSavedSelection(
             params ?: missing("params"), KotlinSavedReorderParameters.OPERATION, "kotlinChangeSignaturePosition",
             cancellation, parametersOnly = true,
@@ -690,8 +698,11 @@ class DaemonSession(
             return mixedKotlinNavigation(p, cancellation)
         }
         if ("javaContext" in p) {
+            if (p.string("languageId") == "kotlin" && p.string("kind") == "typeDefinition") {
+                return kotlinExpressionTypeDefinition(p, cancellation)
+            }
             if (p.string("languageId") == "kotlin" &&
-                p.string("kind") in setOf("completion", "hover", "signatureHelp", "quickFix", "diagnostics", "definition", "references", "format") &&
+                p.string("kind") in setOf("completion", "hover", "signatureHelp", "quickFix", "diagnostics", "documentSymbols", "definition", "references", "format", "organizeImports") &&
                 (p["sourceAuthority"] as? JsonObject)?.string("kind") == "immutable-editor-overlay"
             ) return kotlinDraftAssistQuery(p, cancellation)
             return if (p.string("languageId") == "kotlin" && p.string("kind") in setOf("definition", "references")) {
@@ -1136,6 +1147,8 @@ class DaemonSession(
             return javaEditorOverlayQuery(params, cancellation, requestId, kind, index, root)
         }
         val includeKotlinCallers = kind == "references" && includesSameModuleKotlinCallers(params)
+        val includeDownstreamKotlinFunctionReferences = kind == "references" &&
+            javaKotlinToolchainOptIn(params, "includeDownstreamKotlinFunctionReferences")
         val includeTestNavigation = kind in setOf("definition", "references") &&
             javaKotlinToolchainOptIn(params, "includeSameModuleKotlinTestNavigation")
         val includeNamedFunction = kind in setOf("definition", "references") && javaKotlinToolchainOptIn(params, "includeSameModuleKotlinNamedFunction")
@@ -1156,7 +1169,7 @@ class DaemonSession(
                         projected.diagnostic.code ?: "java.context.analysisUnavailable", projected.diagnostic.message).jsonObject
                 }
             }
-            val result = intelligenceQuery(JsonObject(params - "javaContext" - "kotlinDefinitionToolchain" - "includeSameModuleKotlinTestNavigation" - "includeTransitiveKotlinFunction" - "includeSameModuleKotlinNamedFunction" - "includeDownstreamKotlinFunction" - "includeDownstreamKotlinType" - "includeLocalKotlinType" - "includeLocalKotlinFunction" - "includeLocalKotlinProperty" - "includeLocalKotlinOverloadFunction"),
+            val result = intelligenceQuery(JsonObject(params - "javaContext" - "kotlinDefinitionToolchain" - "includeSameModuleKotlinTestNavigation" - "includeTransitiveKotlinFunction" - "includeDownstreamKotlinNamedFunction" - "includeSameModuleKotlinNamedFunction" - "includeDownstreamKotlinFunction" - "includeDownstreamKotlinType" - "includeLocalKotlinType" - "includeLocalKotlinFunction" - "includeLocalKotlinProperty" - "includeLocalKotlinOverloadFunction" - "includeDownstreamKotlinFunctionReferences" - "includeDownstreamKotlinFunctionAliases" - "includeDownstreamKotlinCallableReferences" - "includeDownstreamJavaMethodReferences"),
                 cancellation, context.snapshot, context.adapter).jsonObject
             val unresolvedKotlin = (result["error"] as? JsonObject)?.string("code") == "java.definitionKotlinSourceUnqualified"
             val emptyDefinition = result.string("status") == "ready" && (result["locations"] as? JsonArray)?.isEmpty() == true
@@ -1190,7 +1203,10 @@ class DaemonSession(
                     includeLocalProperty = includeLocalProperty, includeLocalOverload = includeLocalOverload)
                     ?: result
             } else if (kind == "references" && "kotlinDefinitionToolchain" in params && result.string("status") == "ready") {
-                javaSavedJvmReferences(params, context, requestId, index, result, cancellation, includeKotlinCallers, includeNamedFunction) ?: result
+                javaSavedJvmReferences(params, context, requestId, index, result, cancellation, includeKotlinCallers, includeNamedFunction)
+                    ?: if (includeDownstreamKotlinFunctionReferences) {
+                        javaDownstreamKotlinFunctionReferences(params, context, requestId, index, result, cancellation) ?: result
+                    } else result
             } else result
         }
         return when (result) {
@@ -1245,6 +1261,53 @@ class DaemonSession(
         return savedJvmStaticReferencesResponse(requestId, index, ordinary, companion, includeDeclaration, limit)
     }
 
+    private fun javaDownstreamKotlinFunctionReferences(
+        params: JsonObject,
+        context: JavaBoundContext,
+        requestId: String,
+        index: WorkspaceIndex,
+        ordinary: JsonObject,
+        cancellation: SemanticCancellationToken,
+    ): JsonObject? {
+        val path = protocolRelativePath(requireNotNull(params.string("path")))
+        val position = params.getValue("position").jsonObject
+        val point = SourcePosition(requireNotNull(position.string("line")).toInt(),
+            requireNotNull(position.string("character")).toInt())
+        val cursor = SourceLocation(path, SourceRange(point, point))
+        val toolchain = javaKotlinDefinitionToolchain(params, context.snapshot.workspace.root)
+        val proof = KotlinSavedJavaRenameDefinitionService.downstreamFunctionReferences(
+            context, cursor, toolchain, cancellation,
+            includeAliases = params["includeDownstreamKotlinFunctionAliases"] == JsonPrimitive(true),
+            includeCallableReferences = params["includeDownstreamKotlinCallableReferences"] == JsonPrimitive(true),
+            includeJavaMethodReferences = params["includeDownstreamJavaMethodReferences"] == JsonPrimitive(true),
+        ) ?: return null
+        return downstreamKotlinFunctionReferencesResponse(
+            requestId, index, ordinary, proof,
+            params.string("includeDeclaration")?.toBooleanStrictOrNull() ?: true,
+            params.string("limit")?.toIntOrNull() ?: ProtocolLimits.MAX_REFERENCE_RESULTS,
+        )
+    }
+
+    private fun downstreamKotlinFunctionReferencesResponse(
+        requestId: String,
+        index: WorkspaceIndex,
+        ordinary: JsonObject,
+        proof: KotlinSavedJavaRenameDefinitionService.References,
+        includeDeclaration: Boolean,
+        limit: Int,
+        overlay: ImmutableEditorOverlay? = null,
+    ): JsonObject {
+        val metadata = JsonObject(ordinary + buildJsonObject {
+            put("provenanceHash", proof.provenanceHash)
+            put("downstreamMainKotlinFunctionAnalyzed", true)
+            put("functionDeclarationKind", "top-level")
+            put("jvmIdentity", kotlinJvmIdentityJson(proof.identity))
+            put("downstreamMainScopes", kotlinGraphScopesToJson(proof.scopes))
+        })
+        return savedCrossLanguageReferencesResponse(requestId, index, metadata, proof.declaration, proof.uses,
+            includeDeclaration, limit, overlay, proof.sourceNames)
+    }
+
     private fun savedJvmStaticReferencesResponse(
         requestId: String,
         index: WorkspaceIndex,
@@ -1295,6 +1358,7 @@ class DaemonSession(
         includeDeclaration: Boolean,
         limit: Int,
         overlay: ImmutableEditorOverlay?,
+        sourceNames: Map<SourceLocation, String> = emptyMap(),
     ): JsonObject {
         val all = (references + listOfNotNull(declaration.takeIf { includeDeclaration })).distinct()
             .sortedWith(compareBy({ ProtocolPath.serialize(it.path) }, { it.range.start }, { it.range.end }))
@@ -1312,7 +1376,10 @@ class DaemonSession(
             put("completeness", "partial")
             put("complete", false)
             put("total", all.size); put("returned", returned.size); put("truncated", returned.size < all.size)
-            put("references", JsonArray(returned.map(::intelligenceLocationToJson)))
+            put("references", JsonArray(returned.map { location ->
+                val encoded = intelligenceLocationToJson(location)
+                sourceNames[location]?.let { JsonObject(encoded + ("sourceName" to JsonPrimitive(it))) } ?: encoded
+            }))
             put("referenceContentSha256", JsonObject(digests))
         })
     }
@@ -1441,12 +1508,15 @@ class DaemonSession(
                 })
             })
         }
-        if (javaKotlinToolchainOptIn(params, "includeTransitiveKotlinFunction")) {
-            when (val resolved = KotlinSavedJavaRenameDefinitionService.resolveTransitiveFunction(context, cursor, request, cancellation)) {
+        val includeDownstreamNamedFunction = javaKotlinToolchainOptIn(params, "includeDownstreamKotlinNamedFunction")
+        if (javaKotlinToolchainOptIn(params, "includeTransitiveKotlinFunction") || includeDownstreamNamedFunction) {
+            when (val resolved = KotlinSavedJavaRenameDefinitionService.resolveTransitiveFunction(context, cursor, request, cancellation,
+                includeJavaMethodReferences = javaKotlinToolchainOptIn(params, "includeDownstreamJavaMethodReferences"),
+                includeNamedFunctions = includeDownstreamNamedFunction)) {
                 is KotlinUpstreamDefinition.Available -> {
                     val destination = index.sources.singleOrNull { it.path.normalize() == resolved.location.path.normalize() }
                         ?: return null
-                    val evidence = listOf(context.view.contextHash, resolved.location, resolved.identity, destination.contentSha256)
+                    val evidence = (listOf(context.view.contextHash, resolved.location, resolved.identity, destination.contentSha256) + listOfNotNull(resolved.kotlinSourceName))
                         .joinToString("\u0000").toByteArray(Charsets.UTF_8)
                     val provenance = java.security.MessageDigest.getInstance("SHA-256").digest(evidence)
                         .joinToString("") { "%02x".format(it) }
@@ -1454,9 +1524,10 @@ class DaemonSession(
                         JavaJdtDefinitionProjection.Available(resolved.location, emptyList(), provenance),
                         context.adapter).jsonObject
                     return JsonObject(response + buildJsonObject {
-                        put("transitiveKotlinFunctionDefinition", true)
+                        put(if (resolved.javaMethodReference) "upstreamKotlinMethodReferenceDefinition" else "transitiveKotlinFunctionDefinition", true)
                         put("definitionOrigin", resolved.origin.protocolId)
                         put("jvmIdentity", kotlinJvmIdentityJson(resolved.identity))
+                        resolved.kotlinSourceName?.let { put("kotlinSourceName", it) }
                         put("definitionContentSha256", buildJsonObject {
                             put(ProtocolPath.serialize(destination.path), destination.contentSha256)
                         })
@@ -1653,6 +1724,9 @@ class DaemonSession(
             javaKotlinToolchainOptIn(params, "includeSameModuleKotlinTestNavigation")
         val includeNamedFunction = kind in setOf("definition", "references") && javaKotlinToolchainOptIn(params, "includeSameModuleKotlinNamedFunction")
         val expectedOverlayHash = if (kotlinToolchain != null) expectedKotlinOverlayHash(params) else null
+        val includeDownstreamMethodReferences = javaKotlinToolchainOptIn(params, "includeDraftDownstreamJavaMethodReferences")
+        val includeMixedDownstreamMethodReferences = javaKotlinToolchainOptIn(params, "includeMixedDraftDownstreamJavaMethodReferences")
+        var downstreamMethodReferences: KotlinSavedJavaRenameDefinitionService.References? = null
         var mixedCapture = false
         var ordinaryReferences: JavaJdtReferencesProjection.Available? = null
         var localJavaMethodReferences: KotlinDraftAssistResult.Ready? = null
@@ -1696,6 +1770,34 @@ class DaemonSession(
                             return@letDefinition JavaJdtDefinitionProjection.Available(target.location, emptyList(), proof.provenanceHash)
                         }
                     }
+                    if (if (mixedCapture) includeMixedDownstreamMethodReferences else includeDownstreamMethodReferences) {
+                        when (val proof = KotlinSavedJavaRenameDefinitionService.resolveTransitiveFunction(
+                            context, cursor, toolchain, cancellation, includeJavaMethodReferences = true, overlay = overlay,
+                        )) {
+                            is KotlinUpstreamDefinition.Available -> {
+                                val destination = index.sources.singleOrNull { it.path == proof.location.path }
+                                    ?: return@letDefinition null
+                                val digest = overlay.authority(destination.path)?.contentSha256 ?: destination.contentSha256
+                                definitionMetadata = buildJsonObject {
+                                    put("upstreamKotlinMethodReferenceDefinition", true)
+                                    put("definitionOrigin", proof.origin.protocolId)
+                                    put("jvmIdentity", kotlinJvmIdentityJson(proof.identity))
+                                    put("definitionContentSha256", buildJsonObject {
+                                        put(ProtocolPath.serialize(destination.path), digest)
+                                    })
+                                }
+                                val evidence = listOf(context.view.contextHash, overlay.overlayHash, proof.identity,
+                                    cursor, digest).joinToString("\u0000").toByteArray(Charsets.UTF_8)
+                                val provenance = java.security.MessageDigest.getInstance("SHA-256").digest(evidence)
+                                    .joinToString("") { "%02x".format(it) }
+                                return@letDefinition JavaJdtDefinitionProjection.Available(proof.location, emptyList(), provenance)
+                            }
+                            is KotlinUpstreamDefinition.Refused -> throw org.refactorkit.java.JavaContextAuthorityException(
+                                proof.code, proof.message,
+                            )
+                            else -> Unit
+                        }
+                    }
                     val companion = if (mixedCapture || includeNamedFunction) {
                         val proof = KotlinSavedJavaJvmStaticDefinitionService.javaMixedDraftDefinition(
                             context, overlay, cursor, toolchain, cancellation, includeNamedFunction,
@@ -1731,6 +1833,15 @@ class DaemonSession(
                             localJavaMethodReferences = proof
                             return@letReferences
                         }
+                    }
+                    if (if (mixedCapture) includeMixedDownstreamMethodReferences else includeDownstreamMethodReferences) {
+                        downstreamMethodReferences = KotlinSavedJavaRenameDefinitionService.downstreamFunctionReferences(
+                            context, cursor, toolchain, cancellation,
+                            includeAliases = params["includeDownstreamKotlinFunctionAliases"] == JsonPrimitive(true),
+                            includeCallableReferences = params["includeDownstreamKotlinCallableReferences"] == JsonPrimitive(true),
+                            includeJavaMethodReferences = true, overlay = overlay,
+                        )
+                        if (downstreamMethodReferences != null) return@letReferences
                     }
                     val proof = if (mixedCapture || includeSameModuleKotlinCallers || includeNamedFunction) {
                         val attested = KotlinSavedJavaJvmStaticDefinitionService.javaMixedDraftReferences(
@@ -1797,7 +1908,11 @@ class DaemonSession(
                         put("selection",org.refactorkit.java.JavaEditorMutationSelectionWire.render(payload.value))
                     }
                 }
-                val qualified = companionReferences?.let { proof ->
+                val qualified = downstreamMethodReferences?.let { proof ->
+                    downstreamKotlinFunctionReferencesResponse(
+                        requestId, index, response, proof, includeDeclaration, limit, result.overlay,
+                    )
+                } ?: companionReferences?.let { proof ->
                     val metadata = if (mixedCapture) JsonObject(response + ("sameModuleMixedDraftCallersAnalyzed" to JsonPrimitive(true)))
                         else response
                     savedJvmStaticReferencesResponse(requestId, index, metadata, proof, includeDeclaration, limit, result.overlay)
@@ -2063,11 +2178,27 @@ class DaemonSession(
         val root = workspaceRoot ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
         val path = protocolRelativePath(params.string("path") ?: missing("path"))
         val diagnostics = kind == "diagnostics"
-        val format = kind == "format"
-        if (format && (generation == null || params["position"] != null)) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Kotlin draft formatting requires the index generation and no cursor")
+        val outline = kind == "documentSymbols"
+        val parameterHints = params["includeParameterHints"] == JsonPrimitive(true)
+        if ("includeParameterHints" in params && (!outline ||
+                params["includeParameterHints"] !in listOf(JsonPrimitive(true), JsonPrimitive(false)))) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "includeParameterHints requires a Kotlin outline query and a boolean")
         }
-        val point = if (!diagnostics && !format) {
+        val hintLines = lineRange(params, "parameterHintLines", outline && parameterHints)
+        val outlineReferences = params["includeReferences"] == JsonPrimitive(true)
+        if ("includeReferences" in params && (!outline || params["includeReferences"] !in listOf(JsonPrimitive(true), JsonPrimitive(false)))) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "includeReferences requires a Kotlin outline query and a boolean")
+        }
+        if (outline && (generation == null || params["position"] != null)) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Kotlin draft outline requires the index generation and no cursor")
+        }
+        val format = kind == "format"
+        val formatLines = lineRange(params, "formatLines", format)
+        val organizeImports = kind == "organizeImports"
+        if ((format || organizeImports) && (generation == null || params["position"] != null)) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Kotlin draft $kind requires the index generation and no cursor")
+        }
+        val point = if (!diagnostics && !outline && !format && !organizeImports) {
             val position = params["position"] as? JsonObject ?: missing("position")
             val line = position.string("line")?.toIntOrNull() ?: missing("position.line")
             val character = position.string("character")?.toIntOrNull() ?: missing("position.character")
@@ -2088,7 +2219,7 @@ class DaemonSession(
             "quickFix" -> KotlinDraftAssistKind.ADD_MISSING_IMPORT
             "definition" -> KotlinDraftAssistKind.DEFINITION
             "references" -> KotlinDraftAssistKind.REFERENCES
-            "diagnostics", "format" -> null
+            "diagnostics", "documentSymbols", "format", "organizeImports" -> null
             else -> error("Unexpected Kotlin draft query")
         }
         val includeDeclaration = if (operation == KotlinDraftAssistKind.REFERENCES) {
@@ -2101,17 +2232,17 @@ class DaemonSession(
         val callAssistance = operation == KotlinDraftAssistKind.COMPLETION || operation == KotlinDraftAssistKind.HOVER ||
             operation == KotlinDraftAssistKind.SIGNATURE_HELP
         val quickFix = operation == KotlinDraftAssistKind.ADD_MISSING_IMPORT
-        val mixedCompilerOperation = diagnostics || callAssistance || quickFix
+        val mixedCompilerOperation = diagnostics || callAssistance || quickFix || organizeImports
         val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
             val captured = intelligenceOverlayDocuments(params.getValue("sourceAuthority").jsonObject)
             val documents = captured.mapTo(mutableSetOf()) { it.path }
-            val admitsJavaCapture = mixedCompilerOperation ||
+            val admitsJavaCapture = mixedCompilerOperation || outline ||
                 operation == KotlinDraftAssistKind.REFERENCES || operation == KotlinDraftAssistKind.DEFINITION
             val mixedCapture = admitsJavaCapture &&
                 context.snapshot.files.any { source -> source.languageId == "java" && source.path in documents }
             val overlay = createIntelligenceOverlay(context.snapshot, captured, if (mixedCapture) null else "kotlin")
             if (mixedCompilerOperation && mixedCapture && generation == null) missing("expectedIndexGeneration")
-            val verifyDocument = diagnostics || (mixedCapture && callAssistance) || quickFix || format || operation == KotlinDraftAssistKind.DEFINITION ||
+            val verifyDocument = diagnostics || outline || (mixedCapture && callAssistance) || quickFix || format || organizeImports || operation == KotlinDraftAssistKind.DEFINITION ||
                 operation == KotlinDraftAssistKind.REFERENCES ||
                 "expectedDocumentVersion" in params || "expectedDocumentSha256" in params
             val stale = verifyDocument && !matchesDraftDocument(params, overlay, path)
@@ -2122,7 +2253,9 @@ class DaemonSession(
                 definitionCursor = point?.takeIf { navigation }?.let { SourceLocation(path, SourceRange(it, it)) },
                 propertyNavigation = navigation,
                 cursorProbe = point?.takeIf { navigation }?.let {
-                    KotlinCompilerCursorProbe(SourceLocation(path, SourceRange(it, it)), objectAliasNavigation = true)
+                    KotlinCompilerCursorProbe(SourceLocation(path, SourceRange(it, it)), objectAliasNavigation = true,
+                        typeAliasDefinition = operation == KotlinDraftAssistKind.DEFINITION,
+                        typeAliasReferences = operation == KotlinDraftAssistKind.REFERENCES)
                 },
             )
             val testLocal = if (!stale && navigation && (expectedOverlayHash == null || expectedOverlayHash == overlay.overlayHash)) {
@@ -2142,20 +2275,46 @@ class DaemonSession(
                 }
                 mixedCapture && operation == KotlinDraftAssistKind.DEFINITION -> {
                     if (generation == null) missing("expectedIndexGeneration")
-                    KotlinDraftAssist.localJavaOverlayDefinition(context, overlay, path, checkNotNull(point), toolchain, cancellation)
+                    val at = checkNotNull(point)
+                    MixedKotlinReadService.analyzeTestKotlinNavigation(
+                        context, overlay, operation, SourceLocation(path, SourceRange(at, at)),
+                        toolchain, cancellation, includeDeclaration, false, limit,
+                    ) ?: KotlinDraftAssist.localJavaOverlayDefinition(context, overlay, path, at, toolchain, cancellation)
                 }
                 mixedCapture && operation == KotlinDraftAssistKind.REFERENCES -> {
                     if (generation == null) missing("expectedIndexGeneration")
                     val cursor = checkNotNull(point)
-                    KotlinDraftAssist.kotlinJavaDraftReferences(context, overlay, SourceLocation(path, SourceRange(cursor, cursor)),
+                    val selection = SourceLocation(path, SourceRange(cursor, cursor))
+                    MixedKotlinReadService.analyzeTestKotlinNavigation(
+                        context, overlay, operation, selection, toolchain, cancellation, includeDeclaration,
+                        params["includePropertyCallableReferences"] == JsonPrimitive(true), limit,
+                    ) ?: (if (params["includeMixedDraftDownstreamKotlinReferences"] == JsonPrimitive(true)) {
+                        KotlinDraftAssist.mainDependencyAssist(
+                            context, overlay, operation, path, cursor, limit, toolchain, cancellation,
+                            documentAuthorityVerified = verifyDocument, includeDeclaration = includeDeclaration,
+                            includeAliases = params["includeDownstreamKotlinFunctionAliases"] == JsonPrimitive(true),
+                            includeCallableReferences = params["includeDownstreamKotlinCallableReferences"] == JsonPrimitive(true),
+                            includeJavaMethodReferences = params["includeDownstreamJavaMethodReferences"] == JsonPrimitive(true),
+                            includeJavaDrafts = true,
+                        )
+                    } else null) ?: KotlinDraftAssist.kotlinJavaDraftReferences(context, overlay, selection,
                         toolchain, cancellation, includeDeclaration, limit,
                         includeNamedFunction = params["includeSameModuleKotlinNamedFunction"] == JsonPrimitive(true))
                 }
+                outline -> KotlinDraftAssist.outline(
+                    overlay, path, limit, context, cancellation, outlineReferences, parameterHints, hintLines,
+                ) { snapshot ->
+                    MixedKotlinReadService.analyzeDocumentOutline(context, snapshot, path, toolchain, cancellation, documents,
+                        includeParameterHints = parameterHints, parameterHintLines = hintLines)
+                }
+                organizeImports -> KotlinSavedOrganizeImports.draft(
+                    context, overlay, path, kotlinAdapter, toolchain, cancellation,
+                )
                 format -> {
                     val jar = params.string("formatterJar") ?: missing("formatterJar")
                     val formatter = runCatching { Path.of(jar) }.getOrNull()
                         ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid Kotlin formatter path")
-                    KotlinSavedFormatDocument.formatDraft(context, overlay, path, formatter, toolchain, cancellation)
+                    KotlinSavedFormatDocument.formatDraft(context, overlay, path, formatter, toolchain, cancellation, formatLines)
                 }
                 operation == null -> {
                     KotlinDraftAssist.diagnostics(overlay, path, limit, context.view.contextHash, cancellation) { snapshot ->
@@ -2175,6 +2334,9 @@ class DaemonSession(
                     val dependency = if (mixedCapture) null else KotlinDraftAssist.mainDependencyAssist(
                         context, overlay, operation, path, checkNotNull(point), limit,
                         toolchain, cancellation, documentAuthorityVerified = verifyDocument, includeDeclaration = includeDeclaration,
+                        includeAliases = params["includeDownstreamKotlinFunctionAliases"] == JsonPrimitive(true),
+                        includeCallableReferences = params["includeDownstreamKotlinCallableReferences"] == JsonPrimitive(true),
+                        includeJavaMethodReferences = params["includeDownstreamJavaMethodReferences"] == JsonPrimitive(true),
                     )
                     val needsWorkspaceAssistance = when {
                         quickFix -> dependency == null ||
@@ -2209,6 +2371,7 @@ class DaemonSession(
                                     KotlinDraftAssistKind.COMPLETION -> KotlinDraftAssist.completionProbe(overlay, path, checkNotNull(point))
                                     else -> null
                                 },
+                                signatureFocus = point.takeIf { operation == KotlinDraftAssistKind.SIGNATURE_HELP || operation == KotlinDraftAssistKind.HOVER },
                                 includeTestJavaSources = callAssistance || quickFix,
                                 useAnalyzer = ::query,
                             ).let { result ->
@@ -2245,7 +2408,7 @@ class DaemonSession(
         val boundOverlay = (diagnostics || callAssistance || quickFix) && generation != null
         val testLocalJavaNavigation = assist.testLocalJavaNavigation
         if (testLocalJavaNavigation && generation == null) missing("expectedIndexGeneration")
-        if (mixedReferences || mixedDefinition || mixedCompilerRead || format || boundOverlay || testLocalJavaNavigation) {
+        if (outline || mixedReferences || mixedDefinition || mixedCompilerRead || format || organizeImports || boundOverlay || testLocalJavaNavigation) {
             val current = workspaceIndex.snapshot()
             if (current?.snapshotHash != expected) return refuse("intelligence.snapshotStale", "Expected Kotlin snapshot is stale")
             if (current.generation != generation) return refuse("intelligence.indexStale", "Expected index generation is stale")
@@ -2263,15 +2426,53 @@ class DaemonSession(
                 put("sourceSetKind", "test")
                 put("javaEvidence", it.protocolId)
             }
-            if (mixedCompilerRead && assist.testJavaEvidence == null) put("sourceSetKind", "main")
+            if ((mixedCompilerRead || organizeImports) && assist.testJavaEvidence == null) put("sourceSetKind", "main")
             assist.mainDependencyScope?.let { put("draftMainDependencyScope", kotlinMainDependencyScopeToJson(it)) }
             if (assist.mainDependencyScopes.isNotEmpty()) put("draftMainDependencyScopes",
                 kotlinGraphScopesToJson(assist.mainDependencyScopes))
             when (val payload = assist.payload) {
+                is KotlinDraftAssistPayload.OrganizeImports -> {
+                    put("path", ProtocolPath.serialize(payload.path))
+                    put("writeAuthority", "editor-buffer")
+                    payload.edit?.let { edit ->
+                        put("edit", buildJsonObject { put("range", rangeToJson(edit.range)); put("newText", edit.newText) })
+                    }
+                }
                 is KotlinDraftAssistPayload.Format -> {
                     put("path", ProtocolPath.serialize(payload.path))
                     put("formattedText", payload.text)
+                    formatLines?.let { put("formatLines", lineRangeJson(it)) }
                     put("writeAuthority", "editor-buffer")
+                }
+                is KotlinDraftAssistPayload.Outline -> {
+                    val truncated = payload.symbols.size < payload.total
+                    put("path", ProtocolPath.serialize(payload.path))
+                    put("coverage", "compiler-declarations"); put("complete", !truncated)
+                    if (assist.testJavaEvidence == null) put("sourceSetKind", "main")
+                    put("total", payload.total); put("returned", payload.symbols.size); put("truncated", truncated)
+                    put("items", buildJsonArray { payload.symbols.forEach { symbol -> add(buildJsonObject {
+                        put("name", symbol.name)
+                        put("kind", symbol.kind.name.lowercase())
+                        put("location", intelligenceLocationToJson(symbol.location))
+                    }) } })
+                    payload.parameterHints?.let { hints ->
+                        hintLines?.let { put("parameterHintLines", lineRangeJson(it)) }
+                        put("parameterHints", buildJsonArray { hints.forEach { hint -> add(buildJsonObject {
+                            put("name", hint.name)
+                            put("position", buildJsonObject {
+                                put("line", hint.position.line); put("character", hint.position.character)
+                            })
+                        }) } })
+                    }
+                    payload.inferredTypeHints?.let { put("inferredTypeHints", inferredTypeHintsJson(it)) }
+                    payload.references?.let { references ->
+                        put("referenceTotal", payload.referenceTotal)
+                        put("references", buildJsonArray { references.forEach { symbol -> add(buildJsonObject {
+                            put("name", symbol.name)
+                            put("kind", symbol.kind.name.lowercase())
+                            put("location", intelligenceLocationToJson(symbol.location))
+                        }) } })
+                    }
                 }
                 is KotlinDraftAssistPayload.Diagnostics -> {
                     val truncated = payload.items.size < payload.total
@@ -2312,9 +2513,16 @@ class DaemonSession(
                     }) })
                 }
                 is KotlinDraftAssistPayload.References -> {
+                    if (payload.typeAliasReferences) put("referenceTargetKind", "typeAlias")
                     put("completeness", "partial"); put("complete", false)
                     if (assist.testJavaEvidence == null) put("sourceSetKind", "main")
-                    payload.downstreamTypeIdentity?.let { put("jvmIdentity", kotlinJvmIdentityJson(it)) }
+                    payload.downstreamIdentity?.let {
+                        put("jvmIdentity", kotlinJvmIdentityJson(it))
+                        if (it.kind == JdtJavaJvmIdentityKind.CALLABLE) {
+                            put("functionDeclarationKind", "top-level")
+                            put("downstreamMainKotlinFunctionAnalyzed", true)
+                        }
+                    }
                     put("total", payload.total); put("returned", payload.locations.size)
                     put("truncated", payload.locations.size < payload.total)
                     payload.companionIdentity?.let { identity ->
@@ -2342,7 +2550,7 @@ class DaemonSession(
                     val access = mutable?.accesses
                     put("references", JsonArray(payload.locations.map { location ->
                         val encoded = intelligenceLocationToJson(location)
-                        val sourceName = payload.javaMethodSourceNames[location]
+                        val sourceName = payload.referenceSourceNames[location]
                         if (sourceName != null) JsonObject(encoded + ("sourceName" to JsonPrimitive(sourceName)))
                         else if (access == null) encoded
                         else JsonObject(encoded + ("accessKind" to JsonPrimitive(access.getValue(location).protocolId)))
@@ -2362,6 +2570,7 @@ class DaemonSession(
                     }
                     payload.identity?.let { put("jvmIdentity", kotlinJvmIdentityJson(it)) }
                     payload.sourceName?.let { put("sourceName", it) }
+                    payload.typeAliasName?.let { put("definitionTargetKind", "typeAlias"); put("sourceName", it) }
                     if (payload.isCompanionFunction) put("functionDeclarationKind", "companion")
                     payload.jvmStaticBridgeIdentity?.let { put("jvmStaticBridgeIdentity", kotlinJvmIdentityJson(it)) }
                     payload.propertyIdentity?.let { property ->
@@ -2420,6 +2629,198 @@ class DaemonSession(
         val hash = (params["expectedDocumentSha256"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
             ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: missing("expectedDocumentSha256")
         return overlay.authority(path)?.let { it.version == version && it.contentSha256 == hash } == true
+    }
+
+    private fun kotlinExpressionTypeDefinition(
+        params: JsonObject,
+        cancellation: SemanticCancellationToken,
+    ): JsonElement {
+        val kind = "typeDefinition"
+        val index = workspaceIndex.snapshot() ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
+        val requestId = params.string("requestId") ?: missing("requestId")
+        if (requestId.isBlank() || requestId.length > ProtocolLimits.MAX_DIAGNOSTICS_REQUEST_ID_CHARS) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "requestId is invalid")
+        }
+        fun refuse(code: String, message: String) = intelligenceRefusal(requestId, kind, index, code, message)
+        fun unavailable() = refuse(
+            "kotlin.expressionTypeDefinitionUnavailable",
+            "K2 did not prove a Kotlin source type in the selected source set",
+        )
+        val expected = params.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")
+        val generation = params.string("expectedIndexGeneration")?.toLongOrNull() ?: missing("expectedIndexGeneration")
+        if (expected != index.snapshotHash || generation != index.generation) {
+            return refuse("intelligence.snapshotStale", "Kotlin project snapshot or index generation changed")
+        }
+        val lease = params.string("semanticLease") ?: missing("semanticLease")
+        val toolchain = kotlinToolchain
+        if (toolchain == null || lease != kotlinSemanticLease) {
+            return refuse("intelligence.semanticLeaseStale", "Kotlin semantic lease is missing or stale")
+        }
+        val path = protocolRelativePath(params.string("path") ?: missing("path"))
+        val source = index.sources.singleOrNull { it.path == path && it.languageId == "kotlin" } ?: return unavailable()
+        val position = params["position"] as? JsonObject ?: missing("position")
+        val line = position.string("line")?.toIntOrNull()?.takeIf { it >= 0 } ?: missing("position.line")
+        val character = position.string("character")?.toIntOrNull()?.takeIf { it >= 0 } ?: missing("position.character")
+        val point = SourcePosition(line, character)
+        val probe = KotlinCompilerCursorProbe(SourceLocation(path, SourceRange(point, point)), typeDefinition = true)
+        val authority = params["sourceAuthority"] as? JsonObject ?: missing("sourceAuthority")
+        val draft = authority.string("kind") == "immutable-editor-overlay"
+        if (!draft && authority != buildJsonObject { put("kind", "saved-snapshot") }) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Expected a saved Kotlin snapshot or immutable editor overlay")
+        }
+        val includeDependencySource = when (params["includeDependencySource"]) {
+            null, JsonPrimitive(false) -> false
+            JsonPrimitive(true) -> true
+            else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "includeDependencySource must be a boolean")
+        }
+        val includePlatformSource = when (params["includePlatformSource"]) {
+            null, JsonPrimitive(false) -> false
+            JsonPrimitive(true) -> true
+            else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "includePlatformSource must be a boolean")
+        }
+        val includeJava = when (params["includeJavaAttachments"]) {
+            null, JsonPrimitive(false) -> false
+            JsonPrimitive(true) -> true
+            else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "includeJavaAttachments must be a boolean")
+        }
+        val overlayHash = if (draft) expectedKotlinOverlayHash(params) else null
+        val root = requireSnapshot().workspace.root
+        val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
+            val overlay = if (draft) {
+                val documents = intelligenceOverlayDocuments(authority)
+                if (documents.any { doc -> !doc.path.toString().endsWith(".kt") && !doc.path.toString().endsWith(".java") }) {
+                    throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Type definition expects Kotlin and Java source documents")
+                }
+                createIntelligenceOverlay(context.snapshot, documents, null)
+            } else null
+            val effective = overlay?.providerSnapshot ?: context.snapshot
+            val mixed = if (overlay != null && (!matchesDraftDocument(params, overlay, path) ||
+                    (overlayHash != null && overlayHash != overlay.overlayHash))) {
+                MixedKotlinReadResult.Refused("kotlin.draftAuthorityStale", "The Kotlin draft authority is stale")
+            } else if (overlay != null && overlay.documents.any { it.path.toString().endsWith(".java") }) {
+                MixedKotlinReadService.analyzeJavaOverlayExpressionType(context, overlay, probe, toolchain, cancellation)
+            } else {
+                MixedKotlinReadService.analyzeDocumentOutline(
+                    context, effective, path, toolchain, cancellation,
+                    overlay?.documents?.map { it.path }?.toSet() ?: setOf(path), probe,
+                )
+            }
+            val available = mixed as? MixedKotlinReadResult.Available
+            val compiler = available?.compiler as? KotlinCompilerDiagnosticsResult.Available
+            val binary = compiler?.typeDefinitionBinaryOwner
+            val externalType = available != null && compiler != null && binary != null &&
+                available.expressionTypeDefinition == null &&
+                MixedKotlinReadService.expressionJavaType(context, available, compiler) == null
+            val platform = if (includePlatformSource && externalType && binary?.startsWith("java.") == true) {
+                KotlinDependencySource.findPlatformType(context, probe.location, overlay, checkNotNull(compiler), cancellation)
+            } else null
+            val attachment = if (includeDependencySource && externalType && platform == null) {
+                KotlinDependencySource.find(context, probe.location, overlay, toolchain, null, cancellation,
+                    includeJava = includeJava, includeProperties = false, expressionType = checkNotNull(compiler))
+            } else null
+            Triple(overlay, mixed, attachment to platform)
+        }
+        if (read is JavaBoundReadResult.Refused) return refuse(read.code, read.message)
+        val bound = read as JavaBoundReadResult.Available
+        val (overlay, mixed, externalSources) = bound.value
+        val (attachment, platform) = externalSources
+        if (cancellation.isCancellationRequested()) return refuse("intelligence.cancelled", "Type definition query was cancelled")
+        if (lease != kotlinSemanticLease || workspaceIndex.snapshot()?.generation != generation) {
+            return refuse("intelligence.snapshotStale", "Kotlin project authority changed during type navigation")
+        }
+        if (mixed is MixedKotlinReadResult.Refused) return refuse(mixed.code, mixed.message)
+        mixed as MixedKotlinReadResult.Available
+        val compiler = mixed.compiler as? KotlinCompilerDiagnosticsResult.Available ?: return unavailable()
+        if (compiler.symbolFailure != null || compiler.attestation.process == null ||
+            compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) return unavailable()
+        val sourceAuthority = if (overlay != null) overlaySourceAuthority(overlay) else buildJsonObject {
+            put("kind", "saved-snapshot"); put("path", ProtocolPath.serialize(path)); put("contentSha256", source.contentSha256)
+        }
+        if (platform != null) {
+            when (platform) {
+                is JavaPlatformSourceResult.Refused -> return refuse(platform.code, platform.message)
+                is JavaPlatformSourceResult.Unavailable -> return refuse(platform.code, platform.message)
+                is JavaPlatformSourceResult.Ambiguous -> return refuse(platform.code, platform.message)
+                is JavaPlatformSourceResult.Available -> return buildJsonObject {
+                    put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", kind)
+                    put("snapshotHash", expected); put("indexGeneration", generation); put("semanticLease", lease)
+                    put("contextHash", bound.context.view.contextHash)
+                    put("providerId", "kotlin-k2-fir-type-definition-v1"); put("evidence", "compiler")
+                    put("definitionOrigin", "platform-source"); put("sourceAuthority", sourceAuthority)
+                    put("platformSource", encodePlatform(platform, bound.context, overlay, JavaPlatformSourceOperation.DECLARATION))
+                }
+            }
+        }
+        if (attachment != null) {
+            val attached = when (val result = attachment.source) {
+                is JavaDependencySourceResult.Refused -> return refuse(result.code, result.message)
+                is JavaDependencySourceResult.Unavailable -> return refuse(result.code, result.message)
+                is JavaDependencySourceResult.Ambiguous -> return refuse(result.code, result.message)
+                is JavaDependencySourceResult.Available -> encodeKotlinDependencySourceReady(result, attachment,
+                    requestId, expected, generation, bound.context, sourceAuthority)
+            }
+            return buildJsonObject {
+                put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", kind)
+                put("snapshotHash", expected); put("indexGeneration", generation); put("semanticLease", lease)
+                put("contextHash", bound.context.view.contextHash)
+                put("providerId", "kotlin-k2-fir-type-definition-v1"); put("evidence", "compiler")
+                put("definitionOrigin", "dependency-source"); put("sourceAuthority", sourceAuthority)
+                put("dependencySource", attached)
+            }
+        }
+        val upstream = mixed.expressionTypeDefinition
+        val declaration = compiler.symbols?.symbols?.singleOrNull { it.id == compiler.typeDefinitionTarget }
+        val java = if (upstream == null && declaration == null)
+            MixedKotlinReadService.expressionJavaType(bound.context, mixed, compiler) else null
+        val target = upstream?.location ?: declaration?.location ?: java?.let {
+            SourceLocation(it.path, it.sourceRange)
+        } ?: return unavailable()
+        val overlayJavaClasses = overlay?.documents?.any { it.path.toString().endsWith(".java") } == true
+        val upstreamJava = upstream?.languageId == "java" && !overlayJavaClasses
+        val javaDestination = java != null || upstream?.languageId == "java"
+        val effective = overlay?.providerSnapshot ?: bound.context.snapshot
+        fun owner(file: Path) = effective.owningBuildSourceRoots(file).singleOrNull {
+            it.providerId == org.refactorkit.kotlin.KotlinJvmBuildModelProjector.PROVIDER_ID && !it.generated
+        }?.let { it.module.id to it.sourceSet.id }
+        val selectedOwner = owner(path) ?: return unavailable()
+        if (!javaDestination) {
+            val targetOwner = owner(target.path) ?: return unavailable()
+            if (upstream == null && selectedOwner != targetOwner || upstream != null && targetOwner.first == selectedOwner.first)
+                return unavailable()
+        }
+        val targetPath = ProtocolPath.serialize(target.path)
+        val captured = overlay?.authority(target.path)
+        val javaFromTest = javaDestination && mixed.testMainClasses != null
+        val origin = when {
+            upstreamJava -> "upstream-java-saved"
+            overlayJavaClasses && javaDestination && captured != null -> "local-java-draft"
+            overlayJavaClasses && upstream != null && javaDestination -> "local-java-saved"
+            javaFromTest -> "test-main-java-saved"
+            javaDestination -> "local-java-saved"
+            upstream != null && captured != null -> "upstream-kotlin-draft"
+            upstream != null -> "upstream-kotlin-saved"
+            captured != null -> "same-source-set-kotlin-draft"
+            else -> "same-source-set-kotlin-saved"
+        }
+        val targetLanguage = if (javaDestination) "java" else "kotlin"
+        val targetDigest = captured?.contentSha256 ?: index.sources.singleOrNull {
+            it.path == target.path && it.languageId == targetLanguage
+        }?.contentSha256 ?: return unavailable()
+        return buildJsonObject {
+            put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", kind)
+            put("snapshotHash", expected); put("indexGeneration", generation); put("semanticLease", lease)
+            put("contextHash", bound.context.view.contextHash)
+            put("providerId", "kotlin-k2-fir-type-definition-v1"); put("evidence", "compiler")
+            put("typeName", upstream?.name ?: declaration?.name ?: checkNotNull(java).simpleName)
+            put("definitionOrigin", origin)
+            if (javaDestination) {
+                put("sourceSetKind", if (javaFromTest) "test" else "main")
+                if (!upstreamJava || javaFromTest) put("javaEvidence", mixed.javaEvidence.protocolId)
+            }
+            put("locations", buildJsonArray { add(intelligenceLocationToJson(target)) })
+            put("definitionContentSha256", buildJsonObject { put(targetPath, targetDigest) })
+            put("sourceAuthority", sourceAuthority)
+        }
     }
 
     private fun mixedKotlinNavigation(params: JsonObject, cancellation: SemanticCancellationToken): JsonElement {
@@ -2494,7 +2895,7 @@ class DaemonSession(
         val point = SourcePosition(line, character)
         val cursor = SourceLocation(path, SourceRange(point, point))
         val expectedOverlayHash = if (draftNavigation) expectedKotlinOverlayHash(params) else null
-        val aliasProbe = KotlinCompilerCursorProbe(cursor, objectAliasNavigation = true)
+        val aliasProbe = KotlinCompilerCursorProbe(cursor, objectAliasNavigation = true, typeAliasReferences = references)
             .takeIf { references || navigationQuery != null }
         var localJavaReferences: KotlinDraftAssistResult? = null
         var downstreamJavaReferences: KotlinDraftAssistResult.Ready? = null
@@ -2502,9 +2903,14 @@ class DaemonSession(
         var namedReferences: KotlinSavedJavaJvmStaticDefinitionService.NamedFunctionDefinition? = null
         val includeNamedFunction = references && params["includeSameModuleKotlinNamedFunction"] == JsonPrimitive(true)
         val read = JavaBoundContext.read(javaContextRequest(params), { scanWorkspace(root) }, cancellation) { context ->
-            val overlay = if (draftNavigation)
-                parseIntelligenceOverlay(params.getValue("sourceAuthority").jsonObject, context.snapshot, "kotlin")
-            else null
+            val overlay = if (draftNavigation) {
+                val captured = intelligenceOverlayDocuments(params.getValue("sourceAuthority").jsonObject)
+                val byPath = context.snapshot.files.associateBy { it.path }
+                if (captured.any { byPath[it.path]?.languageId !in setOf("kotlin", "java") }) {
+                    throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Kotlin navigation captures only Kotlin or Java source")
+                }
+                createIntelligenceOverlay(context.snapshot, captured, null)
+            } else null
             val testLocal = if (overlay == null && (references || kind == "definition")) {
                 MixedKotlinReadService.testLocalJavaNavigation(
                     context, cursor, toolchain, cancellation,
@@ -2517,31 +2923,35 @@ class DaemonSession(
                     if ((expectedOverlayHash != null && expectedOverlayHash != overlay.overlayHash) ||
                         !matchesDraftDocument(params, overlay, path)
                     ) MixedKotlinReadResult.Refused("kotlin.draftAuthorityStale", "The Kotlin draft authority is stale")
-                    else MixedKotlinReadService.analyzeDraft(context, overlay.providerSnapshot, path, toolchain, cancellation,
-                        testEditorDocuments = overlay.documents.map { it.path }.toSet(),
-                        savedNavigation = navigationQuery?.mode, cursorProbe = aliasProbe)
+                    else MixedKotlinReadService.analyzeStructuralNavigation(
+                        context, overlay.providerSnapshot, path, toolchain, cancellation,
+                        overlay.documents.map { it.path }.toSet(), checkNotNull(navigationQuery).mode, aliasProbe,
+                    )
                 }
+                navigationQuery != null -> MixedKotlinReadService.analyzeStructuralNavigation(
+                    context, context.snapshot, path, toolchain, cancellation, setOf(path), navigationQuery.mode, aliasProbe,
+                )
                 kind == "definition" -> MixedKotlinReadService.analyzeDefinition(context, cursor, toolchain, cancellation)
                 else -> MixedKotlinReadService.analyze(context, path, toolchain, cancellation,
-                    captureReferenceBinaries = references, savedNavigation = navigationQuery?.mode,
-                    propertyNavigation = references,
+                    captureReferenceBinaries = references, propertyNavigation = references,
                     cursorProbe = aliasProbe, testMainReferenceCursor = cursor.takeIf { references })
             }
             val available = evidence as? MixedKotlinReadResult.Available
             val compiler = available?.compiler as? KotlinCompilerDiagnosticsResult.Available
-            if (references && available?.testMainClasses == null && compiler != null &&
+            val selectsTypeAlias = compiler?.typeAliasDefinition?.references != null
+            if (references && !selectsTypeAlias && available?.testMainClasses == null && compiler != null &&
                 KotlinSavedJavaJvmStaticDefinitionService.selectsCompanionBridge(compiler, cursor)
             ) {
                 bridgeReferences = KotlinSavedJavaJvmStaticDefinitionService.references(context, cursor, toolchain, cancellation)
             }
-            if (includeNamedFunction && bridgeReferences == null && available?.testMainClasses == null && compiler != null &&
+            if (includeNamedFunction && !selectsTypeAlias && bridgeReferences == null && available?.testMainClasses == null && compiler != null &&
                 KotlinSavedJavaJvmStaticDefinitionService.selectsNamedFunction(compiler, cursor)
             ) {
                 val joined = KotlinSavedJavaJvmStaticDefinitionService.kotlinNamedReferences(context, cursor, toolchain, cancellation)
                 namedReferences = joined.namedFunction
                 bridgeReferences = joined.companionOrRefusal
             }
-            if (references && bridgeReferences == null && namedReferences == null && available?.testMainClasses == null &&
+            if (references && !selectsTypeAlias && bridgeReferences == null && namedReferences == null && available?.testMainClasses == null &&
                 compiler != null && KotlinDraftAssist.selectsJavaMethodCall(compiler, cursor)
             ) {
                 localJavaReferences = KotlinSavedJavaJvmStaticDefinitionService.kotlinLocalJavaMethodReferences(
@@ -2551,9 +2961,14 @@ class DaemonSession(
             val usages = if (references && testLocal == null && bridgeReferences == null && namedReferences == null &&
                 localJavaReferences == null && available != null && compiler != null
             ) {
-                MixedKotlinReferences.find(context, cursor, available, compiler, toolchain, cancellation)
+                MixedKotlinReferences.find(context, cursor, available, compiler, toolchain, cancellation,
+                    includeAliases = params["includeDownstreamKotlinFunctionAliases"] == JsonPrimitive(true),
+                    includeCallableReferences = params["includeDownstreamKotlinCallableReferences"] == JsonPrimitive(true),
+                    includeJavaMethodReferences = params["includeDownstreamJavaMethodReferences"] == JsonPrimitive(true))
             } else null
-            if (references && usages == null && bridgeReferences == null && namedReferences == null && localJavaReferences == null) {
+            val upstreamKotlinReferences = if (references && !selectsTypeAlias && usages == null && bridgeReferences == null &&
+                namedReferences == null && localJavaReferences == null
+            ) {
                 downstreamJavaReferences = available?.testLocalJavaNavigation
                     ?: MixedKotlinReadService.kotlinUpstreamJavaMethodReferences(
                     context, cursor, toolchain, cancellation, includeDeclaration, limit,
@@ -2561,11 +2976,19 @@ class DaemonSession(
                     ?: MixedKotlinReadService.savedLocalJavaMethodReferences(
                         context, cursor, toolchain, cancellation, includeDeclaration, limit,
                     )
-            }
+                if (downstreamJavaReferences == null) {
+                    MixedKotlinReferences.findFromDownstreamKotlinCall(
+                        context, cursor, toolchain, cancellation,
+                        includeAliases = params["includeDownstreamKotlinFunctionAliases"] == JsonPrimitive(true),
+                        includeCallableReferences = params["includeDownstreamKotlinCallableReferences"] == JsonPrimitive(true),
+                        includeJavaMethodReferences = params["includeDownstreamJavaMethodReferences"] == JsonPrimitive(true),
+                    )
+                } else null
+            } else null
             val lookup = if (navigationQuery != null && compiler != null) {
                 MixedKotlinSavedNavigation.find(cursor, compiler, navigationQuery, direction, cancellation)
             } else null
-            overlay to Triple(evidence, usages, lookup)
+            overlay to Triple(upstreamKotlinReferences?.first ?: evidence, upstreamKotlinReferences?.second ?: usages, lookup)
         }
         if (read is JavaBoundReadResult.Refused) return refuse(read.code, read.message)
         val bound = read as JavaBoundReadResult.Available
@@ -2670,7 +3093,8 @@ class DaemonSession(
         val localObjectAlias = usages == null && compiler.usages.any {
             it.objectMemberAlias && it.location.path == path && point >= it.location.range.start && point < it.location.range.end
         }
-        val definitionDigest = if (upstream != null || upstreamProperty != null || testScope || localObjectAlias) {
+        val typeAlias = compiler.typeAliasDefinition?.takeIf { usages == null && it.location == target }
+        val definitionDigest = if (upstream != null || upstreamProperty != null || testScope || localObjectAlias || typeAlias != null) {
             index.sources.singleOrNull { it.path.normalize() == target.path.normalize() }
                 ?.contentSha256 ?: return refuse(
                 if (testScope) "kotlin.testReadScopeUnavailable" else "kotlin.upstreamDefinitionUnavailable",
@@ -2709,6 +3133,11 @@ class DaemonSession(
             }
             if (usages == null) {
                 put("locations", buildJsonArray { add(intelligenceLocationToJson(target)) })
+                typeAlias?.let {
+                    put("definitionOrigin", "same-source-set-kotlin-saved")
+                    put("definitionTargetKind", "typeAlias")
+                    put("sourceName", it.name)
+                }
                 if (testScope) {
                     put("sourceSetKind", "test")
                     put("javaEvidence", evidence.javaEvidence.protocolId)
@@ -2756,7 +3185,14 @@ class DaemonSession(
                 usages.downstreamMainScope?.let { put("downstreamMainScope", kotlinMainDependencyScopeToJson(it)) }
                 if (usages.downstreamMainScopes.isNotEmpty()) put("downstreamMainScopes",
                     kotlinGraphScopesToJson(usages.downstreamMainScopes))
+                usages.downstreamFunctionIdentity?.let { identity ->
+                    put("sourceSetKind", "main")
+                    put("functionDeclarationKind", "top-level")
+                    put("downstreamMainKotlinFunctionAnalyzed", true)
+                    put("jvmIdentity", kotlinJvmIdentityJson(identity))
+                }
                 if (usages.testMainDeclarationAnalyzed) put("testMainDeclarationAnalyzed", true)
+                if (usages.typeAliasReferences) put("referenceTargetKind", "typeAlias")
                 if (usages.objectAliasPropertyAccesses != null) put("sameSourceSetObjectAliasPropertyReferences", true)
                 put("references", buildJsonArray {
                     returnedReferences.forEach { location ->
@@ -2772,7 +3208,12 @@ class DaemonSession(
                                 else -> null
                             }
                         }
-                        add(if (access == null) serialized else JsonObject(serialized + ("accessKind" to JsonPrimitive(access))))
+                        val sourceName = usages.sourceNames[location]
+                        add(when {
+                            sourceName != null -> JsonObject(serialized + ("sourceName" to JsonPrimitive(sourceName)))
+                            access != null -> JsonObject(serialized + ("accessKind" to JsonPrimitive(access)))
+                            else -> serialized
+                        })
                     }
                 })
                 put("referenceContentSha256", requireNotNull(referenceHashes))
@@ -3041,7 +3482,7 @@ class DaemonSession(
             put("total", result.total); put("returned", result.locations.size); put("truncated", result.locations.size < result.total)
             put("references", JsonArray(result.locations.map { location ->
                 val encoded = intelligenceLocationToJson(location)
-                result.javaMethodSourceNames[location]?.let { JsonObject(encoded + ("sourceName" to JsonPrimitive(it))) } ?: encoded
+                result.referenceSourceNames[location]?.let { JsonObject(encoded + ("sourceName" to JsonPrimitive(it))) } ?: encoded
             }))
             put("referenceContentSha256", buildJsonObject {
                 result.contentSha256.forEach { (path, hash) -> put(ProtocolPath.serialize(path), hash) }
@@ -3552,30 +3993,42 @@ class DaemonSession(
             is org.refactorkit.java.JavaDependencySourceResult.Refused -> refusal(result.code, result.message)
             is org.refactorkit.java.JavaDependencySourceResult.Unavailable -> refusal(result.code, result.message, "unavailable")
             is org.refactorkit.java.JavaDependencySourceResult.Ambiguous -> refusal(result.code, result.message, "ambiguous")
-            is org.refactorkit.java.JavaDependencySourceResult.Available -> buildJsonObject {
-                put("schemaVersion", 1); put("requestId", requestId); put("status", "ready")
-                put("snapshotHash", snapshotHash); put("indexGeneration", generation)
-                put("contextHash", bound.context.view.contextHash); put("contextSchemaVersion", bound.context.contextSchemaVersion)
-                put("sourceAuthority", if (overlay != null) overlaySourceAuthority(overlay) else buildJsonObject {
+            is JavaDependencySourceResult.Available -> encodeKotlinDependencySourceReady(result, definition,
+                requestId, snapshotHash, generation, bound.context,
+                if (overlay != null) overlaySourceAuthority(overlay) else buildJsonObject {
                     put("kind", "saved-snapshot"); put("path", ProtocolPath.serialize(path)); put("contentSha256", source.contentSha256)
                 })
-                val association = result.association
-                put("jvmIdentity", kotlinJvmIdentityJson(association.identity))
-                definition.declarationName?.let { put("declarationName", it) }
-                put("resourceUri", association.resourceUri); put("associationHash", association.associationHash)
-                put("buildModelProviderId", association.providerId); put("moduleId", association.moduleId)
-                put("sourceSetId", association.sourceSetId); put("componentId", association.componentId)
-                put("binaryPath", association.binaryPath.toString()); put("binarySha256", association.binarySha256)
-                put("sourceArchivePath", association.sourceArchivePath.toString()); put("sourceArchiveSha256", association.sourceArchiveSha256)
-                put("sourceEntry", association.sourceEntry); put("contentSha256", association.sourceSha256)
-                put("content", requireNotNull(result.content)); put("readOnly", true)
-                val range = requireNotNull(definition.range)
-                put("range", buildJsonObject {
-                    put("start", buildJsonObject { put("line", range.start.line); put("character", range.start.character) })
-                    put("end", buildJsonObject { put("line", range.end.line); put("character", range.end.character) })
-                })
-            }
         }
+    }
+
+    private fun encodeKotlinDependencySourceReady(
+        result: JavaDependencySourceResult.Available,
+        definition: KotlinDependencySource.Definition,
+        requestId: String,
+        snapshotHash: String,
+        generation: Long,
+        context: JavaBoundContext,
+        sourceAuthority: JsonElement,
+    ): JsonObject = buildJsonObject {
+        put("schemaVersion", 1); put("requestId", requestId); put("status", "ready")
+        put("snapshotHash", snapshotHash); put("indexGeneration", generation)
+        put("contextHash", context.view.contextHash); put("contextSchemaVersion", context.contextSchemaVersion)
+        put("sourceAuthority", sourceAuthority)
+        val association = result.association
+        put("jvmIdentity", kotlinJvmIdentityJson(association.identity))
+        definition.declarationName?.let { put("declarationName", it) }
+        put("resourceUri", association.resourceUri); put("associationHash", association.associationHash)
+        put("buildModelProviderId", association.providerId); put("moduleId", association.moduleId)
+        put("sourceSetId", association.sourceSetId); put("componentId", association.componentId)
+        put("binaryPath", association.binaryPath.toString()); put("binarySha256", association.binarySha256)
+        put("sourceArchivePath", association.sourceArchivePath.toString()); put("sourceArchiveSha256", association.sourceArchiveSha256)
+        put("sourceEntry", association.sourceEntry); put("contentSha256", association.sourceSha256)
+        put("content", requireNotNull(result.content)); put("readOnly", true)
+        val range = requireNotNull(definition.range)
+        put("range", buildJsonObject {
+            put("start", buildJsonObject { put("line", range.start.line); put("character", range.start.character) })
+            put("end", buildJsonObject { put("line", range.end.line); put("character", range.end.character) })
+        })
     }
 
     private fun javaDependencySource(params: JsonObject?, cancellation: SemanticCancellationToken, read: Boolean): JsonElement {
@@ -4079,7 +4532,9 @@ class DaemonSession(
                     })
                 }
             },
-        )) + (if (result.memberFunction) mapOf(
+        )) + (if (result.privateTypeAlias) mapOf(
+            "renameTargetKind" to JsonPrimitive("typeAlias"),
+        ) else emptyMap()) + (if (result.memberFunction) mapOf(
             "renameTargetKind" to JsonPrimitive("function"), "functionDeclarationKind" to JsonPrimitive("member"),
         ) else emptyMap()) + (result.extensionBindings?.let { bindings ->
             fun identity(value: JdtJavaJvmIdentity) = buildJsonObject {
@@ -4129,6 +4584,7 @@ class DaemonSession(
         val reorder = operation == KotlinSavedReorderParameters.OPERATION
         val addParameter = operation == KotlinSavedReorderParameters.ADD_OPERATION
         val removeParameter = operation == KotlinSavedReorderParameters.REMOVE_OPERATION
+        val changeReturn = operation == KotlinSavedReorderParameters.RETURN_OPERATION
         val widenParameter = operation == KotlinSavedReorderParameters.WIDEN_OPERATION
         val family = when {
             move -> "kotlin.move"
@@ -4139,6 +4595,7 @@ class DaemonSession(
             reorder -> "kotlin.reorderParameters"
             addParameter -> "kotlin.addIntParameter"
             removeParameter -> "kotlin.removeIntParameter"
+            changeReturn -> "kotlin.changeIntToLongReturn"
             widenParameter -> "kotlin.changeIntToLongParameter"
             else -> "kotlin.safeDelete"
         }
@@ -4210,7 +4667,13 @@ class DaemonSession(
             widenParameter && (arguments.keys != widenArgumentNames || parameterName == null ||
                 arguments["type"] != JsonPrimitive("Long")) ->
                 throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin Change Parameter Type requires name and type Long")
-            !move && !rangedSelection && !reorderMutation && !addParameter && !removeParameter && !widenParameter && arguments.isNotEmpty() ->
+            changeReturn && (arguments.keys !in setOf(setOf("type"), setOf("type", "acceptExternalConsumerRisk")) ||
+                arguments["type"] !in setOf(JsonPrimitive("Int"), JsonPrimitive("Long")) ||
+                "acceptExternalConsumerRisk" in arguments &&
+                    arguments["acceptExternalConsumerRisk"] !in setOf(JsonPrimitive(true), JsonPrimitive(false))) ->
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin Change Return Type requires type Int or Long")
+            !move && !rangedSelection && !reorderMutation && !addParameter && !removeParameter &&
+                !widenParameter && !changeReturn && arguments.isNotEmpty() ->
                 throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Saved Kotlin $operation accepts no operation arguments")
         }
         val expected = p.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")
@@ -4225,7 +4688,10 @@ class DaemonSession(
         if (parametersOnly) {
             val selection = JavaBoundContext.read(javaContextRequest(p), { scanWorkspace(root) }, cancellation) { context ->
                 KotlinSavedReorderParameters.parameters(context, path, range.start, toolchain, cancellation,
-                    allowConstructor = p.string("operation") == KotlinSavedReorderParameters.WIDEN_OPERATION)
+                    allowConstructor = p.string("operation") == KotlinSavedReorderParameters.WIDEN_OPERATION,
+                    allowConstructorEdits = p.string("operation") in setOf(
+                        KotlinSavedReorderParameters.OPERATION, KotlinSavedReorderParameters.ADD_OPERATION,
+                        KotlinSavedReorderParameters.REMOVE_OPERATION))
             }
             if (selection is JavaBoundReadResult.Refused) refuse(selection.code, selection.message)
             val proved = selection as JavaBoundReadResult.Available
@@ -4263,6 +4729,9 @@ class DaemonSession(
                     checkNotNull(parameterName), checkNotNull(defaultArgument), toolchain, cancellation)
                 removeParameter -> KotlinSavedReorderParameters.previewRemoval(context, path, range.start,
                     checkNotNull(parameterName), toolchain, cancellation)
+                changeReturn -> KotlinSavedReorderParameters.previewReturnChange(context, path, range.start,
+                    checkNotNull(arguments.string("type")), toolchain, cancellation,
+                    acceptExternalConsumerRisk = arguments["acceptExternalConsumerRisk"] == JsonPrimitive(true))
                 widenParameter -> KotlinSavedReorderParameters.previewWidening(context, path, range.start,
                     checkNotNull(parameterName), toolchain, cancellation, includeJavaCallers)
                 move -> KotlinSavedTopLevelFunctionMove.preview(context, path, range.start, checkNotNull(destination),
@@ -4290,6 +4759,8 @@ class DaemonSession(
             "contextHash" to JsonPrimitive(bound.context.view.contextHash),
         ) + (plan.authorityLease?.attributes?.get(KotlinSavedTopLevelFunctionMove.TARGET_KIND_ATTRIBUTE)
             ?.let { mapOf("moveTargetKind" to JsonPrimitive(it)) } ?: emptyMap()) +
+            (plan.authorityLease?.attributes?.get(KotlinSavedPrivateFunctionSafeDelete.TYPE_ALIAS_TARGET_ATTRIBUTE)
+                ?.let { mapOf("safeDeleteTargetKind" to JsonPrimitive(it)) } ?: emptyMap()) +
             (plan.authorityLease?.attributes?.let { proof ->
             proof[KotlinSavedPrivateFunctionSafeDelete.TEST_EVIDENCE_ATTRIBUTE]
                 ?: proof[KotlinSavedLocalInitializerExtractVariable.TEST_EVIDENCE_ATTRIBUTE]
@@ -4377,7 +4848,7 @@ class DaemonSession(
             "kotlinInlineMethodPosition" to "inlineMethod",
             "kotlinChangeSignaturePosition" to when (operation) {
                 KotlinSavedReorderParameters.ADD_OPERATION, KotlinSavedReorderParameters.REMOVE_OPERATION,
-                KotlinSavedReorderParameters.WIDEN_OPERATION -> operation
+                KotlinSavedReorderParameters.WIDEN_OPERATION, KotlinSavedReorderParameters.RETURN_OPERATION -> operation
                 else -> KotlinSavedReorderParameters.OPERATION
             },
             "kotlinInlineVariablePosition" to "inlineVariable",
@@ -4396,7 +4867,8 @@ class DaemonSession(
                 KotlinSavedReorderParameters.OPERATION, "reorderParameters",
                 KotlinSavedReorderParameters.ADD_OPERATION, "addParameter",
                 KotlinSavedReorderParameters.REMOVE_OPERATION, "removeParameter",
-                KotlinSavedReorderParameters.WIDEN_OPERATION, "changeParameterType" -> missing("kotlinChangeSignaturePosition")
+                KotlinSavedReorderParameters.WIDEN_OPERATION, "changeParameterType",
+                KotlinSavedReorderParameters.RETURN_OPERATION, "changeReturnType" -> missing("kotlinChangeSignaturePosition")
             }
         }
         if (requestedLanguage == "kotlin" && (operation == "formatFile" ||
@@ -5226,6 +5698,7 @@ class DaemonSession(
         val savedKotlinExtractMethod = plan.authorityLease?.kind == KotlinSavedExtractMethod.LEASE_KIND
         val savedKotlinInlineMethod = plan.authorityLease?.kind == KotlinSavedInlineMethod.LEASE_KIND
         val savedKotlinReorder = plan.authorityLease?.kind == KotlinSavedReorderParameters.LEASE_KIND
+        val savedKotlinWidenReturn = plan.authorityLease?.kind == KotlinSavedReorderParameters.RETURN_LEASE_KIND
         val savedKotlinWidenParameter = plan.authorityLease?.kind == KotlinSavedReorderParameters.WIDEN_LEASE_KIND
         val savedKotlinRemoveParameter = plan.authorityLease?.kind == KotlinSavedReorderParameters.REMOVE_LEASE_KIND
         val savedKotlinAddParameter = plan.authorityLease?.kind == KotlinSavedReorderParameters.ADD_LEASE_KIND
@@ -5241,6 +5714,7 @@ class DaemonSession(
             ?: plan.authorityLease?.attributes?.get(KotlinSavedReorderParameters.TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedReorderParameters.ADD_TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedReorderParameters.REMOVE_TOOLCHAIN_ATTRIBUTE)
+            ?: plan.authorityLease?.attributes?.get(KotlinSavedReorderParameters.RETURN_TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedReorderParameters.WIDEN_TOOLCHAIN_ATTRIBUTE)
             ?: plan.authorityLease?.attributes?.get(KotlinSavedLocalInitializerInlineVariable.TOOLCHAIN_ATTRIBUTE)
         if (pending.languageId == "kotlin") {
@@ -5262,6 +5736,7 @@ class DaemonSession(
                         savedKotlinExtractMethod -> "kotlin.extractMethodAuthorityStale"
                         savedKotlinInlineMethod -> "kotlin.inlineMethodAuthorityStale"
                         savedKotlinReorder -> KotlinSavedReorderParameters.STALE_CODE
+                        savedKotlinWidenReturn -> KotlinSavedReorderParameters.RETURN_STALE_CODE
                         savedKotlinWidenParameter -> KotlinSavedReorderParameters.WIDEN_STALE_CODE
                         savedKotlinRemoveParameter -> KotlinSavedReorderParameters.REMOVE_STALE_CODE
                         savedKotlinAddParameter -> KotlinSavedReorderParameters.ADD_STALE_CODE
@@ -5763,6 +6238,32 @@ class DaemonSession(
         return buildJsonObject { put("languageId", "kotlin"); put("stopped", stopped) }
     }
 
+    private fun lineRange(params: JsonObject, field: String, allowed: Boolean): IntRange? {
+        val value = params[field] ?: return null
+        val range = value as? JsonObject ?: missing(field)
+        if (!allowed || range.keys != setOf("startLine", "endLine")) missing(field)
+        fun line(name: String): Int = (range[name] as? JsonPrimitive)?.takeUnless { it.isString }
+            ?.intOrNull?.takeIf { it >= 0 } ?: missing("$field.$name")
+        val first = line("startLine")
+        val last = line("endLine")
+        if (last < first) missing("$field.endLine")
+        return first..last
+    }
+
+    private fun inferredTypeHintsJson(hints: List<KotlinInferredTypeHint>): JsonArray = buildJsonArray {
+        hints.forEach { hint -> add(buildJsonObject {
+            put("type", hint.type)
+            put("position", buildJsonObject {
+                put("line", hint.position.line); put("character", hint.position.character)
+            })
+        }) }
+    }
+
+    private fun lineRangeJson(lines: IntRange): JsonObject = buildJsonObject {
+        put("startLine", lines.first)
+        put("endLine", lines.last)
+    }
+
     private fun kotlinScriptQuery(params: JsonObject, cancellation: SemanticCancellationToken): JsonElement {
         val current = requireSnapshot()
         val requestId = params.string("requestId")?.takeIf { it.isNotBlank() && it.length <= 256 } ?: missing("requestId")
@@ -5859,11 +6360,15 @@ class DaemonSession(
         } else false
         val request = KotlinStandaloneScriptQuery.Request(kind, host, path, expected, digest, KotlinToolchainRequest(
             current.workspace.root, absolute(toolchain["jdkHome"]), absolute(toolchain["compilerJar"]), classpath.map(::absolute),
-        ), position, draft, search, includeTypes, includeNestedTypes, includeOverloads)
+        ), position, draft, search, includeTypes, includeNestedTypes, includeOverloads,
+            parameterHintLines = lineRange(params, "parameterHintLines", kind == KotlinStandaloneScriptQuery.Kind.PARAMETER_HINTS),
+        )
+        if (kind == KotlinStandaloneScriptQuery.Kind.PARAMETER_HINTS && request.parameterHintLines == null) missing("parameterHintLines")
+        val formatLines = lineRange(params, "formatLines", kind == KotlinStandaloneScriptQuery.Kind.FORMAT)
         val result = if (kind == KotlinStandaloneScriptQuery.Kind.FORMAT) {
             val formatter = absolute(params["formatterJar"])
             KotlinStandaloneScriptQuery.read(current, request, cancellation) { content, compiler ->
-                KotlinSavedFormatDocument.formatScript(current, path, content, formatter, compiler, cancellation)
+                KotlinSavedFormatDocument.formatScript(current, path, content, formatter, compiler, cancellation, formatLines)
             }
         } else KotlinStandaloneScriptQuery.read(current, request, cancellation)
         if (result is KotlinStandaloneScriptQuery.Result.Refused) return refuse(result.code, result.message)
@@ -5934,6 +6439,16 @@ class DaemonSession(
                         }) } })
                     }) } })
                 }
+                KotlinStandaloneScriptQuery.Kind.PARAMETER_HINTS -> {
+                    put("parameterHintLines", lineRangeJson(checkNotNull(request.parameterHintLines)))
+                    put("inferredTypeHints", inferredTypeHintsJson(result.inferredTypeHints))
+                    put("parameterHints", buildJsonArray { result.parameterHints.forEach { hint -> add(buildJsonObject {
+                        put("name", hint.name)
+                        put("position", buildJsonObject {
+                            put("line", hint.position.line); put("character", hint.position.character)
+                        })
+                    }) } })
+                }
                 KotlinStandaloneScriptQuery.Kind.OUTLINE -> {
                     put("symbols", buildJsonArray { result.symbols.forEach { symbol ->
                         add(buildJsonObject {
@@ -5993,6 +6508,7 @@ class DaemonSession(
                 KotlinStandaloneScriptQuery.Kind.FORMAT -> {
                     put("path", ProtocolPath.serialize(path))
                     put("formattedText", checkNotNull(result.formattedText))
+                    formatLines?.let { put("formatLines", lineRangeJson(it)) }
                     put("writeAuthority", "editor-buffer")
                 }
                 KotlinStandaloneScriptQuery.Kind.DEFINITION -> {
@@ -6175,7 +6691,203 @@ class DaemonSession(
         }
     }
 
-    private fun kotlinSymbols(params: JsonObject?): JsonElement = kotlinSymbolRead(params, null)
+    private fun kotlinSymbols(params: JsonObject?, cancellation: SemanticCancellationToken): JsonElement = when {
+        params != null && "workspaceSymbols" in params -> kotlinWorkspaceSymbols(params, cancellation)
+        params != null && "javaContext" in params -> kotlinMixedDocumentSymbols(params, cancellation)
+        else -> kotlinSymbolRead(params, null, cancellation)
+    }
+
+    private fun kotlinWorkspaceSymbols(
+        params: JsonObject, cancellation: SemanticCancellationToken, entryPoints: Boolean = false,
+    ): JsonElement {
+        if ((!entryPoints && params["workspaceSymbols"] != JsonPrimitive(true)) ||
+            listOf("file", "contentSha256", "documentOutline", "sourceAuthority").any { it in params }) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "The Kotlin catalogue requires saved evaluated sources")
+        }
+        val scope = if (entryPoints) {
+            val selection = params["scope"] as? JsonObject ?: missing("scope")
+            val provider = selection.string("providerId")?.takeIf { it in setOf("maven-effective-v1", "gradle-effective-v1") }
+                ?: missing("scope.providerId")
+            val module = selection.string("moduleId")?.takeIf { it.length in 1..512 } ?: missing("scope.moduleId")
+            val set = selection.string("sourceSetId")?.takeIf { it.length in 1..512 } ?: missing("scope.sourceSetId")
+            KotlinWorkspaceSymbols.SourceSet(provider, module, set, test = false)
+        } else null
+        val sourceSelection = if (entryPoints && "sourceSelection" in params) {
+            val selection = params["sourceSelection"] as? JsonObject ?: missing("sourceSelection")
+            val path = protocolRelativePath(selection.string("path") ?: missing("sourceSelection.path"))
+            val digest = (selection["contentSha256"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)
+                ?.content?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: missing("sourceSelection.contentSha256")
+            val position = if ("position" in selection) {
+                val point = selection["position"] as? JsonObject ?: missing("sourceSelection.position")
+                val line = (point["line"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.intOrNull
+                val character = (point["character"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.intOrNull
+                if (point.keys != setOf("line", "character") || line == null || line < 0 || character == null || character < 0)
+                    throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid Kotlin launcher UTF-16 position")
+                SourcePosition(line, character)
+            } else null
+            val keys = if (position == null) setOf("path", "contentSha256") else setOf("path", "contentSha256", "position")
+            if (selection.keys != keys || !path.toString().endsWith(".kt"))
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Kotlin launcher discovery requires a saved .kt selection")
+            KotlinWorkspaceSymbols.EntryPointSelection(path, position) to digest
+        } else null
+        val current = requireSnapshot()
+        val requestId = params.string("requestId") ?: missing("requestId")
+        if (requestId.length !in 1..ProtocolLimits.MAX_DIAGNOSTICS_REQUEST_ID_CHARS)
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Kotlin symbol requestId is invalid")
+        val expected = params.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")
+        val lease = params.string("semanticLease") ?: missing("semanticLease")
+        val generation = params.string("expectedIndexGeneration")?.toLongOrNull()?.takeIf { it > 0 }
+            ?: missing("expectedIndexGeneration")
+        val query = if (entryPoints) null else params.string("query")?.trim()?.takeIf { it.length in 1..512 } ?: missing("query")
+        val limit = if ("limit" in params) {
+            (params["limit"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 1..ProtocolLimits.MAX_SYMBOL_RESULTS }
+                ?: missing("limit")
+        } else 100.coerceAtMost(ProtocolLimits.MAX_SYMBOL_RESULTS)
+        val contextRequest = javaContextRequest(params)
+        fun sourceSet(scope: KotlinWorkspaceSymbols.SourceSet) = buildJsonObject {
+            put("buildModelProviderId", scope.buildModelProviderId); put("moduleId", scope.moduleId)
+            put("sourceSetId", scope.sourceSetId); put("sourceSetKind", if (scope.test) "test" else "main")
+        }
+        fun response(catalogue: KotlinWorkspaceSymbols.Catalogue? = null, code: String? = null, message: String? = null) =
+            buildJsonObject {
+                put("schemaVersion", 1); put("languageId", "kotlin"); put("requestId", requestId)
+                put("status", if (code == null) "ready" else "refused")
+                put("snapshotHash", current.hash); put("semanticLease", lease); put("indexGeneration", generation)
+                put("providerId", if (entryPoints) "kotlin-k2-jvm-entry-points-v1" else "kotlin-k2-evaluated-workspace-symbols-v1")
+                scope?.let { put("scope", sourceSet(it)) }
+                put("failure", if (code == null) JsonNull else buildJsonObject { put("code", code); put("message", message) })
+                if (catalogue != null) {
+                    put("contextHash", contextRequest.expectedContextHash)
+                    sourceSelection?.let { put("sourceSelection", requireNotNull(params["sourceSelection"])) }
+                    put("coverage", if (entryPoints) "kotlin-jvm-declared-launchers" else "evaluated-kotlin-jvm-source-sets")
+                    val truncated = catalogue.total > catalogue.matches.size
+                    put("total", catalogue.total); put("returned", catalogue.matches.size); put("truncated", truncated)
+                    put("complete", !entryPoints && code == null && !truncated && catalogue.omitted.isEmpty() && catalogue.unownedFiles == 0)
+                    put("unownedFiles", catalogue.unownedFiles)
+                    put("searchedSourceSets", buildJsonArray { catalogue.searched.forEach { add(sourceSet(it)) } })
+                    put("omittedSourceSets", buildJsonArray { catalogue.omitted.forEach {
+                        add(JsonObject(sourceSet(it.sourceSet) + ("code" to JsonPrimitive(it.code))))
+                    } })
+                }
+                put(if (entryPoints) "candidates" else "symbols", buildJsonArray { catalogue?.matches?.forEach { match -> add(buildJsonObject {
+                    val symbol = match.symbol
+                    put("id", symbol.id.value); put("name", symbol.name); put("kind", symbol.kind.name.lowercase())
+                    put("location", intelligenceLocationToJson(symbol.location))
+                    put("contentSha256", match.contentSha256)
+                    put("sourceSet", sourceSet(match.sourceSet))
+                    match.binaryName?.let { name ->
+                        put("binaryName", name)
+                        put("descriptor", "([Ljava/lang/String;)V")
+                    }
+                }) } })
+            }
+        fun indexCurrent() = workspaceIndex.snapshot()?.let {
+            it.snapshotHash == current.hash && it.generation == generation
+        } == true
+        if (expected != current.hash || !indexCurrent())
+            return response(code = "kotlin.workspaceSymbolsAuthorityStale", message = "Kotlin snapshot or index generation changed")
+        val toolchain = kotlinToolchain
+        if (toolchain == null || lease != kotlinSemanticLease)
+            return response(code = "kotlin.symbolsSessionStale", message = "Kotlin semantic lease is missing or stale")
+        sourceSelection?.let { (selection, digest) ->
+            val file = current.files.singleOrNull { it.path == selection.path && it.languageId == "kotlin" }
+                ?: return response(code = "kotlin.entryPointScopeUnavailable", message = "Kotlin launcher source is outside the saved project")
+            val sha = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(file.content.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+            if (sha != digest)
+                return response(code = "kotlin.entryPointSourceStale", message = "Kotlin launcher source digest changed")
+            selection.position?.let { point ->
+                val line = file.content.lineSequence().elementAtOrNull(point.line)
+                if (line == null || point.character > line.length ||
+                    (point.character in 1 until line.length && line[point.character].isLowSurrogate() &&
+                        line[point.character - 1].isHighSurrogate()))
+                    throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid Kotlin launcher UTF-16 position")
+            }
+        }
+        val read = JavaBoundContext.read(contextRequest, { scanWorkspace(current.workspace.root) }, cancellation) {
+            if (scope != null) KotlinWorkspaceSymbols.entryPoints(it, toolchain, scope, limit, cancellation, sourceSelection?.first)
+            else KotlinWorkspaceSymbols.search(it, toolchain, requireNotNull(query), limit, cancellation)
+        }
+        if (cancellation.isCancellationRequested())
+            return response(code = "intelligence.cancelled", message = "Kotlin symbol search was cancelled")
+        if (lease != kotlinSemanticLease || !indexCurrent())
+            return response(code = "kotlin.workspaceSymbolsAuthorityStale", message = "Kotlin semantic session or index generation changed")
+        if (read is JavaBoundReadResult.Refused) return response(code = read.code, message = read.message)
+        val catalogue = (read as JavaBoundReadResult.Available).value
+        if (catalogue == null || catalogue.searched.isEmpty()) {
+            if (entryPoints) return response(catalogue, "kotlin.entryPointScopeUnavailable",
+                "No selected Kotlin production source set could be verified")
+            return response(catalogue, "kotlin.workspaceSymbolsUnavailable", "No evaluated Kotlin source set could be searched")
+        }
+        return response(catalogue)
+    }
+
+    private fun kotlinMixedDocumentSymbols(params: JsonObject, cancellation: SemanticCancellationToken): JsonElement {
+        val current = requireSnapshot()
+        val requestId = params.string("requestId") ?: missing("requestId")
+        if (requestId.length !in 1..ProtocolLimits.MAX_DIAGNOSTICS_REQUEST_ID_CHARS)
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Kotlin symbol requestId is invalid")
+        val expected = params.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")
+        val lease = params.string("semanticLease") ?: missing("semanticLease")
+        val path = protocolRelativePath(params.string("file") ?: missing("file"))
+        val digest = params.string("contentSha256") ?: missing("contentSha256")
+        val contextRequest = javaContextRequest(params)
+        fun result(code: String? = null, message: String? = null, compiler: KotlinCompilerDiagnosticsResult.Available? = null,
+                   evidence: MixedKotlinReadResult.Available? = null, symbols: List<Symbol> = emptyList()) = buildJsonObject {
+            put("schemaVersion", 1); put("requestId", requestId); put("languageId", "kotlin")
+            put("status", if (code == null) "ready" else "refused")
+            put("snapshotHash", current.hash); put("semanticLease", lease)
+            put("backend", KotlinCompilerDiagnostics.SYMBOL_BACKEND)
+            if (compiler != null && evidence != null) {
+                put("contextHash", contextRequest.expectedContextHash)
+                put("providerSnapshotHash", compiler.attestation.snapshotHash)
+                put("buildProjectionHash", compiler.attestation.buildProjectionHash)
+                put("toolchainProjectionHash", compiler.attestation.toolchainProjectionHash)
+                put("javaEvidence", evidence.javaEvidence.protocolId)
+                put("sourceAuthority", buildJsonObject {
+                    put("kind", "saved-snapshot"); put("path", ProtocolPath.serialize(path)); put("contentSha256", digest)
+                })
+                put("process", checkNotNull(compiler.attestation.process).let { process -> buildJsonObject {
+                    put("executableSha256", process.executableSha256); put("argumentsSha256", process.argumentsSha256)
+                    put("processId", process.pid)
+                } })
+            }
+            put("failure", if (code == null) JsonNull else buildJsonObject { put("code", code); put("message", message) })
+            put("truncated", symbols.size > ProtocolLimits.MAX_SYMBOL_RESULTS)
+            put("symbols", buildJsonArray {
+                symbols.take(ProtocolLimits.MAX_SYMBOL_RESULTS).forEach { symbol -> add(buildJsonObject {
+                    put("id", symbol.id.value); put("name", symbol.name); put("kind", symbol.kind.name.lowercase())
+                    put("file", protocolSourcePath(current, symbol.location.path))
+                    put("startLine", symbol.location.range.start.line); put("startCharacter", symbol.location.range.start.character)
+                    put("endLine", symbol.location.range.end.line); put("endCharacter", symbol.location.range.end.character)
+                }) }
+            })
+        }
+        if (expected != current.hash) return result("kotlin.symbolsSnapshotStale", "Expected Kotlin snapshot is stale")
+        val toolchain = kotlinToolchain
+        if (toolchain == null || lease != kotlinSemanticLease)
+            return result("kotlin.symbolsSessionStale", "Kotlin semantic lease is missing or stale")
+        val source = workspaceIndex.snapshot()?.takeIf { it.snapshotHash == current.hash }
+            ?.sources?.singleOrNull { it.path == path && it.languageId == "kotlin" }
+        if (source?.contentSha256 != digest)
+            return result("kotlin.symbolsSnapshotStale", "The selected saved source is not current")
+        val read = JavaBoundContext.read(contextRequest, { scanWorkspace(current.workspace.root) }, cancellation) {
+            MixedKotlinReadService.analyzeDocumentOutline(it, it.snapshot, path, toolchain, cancellation, setOf(path))
+        }
+        if (lease != kotlinSemanticLease) return result("kotlin.symbolsSessionStale", "Kotlin semantic lease changed")
+        if (cancellation.isCancellationRequested()) return result("intelligence.cancelled", "Kotlin outline was cancelled")
+        if (read is JavaBoundReadResult.Refused) return result(read.code, read.message)
+        val mixed = (read as JavaBoundReadResult.Available).value
+        if (mixed is MixedKotlinReadResult.Refused) return result(mixed.code, mixed.message)
+        mixed as MixedKotlinReadResult.Available
+        val compiler = mixed.compiler as? KotlinCompilerDiagnosticsResult.Available
+        val symbols = compiler?.symbols
+        if (compiler == null || compiler.symbolFailure != null || compiler.attestation.process == null ||
+            symbols == null || compiler.diagnostics.any { it.severity == Diagnostic.Severity.ERROR }) {
+            return result("kotlin.symbolCompilationFailed", "Kotlin symbols require a snapshot that compiles successfully")
+        }
+        return result(compiler = compiler, evidence = mixed, symbols = symbols.symbols.filter { it.location.path == path })
+    }
 
     private fun kotlinDefinition(params: JsonObject?): JsonElement {
         val symbol = params?.string("symbol") ?: missing("symbol")
@@ -6185,7 +6897,11 @@ class DaemonSession(
         return kotlinSymbolRead(params, SymbolId(symbol))
     }
 
-    private fun kotlinSymbolRead(params: JsonObject?, requestedSymbol: SymbolId?): JsonElement {
+    private fun kotlinSymbolRead(
+        params: JsonObject?,
+        requestedSymbol: SymbolId?,
+        cancellation: SemanticCancellationToken? = null,
+    ): JsonElement {
         val p = params ?: missing("params")
         val current = requireSnapshot()
         val requestId = p.string("requestId") ?: missing("requestId")
@@ -6209,6 +6925,10 @@ class DaemonSession(
             }
             normalized
         }
+        val outline = p["documentOutline"] == JsonPrimitive(true)
+        if ("documentOutline" in p && (p["documentOutline"] !in listOf(JsonPrimitive(true), JsonPrimitive(false)) ||
+            requestedFile == null || requestedSymbol != null || query.isNotEmpty())
+        ) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "documentOutline requires a single Kotlin document")
         fun refusal(code: String, message: String) = buildJsonObject {
             val toolchain = kotlinToolchain
             val model = current.buildModels.singleOrNull {
@@ -6229,11 +6949,16 @@ class DaemonSession(
         if (expected != current.hash) return refusal(
             "kotlin.symbolsSnapshotStale", "Expected Kotlin snapshot is stale",
         )
-        if (kotlinToolchain == null || requestedLease != kotlinSemanticLease) return refusal(
+        val toolchain = kotlinToolchain
+        if (toolchain == null || requestedLease != kotlinSemanticLease) return refusal(
             "kotlin.symbolsSessionStale", "Kotlin semantic lease is missing or stale",
         )
-        val result = kotlinAdapter.compilerSymbols(current)
-        if (result is KotlinCompilerSymbolsResult.Available) {
+        val result = if (outline) KotlinCompilerDiagnostics(toolchain).withSourceOutline()
+            .withCancellation(cancellation ?: SemanticCancellationToken.NONE).analyzeSymbols(current) else kotlinAdapter.compilerSymbols(current)
+        if (outline && (cancellation?.isCancellationRequested() == true || requestedLease != kotlinSemanticLease)) {
+            return refusal("kotlin.symbolsSessionStale", "Kotlin outline is no longer current")
+        }
+        if (!outline && result is KotlinCompilerSymbolsResult.Available) {
             workspaceIndex.contribute(WorkspaceSymbolContribution(
                 providerId = "kotlin-k2-jvm-declarations-v1",
                 languageId = "kotlin",
@@ -6903,7 +7628,8 @@ class DaemonSession(
                 mapOf("typedSchemaV1" to true, "sdkContextBound" to true, "immutableEditorContext" to true, "associationHashGuard" to true, "readOnly" to true)),
             DaemonMethodCapability("kotlin.dependencySource", "experimental", true, false,
                 mapOf("typedSchemaV1" to true, "immutableEditorContext" to true, "exactJvmDeclarationRanges" to true,
-                    "providerOwnedAttachments" to true, "readOnly" to true, "javaAttachments" to true, "kotlinProperties" to true)),
+                    "providerOwnedAttachments" to true, "readOnly" to true, "javaAttachments" to true, "kotlinProperties" to true,
+                    "cooperativeCancellation" to true)),
             DaemonMethodCapability("java.dependencySource.declaration", "experimental", true, false,
                 mapOf("typedSchemaV1" to true, "sdkContextBound" to true, "associationHashGuard" to true, "exactJvmDeclarationRanges" to true, "readOnly" to true)),
             DaemonMethodCapability("java.dependencySource.lookup", "experimental", true, false,
@@ -7045,6 +7771,7 @@ class DaemonSession(
                     "javaSavedUpstreamKotlinPropertyDefinition" to true,
                     "javaSavedUpstreamKotlinFunctionDefinition" to true,
                     "javaSavedTransitiveKotlinFunctionDefinition" to true,
+                    "javaSavedDownstreamKotlinNamedFunctionDefinition" to true,
                     "javaSavedUpstreamKotlinTypeDefinition" to true,
                     "javaSavedLocalKotlinTypeDefinition" to true,
                     "javaSavedLocalKotlinFunctionDefinition" to true,
@@ -7066,6 +7793,12 @@ class DaemonSession(
                     "javaSavedTestLocalJavaMethodReferences" to true,
                     "javaDraftTestLocalJavaMethodReferences" to true,
                     "javaSavedLocalJavaMethodReferences" to true,
+                    "javaSavedDownstreamKotlinFunctionReferences" to true,
+                    "downstreamKotlinFunctionImportAliases" to true,
+                    "downstreamKotlinFunctionCallableReferences" to true,
+                    "downstreamKotlinFunctionJavaMethodReferences" to true,
+                    "javaDraftDownstreamKotlinMethodReferences" to true,
+                    "javaMixedDraftDownstreamKotlinMethodReferences" to true,
                     "kotlinSavedLocalJavaMethodReferences" to true,
                     "savedJavaMethodDownstreamReferences" to true,
                     "draftJavaMethodDownstreamReferences" to true,
@@ -7079,12 +7812,25 @@ class DaemonSession(
                     "kotlinDraftTestLocalJavaMethodReferences" to true,
                     "kotlinSavedUpstreamKotlinDefinition" to true,
                     "kotlinSavedUpstreamKotlinTypeDefinition" to true,
+                    "kotlinSavedExpressionTypeDefinition" to true,
+                    "kotlinExpressionTypeDependencySources" to true,
+                    "kotlinExpressionTypePlatformSources" to true,
+                    "kotlinDraftExpressionTypeDefinition" to true,
+                    "kotlinDraftLocalJavaOverlayExpressionTypeDefinition" to true,
+                    "kotlinTestDraftLocalJavaOverlayExpressionTypeDefinition" to true,
+                    "kotlinUpstreamExpressionTypeDefinition" to true,
+                    "kotlinDraftUpstreamExpressionTypeDefinition" to true,
+                    "kotlinLocalJavaExpressionTypeDefinition" to true,
+                    "kotlinTestMainJavaExpressionTypeDefinition" to true,
+                    "kotlinUpstreamJavaExpressionTypeDefinition" to true,
+                    "kotlinTestUpstreamJavaExpressionTypeDefinition" to true,
                     "kotlinSavedUpstreamKotlinFunctionDefinition" to true,
                     "kotlinSavedUpstreamKotlinPropertyDefinition" to true,
                     "mixedJvmReferences" to true,
                     "mixedJvmReferenceContentHashes" to true,
                     "mixedJvmDownstreamMainTypeReferences" to true,
                     "mixedJvmDownstreamMainTypeReferenceGraph" to true,
+                    "mixedJvmDownstreamMainFunctionReferenceGraph" to true,
                     "mixedJvmDownstreamMainPropertyReferences" to true,
                     "mixedJvmSavedObjectAliasPropertyReferences" to true,
                     "mixedJvmMainToTestReferences" to true,
@@ -7094,6 +7840,27 @@ class DaemonSession(
                     "kotlinImmutableEditorOverlaySignatureHelp" to true,
                     "kotlinImmutableEditorOverlayDiagnostics" to true,
                     KotlinSavedFormatDocument.DRAFT_CAPABILITY to true,
+                    "kotlinImmutableEditorOverlayFormatSelection" to true,
+                    KotlinSavedOrganizeImports.DRAFT_CAPABILITY to true,
+                    "kotlinDraftSameSourceSetOutline" to true,
+                    "kotlinDraftSameSourceSetOutlineReferences" to true,
+                    "kotlinDraftSameSourceSetParameterHints" to true,
+                    "kotlinDraftSameSourceSetBinaryParameterHints" to true,
+                    "kotlinDraftSameSourceSetJavaParameterHints" to true,
+                    "kotlinDraftSameSourceSetJavaBinaryParameterHints" to true,
+                    "kotlinDraftSameSourceSetParameterHintLines" to true,
+                    "kotlinDraftSameSourceSetInferredTypeHints" to true,
+                    "kotlinDraftSameSourceSetInferredReturnTypeHints" to true,
+                    "kotlinDraftSameSourceSetLambdaParameterTypeHints" to true,
+                    "kotlinDraftSameSourceSetDestructuringTypeHints" to true,
+                    "kotlinTestDraftSameSourceSetOutline" to true,
+                    "kotlinDraftLocalJavaOverlayOutline" to true,
+                    "kotlinTestDraftLocalJavaOverlayOutline" to true,
+                    "kotlinDraftLocalJavaOverlayStructuralNavigation" to true,
+                    "kotlinTestDraftLocalJavaOverlayStructuralNavigation" to true,
+                    "kotlinTestDraftLocalJavaOverlayKotlinNavigation" to true,
+                    "kotlinDraftLocalJavaOverlayOrganizeImports" to true,
+                    "kotlinTestDraftLocalJavaOverlayOrganizeImports" to true,
                     "kotlinTestDraftDiagnostics" to true,
                     "kotlinDraftSameSourceSetOverlayDocuments" to true,
                     "kotlinDraftMainDependencyDiagnostics" to true,
@@ -7167,6 +7934,9 @@ class DaemonSession(
                     "kotlinTestDraftSameSourceSetMutableConstructorPropertyReferences" to true,
                     "kotlinTestDraftSameSourceSetReadWriteConstructorPropertyReferences" to true,
                     "kotlinDraftDownstreamMainTypeReferences" to true,
+                    "kotlinDraftDownstreamMainFunctionReferenceGraph" to true,
+                    "kotlinMixedDraftDownstreamMainFunctionReferenceGraph" to true,
+                    "kotlinDraftSingleDocumentDownstreamMainFunctionReferenceGraph" to true,
                     "kotlinDraftDownstreamMainTypeReferenceGraph" to true,
                     "kotlinTestDraftSameSourceSetDefinition" to true,
                     "kotlinDraftSameSourceSetSavedDefinition" to true,
@@ -7177,6 +7947,10 @@ class DaemonSession(
                     "kotlinTestDraftSameSourceSetMemberDefinition" to true,
                     "kotlinTestDraftSameSourceSetCompanionFunctionDefinition" to true,
                     "kotlinDraftSameSourceSetTypeDefinition" to true,
+                    "kotlinSavedTypeAliasDefinition" to true,
+                    "kotlinSavedTypeAliasReferences" to true,
+                    "kotlinDraftSameSourceSetTypeAliasReferences" to true,
+                    "kotlinDraftSameSourceSetTypeAliasDefinition" to true,
                     "kotlinTestDraftSameSourceSetTypeDefinition" to true,
                     "kotlinDraftSameSourceSetPropertyDefinition" to true,
                     "kotlinDraftSameSourceSetMemberPropertyDefinition" to true,
@@ -7308,11 +8082,17 @@ class DaemonSession(
             ),
             DaemonMethodCapability(
                 KotlinStandaloneScriptQuery.METHOD, "experimental", true, false,
-                mapOf("standaloneSavedDiagnostics" to true, "standaloneSavedDefinition" to true,
+                mapOf("cooperativeCancellation" to true, "standaloneSavedDiagnostics" to true, "standaloneSavedDefinition" to true,
                     "standaloneDraftDiagnostics" to true, "standaloneDraftDefinition" to true,
                     "gradleDslSavedSyntaxDiagnostics" to true, "gradleDslDraftSyntaxDiagnostics" to true,
                     KotlinStandaloneScriptQuery.FORMAT_CAPABILITY to true,
+                    "editorBufferFormatSelection" to true,
                     "standaloneSavedOutline" to true, "standaloneDraftOutline" to true,
+                    "standaloneSavedParameterHints" to true, "standaloneDraftParameterHints" to true,
+                    "standaloneInferredTypeHints" to true,
+                    "standaloneInferredReturnTypeHints" to true,
+                    "standaloneLambdaParameterTypeHints" to true,
+                    "standaloneDestructuringTypeHints" to true,
                     "standaloneSavedHover" to true, "standaloneDraftHover" to true,
                     "standaloneSavedCompletion" to true, "standaloneDraftCompletion" to true,
                     "standaloneSavedSignatureHelp" to true, "standaloneDraftSignatureHelp" to true,
@@ -7336,6 +8116,13 @@ class DaemonSession(
             DaemonMethodCapability(
                 KotlinSavedReorderParameters.PARAMETERS_METHOD, "beta-contract", true, false,
                 mapOf("savedCursor" to true, "declaredParameterOrder" to true, "semanticLease" to true,
+                    KotlinSavedReorderParameters.CONSTRUCTOR_REORDER_FEATURE to true,
+                    KotlinSavedReorderParameters.CONSTRUCTOR_ADD_REMOVE_FEATURE to true,
+                    KotlinSavedReorderParameters.OVERLOADED_CONSTRUCTOR_EDITS_FEATURE to true,
+                    KotlinSavedReorderParameters.PRIVATE_MEMBER_EDITS_FEATURE to true,
+                    KotlinSavedReorderParameters.PRIVATE_EXTENSION_EDITS_FEATURE to true,
+                    KotlinSavedReorderParameters.PRIVATE_SUSPEND_EDITS_FEATURE to true,
+                    KotlinSavedReorderParameters.PRIVATE_JVM_NAME_EDITS_FEATURE to true,
                     KotlinSavedReorderParameters.TEST_PARAMETERS_FEATURE to true, KotlinSavedReorderParameters.ADD_TARGET_FEATURE to true,
                     KotlinSavedReorderParameters.TEST_ADD_TARGET_FEATURE to true, KotlinSavedReorderParameters.REMOVE_TARGET_FEATURE to true,
                     KotlinSavedReorderParameters.TEST_REMOVE_TARGET_FEATURE to true,
@@ -7357,8 +8144,15 @@ class DaemonSession(
                 "kotlin.symbols", "experimental", true, false,
                 mapOf(
                     "compilerBacked" to true, "exactUtf16Range" to true,
-                    "documentFilter" to true, "semanticLease" to true,
+                    "documentFilter" to true, "semanticLease" to true, "mixedJvmJavaContext" to true,
+                    "compilerSourceOutline" to true, KotlinWorkspaceSymbols.CAPABILITY to true,
                 ),
+            ),
+            DaemonMethodCapability(
+                "kotlin.entryPoints", "experimental", true, false,
+                mapOf("evaluatedMainSourceSet" to true, "compilerBacked" to true, "exactUtf16Range" to true,
+                    "semanticLease" to true, "verifiedJvmLauncher" to true, "cooperativeCancellation" to true,
+                    "sourceSelection" to true),
             ),
             DaemonMethodCapability(
                 "kotlin.definition", "experimental", true, false,
@@ -7370,11 +8164,24 @@ class DaemonSession(
                 KotlinSavedPrivateRename.PUBLIC_JVM_PROPERTY_CAPABILITY to true,
                 "kotlinSavedDownstreamPublicJvmPropertyCursorRename" to true,
                 KotlinSavedPrivateRename.PUBLIC_JVM_CAPABILITY to true,
+                KotlinSavedPrivateRename.PUBLIC_JVM_PARAMETER_CAPABILITY to true,
                 KotlinSavedPrivateRename.PUBLIC_JVM_MEMBER_FUNCTION_CAPABILITY to true,
                 KotlinSavedPrivateRename.PUBLIC_JVM_EXTENSION_FUNCTION_CAPABILITY to true,
                 KotlinSavedPrivateRename.CAPABILITY to true, KotlinSavedPrivateRename.REBIND_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_CAPABILITY to true,
+                KotlinSavedPrivateRename.TYPE_ALIAS_CAPABILITY to true,
+                KotlinSavedPrivateRename.TEST_TYPE_ALIAS_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_PARAMETER_CAPABILITY to true,
+                KotlinSavedPrivateRename.MEMBER_PARAMETER_CAPABILITY to true,
+                KotlinSavedPrivateRename.TEST_MEMBER_PARAMETER_CAPABILITY to true,
+                KotlinSavedPrivateRename.EXTENSION_PARAMETER_CAPABILITY to true,
+                KotlinSavedPrivateRename.TEST_EXTENSION_PARAMETER_CAPABILITY to true,
+                KotlinSavedPrivateRename.CONSTRUCTOR_PARAMETER_CAPABILITY to true,
+                KotlinSavedPrivateRename.TEST_CONSTRUCTOR_PARAMETER_CAPABILITY to true,
+                KotlinSavedPrivateRename.SUSPEND_PARAMETER_CAPABILITY to true,
+                KotlinSavedPrivateRename.TEST_SUSPEND_PARAMETER_CAPABILITY to true,
+                KotlinSavedPrivateRename.FIXED_JVM_PARAMETER_CAPABILITY to true,
+                KotlinSavedPrivateRename.TEST_FIXED_JVM_PARAMETER_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_LOCAL_VARIABLE_CAPABILITY to true,
                 KotlinSavedPrivateRename.PROPERTY_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_PROPERTY_CAPABILITY to true,
@@ -7410,6 +8217,8 @@ class DaemonSession(
                 KotlinSavedTopLevelFunctionMove.REBIND_CAPABILITY to true,
                 KotlinSavedPrivateFunctionSafeDelete.PREVIEW_CAPABILITY to true,
                 KotlinSavedPrivateFunctionSafeDelete.PROPERTY_PREVIEW_CAPABILITY to true,
+                KotlinSavedPrivateFunctionSafeDelete.TYPE_ALIAS_PREVIEW_CAPABILITY to true,
+                KotlinSavedPrivateFunctionSafeDelete.TEST_TYPE_ALIAS_PREVIEW_CAPABILITY to true,
                 KotlinSavedPrivateFunctionSafeDelete.TEST_PROPERTY_PREVIEW_CAPABILITY to true,
                 KotlinSavedPrivateFunctionSafeDelete.TEST_PREVIEW_CAPABILITY to true,
                 KotlinSavedPrivateFunctionSafeDelete.REBIND_CAPABILITY to true,
@@ -7428,6 +8237,29 @@ class DaemonSession(
                 KotlinSavedReorderParameters.REMOVE_PREVIEW_CAPABILITY to true,
                 KotlinSavedReorderParameters.TEST_REMOVE_PREVIEW_CAPABILITY to true,
                 KotlinSavedReorderParameters.REMOVE_REBIND_CAPABILITY to true,
+                KotlinSavedReorderParameters.RETURN_PREVIEW_CAPABILITY to true,
+                KotlinSavedReorderParameters.RETURN_NARROW_PREVIEW_CAPABILITY to true,
+                KotlinSavedReorderParameters.RETURN_INFERRED_PREVIEW_CAPABILITY to true,
+                KotlinSavedReorderParameters.RETURN_NULLABLE_PREVIEW_CAPABILITY to true,
+                KotlinSavedReorderParameters.PUBLIC_RETURN_PREVIEW_CAPABILITY to true,
+                KotlinSavedReorderParameters.PUBLIC_RETURN_NARROW_CAPABILITY to true,
+                KotlinSavedReorderParameters.PUBLIC_RETURN_BLOCK_BODY_CAPABILITY to true,
+                KotlinSavedReorderParameters.PUBLIC_EXTENSION_RETURN_CAPABILITY to true,
+                KotlinSavedReorderParameters.PUBLIC_MEMBER_RETURN_CAPABILITY to true,
+                KotlinSavedReorderParameters.PUBLIC_JVM_NAME_RETURN_CAPABILITY to true,
+                KotlinSavedReorderParameters.PUBLIC_SUSPEND_RETURN_CAPABILITY to true,
+                KotlinSavedReorderParameters.PUBLIC_NULLABLE_RETURN_CAPABILITY to true,
+                KotlinSavedReorderParameters.PUBLIC_DOWNSTREAM_RETURN_CAPABILITY to true,
+                KotlinSavedReorderParameters.PUBLIC_DOWNSTREAM_NULLABLE_RETURN_CAPABILITY to true,
+                KotlinSavedReorderParameters.PUBLIC_DOWNSTREAM_EXTENSION_RETURN_CAPABILITY to true,
+                KotlinSavedReorderParameters.PUBLIC_DOWNSTREAM_JVM_NAME_RETURN_CAPABILITY to true,
+                KotlinSavedReorderParameters.PUBLIC_DOWNSTREAM_MEMBER_RETURN_CAPABILITY to true,
+                KotlinSavedReorderParameters.PUBLIC_DOWNSTREAM_SUSPEND_RETURN_CAPABILITY to true,
+                KotlinSavedReorderParameters.PUBLIC_RETURN_AT_DOWNSTREAM_CALL_CAPABILITY to true,
+                KotlinSavedReorderParameters.PUBLIC_RETURN_WITH_PREREQUISITES_CAPABILITY to true,
+                KotlinSavedReorderParameters.PUBLIC_RETURN_LOCAL_CALLERS_CAPABILITY to true,
+                KotlinSavedReorderParameters.TEST_RETURN_PREVIEW_CAPABILITY to true,
+                KotlinSavedReorderParameters.RETURN_REBIND_CAPABILITY to true,
                 KotlinSavedReorderParameters.WIDEN_PREVIEW_CAPABILITY to true,
                 KotlinSavedReorderParameters.WIDEN_JAVA_CALLERS_CAPABILITY to true,
                 KotlinSavedReorderParameters.TEST_WIDEN_PREVIEW_CAPABILITY to true,
@@ -7452,10 +8284,13 @@ class DaemonSession(
                 KotlinSavedPrivateRename.PUBLIC_JVM_PROPERTY_APPLY_CAPABILITY to true,
                 "kotlinSavedDownstreamPublicJvmPropertyRenameVerifiedApply" to true,
                 KotlinSavedPrivateRename.PUBLIC_JVM_APPLY_CAPABILITY to true,
+                KotlinSavedPrivateRename.PUBLIC_JVM_PARAMETER_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.PUBLIC_JVM_MEMBER_FUNCTION_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.PUBLIC_JVM_EXTENSION_FUNCTION_APPLY_CAPABILITY to true,
                 "kotlinSavedPrivateRenameVerifiedApply" to true,
                 KotlinSavedPrivateRename.TEST_APPLY_CAPABILITY to true,
+                KotlinSavedPrivateRename.TYPE_ALIAS_APPLY_CAPABILITY to true,
+                KotlinSavedPrivateRename.TEST_TYPE_ALIAS_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.READ_WRITE_PROPERTY_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.TEST_READ_WRITE_PROPERTY_APPLY_CAPABILITY to true,
                 KotlinSavedPrivateRename.MEMBER_FUNCTION_APPLY_CAPABILITY to true,
@@ -7490,6 +8325,8 @@ class DaemonSession(
                 KotlinSavedReorderParameters.ADD_APPLY_CAPABILITY to true,
                 KotlinSavedReorderParameters.REMOVE_APPLY_CAPABILITY to true,
                 KotlinSavedReorderParameters.TEST_REMOVE_APPLY_CAPABILITY to true,
+                KotlinSavedReorderParameters.RETURN_APPLY_CAPABILITY to true,
+                KotlinSavedReorderParameters.TEST_RETURN_APPLY_CAPABILITY to true,
                 KotlinSavedReorderParameters.WIDEN_APPLY_CAPABILITY to true,
                 KotlinSavedReorderParameters.TEST_WIDEN_APPLY_CAPABILITY to true,
                 KotlinSavedReorderParameters.TEST_ADD_APPLY_CAPABILITY to true,

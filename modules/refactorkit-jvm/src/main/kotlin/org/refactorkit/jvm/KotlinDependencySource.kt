@@ -17,6 +17,8 @@ import org.refactorkit.java.JavaDependencySourceDeclarations
 import org.refactorkit.java.JavaDependencySourceResult
 import org.refactorkit.java.JavaDependencySources
 import org.refactorkit.java.JavaEffectiveProjectContextProvider
+import org.refactorkit.java.JavaPlatformSourceResult
+import org.refactorkit.java.JavaPlatformSources
 import org.refactorkit.java.JdtJavaJvmIdentity
 import org.refactorkit.java.JdtJavaJvmIdentityKind
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
@@ -45,6 +47,7 @@ object KotlinDependencySource {
         cancellation: SemanticCancellationToken,
         includeJava: Boolean,
         includeProperties: Boolean,
+        expressionType: KotlinCompilerDiagnosticsResult.Available? = null,
     ): Definition {
         fun refused(code: String, message: String) = Definition(JavaDependencySourceResult.Refused(code, message))
         fun unqualified() = refused("kotlin.dependencySourceBindingUnavailable",
@@ -71,39 +74,22 @@ object KotlinDependencySource {
         } else sourceSet.id
         val baseOwner = BuildSourceRootOwnership(provider, BuildModelStatus.AVAILABLE, module, sourceSet, owner.root, false)
 
-        val evidence = if (overlay == null) MixedKotlinReadService.analyze(context, cursor.path, toolchain, cancellation,
-            javaDependencyNavigation = includeJava)
-            else MixedKotlinReadService.analyzeDraft(context, overlay.providerSnapshot, cursor.path, toolchain, cancellation,
-                javaDependencyNavigation = includeJava, testEditorDocuments = overlay.documents.map { it.path }.toSet())
-        if (evidence is MixedKotlinReadResult.Refused) return refused(evidence.code, evidence.message)
-        val compiler = provedCompiler((evidence as MixedKotlinReadResult.Available).compiler) ?: return unqualified()
-        fun selected(location: SourceLocation) = location.path == cursor.path &&
-            cursor.range.start >= location.range.start && cursor.range.start < location.range.end
-        if (compiler.usages.any { selected(it.location) }) return unqualified()
-        val callables = compiler.externalCallableUsages.filter { selected(it.location) }
-        val property = callables.singleOrNull()?.takeIf {
-            includeProperties && it.propertyAccess in setOf(KotlinCompilerPropertyAccess.READ,
-                KotlinCompilerPropertyAccess.WRITE, KotlinCompilerPropertyAccess.READ_WRITE)
+        val binding = if (expressionType != null) {
+            val compiler = provedCompiler(expressionType) ?: return unqualified()
+            val ownerBinaryName = compiler.typeDefinitionBinaryOwner ?: return unqualified()
+            Selection(typeIdentity(ownerBinaryName))
+        } else {
+            val evidence = if (overlay == null) MixedKotlinReadService.analyze(context, cursor.path, toolchain, cancellation,
+                javaDependencyNavigation = includeJava)
+                else MixedKotlinReadService.analyzeDraft(context, overlay.providerSnapshot, cursor.path, toolchain, cancellation,
+                    javaDependencyNavigation = includeJava, testEditorDocuments = overlay.documents.map { it.path }.toSet())
+            if (evidence is MixedKotlinReadResult.Refused) return refused(evidence.code, evidence.message)
+            val compiler = provedCompiler((evidence as MixedKotlinReadResult.Available).compiler) ?: return unqualified()
+            cursorBinding(compiler, cursor, includeProperties) {
+                (overlay?.providerSnapshot ?: snapshot).files.singleOrNull { it.path == cursor.path }?.content
+            } ?: return unqualified()
         }
-        if (callables.any { it.propertyAccess != null } && property == null) return unqualified()
-        val propertyName = property?.let { use ->
-            val content = (overlay?.providerSnapshot ?: snapshot).files.singleOrNull { it.path == cursor.path }?.content
-                ?: return unqualified()
-            content.substring(TextEdits.offsetOf(content, use.location.range.start),
-                TextEdits.offsetOf(content, use.location.range.end)).takeIf(plainName::matches) ?: return unqualified()
-        }
-        val members = callables
-            .map { JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, it.jvmOwner, it.callableName, it.jvmDescriptor) }
-        val fields = compiler.externalFieldUsages.filter { selected(it.location) }
-            .map { JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.FIELD, it.jvmOwner, it.fieldName, it.jvmDescriptor) }
-        val member = (members + fields).distinct()
-        val types = compiler.externalTypeUsages.filter { selected(it.location) }.map { it.jvmBinaryName }.distinct()
-        val identity = if (member.size == 1 && types.all { member[0].memberName == "<init>" && it == member[0].ownerBinaryName }) {
-            member.single()
-        } else if (member.isEmpty() && types.size == 1) {
-            val type = types.single()
-            JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.TYPE, type, "", "L" + type.replace('.', '/') + ";")
-        } else return unqualified()
+        val (identity, propertyName, writes) = binding
 
         val reader = JavaDependencySources()
         fun read(hash: String?) = reader.readKotlinAttachment(context, baseOwner, attachmentSetId, environment.classpathEntries,
@@ -134,7 +120,6 @@ object KotlinDependencySource {
         val replaySnapshot = snapshot.copy(files = listOf(SourceFile(path, text, "kotlin")), auxiliaryFiles = emptyList(),
             buildModels = listOf(replayModel))
         val result = provedCompiler(KotlinCompilerDiagnostics(toolchain).withCancellation(cancellation).analyze(replaySnapshot))
-        val writes = property?.propertyAccess in setOf(KotlinCompilerPropertyAccess.WRITE, KotlinCompilerPropertyAccess.READ_WRITE)
         val matchedProperty = if (propertyName != null && result != null) {
             propertyDeclaration(result, identity, path, propertyName, writes)
         } else null
@@ -153,6 +138,70 @@ object KotlinDependencySource {
                 "The attached Kotlin file does not prove the exact declaration of the bound binary")
         }
         return Definition(after, range, propertyName)
+    }
+
+    private data class Selection(val identity: JdtJavaJvmIdentity, val propertyName: String? = null, val writes: Boolean = false)
+
+    private fun typeIdentity(owner: String) =
+        JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.TYPE, owner, "", "L" + owner.replace('.', '/') + ";")
+
+    fun findPlatformType(
+        context: JavaBoundContext, cursor: SourceLocation, overlay: ImmutableEditorOverlay?,
+        compiler: KotlinCompilerDiagnosticsResult.Available, cancellation: SemanticCancellationToken,
+    ): JavaPlatformSourceResult {
+        val scopeUnavailable = JavaPlatformSourceResult.Refused("java.platformSources.ownerAmbiguous",
+            "The Kotlin file has no unique evaluated compile scope")
+        val owner = context.snapshot.owningBuildSourceRoots(cursor.path).singleOrNull {
+            it.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID && it.modelStatus == BuildModelStatus.AVAILABLE && !it.generated
+        } ?: return scopeUnavailable
+        val provider = owner.module.attributes["baseModelProvider"]
+            ?.takeIf { it in setOf("gradle-effective-v1", "maven-effective-v1") } ?: return scopeUnavailable
+        val module = context.snapshot.buildModels.singleOrNull { it.providerId == provider && it.status == BuildModelStatus.AVAILABLE }
+            ?.modules?.singleOrNull { it.id == owner.module.attributes["baseModuleId"] } ?: return scopeUnavailable
+        val sourceSet = module.sourceSets.singleOrNull { it.id == owner.sourceSet.id } ?: return scopeUnavailable
+        val binary = provedCompiler(compiler)?.typeDefinitionBinaryOwner
+            ?: return JavaPlatformSourceResult.Unavailable("java.platformSources.binaryOriginUnavailable",
+                "The Kotlin compiler did not qualify an exact Java type")
+        return JavaPlatformSources().readKotlinType(
+            context, BuildSourceRootOwnership(provider, BuildModelStatus.AVAILABLE, module, sourceSet, owner.root, false),
+            typeIdentity(binary), overlay?.overlayHash, cancellation,
+        )
+    }
+
+    private fun cursorBinding(
+        compiler: KotlinCompilerDiagnosticsResult.Available,
+        cursor: SourceLocation,
+        includeProperties: Boolean,
+        selectionText: () -> String?,
+    ): Selection? {
+        fun selected(location: SourceLocation) = location.path == cursor.path &&
+            cursor.range.start >= location.range.start && cursor.range.start < location.range.end
+        if (compiler.usages.any { selected(it.location) }) return null
+        val callables = compiler.externalCallableUsages.filter { selected(it.location) }
+        val property = callables.singleOrNull()?.takeIf {
+            includeProperties && it.propertyAccess in setOf(KotlinCompilerPropertyAccess.READ,
+                KotlinCompilerPropertyAccess.WRITE, KotlinCompilerPropertyAccess.READ_WRITE)
+        }
+        if (callables.any { it.propertyAccess != null } && property == null) return null
+        val propertyName = property?.let { use ->
+            val content = selectionText() ?: return null
+            content.substring(TextEdits.offsetOf(content, use.location.range.start),
+                TextEdits.offsetOf(content, use.location.range.end)).takeIf(plainName::matches) ?: return null
+        }
+        val members = callables
+            .map { JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.CALLABLE, it.jvmOwner, it.callableName, it.jvmDescriptor) }
+        val fields = compiler.externalFieldUsages.filter { selected(it.location) }
+            .map { JdtJavaJvmIdentity(JdtJavaJvmIdentityKind.FIELD, it.jvmOwner, it.fieldName, it.jvmDescriptor) }
+        val member = (members + fields).distinct()
+        val types = compiler.externalTypeUsages.filter { selected(it.location) }.map { it.jvmBinaryName }.distinct()
+        val identity = if (member.size == 1 && types.all { member[0].memberName == "<init>" && it == member[0].ownerBinaryName }) {
+            member.single()
+        } else if (member.isEmpty() && types.size == 1) {
+            typeIdentity(types.single())
+        } else return null
+
+        return Selection(identity, propertyName,
+            property?.propertyAccess in setOf(KotlinCompilerPropertyAccess.WRITE, KotlinCompilerPropertyAccess.READ_WRITE))
     }
 
     private fun propertyDeclaration(
