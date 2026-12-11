@@ -67,6 +67,7 @@ class ExternalLspBidirectionalSteps {
     private var restoredDefinition: SymbolResolution? = null
     private var restoredIndexedSymbol: Symbol? = null
     private var referenceState: String? = null
+    private var mismatchedIndexMode: String? = null
 
     @Given("a source-only external language server session with a saved document")
     fun start() {
@@ -205,6 +206,45 @@ class ExternalLspBidirectionalSteps {
         assertEquals(source, Files.readString(root.resolve("sample.ts")))
         if (Files.exists(root.resolve("peer.ts"))) assertEquals("export const peer = 1;\n", Files.readString(root.resolve("peer.ts")))
         assertTrue(ProcessHandle.of(requireNotNull(providerPid)).isEmpty || !ProcessHandle.of(requireNotNull(providerPid)).get().isAlive)
+    }
+
+    @When("the server indexes a saved snapshot after its document was changed using {string}")
+    fun indexMismatchedSnapshot(mode: String) {
+        val provider = requireNotNull(adapter)
+        assertTrue(provider.openDocument(SourceFile(Path.of("sample.ts"), source, "typescript")))
+        assertTrue(provider.changeDocument(SourceFile(Path.of("sample.ts"), source.replace("value", "other"), "typescript"), 2))
+        assertNotNull(provider.sendRequest("workspace/symbol", "{\"query\":\"index:one exact symbol\"}"))
+        mismatchedIndexMode = mode
+    }
+
+    @When("the server indexes two saved documents with the later document changed using {string}")
+    fun indexLaterMismatchedSnapshot(mode: String) {
+        val provider = requireNotNull(adapter)
+        val peer = SourceFile(Path.of("z-peer.ts"), "export const peer = 1;\n", "typescript")
+        Files.writeString(root.resolve(peer.path), peer.content)
+        snapshot = ProjectSnapshot(Workspace(root), emptyList(), snapshot.files + peer)
+        assertTrue(provider.openDocument(peer))
+        assertTrue(provider.changeDocument(peer.copy(content = "export const peer = 2;\n"), 2))
+        mismatchedIndexMode = mode
+    }
+
+    @Then("the mismatched snapshot index is refused without querying the server")
+    fun indexMismatchedSnapshotRefused() {
+        val provider = requireNotNull(adapter)
+        when (mismatchedIndexMode) {
+            "legacy index" -> assertEquals("semantic.documentSnapshotStale", assertFailsWith<SnapshotQueryAuthorityException> {
+                provider.buildSymbols(snapshot)
+            }.refusalCode)
+            "bounded projection" -> assertEquals("semantic.documentSnapshotStale", assertIs<ExternalSymbolProjection.Unavailable>(
+                provider.buildSymbolProjection(snapshot, 20),
+            ).failure.code)
+            else -> error("unknown index mode")
+        }
+        val count = assertNotNull(provider.sendRequest("workspace/symbol", "{\"query\":\"symbol-count\"}"))
+        assertEquals(0, Json.parseToJsonElement(count).jsonObject.getValue("result").jsonPrimitive.int)
+        if (Files.exists(root.resolve("z-peer.ts"))) {
+            assertEquals("export const peer = 1;\n", Files.readString(root.resolve("z-peer.ts")))
+        }
     }
 
     @Then("the indexed definition has {string}")
@@ -615,6 +655,7 @@ object ExternalLspServerRequestFixture {
         var stalledSymbol: Path? = null
         var indexMode: String? = null
         var referenceCount = 0
+        var symbolCount = 0
         while (true) {
             val frame = readFrame(input) ?: return
             val method = frame["method"]?.jsonPrimitive?.content ?: continue
@@ -659,6 +700,7 @@ object ExternalLspServerRequestFixture {
                     }) })
                 }
                 "textDocument/hover", "textDocument/completion", "textDocument/signatureHelp", "textDocument/documentSymbol" -> {
+                    if (method == "textDocument/documentSymbol") symbolCount++
                     if (method == "textDocument/documentSymbol" && stalledSymbol != null) {
                         Files.writeString(requireNotNull(stalledSymbol), "started")
                         stalledSymbol = null
@@ -708,6 +750,10 @@ object ExternalLspServerRequestFixture {
                 }
                 "workspace/symbol" -> {
                     val mode = frame.getValue("params").jsonObject.getValue("query").jsonPrimitive.content
+                    if (mode == "symbol-count") {
+                        send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", symbolCount) })
+                        continue
+                    }
                     if (mode == "reference-count") {
                         send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", referenceCount) })
                         continue

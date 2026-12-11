@@ -264,8 +264,13 @@ recorded when that index was built. A mismatch throws
 `SnapshotQueryAuthorityException` with code `semantic.referenceIndexStale`
 before sending the reference request; restoring the contents or rebuilding the
 index permits a new query. An unindexed symbol retains the existing empty result.
-This check does not attest unopened files, server completeness, or that a
-caller-supplied snapshot matched already-open documents when it built the index.
+Before a server-backed symbol index or bounded projection is requested, each
+already-open source in the supplied snapshot must have the same digest as that
+snapshot. A mismatch refuses with `semantic.documentSnapshotStale`; the legacy
+index throws `SnapshotQueryAuthorityException`, while the bounded projection
+returns its existing `Unavailable` shape. The preflight precedes all symbol
+requests. These checks do not attest unopened files, unrelated open documents
+outside the snapshot, server completeness, or saved-disk freshness.
 Standard `changes` and `documentChanges` responses pass strict schema and unsafe
 resource-option refusal, overlay-to-workspace URI remapping, and
 `ExternalWorkspaceEditNormalizer`. An accepted result is not apply authorization:

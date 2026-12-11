@@ -1449,8 +1449,7 @@ must match the indexed view. Otherwise the adapter throws
 restored content continues to work; an unknown ID keeps its existing empty
 result. This is a compatibility change for clients that previously consumed
 potentially stale locations. It does not attest unopened files, server
-completeness, or whether the snapshot supplied when building the index matched
-documents that were already open; that last authority gap remains actionable.
+completeness or saved-disk freshness.
 
 The controlled-peer RED reproduced stale reuse; six GREEN cases cover target
 change and restoration plus peer open, change and close, checking that the stale
@@ -1465,6 +1464,30 @@ measurements yielded median/p95 0.147–0.149 / 0.337–0.358 ms before and
 0.550–0.559 / 0.921–0.940 ms after. This is not an IDE latency measurement.
 Receipts, benchmark source and results are under
 `.refactorkit/runs/strategic-realignment/integration/external-indexed-references-evidence/`.
+
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#symbol-index-refuses-open-document-snapshot-mismatch`
+and `#symbol-index-preflights-all-snapshot-documents` close the adjacent mismatch
+for source documents in a requested snapshot. Before any server symbol request,
+the adapter compares each already-open document's digest with that snapshot and
+rejects ambiguous duplicate paths. Legacy `buildSymbols` throws
+`SnapshotQueryAuthorityException` with `semantic.documentSnapshotStale`; the
+bounded projection returns that code in its existing `Unavailable` result.
+Previously both paths could return the server's different open-buffer symbols
+under the requested saved snapshot. Documents outside the supplied snapshot,
+unopened disk files, build inputs and the server's semantic completeness are not
+attested by this check.
+
+Two RED examples reproduced that mismatch. Four GREEN examples cover both API
+shapes, including a changed second file with no prior symbol request, on Linux
+archive SHA-256 `d3614ce516ae615ad1e4352caa49f691cb1b4bbb61adaf061bdfd4e66dc42cb7`.
+The 200-file package also passed the real TypeScript smoke and the stale-reference
+regression. On the same Linux/JDK host, two alternating framed-peer runs indexed
+64 synthetic files of about 1.4 KB each, with eight warmups and 30 measurements:
+median/p95 were 1.881–2.001 / 2.336–2.419 ms before and 2.297–2.491 /
+3.520–3.541 ms after. This is a small synthetic measurement, not an IDE latency
+claim. Native GUI and other real providers remain unqualified. Receipts and
+measurements are under
+`.refactorkit/runs/strategic-realignment/integration/external-index-snapshot-evidence/`.
 
 An independent concurrent packaged replay exposed an actionable stdio boundary
 gap: in this sandbox, two JVMs sharing `/tmp` emitted a HotSpot `perf,memops`

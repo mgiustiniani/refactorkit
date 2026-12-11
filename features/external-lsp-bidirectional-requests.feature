@@ -70,6 +70,30 @@ Feature: External LSP client distinguishes server requests from responses
       | peer changed  |
       | peer closed   |
 
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#symbol-index-refuses-open-document-snapshot-mismatch
+  Scenario Outline: Symbol index refuses open document snapshot mismatch
+    Given a source-only external language server session with a saved document
+    When the server indexes a saved snapshot after its document was changed using "<mode>"
+    Then the mismatched snapshot index is refused without querying the server
+    And the external server session is closed without changing the saved document
+
+    Examples:
+      | mode               |
+      | legacy index       |
+      | bounded projection |
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#symbol-index-preflights-all-snapshot-documents
+  Scenario Outline: Symbol index preflights all snapshot documents
+    Given a source-only external language server session with a saved document
+    When the server indexes two saved documents with the later document changed using "<mode>"
+    Then the mismatched snapshot index is refused without querying the server
+    And the external server session is closed without changing the saved document
+
+    Examples:
+      | mode               |
+      | legacy index       |
+      | bounded projection |
+
   Scenario Outline: Server requests cannot impersonate a pending client response
     Given a source-only external language server session with a saved document
     When the server sends an unsupported request with "<id>" before its response

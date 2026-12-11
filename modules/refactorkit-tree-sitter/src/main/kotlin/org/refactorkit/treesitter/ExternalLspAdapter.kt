@@ -305,6 +305,9 @@ class ExternalLspAdapter(
     override fun buildSymbols(project: ProjectSnapshot): SymbolIndex = sessionQueue.withLock {
         val files = project.files.filter { it.languageId == languageId }.sortedBy { it.path.toString() }
         val items = if (isRunning && supportsServerCapability("documentSymbolProvider")) {
+            if (!openDocumentsMatchSnapshot(files)) throw SnapshotQueryAuthorityException(
+                "semantic.documentSnapshotStale", "An open document differs from the requested symbol snapshot",
+            )
             if (files.size > MAX_DOCUMENT_SYMBOL_FILES) {
                 lastFailure = ExternalSemanticFailure(
                     "semantic.documentSymbolFileLimit",
@@ -385,6 +388,13 @@ class ExternalLspAdapter(
             val failure = ExternalSemanticFailure(
                 "semantic.documentSymbolFileLimit",
                 "Document-symbol request exceeds $MAX_DOCUMENT_SYMBOL_FILES files",
+            )
+            lastFailure = failure
+            return ExternalSymbolProjection.Unavailable(failure)
+        }
+        if (!openDocumentsMatchSnapshot(files)) {
+            val failure = ExternalSemanticFailure(
+                "semantic.documentSnapshotStale", "An open document differs from the requested symbol snapshot",
             )
             lastFailure = failure
             return ExternalSymbolProjection.Unavailable(failure)
@@ -944,6 +954,15 @@ class ExternalLspAdapter(
         val current = openDocuments.entries.asSequence().filter { indexedSemanticPath(it.key) == path }
             .map { it.value.contentSha256 }.singleOrNull()
         return expected == current
+    }
+
+    private fun openDocumentsMatchSnapshot(files: List<SourceFile>): Boolean {
+        val openByPath = openDocuments.entries.groupBy { indexedSemanticPath(it.key) }
+        return files.all { file ->
+            val path = indexedSemanticPath(file.path) ?: return@all false
+            val matches = openByPath[path] ?: return@all true
+            matches.size == 1 && matches.single().value.contentSha256 == sha256(file.content)
+        }
     }
 
     private fun indexedDocumentsAreCurrent(): Boolean {
