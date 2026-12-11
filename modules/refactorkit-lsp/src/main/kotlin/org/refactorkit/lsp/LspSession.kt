@@ -661,7 +661,7 @@ class LspSession {
                 }
             }
         }
-        val index = adapter.buildSymbols(snap)
+        val index = checkNotNull(languageAdapters.snapshotIndex("java", snap))
         val symbols = index.symbols.filter { it.location.path == file.path }
         return buildJsonArray {
             symbols.forEach { sym ->
@@ -686,7 +686,7 @@ class LspSession {
         val snap = snapshot ?: return buildJsonObject { put("data", JsonArray(emptyList())) }
         val file = fileForUri(snap, fileUri) ?: return buildJsonObject { put("data", JsonArray(emptyList())) }
         if (file.languageId != "java") return buildJsonObject { put("data", JsonArray(emptyList())) }
-        val symbols = adapter.buildSymbols(snap).symbols
+        val symbols = checkNotNull(languageAdapters.snapshotIndex("java", snap)).symbols
             .filter { it.location.path == file.path }
             .sortedWith(compareBy({ it.location.range.start.line }, { it.location.range.start.character }))
 

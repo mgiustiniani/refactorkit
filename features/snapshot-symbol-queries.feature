@@ -16,3 +16,9 @@ Feature: Saved snapshot symbol queries preserve language authority
     Given a registered Java adapter with independently declared read capabilities
     When the registry is asked for definition and reference providers
     Then each read is available only when its advertised capability permits it
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  Scenario: Lexical snapshot indices retain their declared evidence
+    Given a registered Java adapter with a saved lexical symbol index
+    When a consumer requests the lexical index through the language registry
+    Then the returned index preserves Java declarations and refuses unqualified capabilities

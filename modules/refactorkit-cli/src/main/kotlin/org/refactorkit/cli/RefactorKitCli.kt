@@ -345,7 +345,7 @@ class RefactorKitCli(
 
     private fun cmdSymbols(args: List<String>): Int {
         val snap = scanFrom(positional(args, 0) ?: ".") ?: return 1
-        val index = javaAdapter.buildSymbols(snap)
+        val index = checkNotNull(languageAdapters.snapshotIndex("java", snap))
         if (index.symbols.isEmpty()) { cliOut().println("No symbols found."); return 0 }
         index.symbols.forEach { sym ->
             cliOut().println("${sym.kind}\t${sym.id.value}\t${sym.location.path}:${sym.location.range.start.line + 1}")

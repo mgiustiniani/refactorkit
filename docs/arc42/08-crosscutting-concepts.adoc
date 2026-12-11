@@ -1115,6 +1115,25 @@ definition comparisons. The RED and GREEN records are retained under
 `.refactorkit/runs/strategic-realignment/capability-evidence-results/`.
 This validation covers operation-specific definition and reference admission.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#lexical-snapshot-indices-retain-their-declared-evidence`
+routes the Java CLI symbol list, MCP symbol resources and context bundle,
+and LSP document symbols and semantic tokens through the registry's
+`snapshotSymbols` read. Its discovery declares `structural` stability,
+`lexical` evidence, backend `java-lexical-index` and no mutation authority.
+The capability describes the existing bounded lexical projection and its
+existing syntax coverage. Compiler-bound navigation has separate capabilities.
+Missing or refused index capabilities yield no provider result.
+
+Linux archive `7e6d52c9e2a4865f5c83f232a4d76f692ff770bf82396dfd9e99d139372eb946`
+passed the Story and byte verification of all 200 runtime files. MCP resources
+and context bundle, LSP document symbols and semantic tokens, CLI/LSP
+navigation, and 26 Java/TypeScript/JavaScript daemon/MCP queries matched the
+previous package. Four-surface discovery parity was checked and the Java
+capability's evidence and backend verified. Inputs were preserved. Reports
+are under `.refactorkit/runs/strategic-realignment/lexical-index-evidence/`.
+The discovery addition is wire additive. This internal read-dispatch slice
+has no GUI behavior and makes no performance claim.
+
 Status: implementation-informed baseline; API `1.0` freeze planned.
 
 == Versioned Java CLI Command Catalogues

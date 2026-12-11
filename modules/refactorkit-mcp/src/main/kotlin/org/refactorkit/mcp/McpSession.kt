@@ -1510,7 +1510,7 @@ class McpSession(
         val query = args.string("query") ?: ""
         val maxSymbols = args.string("maxSymbols")?.toIntOrNull() ?: 50
         val includeSnippets = args.string("includeSnippets")?.toBooleanStrictOrNull() ?: true
-        val index = adapter.buildSymbols(snap)
+        val index = checkNotNull(JvmLanguageAdapters.registry(adapter, kotlinAdapter).snapshotIndex("java", snap))
         val symbols = if (query.isBlank()) index.symbols.take(maxSymbols) else index.search(query).take(maxSymbols)
         val platformHome = System.getProperty("refactorkit.java.platform.home")
             ?: System.getenv("REFACTORKIT_JAVA_PLATFORM_HOME")
@@ -1557,7 +1557,8 @@ class McpSession(
             add(resource("project://dependencies", "Project Dependencies / Build Files"))
             add(resource("diagnostics://latest", "Latest Diagnostics"))
             if (snap != null) {
-                adapter.buildSymbols(snap).symbols.take(200).forEach { sym ->
+                val index = checkNotNull(JvmLanguageAdapters.registry(adapter, kotlinAdapter).snapshotIndex("java", snap))
+                index.symbols.take(200).forEach { sym ->
                     add(resource("symbol://${sym.id.value}", "Symbol ${sym.id.value}"))
                 }
                 snap.files.filter { it.languageId == "java" }.take(200).forEach { file ->

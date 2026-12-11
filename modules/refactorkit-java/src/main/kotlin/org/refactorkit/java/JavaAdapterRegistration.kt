@@ -20,6 +20,10 @@ object JavaAdapterRegistration {
     )
 
     val capabilities: List<LanguageCapability> = listOf(
+        LanguageCapability(
+            "snapshotSymbols", CapabilityStability.STRUCTURAL, SemanticEvidenceKind.LEXICAL,
+            backend = "java-lexical-index",
+        ),
         semanticRead("definition"),
         semanticRead("hover"),
         semanticRead("references"),

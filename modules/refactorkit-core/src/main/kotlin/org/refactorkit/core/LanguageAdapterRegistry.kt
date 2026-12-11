@@ -192,19 +192,26 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
         byLanguage[languageId]?.adapter as? SnapshotSymbolQueries
 
     fun symbolQueries(languageId: String, operation: String): SnapshotSymbolQueries? =
-        admittedRead(languageId, operation)?.adapter as? SnapshotSymbolQueries
+        if (operation in setOf("definition", "references"))
+            admittedRead(languageId, operation)?.adapter as? SnapshotSymbolQueries
+        else null
 
     fun definitionLookup(languageId: String): SnapshotDefinitionLookup? =
         admittedRead(languageId, "definition")?.adapter as? SnapshotDefinitionLookup
+
+    fun snapshotIndex(languageId: String, snapshot: ProjectSnapshot): SymbolIndex? =
+        admittedRead(languageId, "snapshotSymbols")?.adapter?.buildSymbols(snapshot)
 
     fun positionQueries(languageId: String): SnapshotPositionQueries? =
         positionQueries(languageId, "definition")
 
     fun positionQueries(languageId: String, operation: String): SnapshotPositionQueries? =
-        admittedRead(languageId, operation)?.adapter as? SnapshotPositionQueries
+        if (operation in setOf("definition", "references"))
+            admittedRead(languageId, operation)?.adapter as? SnapshotPositionQueries
+        else null
 
     private fun admittedRead(languageId: String, operation: String): RegisteredLanguageAdapter? {
-        if (operation !in setOf("definition", "references")) return null
+        if (operation !in setOf("definition", "references", "snapshotSymbols")) return null
         val registration = byLanguage[languageId] ?: return null
         val capability = registration.descriptor.capabilities.singleOrNull { it.operation == operation } ?: return null
         if (capability.stability in setOf(CapabilityStability.REFUSED, CapabilityStability.NOT_APPLICABLE)) return null
