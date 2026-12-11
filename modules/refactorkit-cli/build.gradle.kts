@@ -219,9 +219,14 @@ tasks.register("writeBundledLaunchers") {
     description = "Generate shell/batch launchers for the self-contained RefactorKit CLI package."
 
     val out = bundledLauncherDir.get().asFile
+    val vmName = System.getProperty("java.vm.name")
+    inputs.property("packagingVmName", vmName)
     outputs.dir(out)
 
     doLast {
+        // jlink uses this same JVM. Do not pass HotSpot-only flags to an unknown VM.
+        val hotspot = vmName.startsWith("Java HotSpot") || vmName == "OpenJDK 64-Bit Server VM"
+        val logging = if (hotspot) "-Xlog:all=off:stdout -Xlog:all=warning:stderr " else ""
         out.mkdirs()
         val unix = out.resolve("refactorkit")
         unix.writeText(
@@ -229,7 +234,7 @@ tasks.register("writeBundledLaunchers") {
             |#!/usr/bin/env sh
             |set -e
             |APP_HOME="${'$'}(CDPATH= cd -- "${'$'}(dirname -- "${'$'}0")/.." && pwd)"
-            |exec "${'$'}APP_HOME/runtime/bin/java" -Drefactorkit.java.platform.home="${'$'}APP_HOME/runtime" -cp "${'$'}APP_HOME/lib/*" org.refactorkit.cli.RefactorKitCliKt "${'$'}@"
+            |exec "${'$'}APP_HOME/runtime/bin/java" ${logging}-Drefactorkit.java.platform.home="${'$'}APP_HOME/runtime" -cp "${'$'}APP_HOME/lib/*" org.refactorkit.cli.RefactorKitCliKt "${'$'}@"
             |
             """.trimMargin(),
         )
@@ -240,7 +245,7 @@ tasks.register("writeBundledLaunchers") {
             |#!/usr/bin/env sh
             |set -e
             |APP_HOME="${'$'}(CDPATH= cd -- "${'$'}(dirname -- "${'$'}0")/.." && pwd)"
-            |exec "${'$'}APP_HOME/runtime/bin/java" ${'$'}{REFRACTORKIT_DAEMON_TMPDIR:+"-Djava.io.tmpdir=${'$'}REFRACTORKIT_DAEMON_TMPDIR"} -Drefactorkit.java.platform.home="${'$'}APP_HOME/runtime" -cp "${'$'}APP_HOME/lib/*" org.refactorkit.daemon.RefactorKitDaemonKt "${'$'}@"
+            |exec "${'$'}APP_HOME/runtime/bin/java" ${logging}${'$'}{REFRACTORKIT_DAEMON_TMPDIR:+"-Djava.io.tmpdir=${'$'}REFRACTORKIT_DAEMON_TMPDIR"} -Drefactorkit.java.platform.home="${'$'}APP_HOME/runtime" -cp "${'$'}APP_HOME/lib/*" org.refactorkit.daemon.RefactorKitDaemonKt "${'$'}@"
             |
             """.trimMargin(),
         )
@@ -251,7 +256,7 @@ tasks.register("writeBundledLaunchers") {
             |#!/usr/bin/env sh
             |set -e
             |APP_HOME="${'$'}(CDPATH= cd -- "${'$'}(dirname -- "${'$'}0")/.." && pwd)"
-            |exec "${'$'}APP_HOME/runtime/bin/java" -Drefactorkit.java.platform.home="${'$'}APP_HOME/runtime" -cp "${'$'}APP_HOME/lib/*" org.refactorkit.mcp.RefactorKitMcpKt "${'$'}@"
+            |exec "${'$'}APP_HOME/runtime/bin/java" ${logging}-Drefactorkit.java.platform.home="${'$'}APP_HOME/runtime" -cp "${'$'}APP_HOME/lib/*" org.refactorkit.mcp.RefactorKitMcpKt "${'$'}@"
             |
             """.trimMargin(),
         )
@@ -262,7 +267,7 @@ tasks.register("writeBundledLaunchers") {
             |#!/usr/bin/env sh
             |set -e
             |APP_HOME="${'$'}(CDPATH= cd -- "${'$'}(dirname -- "${'$'}0")/.." && pwd)"
-            |exec "${'$'}APP_HOME/runtime/bin/java" -Drefactorkit.java.platform.home="${'$'}APP_HOME/runtime" -cp "${'$'}APP_HOME/lib/*" org.refactorkit.lsp.RefactorKitLspKt "${'$'}@"
+            |exec "${'$'}APP_HOME/runtime/bin/java" ${logging}-Drefactorkit.java.platform.home="${'$'}APP_HOME/runtime" -cp "${'$'}APP_HOME/lib/*" org.refactorkit.lsp.RefactorKitLspKt "${'$'}@"
             |
             """.trimMargin(),
         )
@@ -274,7 +279,7 @@ tasks.register("writeBundledLaunchers") {
             |@echo off
             |setlocal
             |set "APP_HOME=%~dp0.."
-            |"%APP_HOME%\runtime\bin\java.exe" -Drefactorkit.java.platform.home="%APP_HOME%\runtime" -cp "%APP_HOME%\lib\*" org.refactorkit.cli.RefactorKitCliKt %*
+            |"%APP_HOME%\runtime\bin\java.exe" ${logging}-Drefactorkit.java.platform.home="%APP_HOME%\runtime" -cp "%APP_HOME%\lib\*" org.refactorkit.cli.RefactorKitCliKt %*
             |exit /b %ERRORLEVEL%
             |
             """.trimMargin(),
@@ -286,7 +291,7 @@ tasks.register("writeBundledLaunchers") {
             |set "APP_HOME=%~dp0.."
             |set "DAEMON_TMP_OPTION="
             |if defined REFRACTORKIT_DAEMON_TMPDIR set DAEMON_TMP_OPTION="-Djava.io.tmpdir=%REFRACTORKIT_DAEMON_TMPDIR%"
-            |"%APP_HOME%\runtime\bin\java.exe" %DAEMON_TMP_OPTION% -Drefactorkit.java.platform.home="%APP_HOME%\runtime" -cp "%APP_HOME%\lib\*" org.refactorkit.daemon.RefactorKitDaemonKt %*
+            |"%APP_HOME%\runtime\bin\java.exe" ${logging}%DAEMON_TMP_OPTION% -Drefactorkit.java.platform.home="%APP_HOME%\runtime" -cp "%APP_HOME%\lib\*" org.refactorkit.daemon.RefactorKitDaemonKt %*
             |exit /b %ERRORLEVEL%
             |
             """.trimMargin(),
@@ -296,7 +301,7 @@ tasks.register("writeBundledLaunchers") {
             |@echo off
             |setlocal
             |set "APP_HOME=%~dp0.."
-            |"%APP_HOME%\runtime\bin\java.exe" -Drefactorkit.java.platform.home="%APP_HOME%\runtime" -cp "%APP_HOME%\lib\*" org.refactorkit.lsp.RefactorKitLspKt %*
+            |"%APP_HOME%\runtime\bin\java.exe" ${logging}-Drefactorkit.java.platform.home="%APP_HOME%\runtime" -cp "%APP_HOME%\lib\*" org.refactorkit.lsp.RefactorKitLspKt %*
             |exit /b %ERRORLEVEL%
             |
             """.trimMargin(),
@@ -306,7 +311,7 @@ tasks.register("writeBundledLaunchers") {
             |@echo off
             |setlocal
             |set "APP_HOME=%~dp0.."
-            |"%APP_HOME%\runtime\bin\java.exe" -Drefactorkit.java.platform.home="%APP_HOME%\runtime" -cp "%APP_HOME%\lib\*" org.refactorkit.mcp.RefactorKitMcpKt %*
+            |"%APP_HOME%\runtime\bin\java.exe" ${logging}-Drefactorkit.java.platform.home="%APP_HOME%\runtime" -cp "%APP_HOME%\lib\*" org.refactorkit.mcp.RefactorKitMcpKt %*
             |exit /b %ERRORLEVEL%
             |
             """.trimMargin(),

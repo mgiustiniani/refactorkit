@@ -155,6 +155,17 @@ The launcher resolves its runtime relative to the package directory:
 $APP_HOME/runtime/bin/java
 ```
 
+When the JDK used for `jlink` identifies itself as a recognized HotSpot VM,
+the bundled launchers disable HotSpot unified logging on stdout and route JVM
+warnings and errors to stderr. This keeps JVM startup warnings from corrupting
+CLI output or stdio protocol frames when they use HotSpot unified logging; it
+does not control other native output or later caller overrides, and it does not
+disable JVM perfdata. The
+packaging task includes the VM name in its inputs. Unknown VMs retain their
+previous launcher options and require separate qualification. The controlled
+lock replay has been run on Linux x86-64 with GraalVM 21 HotSpot runtimes;
+native Windows/macOS and independent Gradle-installed launchers remain open.
+
 On Windows, use:
 
 ```text

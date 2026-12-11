@@ -1450,7 +1450,43 @@ the same query passed sequentially. A shared perfdata file and repeated PID
 across isolated process namespaces are a plausible explanation, not yet a
 verified root cause or a claim about ordinary single-host launches. The raw
 frame and companion replay log are retained in the same evidence directory.
-No launcher or protocol fix is qualified yet.
+
+`REQ-C-RELEASE-EVIDENCE-001#packaged-stdio-stays-clean-when-jvm-perfdata-is-locked`
+qualifies a bounded launcher correction for recognized HotSpot packaging VMs.
+Because `jlink` uses the JVM running Gradle, its VM name is an explicit input to
+launcher generation. The four bundled CLI, daemon, MCP and LSP launchers turn
+off HotSpot unified logging on stdout and direct warnings and errors to stderr;
+they do not disable perfdata. Unknown VM names keep the previous options. This
+does not protect callers that launch classes directly, Gradle-installed
+standalone scripts or unknown VMs, and intentionally changes configured JVM
+stdout logging for the protocol boundary. Non-unified native output and later
+caller-supplied JVM logging overrides are not covered by this setting.
+
+The focused RED used an owned, exclusively created and flock-locked perfdata
+slot at the child's real PID; all four original launchers emitted a warning on
+stdout. GREEN passed all four cases against Linux archive SHA-256
+`01c3835443d1ac0458a8280bee7902f0c652f8b86e76d7dcbf146f5441b764ec`:
+each exact CLI or correlated JSON-RPC/LSP frame remained on stdout, the warning
+remained on stderr and the owned process, lock and fixture were cleaned up.
+All 200 archive files were verified. A second Linux archive built with GraalVM
+Community/OpenJDK 21.0.2, SHA-256
+`bd4a5db12d269918216c4328b0690d9afd6bf22eefd76a5df608f17f44ef32aa`,
+passed the same four lock probes from its 225 verified extracted files. An
+unknown VM name was simulated at launcher generation and all eight generated
+scripts omitted HotSpot options; this is not execution evidence for OpenJ9. A
+daemon temporary directory containing spaces, the packaged Java mutation/WAL/rollback smoke and
+the real TypeScript smoke also passed. The previously failing concurrent replay
+then passed 26 daemon/MCP queries and the TypeScript smoke while retaining the
+perfdata warning on stderr. Native IDE, Windows and macOS qualification remain
+open; no release promotion is inferred.
+
+On Linux x86-64, AMD Ryzen AI MAX+ 395 and GraalVM 21.0.11, 20 alternating
+fresh-process samples measured CLI version median/p95 at 115.64/121.24 ms
+before and 111.28/122.10 ms after; daemon version was 150.97/165.10 ms before
+and 150.79/166.88 ms after. These samples do not establish a general startup
+performance change. The receipt, RED/GREEN reports, concurrent logs, benchmark
+and platform limits are under
+`.refactorkit/runs/strategic-realignment/stdio-perfdata-evidence/`.
 
 Concurrent overlay queries against one mutable external LSP session previously
 returned another query's document contents or failed to restore the saved view.

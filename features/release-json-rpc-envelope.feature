@@ -8,6 +8,20 @@ Feature: Release JSON RPC response envelope evidence
   or implementation exception messages.
   This does not qualify batches, request validation, or unsupported protocol cells.
 
+  @REQ-C-RELEASE-EVIDENCE-001#packaged-stdio-stays-clean-when-jvm-perfdata-is-locked
+  Scenario Outline: Packaged stdio stays clean when JVM perfdata is locked
+    Given the packaged "<surface>" launcher and a controlled JVM perfdata lock
+    When the launcher answers its standard request
+    Then stdout contains exactly its expected response and stderr retains the JVM warning
+    And the launcher and its owned fixture are cleaned up
+
+    Examples:
+      | surface |
+      | cli     |
+      | daemon  |
+      | mcp     |
+      | lsp     |
+
   @REQ-C-RELEASE-EVIDENCE-001#release-json-rpc-producers-publish-one-outcome-and-required-null
   Scenario Outline: Release JSON RPC producers publish one outcome and required null
     Given a JSON RPC envelope producer uses "<producer>"
