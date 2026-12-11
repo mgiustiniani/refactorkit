@@ -1628,11 +1628,12 @@ class DaemonSession(
 
     private fun javaEditorOverlayQuery(params: JsonObject, cancellation: SemanticCancellationToken,
                                        requestId: String, kind: String, index: WorkspaceIndex, root: Path): JsonElement {
-        if (kind == "diagnostics" && (requestId.isBlank() || requestId.length > ProtocolLimits.MAX_DIAGNOSTICS_REQUEST_ID_CHARS ||
+        if (kind in setOf("diagnostics", "signatureHelp") && (requestId.isBlank() || requestId.length > ProtocolLimits.MAX_DIAGNOSTICS_REQUEST_ID_CHARS ||
                 params.string("priority") !in setOf(null, "interactive", "normal", "background"))) throw JsonRpcException(
-            JsonRpcErrorCodes.INVALID_PARAMS, "Java editor diagnostics request identity or priority is invalid")
+            JsonRpcErrorCodes.INVALID_PARAMS, "Java editor query request identity or priority is invalid")
         val queryKind = when (kind) {
             "diagnostics" -> org.refactorkit.java.JavaEditorQueryKind.DIAGNOSTICS
+            "signatureHelp" -> org.refactorkit.java.JavaEditorQueryKind.SIGNATURE_HELP
             "hover" -> org.refactorkit.java.JavaEditorQueryKind.HOVER
             "definition" -> org.refactorkit.java.JavaEditorQueryKind.DEFINITION
             "references" -> org.refactorkit.java.JavaEditorQueryKind.REFERENCES
@@ -1643,7 +1644,7 @@ class DaemonSession(
             else -> return intelligenceRefusal(requestId, kind, index, "intelligence.overlayKindUnsupported", "Java editor query kind is not supported")
         }
         val path = protocolRelativePath(params.string("path") ?: missing("path"))
-        val position = if (kind in setOf("hover", "definition", "references", "typeDefinition", "typeHierarchy", "callHierarchy", "implementations", "mutationSelection")) {
+        val position = if (kind in setOf("hover", "definition", "references", "typeDefinition", "typeHierarchy", "callHierarchy", "implementations", "mutationSelection", "signatureHelp")) {
             val value = params["position"] as? JsonObject ?: missing("position")
             val line = value.string("line")?.toIntOrNull() ?: missing("position.line")
             val character = value.string("character")?.toIntOrNull() ?: missing("position.character")
@@ -1663,7 +1664,7 @@ class DaemonSession(
         val includeDeclaration = params.string("includeDeclaration")?.toBooleanStrictOrNull()
             ?: if ("includeDeclaration" in params) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "includeDeclaration must be boolean") else true
         val expectedGeneration = params.string("expectedIndexGeneration")?.toLongOrNull()
-        if (kind == "diagnostics" && "expectedIndexGeneration" in params && (expectedGeneration == null || expectedGeneration < 1)) throw JsonRpcException(
+        if (kind in setOf("diagnostics", "signatureHelp") && "expectedIndexGeneration" in params && (expectedGeneration == null || expectedGeneration < 1)) throw JsonRpcException(
             JsonRpcErrorCodes.INVALID_PARAMS, "Expected index generation must be a positive integer")
         if (expectedGeneration != null && expectedGeneration != index.generation) return intelligenceRefusal(requestId, kind, index, "intelligence.indexStale", "Expected index generation is stale")
         val kotlinToolchain = if (kind in setOf("definition", "references") && "kotlinDefinitionToolchain" in params) {
@@ -1673,7 +1674,7 @@ class DaemonSession(
         val includeTestNavigation = kind in setOf("definition", "references") &&
             javaKotlinToolchainOptIn(params, "includeSameModuleKotlinTestNavigation")
         val includeNamedFunction = kind in setOf("definition", "references") && javaKotlinToolchainOptIn(params, "includeSameModuleKotlinNamedFunction")
-        val expectedOverlayHash = if (kotlinToolchain != null) expectedKotlinOverlayHash(params) else null
+        val expectedOverlayHash = if (kotlinToolchain != null || kind == "signatureHelp") expectedKotlinOverlayHash(params) else null
         val includeDownstreamMethodReferences = javaKotlinToolchainOptIn(params, "includeDraftDownstreamJavaMethodReferences")
         val includeMixedDownstreamMethodReferences = javaKotlinToolchainOptIn(params, "includeMixedDraftDownstreamJavaMethodReferences")
         var downstreamMethodReferences: KotlinSavedJavaRenameDefinitionService.References? = null
@@ -1701,14 +1702,15 @@ class DaemonSession(
                 createIntelligenceOverlay(saved, captured, if (mixedCapture) null else "java")
             },
             cancellation,
-            checkOverlay = kotlinToolchain?.let {
+            checkOverlay = if (kotlinToolchain == null && kind != "signatureHelp") null else {
                 { overlay ->
                     when {
                         mixedCapture && overlay.providerSnapshot.files.none { it.path == path && it.languageId == "java" } ->
                             org.refactorkit.java.JavaEditorQueryResult.Refused(
                                 "java.overlay.jvmStaticScopeUnavailable", "Mixed queries require a Java anchor in the owning MAIN",
                             )
-                        !matchesDraftDocument(params, overlay, path) -> org.refactorkit.java.JavaEditorQueryResult.Refused(
+                        (kotlinToolchain != null || "expectedDocumentVersion" in params || "expectedDocumentSha256" in params) &&
+                            !matchesDraftDocument(params, overlay, path) -> org.refactorkit.java.JavaEditorQueryResult.Refused(
                             "java.overlay.documentStale", "Selected Java document differs from the requested version or digest",
                         )
                         expectedOverlayHash != null && expectedOverlayHash != overlay.overlayHash ->
@@ -1851,6 +1853,13 @@ class DaemonSession(
                     }
                 } else when (val payload = result.payload) {
                     is org.refactorkit.java.JavaEditorQueryPayload.Diagnostics -> javaEditorDiagnosticsResponse(requestId, index, payload)
+                    is org.refactorkit.java.JavaEditorQueryPayload.SignatureHelp -> buildJsonObject {
+                        put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", "signatureHelp")
+                        put("snapshotHash", index.snapshotHash); put("indexGeneration", index.generation)
+                        put("providerId", JdtJavaAnalysisCache.PROVIDER_ID); put("backend", JdtJavaAnalysisCache.BACKEND)
+                        put("evidence", "compiler"); put("provenanceHash", payload.provenanceHash)
+                        putSignatureHelp(listOf(payload.signature), 0, payload.activeParameter)
+                    }
                     is org.refactorkit.java.JavaEditorQueryPayload.Hover -> javaHoverResponse(requestId, index, path, payload.value, result.adapter).jsonObject
                     is org.refactorkit.java.JavaEditorQueryPayload.Definition -> javaDefinitionResponse(requestId, index, path, payload.value, result.adapter).jsonObject
                     is org.refactorkit.java.JavaEditorQueryPayload.References -> javaReferencesResponse(
@@ -3664,16 +3673,22 @@ class DaemonSession(
         put("indexGeneration", index.generation)
         put("providerId", signature.attestation.providerId); put("backend", signature.attestation.backend)
         put("evidence", "language-server"); put("provenanceHash", provenanceHash)
-        put("activeSignature", signature.activeSignature?.let { JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull)
-        put("activeParameter", signature.activeParameter?.let { JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull)
-        put("signatures", buildJsonArray { signature.signatures.forEach { item -> add(buildJsonObject {
+        putSignatureHelp(signature.signatures, signature.activeSignature, signature.activeParameter)
+        put("sourceAuthority", overlaySourceAuthority(overlay))
+    }
+
+    private fun kotlinx.serialization.json.JsonObjectBuilder.putSignatureHelp(
+        signatures: List<org.refactorkit.core.SemanticSignature>, activeSignature: Int?, activeParameter: Int?,
+    ) {
+        put("activeSignature", activeSignature?.let { JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull)
+        put("activeParameter", activeParameter?.let { JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull)
+        put("signatures", buildJsonArray { signatures.forEach { item -> add(buildJsonObject {
             put("label", item.label); item.documentation?.let { put("documentation", it) }
             put("parameters", buildJsonArray { item.parameters.forEach { parameter -> add(buildJsonObject {
                 put("labelStart", parameter.labelStart); put("labelEnd", parameter.labelEnd)
                 parameter.documentation?.let { put("documentation", it) }
             }) } })
         }) } })
-        put("sourceAuthority", overlaySourceAuthority(overlay))
     }
 
     private fun overlayHoverResponse(
@@ -7745,6 +7760,7 @@ class DaemonSession(
                     "javaSavedSnapshotHover" to true,
                     "javaImmutableEditorOverlayDiagnostics" to true,
                     "javaUnifiedEditorRenameSelection" to true,
+                    "javaImmutableEditorOverlaySignatureHelp" to true,
                     "javaEntryPointsClassicDeclared" to true,
                     "javaEntryPointsEnclosingType" to true,
                     "javaEntryPointsBoundedFrame" to true,

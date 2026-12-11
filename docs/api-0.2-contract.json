@@ -422,6 +422,7 @@
           "javaSavedSnapshotHover": true,
           "javaImmutableEditorOverlayDiagnostics": true,
           "javaUnifiedEditorRenameSelection": true,
+          "javaImmutableEditorOverlaySignatureHelp": true,
           "javaEntryPointsClassicDeclared": true,
           "javaEntryPointsEnclosingType": true,
           "javaEntryPointsBoundedFrame": true,

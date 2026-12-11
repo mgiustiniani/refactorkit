@@ -70,6 +70,74 @@ class JavaImmutableEditorOverlaySteps {
         }
         val replay = query(queryKind, 30, dirtyRunner);assertEquals(response.getValue("sourceAuthority"), replay.getValue("sourceAuthority"));assertEquals(response["provenanceHash"], replay["provenanceHash"])
     }
+    @When("Java signature help reads the {string} in the immutable overlay")
+    fun readSignature(call: String) {
+        val runner = """
+            package pkg;
+            public class Runner {
+                public static int score(int count, String text) { return count; }
+                public static int score(String text, int count) { return count; }
+                public static int score(String text, Integer count) { return count; }
+                public static int score(Integer count, String text) { return count; }
+            }
+        """.trimIndent().replace("\n", "\r\n")
+        val arguments = when (call) {
+            "first", "second", "stale" -> """7, /* comma , */ "x" """
+            "overload" -> """"x", 7"""
+            "incomplete" -> "7, "
+            "ambiguous" -> "null, null"
+            else -> error(call)
+        }
+        val line = "public class Consumer { int result = /* 😀 */ Runner.score($arguments); }"
+        val consumer = "package pkg;\r\n$line\r\n"
+        val column = if (call in setOf("first", "stale")) line.indexOf("score(") + "score(".length
+            else line.indexOf(',', line.indexOf("score(")) + 1
+        if (call == "stale") query("hover", 42, dirtyRunner)
+        response = session!!.dispatch("intelligence.query", buildJsonObject {
+            put("requestId", "java-signature")
+            put("kind", "signatureHelp")
+            put("languageId", "java")
+            put("path", consumerPath)
+            put("expectedSnapshotHash", hash)
+            put("javaContext", authority)
+            put("position", buildJsonObject { put("line", 1); put("character", column) })
+            put("sourceAuthority", buildJsonObject {
+                put("kind", "immutable-editor-overlay")
+                put("documents", buildJsonArray {
+                    mapOf(runnerPath to runner, consumerPath to consumer).forEach { (path, content) ->
+                        add(buildJsonObject { put("path", path); put("version", 41); put("content", content) })
+                    }
+                })
+            })
+        }).jsonObject
+    }
+
+    @Then("Java signature help reports {string} for argument {string}")
+    fun signatureOutcome(expected: String, active: String) {
+        if (active == "none") {
+            assertEquals("refused", response.getValue("status").jsonPrimitive.content)
+            assertEquals(expected, response.getValue("error").jsonObject.getValue("code").jsonPrimitive.content)
+            assertTrue("signatures" !in response)
+            return
+        }
+        assertEquals("ready", response.getValue("status").jsonPrimitive.content, response.toString())
+        assertEquals(hash, response.getValue("snapshotHash").jsonPrimitive.content)
+        assertEquals(authority.getValue("expectedContextHash"), response.getValue("contextHash"))
+        assertEquals("compiler", response.getValue("evidence").jsonPrimitive.content)
+        assertEquals(0, response.getValue("activeSignature").jsonPrimitive.int)
+        assertEquals(active.toInt(), response.getValue("activeParameter").jsonPrimitive.int)
+        val signature = response.getValue("signatures").jsonArray.single().jsonObject
+        val label = signature.getValue("label").jsonPrimitive.content
+        assertEquals(expected, label)
+        val spans = signature.getValue("parameters").jsonArray.map { it.jsonObject }
+        assertEquals(expected.substringAfter('(').substringBefore(')').split(", "),
+            spans.map { label.substring(it.getValue("labelStart").jsonPrimitive.int, it.getValue("labelEnd").jsonPrimitive.int) })
+        val documents = response.getValue("sourceAuthority").jsonObject.getValue("documents").jsonArray
+        assertEquals(setOf(runnerPath, consumerPath), documents.map { it.jsonObject.getValue("path").jsonPrimitive.content }.toSet())
+        assertTrue(documents.all { it.jsonObject.getValue("version").jsonPrimitive.int == 41 })
+        assertFalse(Files.exists(root.resolve("target")))
+    }
+
     @When("I query Java types and calls through the immutable editor overlay")
     fun queryNavigationThroughOverlay() {
         navigationFixtures = linkedMapOf(

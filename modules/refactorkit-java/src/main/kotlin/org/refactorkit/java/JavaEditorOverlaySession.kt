@@ -3,13 +3,14 @@ package org.refactorkit.java
 import org.refactorkit.core.*
 import java.nio.file.Path
 
-enum class JavaEditorQueryKind { HOVER, DEFINITION, REFERENCES, DOCUMENT_SYMBOLS, WORKSPACE_SYMBOLS, MUTATION_SELECTION, DIAGNOSTICS, RENAME_TARGET_SELECTION }
+enum class JavaEditorQueryKind { HOVER, DEFINITION, REFERENCES, DOCUMENT_SYMBOLS, WORKSPACE_SYMBOLS, MUTATION_SELECTION, DIAGNOSTICS, RENAME_TARGET_SELECTION, SIGNATURE_HELP }
 data class JavaEditorQueryRequest(val kind: JavaEditorQueryKind, val path: Path, val position: SourcePosition,
                                  val limit: Int, val includeDeclaration: Boolean = true, val query: String = "",
                                  val selectLocalVariable: Boolean = false)
 sealed interface JavaEditorQueryPayload {
     data class Hover(val value: JavaJdtHoverProjection.Available) : JavaEditorQueryPayload
     data class Definition(val value: JavaJdtDefinitionProjection.Available) : JavaEditorQueryPayload
+    data class SignatureHelp(val signature: SemanticSignature, val activeParameter: Int?, val provenanceHash: String) : JavaEditorQueryPayload
     data class References(val value: JavaJdtReferencesProjection.Available) : JavaEditorQueryPayload
     data class Symbols(val values: List<Symbol>, val total: Int, val provenanceHash: String) : JavaEditorQueryPayload
     data class MutationSelection(val value:JavaEditorMutationSelection,val boundContext:JavaBoundContext) : JavaEditorQueryPayload
@@ -171,6 +172,9 @@ class JavaEditorOverlaySession {
                         val selection=JavaMutationSelectionService.select(bound,request.path,request.position)
                         JavaEditorQueryPayload.MutationSelection(JavaEditorMutationSelection.create(overlay,selection),bound)
                     }
+                    JavaEditorQueryKind.SIGNATURE_HELP -> JavaEditorSignatureHelp.query(
+                        staged, providerSnapshot.hash, context.view.contextHash, request.path, request.position, cancellation,
+                    )
                     JavaEditorQueryKind.HOVER -> when (val value = adapter.semanticHover(providerSnapshot, location, cancellation)) {
                         is JavaJdtHoverProjection.Available -> JavaEditorQueryPayload.Hover(value)
                         is JavaJdtHoverProjection.Refused -> return@withDiagnosticsOverlay refused(value.diagnostic.code ?: "java.overlay.unavailable", value.diagnostic.message)

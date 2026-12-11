@@ -15,3 +15,19 @@ Feature: SDK-bound immutable Java editor queries
       | documentSymbols | current             | ready                     |
       | hover           | older version       | java.overlay.versionStale |
       | hover           | same version changed| java.overlay.versionStale |
+
+  @REQ-JAVA-EDITOR-OVERLAY-001#signature-help-selects-the-compiler-proven-java-call
+  Scenario Outline: Signature help selects the compiler proven Java call
+    Given saved Java sources and an explicit SDK context with two unsaved editor documents
+    When Java signature help reads the "<call>" in the immutable overlay
+    Then Java signature help reports "<outcome>" for argument "<active>"
+    And Java overlay analysis leaves saved sources and transaction state unchanged
+
+    Examples:
+      | call        | outcome                                | active |
+      | first       | int score(int count, String text)       | 0      |
+      | second      | int score(int count, String text)       | 1      |
+      | overload    | int score(String text, int count)       | 1      |
+      | incomplete  | java.signatureHelp.bindingUnavailable  | none   |
+      | ambiguous   | java.signatureHelp.bindingUnavailable  | none   |
+      | stale       | java.overlay.versionStale              | none   |
