@@ -222,7 +222,7 @@ class ExternalTypeScriptSemanticClient(
     languageId: String,
     private val toolchain: TypeScriptSemanticToolchain,
     projectModel: TypeScriptProjectModel,
-) : TypeScriptSemanticClient {
+) : TypeScriptSemanticClient, CancellableTypeScriptSymbolClient {
     private val adapter = ExternalLspAdapter(
         languageId,
         toolchain.command,
@@ -247,7 +247,16 @@ class ExternalTypeScriptSemanticClient(
     override fun supports(capability: String): Boolean = adapter.supportsServerCapability(capability)
     override fun buildSymbols(snapshot: ProjectSnapshot): SymbolIndex = adapter.buildSymbols(snapshot)
     override fun buildSymbolProjection(snapshot: ProjectSnapshot, limit: Int): TypeScriptClientSymbolProjection =
-        when (val projection = adapter.buildSymbolProjection(snapshot, limit)) {
+        mapSymbolProjection(adapter.buildSymbolProjection(snapshot, limit))
+
+    override fun buildCancellableSymbolProjection(
+        snapshot: ProjectSnapshot, limit: Int, cancellation: SemanticCancellationToken,
+    ): TypeScriptClientSymbolProjection = mapSymbolProjection(adapter.buildSymbolProjection(
+        snapshot, limit, TypeScriptSemanticAdapter.SYMBOL_AGGREGATE_TIMEOUT_MILLIS, cancellation,
+    ))
+
+    private fun mapSymbolProjection(projection: ExternalSymbolProjection): TypeScriptClientSymbolProjection =
+        when (projection) {
             is ExternalSymbolProjection.Available -> TypeScriptClientSymbolProjection.Available(
                 projection.index,
                 projection.truncated,
@@ -574,6 +583,14 @@ class TypeScriptSemanticAdapter(
     fun symbolProjection(
         project: ProjectSnapshot,
         limit: Int = org.refactorkit.core.ProtocolLimits.MAX_WORKSPACE_INDEX_PROVIDER_SYMBOLS,
+    ): TypeScriptSymbolProjection = symbolProjectionInternal(project, limit, null)
+
+    fun symbolProjection(
+        project: ProjectSnapshot, limit: Int, cancellation: SemanticCancellationToken,
+    ): TypeScriptSymbolProjection = symbolProjectionInternal(project, limit, cancellation)
+
+    private fun symbolProjectionInternal(
+        project: ProjectSnapshot, limit: Int, cancellation: SemanticCancellationToken?,
     ): TypeScriptSymbolProjection {
         require(limit in 1..org.refactorkit.core.ProtocolLimits.MAX_WORKSPACE_INDEX_PROVIDER_SYMBOLS) {
             "TypeScript symbol projection limit is outside the safe range"
@@ -599,13 +616,26 @@ class TypeScriptSemanticAdapter(
                 "TypeScript symbol projection exceeds ${ExternalLspAdapter.MAX_DOCUMENT_SYMBOL_FILES} source files",
             ))
         }
+        if (cancellation?.isCancellationRequested() == true) return TypeScriptSymbolProjection.Refused(diagnostic(
+            "semantic.requestCancelled", "TypeScript symbol projection was cancelled",
+        ))
         return try {
-            when (val projection = client.buildSymbolProjection(project, limit)) {
-                is TypeScriptClientSymbolProjection.Available -> TypeScriptSymbolProjection.Available(
-                    projection.index,
-                    projection.truncated,
-                    symbolProjectionProvenanceHash(),
-                )
+            val projection = if (cancellation == null) client.buildSymbolProjection(project, limit) else {
+                val cancellable = client as? CancellableTypeScriptSymbolClient
+                    ?: return TypeScriptSymbolProjection.Refused(diagnostic(
+                        "typescript.symbolCancellationUnavailable", "TypeScript client cannot prove symbol projection cancellation",
+                    ))
+                cancellable.buildCancellableSymbolProjection(project, limit, cancellation)
+            }
+            when (projection) {
+                is TypeScriptClientSymbolProjection.Available -> if (cancellation?.isCancellationRequested() == true) {
+                    TypeScriptSymbolProjection.Refused(diagnostic("semantic.requestCancelled", "TypeScript symbol projection was cancelled"))
+                } else {
+                    val provenanceHash = symbolProjectionProvenanceHash()
+                    if (cancellation?.isCancellationRequested() == true) {
+                        TypeScriptSymbolProjection.Refused(diagnostic("semantic.requestCancelled", "TypeScript symbol projection was cancelled"))
+                    } else TypeScriptSymbolProjection.Available(projection.index, projection.truncated, provenanceHash)
+                }
                 is TypeScriptClientSymbolProjection.Refused -> TypeScriptSymbolProjection.Refused(diagnostic(
                     projection.code,
                     projection.message,

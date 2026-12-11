@@ -112,3 +112,13 @@ Feature: External LSP client distinguishes server requests from responses
       | before queue |
       | in queue     |
       | in flight    |
+
+  Scenario: TypeScript client propagates cancellation to saved symbol projection
+    Given a real TypeScript semantic session with a saved symbol
+    When cancellation is observed at the provider boundary
+    Then TypeScript refuses the projection and the saved symbol remains available
+
+  Scenario: TypeScript checks cancellation before publishing saved symbols
+    Given a real TypeScript semantic session with a saved symbol
+    When cancellation is observed after the provider result
+    Then TypeScript refuses publication of the saved symbol index

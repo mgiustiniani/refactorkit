@@ -1425,7 +1425,7 @@ The saved symbol projection's existing aggregate timeout now starts before
 session admission. A timeout while queued returns
 `semantic.documentSymbolTimeout` without dispatching a request or changing an
 active overlay's shared failure state; a released request still returns its
-complete bounded projection. This operation does not yet accept a cancellation
+complete bounded projection. That candidate did not yet accept a cancellation
 token. The former packaged runtime waited beyond the timeout in the queued
 case. Linux archive
 `f3a6d829adb046f2c1e1b15295fcd5ce68f358cb5220c69ec333317250d16f26`
@@ -1459,9 +1459,39 @@ On the host and toolchains identified below, two alternating six-query runs
 over 12 TypeScript files measured first-query times of 293/293 ms before and
 300/297 ms after; subsequent queries took 3–6 ms and 4–7 ms respectively.
 These small samples do not establish a general performance change. The
-TypeScript client and daemon lifecycle have not yet been migrated to this
-overload; cancellation remains cooperative and synchronous transport writes
-and cleanup do not have a hard end-to-end deadline.
+At that qualification the TypeScript client and daemon lifecycle had not yet
+been migrated to this overload; cancellation remains cooperative and
+synchronous transport writes and cleanup do not have a hard end-to-end deadline.
+
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#typescript-client-propagates-cancellation-to-saved-symbol-projection`
+qualifies the additive `TypeScriptSemanticAdapter.symbolProjection` overload
+with a cancellation token. It verifies the saved snapshot and toolchain
+authority first, then passes the token through the optional
+`CancellableTypeScriptSymbolClient` capability to the external LSP client.
+Clients without that capability return `typescript.symbolCancellationUnavailable`
+instead of silently ignoring the token; the existing client interface and
+legacy projection entry point remain unchanged. An observed cancellation is
+refused without returning an index. The test verifies cancellation at the
+provider boundary, subsequent successful indexing in the same real TypeScript
+language-server session, a stale-snapshot refusal, a legacy-client refusal and
+unchanged inputs. Linux archive
+`fd8d2074e015c927fa59c6f92040af676a30347d86db6e7f614e0cc56af5e90d`
+passed this Story, the preceding protocol Stories, 200-file packaged checks,
+real TypeScript reads and managed rename/WAL/rollback. Eight pairs of real
+concurrent overlays retained their own types. The receipts and logs are under
+`.refactorkit/runs/strategic-realignment/typescript-symbol-cancel-evidence/`.
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#typescript-checks-cancellation-before-publishing-saved-symbols`
+qualifies an additional check after preparing the provenance hash. A controlled
+client demonstrates that cancellation observed at that boundary refuses the
+result instead of publishing an index; the preliminary archive returned one.
+Its separate receipt and logs are under
+`.refactorkit/runs/strategic-realignment/typescript-symbol-publication-evidence/`.
+On the host and toolchains identified below, two alternating six-query runs
+through the TypeScript semantic adapter over 12 files measured first-query
+times of 311/325 ms before and 312/303 ms after; subsequent queries took
+77–79 ms and 77–81 ms respectively. These small samples do not establish a
+general performance change. The daemon start and restart lifecycle does not yet
+propagate this token; no daemon capability is advertised for it.
 
 An exploratory source-only JDT LS 1.62.0 probe used the packaged generic
 adapter, a Java 25 server JVM and a temporary shadow workspace with build
