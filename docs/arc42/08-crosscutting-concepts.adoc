@@ -1017,6 +1017,8 @@ The response advertises the cross-cutting safety properties `previewBeforeApply`
 
 For stable API `1.0`, documented core patch, CLI, and daemon fields, methods, errors, exit categories, lifecycle behavior, and capability metadata are versioned contracts. Unknown methods/fields, invalid parameters, unsupported versions, stale plans, and rollback failures must have deterministic outcomes.
 
+The Java and Kotlin descriptors now come from the JVM composition of the existing `LanguageAdapterRegistry`. CLI, daemon, LSP and MCP reuse their current adapter instances. External TypeScript/JavaScript announcements and per-surface Java output/cancellation bounds retain their existing semantics. Linux JDK 21 verification covered seven focused regressions, one existing daemon liveness Story with four steps, and discovery parity across the four actual packaged launchers. Native GUI qualification is N/A for this wiring slice because the observable discovery and editor workflows are unchanged. Wider Cucumber suites require their own toolchain and fixture qualification and are not covered by this receipt.
+
 Status: implementation-informed baseline; API `1.0` freeze planned.
 
 == Versioned Java CLI Command Catalogues
@@ -1247,9 +1249,20 @@ Status: implementation-informed baseline; stable boundary classification planned
 
 Status: implementation-informed for config file presence; needs-review for complete runtime enforcement coverage.
 
+[[done-enforcement]]
+== Evidence and Completion Workflow
+
+Use the link:10-quality-requirements.adoc#definition-of-done[mandatory Definition of Done] for implementation, delegation, review and release promotion. Record the requirement or scenario identity, accepted scope, implementation revision, real verification runs and outcome in the existing requirement or acceptance record. Tie packaged, native and cross-repository receipts to the exact runtime and consumer where applicable. Send affected contract, compatibility and qualification evidence to the other project agent in the existing Codex thread. Use Integration, Qualification, Engine and Assessment to classify IDE work and preserve upstream request identifiers.
+
+Use automated acceptance tests and architecture fitness checks for enforceable boundaries. Review skips, negative cases and backend evidence separately from test totals. For an inapplicable criterion record N/A with the reason. Keep incomplete, blocked, unverified and partial scopes open. Delegated work has the same gate, including independent security, mutation and recovery checks when the established requirement calls for them.
+
 == Performance, Resource Bounds, and Observability
 
 Stable acceptance defines reference workspaces and measurable budgets for scan, index, preview, apply, and memory. Daemon request sizes, result counts, pending plans, caches, and transaction metadata must be bounded; long-running analysis must have deterministic limit, timeout, cancellation, and recovery behavior. The implemented Java lexical-review audit cache is independently bounded to at most 128 immutable envelopes and 16,777,216 canonical bytes, edit-free, in-memory, and separate from pending managed plans; least-recently-used eviction changes only whether a later `operationId` is known, never write eligibility. Session handlers clear it on relevant project, snapshot, mutation, semantic-session, initialization, and close transitions.
+
+For interactive work, record CPU, memory, OS, toolchain versions, workspace shape, source counts, snapshot/overlay identity, workloads and run commands. Measure cold and warm indexing, refresh invalidation, cache reuse, overlays, cancellation, memory and latency distributions with concurrent IDE and agent clients. Separate queue wait from backend service time, including head-of-line blocking behind background requests. Compare the same fixtures and toolchains before and after the change. Keep control and mutation operations serialized. Permit parallel read execution only over a closed immutable snapshot with explicit backend lifecycle, isolation and thread-safety evidence.
+
+A 2026-12-11 local probe used the packaged daemon over stdio on Linux x86-64, AMD Ryzen AI MAX+ 395 (32 logical CPUs, 124 GiB available to the OS), GraalVM JDK 21.0.11+9.1 and JDT 3.44. The fixture was one Maven MAIN Java source with an unsaved method-local variable at document version 4. Five sequential overlay hover round trips were 1.98–2.11 s. In three pairs with a background hover sent 100 ms before an interactive hover, the background calls returned in 1.89–2.10 s and the interactive calls in 3.79–4.00 s. All answers were ready and both members of each pair returned in submission order. Send the pair over one daemon session with distinct request IDs and `priority` values `background` and `interactive` to reproduce. This measures single-worker blocking in the fixture; it is not a representative-workload budget or a performance improvement claim. The same probe confirmed `intelligence.overlayKindUnsupported` for Java completion and signature help and exact local-rename refusals `java.selection.notBound` at declaration and `java.selection.sourceDeclarationUnavailable` at use. Method selection on the same captured source was ready. Original bytes, build outputs and journal state were preserved.
 
 Current evidence includes structured diagnostics and command outputs. No dedicated logging, metrics, tracing, telemetry, or accepted performance-budget evidence was found beyond module-specific protocol behavior.
 

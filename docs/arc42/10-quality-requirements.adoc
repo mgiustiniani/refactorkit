@@ -579,6 +579,27 @@ follows.
 |confirmed target; planned evidence
 |===
 
+[[definition-of-done]]
+== Mandatory Definition of Done
+
+Apply these acceptance criteria to every production change, correction, refactoring, feature, upstream request, roadmap item, milestone and goal. Completion requires evidence for every applicable criterion. Existing operation-specific requirements remain in force, including managed preview, affected-file and diagnostic reporting, guarded rollback, appropriate CLI or RPC access, safe failure and representative project coverage.
+
+* [ ] The expected behavior exists in production code.
+* [ ] Relevant BDD, unit, integration and regression tests pass. The repository's Story and Spec BDD admission rules govern new specifications.
+* [ ] Architectural boundaries and domain responsibilities are respected.
+* [ ] Code is readable, cohesive and maintainable. Prefer fewer than 50 source lines per file and fewer than 10 lines per function as review thresholds. Document the semantic justification for larger cohesive constructs when relevant.
+* [ ] The change avoids artificial fragmentation, unnecessary abstraction, compressed code and competing engines or duplicate domain authority.
+* [ ] Previously qualified behavior, security, compatibility, data integrity and recovery guarantees are preserved.
+* [ ] arc42, C4, ADRs, requirements and executable specifications agree with the implementation.
+* [ ] Real integrations pass against actual providers and toolchains where applicable. Mocked tests alone cannot establish production readiness.
+* [ ] Performance-sensitive changes have reproducible measurements.
+* [ ] Native GUI and packaged-application behavior are qualified when affected.
+* [ ] Remaining limitations, skipped tests, exceptions and technical debt are recorded explicitly.
+* [ ] Relevant changes have been communicated to the other project agent through the existing Codex channel.
+* [ ] Cross-repository integration and compatibility have been verified whenever affected.
+
+Follow the link:08-crosscutting-concepts.adoc#done-enforcement[enforcement workflow] to associate evidence and status with the agreed scope.
+
 == Validation Commands
 
 Current repository validation commands include:

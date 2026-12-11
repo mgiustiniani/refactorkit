@@ -6,11 +6,66 @@ Status: implementation-informed with planned items explicitly marked.
 
 == Strategy Summary
 
-RefactorKit is structured as a local, deterministic refactoring engine around a language-independent patch core and pluggable language/integration adapters. The primary strategy is to make changes previewable and diagnosable, with managed compensation after completely successful apply, for humans, CI, editors, and local AI agents. The audited current flows are preflighted compensatable batches, not ACID or crash-safe transactions; stronger rollback, isolation, durability, and recovery properties remain planned.
+RefactorKit composes language providers with a language-independent semantic and patch core. Versioned reads carry explicit source authority and evidence. Managed changes use preview, approval, validation, journaled writes and compensation. The supported-filesystem durability and recovery boundaries are recorded in link:08-crosscutting-concepts.adoc[Crosscutting Concepts].
 
 The release strategy published the hardened Java/transaction foundation as `v0.4.0`, the cross-platform runtime and multi-language kernel as `v0.5.0`, the managed TypeScript/JavaScript semantic foundation as `v0.6.0`, and the bounded Java/TypeScript/Kotlin/recovery scope as `v0.7.0` on Linux x86-64 (link:../releases/v0.7.0-acceptance.md[final acceptance]). The next approved release is `0.8.0` dedicated to C before Python. Later `0.x` bands build deep adapters. API `1.0` freezes only after Clojure completes the planned language sequence and global alpha/beta/RC acceptance passes; active API remains `0.2` until an explicit migration. Stability is evidence-gated per language and operation; unsupported shapes remain conservative refusals.
 
 The packaged-process qualification strategy for existing `REQ-JAVA-MAVEN-MOVE-AUTH-001` is now implemented as a deployment/test validation adapter, not product semantics: the authoritative feature/pickle is executed by a separate packaged Cucumber source set/task against the real unpacked self-contained CLI. Ordinary `test`/`check` remains source-built and packaging-independent. Official final OpenJDK 21.0.11/Linux `amd64` execution of `:modules:refactorkit-cli:packagedMavenMoveClassAuthorityTest --rerun-tasks` reported `BUILD SUCCESSFUL` in 22s with 35 tasks, JUnit 22 discovered/1 executed/21 tag-filtered/0 failures or errors, and one Cucumber scenario with five background plus fourteen scenario steps (19/19 passed) and 2/2 hooks; packaged log SHA-256 `1fa8cf358882196659abd76e9793214d906383cf780124580ed9f64fb3d643c2`, JSON SHA-256 `9ea18b8638846c08a63c78c6201ef44c7205bb7a62a21da7fd184688e5ada955`. The separately reported final source-built whole-tree gate passed 1045 discovered/817 executed/228 skipped or tag-filtered standard tests with zero failures/errors, 140 XML files, and 82 executed tasks (log SHA-256 `89438b03d5228f8ff8173b82a5dc587a36b0907d476dd2adffceff54bca874ef`); it intentionally excludes the dedicated packaged task. Targeted custom-source-set PMD/SpotBugs tasks also passed (log SHA-256 `2cf542051224e2e81f81b5f7ec8132a59ef04258ff2902346076ab39b25c0ff2`) with an intentionally non-zero, reviewed/non-blocking classification of 99 packaged glue/harness findings (57 NP, 14 MS, 12 BC, 6 AT, 9 RCN, 1 UrF), no production source addition/modification by this slice, and no aggregate-cleanliness or numerical/child-JVM-coverage claim. That historical local evidence did not itself promote native CI. Exact revision-bound run `31336067318` subsequently passed public REQ-001 and the complete 13-ID/31-case production-JAR matrix on Linux x86-64, Windows x86-64, macOS x86-64, and macOS arm64. Every row remains `PASSED`; field/general populations, crash/concurrency, archive trust/SBOM/signing, numerical child-JVM coverage, unexercised deployment shapes, and a green whole-repository CI claim remain outside.
+
+== Semantic Engine Adoption
+
+The adoption sequence applies within the existing release plan below. Complete active C qualification on its established evidence path. Continue the approved languages in ADR 0009. Route independent implementation and compatibility receipts to the IDE while release qualification proceeds separately.
+
+. Compose existing adapters through `LanguageAdapterRegistry`. The first slice sources the JVM capability descriptors for CLI, daemon, LSP and MCP from the current Java and Kotlin registrations. Surface-specific runtime bounds remain projections, and TypeScript/JavaScript announcements remain tied to their external provider model. Follow with typed read dispatch through `SemanticQueryProvider` where authority, snapshot and lifecycle agree. Keep the core language-neutral and add providers independently. Distribution of dynamically loaded plugins requires a separate decision.
+. Consolidate common semantic application workflows behind existing contracts, including the snapshot composer, index and provider boundaries. Keep transport translation and session-specific ownership at the surface. Identify and qualify scope, source authority, cancellation, evidence and refusals for parsing, symbols, navigation, references, hierarchies, hover, completion, signature help, diagnostics, tokens, inspections, quick fixes, imports, dependencies and context extraction. Capability descriptors and RPC kinds alone do not establish support.
+. Close IDE gaps in Java overlay completion, signature help and bounded local rename. Evaluate the Eclipse JDT APIs and JDT LS against the same evaluated Maven/Gradle classpaths and immutable versioned captures. Direct IDE language servers remain qualified transitions for interactive workflows until parity on fixtures, latency, refusals and consumer acceptance is demonstrated. Hand off versioned requests, replay fixtures, supported scope and limitations through the existing Codex channel.
+. Unify equivalent managed commands without changing their exact-plan, approval, lock, diagnostics, journal, compensation and recovery semantics. Use existing external workspace-edit normalization as the boundary for proposals. Admission to a managed command requires its own authority. Editor-owned application and guarded undo retain their versioned transaction contract and separate ownership from filesystem apply.
+. Extract responsibilities incrementally. Prioritize semantic routing from daemon orchestration, then protocol-specific lifecycle from LSP and MCP. Review the compiler usage extractor by evidence family, the Maven reactor builder by model/ownership domain, and the Java adapter by semantic operation. Preserve `PatchEngine` authority when extracting collaborators and exercise rollback and fault-recovery regressions. Use qualified RefactorKit operations on the repository when suitable and track gaps exposed by dogfooding as product requirements.
+. Measure interactive costs before modifying scheduling. Apply the benchmark and admission workflow in link:08-crosscutting-concepts.adoc[Crosscutting Concepts]. Evaluate concurrent reads on immutable snapshots only after backend thread safety, cancellation, lifecycle and query/mutation ordering are demonstrated.
+. Add inspectable architecture and framework rules over the existing semantic model. Distinguish measurable findings such as dependency cycles and boundary violations from cohesion, coupling and decomposition suggestions. Publish tested rules through existing consumer interfaces. Prefer reusable Spring/Jakarta, build, resource, schema and DSL extensions over framework-specific branches in the primary adapters.
+
+Schema-aware query analysis belongs in RefactorKit, including SQL/JPQL and future document, key-value and graph query models when requirements establish scope. The IDE Database Engine owns connections, credentials, live introspection and query execution, data administration and mutations. Accept authorized schema snapshots through versioned contracts. Qualify verified bindings separately from dynamic or schemaless inference. A source transaction cannot promise atomicity with arbitrary database changes. Specialized environments such as UnrealScript enter through the same prioritization process. Pi, Codex and Synapse-LIE consume focused semantic context and managed commands through existing interfaces without gaining privileged instruction execution.
+
+=== Current Audit Revalidation
+
+[cols="1,1,3",options="header"]
+|===
+|Finding |Classification |Evidence at the development baseline `d969d472c521`
+
+|Registry absent from production composition
+|Confirmed architectural debt; capability composition addressed by the first slice
+|`LanguageAdapterRegistry` was used in core tests. CLI, daemon, LSP and MCP built capability lists directly and own concrete instances. Their operation-specific handlers still require progressive migration.
+
+|Java overlay completion and signature help
+|Confirmed gaps
+|`DaemonSession.javaEditorOverlayQuery` admits a bounded set of Java operations and returns `intelligence.overlayKindUnsupported` for these kinds. Kotlin and TypeScript/JavaScript have separate bounded semantic paths. Current Java overlay navigation and diagnostics remain governed by their existing qualified guards.
+
+|Machine-readable daemon method inventory
+|Confirmed documentation defect; corrected
+|The inventory omitted `kotlin.dependencySource`, `kotlin.changeSignatureParameters` and `kotlin.entryPoints`, and differed from the advertised order around `kotlin.script.query`. The current inventory matches the running daemon. This changes neither the wire nor the methods' qualification scope.
+
+|Dirty Java local rename
+|Confirmed scope gap; editor transaction foundation already implemented
+|`JavaMutationSelectionService` admits class, method, field and record component rename targets. A local variable does not pass that gate. Existing editor preview, prepare/confirm, guarded undo and recovery remain reusable. IDE request `REQ-IDE-REFACTORKIT-JAVA-REFACTORING-001` requires a separate Maven/Gradle qualification of a dirty local before migration.
+
+|Direct IDE language-server access
+|Accepted transition
+|Existing versioned provider and editor-buffer paths remain authoritative for their qualified cells until equivalent RefactorKit scopes pass consumer acceptance.
+
+|One daemon dispatch worker
+|Confirmed design; performance impact unverified
+|`DaemonRequestScheduler` has a single worker, priority groups, FIFO barriers and cooperative cancellation. Interactive requests can wait behind a running analysis. Workload latency and memory require measurement.
+
+|Large, mixed-responsibility implementations
+|Confirmed review candidates
+|Source line counts at baseline: daemon 8559, LSP 2190, MCP 1929, Kotlin usage extractor 5368, Maven effective reactor 3288, Java adapter 2436, patch engine 2602. Review their responsibilities and extract cohesive boundaries with behavioral evidence. Size alone is not a defect.
+
+|Missing shared models and transaction building blocks
+|Already addressed in part
+|The core already owns `SemanticQuery`, immutable overlays, workspace snapshot composition, external edit normalization and managed patch authority. Reuse these contracts. Cross-surface adoption still varies.
+|===
+
+This sequence implements ADRs 0002, 0004 and 0009 inside the existing architecture. Revise accepted decisions through the ADR process when concurrency, ownership, trust or deployment boundaries change.
 
 == Approved `0.8.0` C Strategy and Multi-Host Schedule
 
