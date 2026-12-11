@@ -208,6 +208,7 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
         val registration = byLanguage[languageId] ?: return null
         val capability = registration.descriptor.capabilities.singleOrNull { it.operation == operation } ?: return null
         if (capability.stability in setOf(CapabilityStability.REFUSED, CapabilityStability.NOT_APPLICABLE)) return null
+        if (capability.evidence == SemanticEvidenceKind.NONE) return null
         return registration
     }
 

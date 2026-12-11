@@ -6,6 +6,7 @@ import io.cucumber.java.en.When
 import org.refactorkit.core.CapabilityStability
 import org.refactorkit.core.LanguageAdapterRegistry
 import org.refactorkit.core.RegisteredLanguageAdapter
+import org.refactorkit.core.SemanticEvidenceKind
 import org.refactorkit.java.JavaAdapterRegistration
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -36,6 +37,12 @@ class SnapshotCapabilitySteps {
             "references" to registry(null, CapabilityStability.EXPERIMENTAL),
             "refused" to registry(CapabilityStability.NOT_APPLICABLE, CapabilityStability.REFUSED),
             "absent" to registry(null, null),
+            "no-evidence" to LanguageAdapterRegistry(listOf(RegisteredLanguageAdapter(
+                registration.descriptor.copy(capabilities = capabilities.map {
+                    if (it.operation in setOf("definition", "references"))
+                        it.copy(evidence = SemanticEvidenceKind.NONE) else it
+                }), registration.adapter,
+            ))),
         )
     }
 
@@ -57,7 +64,7 @@ class SnapshotCapabilitySteps {
         assertNull(references.definitionLookup("java"))
         assertNotNull(references.positionQueries("java", "references"))
         assertNotNull(references.symbolQueries("java", "references"))
-        listOf("refused", "absent").forEach { key ->
+        listOf("refused", "absent", "no-evidence").forEach { key ->
             val registry = registries.getValue(key)
             assertNull(registry.definitionLookup("java"))
             assertNull(registry.positionQueries("java", "definition"))

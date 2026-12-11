@@ -1104,6 +1104,17 @@ matched their baselines. Replay evidence is retained under
 The change concerns internal read admission. Native GUI qualification is N/A
 for this unchanged wire contract.
 
+The same Story also checks that a declared definition or reference capability
+with `SemanticEvidenceKind.NONE` is refused. The existing semantic-query
+provider and workspace-index contracts already require evidence. A RED run
+confirmed that the registry initially admitted this combination. Linux
+archive `73a1ce75ae6b560a5e6cf7939742719919d26c83f6388df18e37cc36841b7458`
+passed the corrected Story, verified all 200 runtime files and matched the
+26 daemon/MCP comparisons, the CLI/LSP navigation replay and five Java
+definition comparisons. The RED and GREEN records are retained under
+`.refactorkit/runs/strategic-realignment/capability-evidence-results/`.
+This validation covers operation-specific definition and reference admission.
+
 Status: implementation-informed baseline; API `1.0` freeze planned.
 
 == Versioned Java CLI Command Catalogues
