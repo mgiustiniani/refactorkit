@@ -142,3 +142,19 @@ Feature: Select only the admitted host during interim qualification
     When the repository workflow selects its qualification jobs
     Then the workflow host disposition is "linux only"
     And CI runs each admitted C regression case once in each installation configuration
+
+  @REQ-C-INTERIM-HOST-001
+  @REQ-C-INTERIM-HOST-001#ci-qualifies-the-same-runtime-in-a-follow-up-job
+  Scenario Outline: CI qualifies the same runtime in a follow-up job
+    Given an interim qualification request uses "workflow_dispatch" and "linux-x86_64"
+    When the repository workflow selects its qualification jobs
+    Then the workflow host disposition is "linux only"
+    And the packaged follow-up preserves every gate and the "<candidate>" candidate handoff
+
+    Examples:
+      | candidate             |
+      | valid                 |
+      | wrong job digest      |
+      | altered archive       |
+      | traversal entry       |
+      | existing destination  |

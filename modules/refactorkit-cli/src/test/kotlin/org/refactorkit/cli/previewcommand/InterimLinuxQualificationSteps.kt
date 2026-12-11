@@ -159,6 +159,102 @@ class InterimLinuxQualificationSteps {
         }
     }
 
+    @Then("the packaged follow-up preserves every gate and the {string} candidate handoff")
+    fun packagedFollowUp(candidate: String) {
+        val jobs = mapping(ci["jobs"])
+        val build = mapping(jobs["build"])
+        val followUp = mapping(jobs["packaged-follow-up"])
+        assertEquals(setOf("qualification-scope", "build"), (followUp["needs"] as List<*>).toSet())
+        verifyBuild(build)
+        verifyFollowUp(build, followUp)
+        exerciseCandidate(repository, candidate)
+    }
+
+    private fun verifyBuild(build: Map<*, *>) {
+        val outputs = mapping(build["outputs"])
+        assertEquals("\${{ steps.candidate.outputs.sha256 }}", outputs["candidate_sha256"])
+        assertEquals("\${{ steps.candidate.outputs.artifact_name }}", outputs["candidate_artifact"])
+        val steps = steps(build)
+        val bind = steps.single { it["name"] == "Bind CI candidate SHA-256" }
+        assertEquals("candidate", bind["id"])
+        val command = bind["run"].toString()
+        listOf("sha256sum -c", "packaged-maven-module-rename/candidate/refactorkit-runtime.zip.sha256",
+            "--verify-only", "--source-tree", "GITHUB_RUN_ATTEMPT").forEach { assertTrue(command.contains(it)) }
+        val upload = steps.single { it["name"] == "Upload intermediate CI candidate" }
+        val options = mapping(upload["with"])
+        assertEquals("actions/upload-artifact@v4", upload["uses"])
+        assertEquals("\${{ steps.candidate.outputs.artifact_name }}", options["name"])
+        assertEquals("error", options["if-no-files-found"])
+        assertTrue(options["path"].toString().contains("refactorkit-runtime.zip.sha256"))
+        assertTrue(upload["if"] == null && upload["continue-on-error"] == null)
+        assertTrue(steps.indexOf(upload) > steps.indexOf(bind))
+    }
+
+    private fun verifyFollowUp(build: Map<*, *>, followUp: Map<*, *>) {
+        val steps = steps(followUp)
+        val download = steps.single { it["name"] == "Download intermediate CI candidate" }
+        assertEquals("actions/download-artifact@v4", download["uses"])
+        assertEquals("\${{ needs.build.outputs.candidate_artifact }}", mapping(download["with"])["name"])
+        val handoff = steps.single { it["name"] == "Verify and extract the CI candidate" }
+        assertTrue(handoff["run"].toString().contains("scripts/prepare-ci-runtime-candidate.py"))
+        assertEquals("\${{ needs.build.outputs.candidate_sha256 }}", mapping(handoff["env"])["CI_CANDIDATE_SHA256"])
+        assertTrue(steps.indexOf(handoff) > steps.indexOf(download))
+        val gates = listOf("Run packaged authoritative Java diagnostics qualification", "Run packaged real TypeScript qualification",
+            "Run packaged real Kotlin qualification", "Run packaged K5 move-next qualification", "Run packaged kill-during-write recovery",
+            "Run reference workspace budgets", "Generate SPDX SBOM", "Upload CLI runtime distribution")
+        assertTrue(gates.all { name -> steps.count { it["name"] == name } == 1 })
+        assertTrue(gates.all { name -> steps.indexOfFirst { it["name"] == name } > steps.indexOf(handoff) })
+        assertTrue(gates.all { name -> steps.single { it["name"] == name }.let { it["if"] == null && it["continue-on-error"] == null } })
+        assertTrue(gates.all { name -> steps(build).none { it["name"] == name } })
+        assertTrue(gates.map { name -> steps.indexOfFirst { it["name"] == name } }.zipWithNext().all { (a, b) -> a < b })
+        verifyGateCommands(steps)
+        verifyCheck(steps, "Verify candidate after qualification", "Run reference workspace budgets", "Generate SPDX SBOM")
+        verifyCheck(steps, "Verify candidate before final upload", "Generate SPDX SBOM", "Upload CLI runtime distribution")
+    }
+
+    private fun verifyGateCommands(steps: List<Map<*, *>>) {
+        val commands = mapOf(
+            "Run packaged authoritative Java diagnostics qualification" to "python3 scripts/smoke-packaged-java-authoritative-diagnostics.py --java-scope \"\$REFACTORKIT_JAVA_SMOKE_SCOPE\"",
+            "Run packaged real TypeScript qualification" to "python3 scripts/smoke-packaged-typescript.py",
+            "Run packaged real Kotlin qualification" to "python3 scripts/smoke-packaged-kotlin.py",
+            "Run packaged K5 move-next qualification" to "python3 scripts/smoke-packaged-k5-move-next.py",
+            "Run packaged kill-during-write recovery" to "python3 scripts/smoke-packaged-kill-recovery.py",
+            "Run reference workspace budgets" to "scripts/benchmark-reference.sh modules/refactorkit-cli/build/package/refactorkit/bin/refactorkit",
+        )
+        commands.forEach { (name, command) -> assertEquals(command, steps.single { it["name"] == name }["run"]) }
+        val java = steps.single { it["name"] == "Run packaged authoritative Java diagnostics qualification" }
+        assertEquals("lts", mapping(java["env"])["REFACTORKIT_JAVA_SMOKE_SCOPE"])
+        assertEquals("anchore/sbom-action@v0", steps.single { it["name"] == "Generate SPDX SBOM" }["uses"])
+        val upload = steps.single { it["name"] == "Upload CLI runtime distribution" }
+        assertEquals("actions/upload-artifact@v4", upload["uses"])
+        assertEquals("error", mapping(upload["with"])["if-no-files-found"])
+    }
+
+    private fun verifyCheck(steps: List<Map<*, *>>, name: String, after: String, before: String) {
+        val check = steps.single { it["name"] == name }
+        assertTrue(check["run"].toString().contains("--verify-only"))
+        assertFalse(check["run"].toString().contains("--source-tree"))
+        assertEquals("\${{ needs.build.outputs.candidate_sha256 }}", mapping(check["env"])["CI_CANDIDATE_SHA256"])
+        assertTrue(steps.indexOf(check) > steps.indexOfFirst { it["name"] == after })
+        assertTrue(steps.indexOf(check) < steps.indexOfFirst { it["name"] == before })
+    }
+
+    private fun exerciseCandidate(repository: Path, candidate: String) {
+        val log = Files.createTempFile("rk-ci-handoff-story-", ".log")
+        try {
+            val process = ProcessBuilder("python3", "scripts/ci-candidate-handoff-story-fixture.py", candidate)
+                .directory(repository.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start()
+            try {
+                assertTrue(process.waitFor(30, TimeUnit.SECONDS), "Candidate handoff fixture timed out")
+                assertEquals(0, process.exitValue(), Files.readString(log))
+            } finally {
+                if (process.isAlive) process.destroyForcibly().waitFor()
+            }
+        } finally {
+            Files.deleteIfExists(log)
+        }
+    }
+
     @Given("an interim qualification request uses {string} and {string}")
     fun request(event: String, target: String) {
         this.event = event; this.target = target

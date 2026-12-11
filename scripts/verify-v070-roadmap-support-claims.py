@@ -102,6 +102,8 @@ def verify_qualification_jdk_pins(workflow: str, failures: list[str]) -> int:
     required = JDK_21_QUALIFICATION_JOBS
     if "cli-c-regression" in jobs or "scripts/ci-cli-regression.sh remainder" in workflow:
         required += ("cli-c-regression",)
+    if "packaged-follow-up" in jobs:
+        required += ("packaged-follow-up",)
     pins_by_job = {job: setup_java_pins(body) for job, body in jobs.items()}
     for job in required:
         pins = pins_by_job.get(job, 0)
