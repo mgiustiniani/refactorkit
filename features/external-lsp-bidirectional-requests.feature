@@ -77,3 +77,15 @@ Feature: External LSP client distinguishes server requests from responses
       | completion       |
       | signature help   |
       | document symbols |
+
+  Scenario Outline: Queued LSP requests return their own admission outcome
+    Given a source-only external language server session with a saved document
+    When an ordinary LSP query is "<action>" while an overlay query holds the session
+    Then the queued query reports its own outcome without changing the active overlay
+    And the external session preserves saved source bytes
+
+    Examples:
+      | action    |
+      | cancelled |
+      | timed out |
+      | released  |

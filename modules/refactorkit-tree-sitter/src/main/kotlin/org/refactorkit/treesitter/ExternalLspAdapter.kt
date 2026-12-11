@@ -437,7 +437,7 @@ class ExternalLspAdapter(
         maxSymbols: Int,
         cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
         timeoutMillis: Long = requestTimeoutMillis,
-    ): ExternalSymbolProjection = withOverlayAdmission(cancellation, timeoutMillis, { ExternalSymbolProjection.Unavailable(it) }) { deadline ->
+    ): ExternalSymbolProjection = withSessionAdmission(cancellation, timeoutMillis, { ExternalSymbolProjection.Unavailable(it) }) { deadline ->
         buildOverlayDocumentSymbolProjectionLocked(savedSnapshot, overlay, targetPath, maxSymbols, cancellation, timeoutMillis, deadline)
     }
 
@@ -452,7 +452,7 @@ class ExternalLspAdapter(
         require(timeoutMillis in 100..MAX_REQUEST_TIMEOUT_MILLIS) { "document symbol timeout is outside the safe range" }
         val target = targetPath.normalize()
         require(overlay.document(target) != null) { "target document is not part of the editor overlay" }
-        overlayAdmissionFailure(cancellation)?.let { return ExternalSymbolProjection.Unavailable(it) }
+        sessionAdmissionFailure(cancellation)?.let { return ExternalSymbolProjection.Unavailable(it) }
         val saved = savedSnapshot.files.associateBy { it.path.normalize() }
         val provider = overlay.providerSnapshot.files.associateBy { it.path.normalize() }
         lastFailure = null
@@ -515,7 +515,7 @@ class ExternalLspAdapter(
         limit: Int,
         cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
         timeoutMillis: Long = requestTimeoutMillis,
-    ): ExternalCompletionProjection = withOverlayAdmission(cancellation, timeoutMillis, { ExternalCompletionProjection.Unavailable(it) }) { deadline ->
+    ): ExternalCompletionProjection = withSessionAdmission(cancellation, timeoutMillis, { ExternalCompletionProjection.Unavailable(it) }) { deadline ->
         buildOverlayCompletionLocked(savedSnapshot, overlay, targetPath, position, trigger, triggerCharacter, limit, cancellation, deadline)
     }
 
@@ -528,7 +528,7 @@ class ExternalLspAdapter(
         require(limit in 1..org.refactorkit.core.ProtocolLimits.MAX_SYMBOL_RESULTS) { "completion limit is invalid" }
         val target = targetPath.normalize()
         require(overlay.document(target) != null) { "completion target is not part of the editor overlay" }
-        overlayAdmissionFailure(cancellation)?.let { return ExternalCompletionProjection.Unavailable(it) }
+        sessionAdmissionFailure(cancellation)?.let { return ExternalCompletionProjection.Unavailable(it) }
         val saved = savedSnapshot.files.associateBy { it.path.normalize() }
         val provider = overlay.providerSnapshot.files.associateBy { it.path.normalize() }
         lastFailure = null
@@ -606,7 +606,7 @@ class ExternalLspAdapter(
         retrigger: Boolean,
         cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
         timeoutMillis: Long = requestTimeoutMillis,
-    ): ExternalSignatureHelpProjection = withOverlayAdmission(cancellation, timeoutMillis, { ExternalSignatureHelpProjection.Unavailable(it) }) { deadline ->
+    ): ExternalSignatureHelpProjection = withSessionAdmission(cancellation, timeoutMillis, { ExternalSignatureHelpProjection.Unavailable(it) }) { deadline ->
         buildOverlaySignatureHelpLocked(savedSnapshot, overlay, targetPath, position, triggerCharacter, retrigger, cancellation, deadline)
     }
 
@@ -617,7 +617,7 @@ class ExternalLspAdapter(
         require(overlay.baseSnapshotHash == savedSnapshot.hash) { "editor overlay snapshot is stale" }
         val target = targetPath.normalize()
         require(overlay.document(target) != null) { "signature-help target is not part of the editor overlay" }
-        overlayAdmissionFailure(cancellation)?.let { return ExternalSignatureHelpProjection.Unavailable(it) }
+        sessionAdmissionFailure(cancellation)?.let { return ExternalSignatureHelpProjection.Unavailable(it) }
         val saved = savedSnapshot.files.associateBy { it.path.normalize() }
         val provider = overlay.providerSnapshot.files.associateBy { it.path.normalize() }
         lastFailure = null
@@ -692,7 +692,7 @@ class ExternalLspAdapter(
         position: SourcePosition,
         cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
         timeoutMillis: Long = requestTimeoutMillis,
-    ): ExternalHoverProjection = withOverlayAdmission(cancellation, timeoutMillis, { ExternalHoverProjection.Unavailable(it) }) { deadline ->
+    ): ExternalHoverProjection = withSessionAdmission(cancellation, timeoutMillis, { ExternalHoverProjection.Unavailable(it) }) { deadline ->
         buildOverlayHoverLocked(savedSnapshot, overlay, targetPath, position, cancellation, deadline)
     }
 
@@ -703,7 +703,7 @@ class ExternalLspAdapter(
         require(overlay.baseSnapshotHash == savedSnapshot.hash) { "editor overlay snapshot is stale" }
         val target = targetPath.normalize()
         require(overlay.document(target) != null) { "hover target is not part of the editor overlay" }
-        overlayAdmissionFailure(cancellation)?.let { return ExternalHoverProjection.Unavailable(it) }
+        sessionAdmissionFailure(cancellation)?.let { return ExternalHoverProjection.Unavailable(it) }
         val saved = savedSnapshot.files.associateBy { it.path.normalize() }
         val provider = overlay.providerSnapshot.files.associateBy { it.path.normalize() }
         lastFailure = null
@@ -775,16 +775,16 @@ class ExternalLspAdapter(
         return null
     }
 
-    private inline fun <T : Any> withOverlayAdmission(
+    private inline fun <T : Any> withSessionAdmission(
         cancellation: SemanticCancellationToken, timeoutMillis: Long,
-        unavailable: (ExternalSemanticFailure) -> T, query: (Long) -> T,
+        unavailable: (ExternalSemanticFailure) -> T, admissionKind: String = "overlay", query: (Long) -> T,
     ): T {
         require(timeoutMillis in 1..MAX_REQUEST_TIMEOUT_MILLIS) { "overlay timeout is outside the allowed bound" }
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         while (true) {
-            overlayAdmissionFailure(cancellation)?.let { return unavailable(it) }
+            sessionAdmissionFailure(cancellation)?.let { return unavailable(it) }
             val remaining = deadline - System.nanoTime()
-            if (remaining <= 0) return unavailable(sessionQueueTimeout(timeoutMillis))
+            if (remaining <= 0) return unavailable(sessionQueueTimeout(timeoutMillis, admissionKind))
             val acquired = try { sessionQueue.tryLock(minOf(remaining, TimeUnit.MILLISECONDS.toNanos(25)), TimeUnit.NANOSECONDS) } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return unavailable(ExternalSemanticFailure("semantic.requestCancelled", "LSP request was interrupted"))
@@ -792,18 +792,18 @@ class ExternalLspAdapter(
             if (acquired) break
         }
         return try {
-            overlayAdmissionFailure(cancellation)?.let { unavailable(it) }
-                ?: if (System.nanoTime() >= deadline) unavailable(sessionQueueTimeout(timeoutMillis)) else query(deadline)
+            sessionAdmissionFailure(cancellation)?.let { unavailable(it) }
+                ?: if (System.nanoTime() >= deadline) unavailable(sessionQueueTimeout(timeoutMillis, admissionKind)) else query(deadline)
         } finally {
             sessionQueue.unlock()
         }
     }
 
-    private fun sessionQueueTimeout(timeoutMillis: Long) = ExternalSemanticFailure(
-        "semantic.requestTimeout", "LSP overlay admission exceeded ${timeoutMillis}ms",
+    private fun sessionQueueTimeout(timeoutMillis: Long, admissionKind: String) = ExternalSemanticFailure(
+        "semantic.requestTimeout", "LSP $admissionKind admission exceeded ${timeoutMillis}ms",
     )
 
-    private fun overlayAdmissionFailure(cancellation: SemanticCancellationToken): ExternalSemanticFailure? = when {
+    private fun sessionAdmissionFailure(cancellation: SemanticCancellationToken): ExternalSemanticFailure? = when {
         cancellation.isCancellationRequested() -> ExternalSemanticFailure("semantic.requestCancelled", "LSP request was cancelled")
         pendingStops.get() > 0 -> ExternalSemanticFailure("semantic.sessionClosed", "External semantic session is stopping")
         else -> null
@@ -1157,6 +1157,33 @@ class ExternalLspAdapter(
     override fun formatEdits(edits: List<TextEdit>): List<TextEdit> = edits
 
     // ── JSON-RPC framing ──────────────────────────────────────────────────────
+
+    /** Returns request-scoped refusal evidence, including cancellation while waiting for the session. */
+    fun sendRequestOutcome(
+        method: String,
+        paramsJson: String?,
+        timeoutMillis: Long = requestTimeoutMillis,
+        cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
+    ): ExternalLspRequestOutcome {
+        require(LSP_METHOD.matches(method)) { "LSP method name is invalid" }
+        require(paramsJson == null || LspJson.isValidValue(paramsJson)) { "LSP request params are invalid JSON" }
+        require(timeoutMillis in 1..requestTimeoutMillis) { "LSP request timeout is outside the session bound" }
+        return withSessionAdmission(cancellation, timeoutMillis, { ExternalLspRequestOutcome.Refused(it) }, "request") { deadline ->
+            if (!isRunning) return@withSessionAdmission ExternalLspRequestOutcome.Refused(
+                lastFailure ?: ExternalSemanticFailure("semantic.notRunning", "External semantic server is not running"),
+            )
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0) return@withSessionAdmission ExternalLspRequestOutcome.Refused(sessionQueueTimeout(timeoutMillis, "request"))
+            val previousFailure = lastFailure
+            val budget = minOf(timeoutMillis, TimeUnit.NANOSECONDS.toMillis(remaining).coerceAtLeast(1))
+            val response = sendRequest(method, paramsJson, budget, cancellation)
+            if (response != null) ExternalLspRequestOutcome.Received(response)
+            else ExternalLspRequestOutcome.Refused(
+                lastFailure?.takeUnless { it === previousFailure }
+                    ?: ExternalSemanticFailure("semantic.responseUnavailable", "External LSP response was unavailable"),
+            )
+        }
+    }
 
     /**
      * Send a JSON-RPC request and return the raw response body whose `id` matches

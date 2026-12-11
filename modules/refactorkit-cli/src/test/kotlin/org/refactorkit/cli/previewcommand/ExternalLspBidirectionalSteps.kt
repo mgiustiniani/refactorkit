@@ -50,6 +50,8 @@ class ExternalLspBidirectionalSteps {
     private var firstHover: Future<ExternalHoverProjection>? = null
     private var queuedHover: Future<ExternalHoverProjection>? = null
     private var budgetQuery: Future<Any>? = null
+    private var queuedRequest: Future<Any?>? = null
+    private var queuedAction: String? = null
     private var queuedFailureCode: String? = null
     private val source = "export const value = 7;\n"
 
@@ -245,6 +247,64 @@ class ExternalLspBidirectionalSteps {
         assertTrue(!requireNotNull(adapter).isRunning)
     }
 
+    @When("an ordinary LSP query is {string} while an overlay query holds the session")
+    fun queueOrdinaryRequest(action: String) {
+        startStalledHover()
+        queuedAction = action
+        val cancelled = AtomicBoolean(false)
+        val entered = CountDownLatch(1)
+        val marker = requireNotNull(openedMarker)
+        val params = buildJsonObject { put("query", "followup"); put("seen", marker.toString()) }.toString()
+        val timeout = if (action == "timed out") 300L else 15_000L
+        queuedRequest = requireNotNull(stalledPool).submit<Any?> {
+            entered.countDown()
+            val provider = requireNotNull(adapter)
+            val token = SemanticCancellationToken(cancelled::get)
+            val typed = provider.javaClass.methods.singleOrNull { it.name == "sendRequestOutcome" && it.parameterCount == 4 }
+            if (typed == null) provider.sendRequest("workspace/symbol", params, timeout, token)
+            else typed.invoke(provider, "workspace/symbol", params, timeout, token)
+        }
+        assertTrue(entered.await(2, TimeUnit.SECONDS))
+        Thread.sleep(150)
+        assertTrue(!requireNotNull(queuedRequest).isDone)
+        if (action == "cancelled") cancelled.set(true)
+        if (action == "released") Files.writeString(requireNotNull(releaseMarker), "release")
+    }
+
+    @Then("the queued query reports its own outcome without changing the active overlay")
+    fun verifyQueuedRequestOutcome() {
+        val action = requireNotNull(queuedAction)
+        val result = assertNotNull(requireNotNull(queuedRequest).get(3, TimeUnit.SECONDS))
+        if (action == "released") {
+            assertEquals("Received", result.javaClass.simpleName)
+            val response = result.javaClass.getMethod("getResponse").invoke(result) as String
+            assertEquals("followup", Json.parseToJsonElement(response).jsonObject.getValue("result").jsonPrimitive.content)
+            assertTrue(Files.exists(requireNotNull(openedMarker)))
+        } else {
+            assertEquals("Refused", result.javaClass.simpleName)
+            val failure = result.javaClass.getMethod("getFailure").invoke(result) as org.refactorkit.treesitter.ExternalSemanticFailure
+            assertEquals(if (action == "cancelled") "semantic.requestCancelled" else "semantic.requestTimeout", failure.code)
+            assertTrue(!requireNotNull(firstHover).isDone)
+            assertTrue(!Files.exists(requireNotNull(openedMarker)))
+            assertEquals(null, requireNotNull(adapter).lastFailure)
+            Files.writeString(requireNotNull(releaseMarker), "release")
+        }
+        assertIs<ExternalHoverProjection.Available>(requireNotNull(firstHover).get(5, TimeUnit.SECONDS))
+        assertTrue(requireNotNull(adapter).isRunning)
+        assertNotNull(requireNotNull(adapter).sendRequest("workspace/symbol", "{\"query\":\"followup\"}"))
+        if (action == "released") verifyAdmittedRequestFailure()
+    }
+
+    private fun verifyAdmittedRequestFailure() {
+        val provider = requireNotNull(adapter)
+        val typed = provider.javaClass.methods.single { it.name == "sendRequestOutcome" && it.parameterCount == 4 }
+        val result = typed.invoke(provider, "workspace/symbol", "{\"query\":\"conflicting response fields\"}", 5_000L, SemanticCancellationToken.NONE)
+        assertEquals("Refused", result.javaClass.simpleName)
+        val failure = result.javaClass.getMethod("getFailure").invoke(result) as org.refactorkit.treesitter.ExternalSemanticFailure
+        assertEquals("semantic.protocolFailure", failure.code)
+        assertTrue(!provider.isRunning)
+    }
+
     @Then("the overlay is refused before the saved query finishes without opening its document")
     fun verifyOverlayBehindSavedQuery() {
         val result = assertIs<ExternalHoverProjection.Unavailable>(requireNotNull(queuedHover).get(2, TimeUnit.SECONDS))
@@ -348,6 +408,7 @@ object ExternalLspServerRequestFixture {
                 }
                 "workspace/symbol" -> {
                     val mode = frame.getValue("params").jsonObject.getValue("query").jsonPrimitive.content
+                    frame.getValue("params").jsonObject["seen"]?.jsonPrimitive?.content?.let { Files.writeString(Path.of(it), "seen") }
                     if (mode == "stalled-until-release") {
                         val params = frame.getValue("params").jsonObject
                         val started = Path.of(params.getValue("started").jsonPrimitive.content)

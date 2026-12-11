@@ -1390,6 +1390,34 @@ non-cancellable. On the host and toolchains identified below, two alternating
 263/290 ms after; subsequent queries took 1–7 ms and 1–9 ms respectively.
 These small samples do not establish a general performance change.
 
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#queued-lsp-requests-return-their-own-admission-outcome`
+qualifies the additive library operation
+`ExternalLspAdapter.sendRequestOutcome(method, paramsJson, timeoutMillis, cancellation)`.
+It returns `ExternalLspRequestOutcome.Received(response)` for a raw correlated
+JSON-RPC response, including a protocol-level error response, or
+`Refused(failure)` for a request-scoped admission or transport failure. A
+queued cancellation or timeout returns before dispatch and does not change the
+session's shared `lastFailure`; an admitted transport failure still updates the
+existing session failure state. The operation shares the monotonic admission
+and request budget, with the same synchronous I/O and cleanup limitations.
+The legacy nullable `sendRequest` remains available with its prior behavior;
+its queue admission is not made cancellable by this addition. No daemon, LSP
+or MCP capability is advertised and no consumer has been migrated by it.
+
+The preceding Linux archive blocked queued cancellation and timeout. Linux
+archive `88090893d8675666509ac40831c89930089b7896d9260115a029ebd5e32ef4ee`
+passed the three-case Story, including a released request and an admitted
+protocol failure, preceding protocol Stories, 200-file packaged checks,
+real TypeScript reads and managed rename/WAL/rollback. A real TypeScript
+language-server probe returned a request-scoped pre-dispatch cancellation,
+then the correct hover in the still-running session. Eight concurrent overlay
+pairs retained their own types. The receipt and logs are under
+`.refactorkit/runs/strategic-realignment/external-lsp-typed-request-evidence/`.
+On the host and toolchains identified below, two alternating 16-query serial
+overlay hover runs measured first-query times of 242/238 ms before and
+236/244 ms after; subsequent queries took 1–7 ms and 1–6 ms respectively.
+These small samples do not establish a general performance change.
+
 An exploratory source-only JDT LS 1.62.0 probe used the packaged generic
 adapter, a Java 25 server JVM and a temporary shadow workspace with build
 imports disabled. An open-call signature projection returned both overloads
