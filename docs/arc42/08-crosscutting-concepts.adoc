@@ -1521,6 +1521,48 @@ an IDE latency budget. Native GUI, other platforms and language servers remain
 unqualified. Receipts, replay and measurement are under
 `.refactorkit/runs/strategic-realignment/integration/external-index-workspace-evidence/`.
 
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#symbol-index-requires-the-session-snapshot`,
+`#symbol-index-rejects-stale-mutable-and-model-snapshots` and
+`#session-start-refuses-a-stale-snapshot-identity` bind saved indexing in a
+source-overlay session to the snapshot used to create that session. The adapter
+recomputes `ProjectSnapshot.hash` from its components, refuses an already-stale
+identity before starting, checks again around overlay preparation and provider
+startup, and refuses a different or mutated request snapshot with
+`semantic.sessionSnapshotStale`. Legacy `buildSymbols` throws the existing
+`SnapshotQueryAuthorityException`; the bounded projection returns its existing
+`Unavailable` shape. A different snapshot requires a new session. This condition
+is not available for a direct-root session.
+
+The TypeScript provider adds the session's captured model-evidence files to its
+saved indexing projection just as it does at startup. The first implementation
+without that projection failed the real packaged TypeScript restart/index smoke;
+the corrected provider passes it. The two additional Stories
+`#typescript-index-reuses-the-session-model-evidence` and
+`#typescript-index-refuses-mutated-snapshot-sources` exercise the real server,
+including a caller-owned source list changed while its stored hash stays fixed.
+The earlier package returned `Available` for that mutated snapshot.
+
+Linux archive SHA-256
+`1efee0c1fc511b3b64d52b58c58aa62dd54a406309b1a17c6545fe67bb64afb2`
+has 200 files checked against the archive. Its extracted JARs passed thirteen new
+Story cases, the workspace/path/reference regressions, and TypeScript and
+JavaScript saved-query stale/foreign regressions against real providers. Other
+examples skipped by the individual scenario filters are not counted as passes. The
+packaged TypeScript smoke passed navigation, diagnostics, managed rename and
+exact rollback. On Linux x86-64, AMD Ryzen AI MAX+ 395 and GraalVM 21.0.11, two
+alternating framed-peer runs indexed 64 synthetic files with eight warmups and
+30 measurements: median/p95 2.684–2.996 / 3.775–4.493 ms before and
+3.001–3.194 / 4.328–5.578 ms after. The measured adapter and core JARs are
+byte-identical to this archive's; this is not an IDE latency measurement.
+
+The existing snapshot hash excludes `semanticAnalysisAuthority`; this check
+does not validate external classpath bytes or current saved-disk state. The
+snapshot's caller-owned collections are not frozen here, so safety against
+concurrent mutation, including an ABA change between checks, remains open. Other
+providers, platforms and native GUI remain unqualified. Receipts, RED/GREEN
+reports and measurements are under
+`.refactorkit/runs/strategic-realignment/integration/external-index-session-evidence/`.
+
 An independent concurrent packaged replay exposed an actionable stdio boundary
 gap: in this sandbox, two JVMs sharing `/tmp` emitted a HotSpot `perf,memops`
 lock warning on stdout before an NDJSON daemon response, so the client could

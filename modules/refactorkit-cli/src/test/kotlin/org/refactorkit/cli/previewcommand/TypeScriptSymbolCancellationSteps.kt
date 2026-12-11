@@ -75,6 +75,38 @@ class TypeScriptSymbolCancellationSteps {
             else cancellable.invoke(adapter, snapshot, 100, token) as TypeScriptSymbolProjection
     }
 
+    @When("the saved TypeScript symbol projection is requested after session start")
+    fun requestSavedProjection() {
+        result = adapter.symbolProjection(snapshot, 100)
+    }
+
+    @Then("the provider returns the saved symbol using its original model evidence")
+    fun verifySavedProjection() {
+        val projection = assertIs<TypeScriptSymbolProjection.Available>(result, result.toString())
+        assertTrue(projection.index.symbols.any { it.name == "savedValue" })
+        assertEquals(source, Files.readString(root.resolve("sample.ts")))
+        assertEquals(config, Files.readString(root.resolve("tsconfig.json")))
+    }
+
+    @When("the saved TypeScript snapshot sources change without renewing their hash")
+    fun mutateSnapshotSources() {
+        val files = snapshot.files.toMutableList()
+        snapshot = snapshot.copy(files = files)
+        val oldHash = snapshot.hash
+        val position = files.indexOfFirst { it.path.fileName.toString() == "sample.ts" }
+        assertTrue(position >= 0)
+        files[position] = files[position].copy(content = source.replace("savedValue", "changedVal"))
+        assertEquals(oldHash, snapshot.hash)
+        result = adapter.symbolProjection(snapshot, 100)
+    }
+
+    @Then("the TypeScript symbol projection refuses the stale session snapshot")
+    fun verifyMutatedSnapshotRefusal() {
+        assertEquals("semantic.sessionSnapshotStale", assertIs<TypeScriptSymbolProjection.Refused>(result).diagnostic.code)
+        assertEquals(source, Files.readString(root.resolve("sample.ts")))
+        assertEquals(config, Files.readString(root.resolve("tsconfig.json")))
+    }
+
     @Then("TypeScript refuses the projection and the saved symbol remains available")
     fun verify() {
         assertEquals("semantic.requestCancelled", assertIs<TypeScriptSymbolProjection.Refused>(result).diagnostic.code)

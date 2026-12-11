@@ -42,6 +42,7 @@ Feature: Saved snapshot symbol queries preserve language authority
     Then it refuses the mismatched call and its declared operation remains available
 
   @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#typescript-snapshot-queries-reject-stale-and-foreign-authority
   Scenario Outline: TypeScript snapshot queries reject stale and foreign authority
     Given a real "<language>" semantic session with a saved symbol and reference
     When snapshot queries use changed content or a different workspace with the same hash

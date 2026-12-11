@@ -218,6 +218,13 @@ interface TypeScriptSemanticClient : AutoCloseable {
     ): ExternalWorkspaceEditNormalization
 }
 
+private fun typeScriptServerSnapshot(snapshot: ProjectSnapshot, evidence: List<SourceFile>): ProjectSnapshot {
+    val tracked = snapshot.trackedFiles
+    val paths = tracked.map { it.path.normalize() }.toSet()
+    val missing = evidence.filter { it.path.normalize() !in paths }
+    return snapshot.copy(files = (tracked + missing).sortedBy { it.path.toString() }, auxiliaryFiles = emptyList())
+}
+
 class ExternalTypeScriptSemanticClient(
     languageId: String,
     private val toolchain: TypeScriptSemanticToolchain,
@@ -245,14 +252,14 @@ class ExternalTypeScriptSemanticClient(
         adapter.start(snapshot)
     }
     override fun supports(capability: String): Boolean = adapter.supportsServerCapability(capability)
-    override fun buildSymbols(snapshot: ProjectSnapshot): SymbolIndex = adapter.buildSymbols(snapshot)
+    override fun buildSymbols(snapshot: ProjectSnapshot): SymbolIndex = adapter.buildSymbols(typeScriptServerSnapshot(snapshot, auxiliaryFiles))
     override fun buildSymbolProjection(snapshot: ProjectSnapshot, limit: Int): TypeScriptClientSymbolProjection =
-        mapSymbolProjection(adapter.buildSymbolProjection(snapshot, limit))
+        mapSymbolProjection(adapter.buildSymbolProjection(typeScriptServerSnapshot(snapshot, auxiliaryFiles), limit))
 
     override fun buildCancellableSymbolProjection(
         snapshot: ProjectSnapshot, limit: Int, cancellation: SemanticCancellationToken,
     ): TypeScriptClientSymbolProjection = mapSymbolProjection(adapter.buildSymbolProjection(
-        snapshot, limit, TypeScriptSemanticAdapter.SYMBOL_AGGREGATE_TIMEOUT_MILLIS, cancellation,
+        typeScriptServerSnapshot(snapshot, auxiliaryFiles), limit, TypeScriptSemanticAdapter.SYMBOL_AGGREGATE_TIMEOUT_MILLIS, cancellation,
     ))
 
     private fun mapSymbolProjection(projection: ExternalSymbolProjection): TypeScriptClientSymbolProjection =
@@ -484,7 +491,7 @@ class TypeScriptSemanticAdapter(
                 auxiliary += SourceFile(item.path.normalize(), text, "jsonc")
             }
         }
-        val semanticSnapshot = snapshot.copy(files = (snapshot.trackedFiles + auxiliary).sortedBy { it.path.toString() }, auxiliaryFiles = emptyList())
+        val semanticSnapshot = typeScriptServerSnapshot(snapshot, auxiliary)
         return try {
             client.start(semanticSnapshot)
             val missing = REQUIRED_CAPABILITIES.filterNot(client::supports)

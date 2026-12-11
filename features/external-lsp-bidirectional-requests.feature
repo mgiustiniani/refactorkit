@@ -154,6 +154,55 @@ Feature: External LSP client distinguishes server requests from responses
       | tracked peer      | legacy index       | available         |
       | tracked peer      | bounded projection | available         |
 
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#symbol-index-requires-the-session-snapshot
+  Scenario Outline: Symbol index requires the session snapshot
+    Given a source-only external language server session with a second unopened source
+    When the server indexes "<view>" against its original session using "<mode>"
+    Then the session snapshot result is "<outcome>"
+    And the external server session is closed without changing the saved document
+
+    Examples:
+      | view              | mode               | outcome  |
+      | unchanged         | legacy index       | available |
+      | unchanged         | bounded projection | available |
+      | changed unopened  | legacy index       | refused   |
+      | changed unopened  | bounded projection | refused   |
+      | added unopened    | legacy index       | refused   |
+      | added unopened    | bounded projection | refused   |
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#symbol-index-rejects-stale-mutable-and-model-snapshots
+  Scenario Outline: Symbol index rejects stale mutable and model snapshots
+    Given a source-only external language server session with a second unopened source
+    When the server indexes "<view>" against its original session using "<mode>"
+    Then the session snapshot result is "refused"
+    And the external server session is closed without changing the saved document
+
+    Examples:
+      | view            | mode               |
+      | mutated list    | legacy index       |
+      | mutated list    | bounded projection |
+      | changed model   | legacy index       |
+      | changed model   | bounded projection |
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#session-start-refuses-a-stale-snapshot-identity
+  Scenario: Session start refuses a stale snapshot identity
+    Given a source-only external language server session with a second unopened source
+    When the session is stopped and the snapshot source list changes
+    Then a new source-only session refuses stale snapshot identity
+    And the external server session is closed without changing the saved document
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#typescript-index-reuses-the-session-model-evidence
+  Scenario: TypeScript index reuses the session model evidence
+    Given a real TypeScript semantic session with a saved symbol
+    When the saved TypeScript symbol projection is requested after session start
+    Then the provider returns the saved symbol using its original model evidence
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#typescript-index-refuses-mutated-snapshot-sources
+  Scenario: TypeScript index refuses mutated snapshot sources
+    Given a real TypeScript semantic session with a saved symbol
+    When the saved TypeScript snapshot sources change without renewing their hash
+    Then the TypeScript symbol projection refuses the stale session snapshot
+
   Scenario Outline: Server requests cannot impersonate a pending client response
     Given a source-only external language server session with a saved document
     When the server sends an unsupported request with "<id>" before its response

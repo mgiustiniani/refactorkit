@@ -162,6 +162,7 @@ class ExternalLspAdapter(
     private var reader: InputStream? = null
     private var requestExecutor: ExecutorService? = null
     private var workspaceOverlay: SemanticWorkspaceOverlay? = null
+    private var sessionSnapshotHash: String? = null
 
     @Volatile var sessionProvenance: ExternalSemanticSessionProvenance? = null
         private set
@@ -183,12 +184,26 @@ class ExternalLspAdapter(
     /** Starts against a source-only overlay so the real workspace is never the LSP root. */
     fun start(snapshot: ProjectSnapshot) = sessionQueue.withLock {
         require(workspaceOverlay == null) { "external LSP overlay is already active" }
+        val expected = freshSnapshotHash(snapshot)
+        if (expected == null || expected != snapshot.hash) throw SnapshotQueryAuthorityException(
+            "semantic.sessionSnapshotStale", "The source snapshot identity is inconsistent",
+        )
         val overlay = SemanticWorkspaceOverlay.create(snapshot)
+        if (freshSnapshotHash(snapshot) != expected) {
+            overlay.close()
+            throw SnapshotQueryAuthorityException("semantic.sessionSnapshotStale", "The source snapshot changed while preparing the session")
+        }
         workspaceOverlay = overlay
+        sessionSnapshotHash = expected
         try {
             start(overlay.root.toUri().toString())
+            if (freshSnapshotHash(snapshot) != expected) {
+                failAndStop("semantic.sessionSnapshotStale", "The source snapshot changed while starting the session")
+                throw SnapshotQueryAuthorityException("semantic.sessionSnapshotStale", "The source snapshot changed while starting the session")
+            }
         } catch (failure: Throwable) {
             workspaceOverlay = null
+            sessionSnapshotHash = null
             overlay.close()
             throw failure
         }
@@ -284,6 +299,7 @@ class ExternalLspAdapter(
         }
         overlay?.close()
         workspaceOverlay = null
+        sessionSnapshotHash = null
         openDocuments.clear()
         clearIndex()
         writer = null
@@ -961,7 +977,20 @@ class ExternalLspAdapter(
         if (!openDocumentsMatchSnapshot(project)) return ExternalSemanticFailure(
             "semantic.documentSnapshotStale", "An open document is absent from or differs from the requested symbol snapshot",
         )
+        val expected = sessionSnapshotHash
+        if (expected != null && (project.hash != expected || freshSnapshotHash(project) != expected)) return ExternalSemanticFailure(
+            "semantic.sessionSnapshotStale", "The symbol snapshot differs from the session snapshot",
+        )
         return null
+    }
+
+    private fun freshSnapshotHash(project: ProjectSnapshot): String? = try {
+        ProjectSnapshot.hashSnapshot(
+            project.modules, project.files, project.sourceExtensions, project.ignoredDirectories,
+            project.classpathEvidence, project.buildModels, project.auxiliaryFiles,
+        )
+    } catch (_: RuntimeException) {
+        null
     }
 
     private fun openSemanticPaths(): MutableSet<Path> = openDocuments.keys.mapNotNull(::indexedSemanticPath).toMutableSet()
@@ -1630,6 +1659,7 @@ class ExternalLspAdapter(
         requestExecutor?.shutdownNow()
         workspaceOverlay?.close()
         workspaceOverlay = null
+        sessionSnapshotHash = null
         openDocuments.clear()
         clearIndex()
         writer = null

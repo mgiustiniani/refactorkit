@@ -75,7 +75,10 @@ class ExternalLspBidirectionalSteps {
     @Given("a direct-root external language server session with a saved document")
     fun startDirectRoot() = startSession(directRoot = true)
 
-    private fun startSession(directRoot: Boolean) {
+    @Given("a source-only external language server session with a second unopened source")
+    fun startWithUnopenedPeer() = startSession(directRoot = false, includePeer = true)
+
+    private fun startSession(directRoot: Boolean, includePeer: Boolean = false) {
         println("ExternalLspAdapter code source=${ExternalLspAdapter::class.java.protectionDomain.codeSource.location}")
         root = Files.createTempDirectory("rk-lsp-server-request-")
         Files.writeString(root.resolve("sample.ts"), source)
@@ -87,7 +90,12 @@ class ExternalLspBidirectionalSteps {
         val java = Path.of(System.getProperty("java.home"), "bin", executable).toAbsolutePath().toString()
         val provider = ExternalLspAdapter("typescript", listOf(java, "@$arguments", ExternalLspServerRequestFixture::class.java.name),
             requestTimeoutMillis = 15_000).also { adapter = it }
-        snapshot = ProjectSnapshot(Workspace(root), emptyList(), listOf(SourceFile(Path.of("sample.ts"), source, "typescript")))
+        val sources = mutableListOf(SourceFile(Path.of("sample.ts"), source, "typescript"))
+        if (includePeer) {
+            Files.writeString(root.resolve("peer.js"), "export const peer = 1;\n")
+            sources += SourceFile(Path.of("peer.js"), "export const peer = 1;\n", "javascript")
+        }
+        snapshot = ProjectSnapshot(Workspace(root), emptyList(), sources)
         if (directRoot) provider.start(root.toUri().toString()) else provider.start(snapshot)
         assertTrue(provider.isRunning, provider.lastFailure.toString())
         providerPid = assertNotNull(provider.sessionProvenance).process.pid
@@ -173,6 +181,7 @@ class ExternalLspBidirectionalSteps {
         if (state.startsWith("peer ")) Files.writeString(root.resolve("peer.ts"), peer.content)
         if (state == "peer changed" || state == "peer closed") {
             snapshot = ProjectSnapshot(Workspace(root), emptyList(), snapshot.files + peer)
+            restartForSnapshot()
             assertTrue(provider.openDocument(peer))
         }
         assertNotNull(provider.sendRequest("workspace/symbol", "{\"query\":\"index:one exact symbol\"}"))
@@ -227,7 +236,10 @@ class ExternalLspBidirectionalSteps {
             "untracked peer", "tracked peer", "changed tracked peer" -> {
                 val peer = SourceFile(Path.of("peer.js"), "export const peer = 1;\n", "javascript")
                 Files.writeString(root.resolve(peer.path), peer.content)
-                if (view != "untracked peer") snapshot = ProjectSnapshot(Workspace(root), emptyList(), snapshot.files + peer)
+                if (view != "untracked peer") {
+                    snapshot = ProjectSnapshot(Workspace(root), emptyList(), snapshot.files + peer)
+                    restartForSnapshot()
+                }
                 assertTrue(provider.openDocument(peer))
                 if (view == "changed tracked peer") assertTrue(provider.changeDocument(peer.copy(content = "export const peer = 2;\n"), 2))
             }
@@ -282,6 +294,62 @@ class ExternalLspBidirectionalSteps {
         assertEquals(if (outcome == "one open") 1 else 2, Json.parseToJsonElement(count).jsonObject.getValue("result").jsonPrimitive.int)
     }
 
+    @When("the server indexes {string} against its original session using {string}")
+    fun indexSessionView(view: String, mode: String) {
+        if (view == "mutated list") {
+            val originalHash = snapshot.hash
+            val files = snapshot.files as MutableList<SourceFile>
+            files[1] = files[1].copy(content = "export const peer = 2;\n")
+            assertEquals(originalHash, snapshot.hash)
+        }
+        val files = when (view) {
+            "unchanged", "mutated list", "changed model" -> snapshot.files
+            "changed unopened" -> snapshot.files.map { if (it.path == Path.of("peer.js")) it.copy(content = "export const peer = 2;\n") else it }
+            "added unopened" -> snapshot.files + SourceFile(Path.of("new.js"), "export const extra = 3;\n", "javascript")
+            else -> error("unknown session view")
+        }
+        if (view == "changed model") snapshot = snapshot.copy(ignoredDirectories = snapshot.ignoredDirectories + "different-model")
+        else if (view != "mutated list") snapshot = snapshot.copy(files = files)
+        assertNotNull(requireNotNull(adapter).sendRequest("workspace/symbol", "{\"query\":\"index:one exact symbol\"}"))
+        mismatchedIndexMode = mode
+    }
+
+    @Then("the session snapshot result is {string}")
+    fun sessionSnapshotResult(outcome: String) {
+        val provider = requireNotNull(adapter)
+        if (outcome == "available") {
+            val index = if (mismatchedIndexMode == "legacy index") provider.buildSymbols(snapshot)
+                else assertIs<ExternalSymbolProjection.Available>(provider.buildSymbolProjection(snapshot, 20)).index
+            assertEquals(1, index.symbols.size)
+        } else if (mismatchedIndexMode == "legacy index") {
+            assertEquals("semantic.sessionSnapshotStale", assertFailsWith<SnapshotQueryAuthorityException> {
+                provider.buildSymbols(snapshot)
+            }.refusalCode)
+        } else assertEquals("semantic.sessionSnapshotStale", assertIs<ExternalSymbolProjection.Unavailable>(
+            provider.buildSymbolProjection(snapshot, 20),
+        ).failure.code)
+        val count = assertNotNull(provider.sendRequest("workspace/symbol", "{\"query\":\"symbol-count\"}"))
+        assertEquals(if (outcome == "available") 1 else 0, Json.parseToJsonElement(count).jsonObject.getValue("result").jsonPrimitive.int)
+    }
+
+    @When("the session is stopped and the snapshot source list changes")
+    fun stopAndMutateSnapshot() {
+        requireNotNull(adapter).stop()
+        val originalHash = snapshot.hash
+        val files = snapshot.files as MutableList<SourceFile>
+        files[1] = files[1].copy(content = "export const peer = 2;\n")
+        assertEquals(originalHash, snapshot.hash)
+    }
+
+    @Then("a new source-only session refuses stale snapshot identity")
+    fun refuseStaleStartup() {
+        val provider = requireNotNull(adapter)
+        assertEquals("semantic.sessionSnapshotStale", assertFailsWith<SnapshotQueryAuthorityException> {
+            provider.start(snapshot)
+        }.refusalCode)
+        assertTrue(!provider.isRunning)
+    }
+
     @When("the server indexes a saved snapshot after its document was changed using {string}")
     fun indexMismatchedSnapshot(mode: String) {
         val provider = requireNotNull(adapter)
@@ -297,6 +365,7 @@ class ExternalLspBidirectionalSteps {
         val peer = SourceFile(Path.of("z-peer.ts"), "export const peer = 1;\n", "typescript")
         Files.writeString(root.resolve(peer.path), peer.content)
         snapshot = ProjectSnapshot(Workspace(root), emptyList(), snapshot.files + peer)
+        restartForSnapshot()
         assertTrue(provider.openDocument(peer))
         assertTrue(provider.changeDocument(peer.copy(content = "export const peer = 2;\n"), 2))
         mismatchedIndexMode = mode
@@ -319,6 +388,16 @@ class ExternalLspBidirectionalSteps {
         if (Files.exists(root.resolve("z-peer.ts"))) {
             assertEquals("export const peer = 1;\n", Files.readString(root.resolve("z-peer.ts")))
         }
+    }
+
+    private fun restartForSnapshot() {
+        val provider = requireNotNull(adapter)
+        val previous = requireNotNull(providerPid)
+        provider.stop()
+        assertTrue(ProcessHandle.of(previous).isEmpty || !ProcessHandle.of(previous).get().isAlive)
+        provider.start(snapshot)
+        assertTrue(provider.isRunning, provider.lastFailure.toString())
+        providerPid = assertNotNull(provider.sessionProvenance).process.pid
     }
 
     @Then("the indexed definition has {string}")

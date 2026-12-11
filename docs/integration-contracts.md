@@ -273,8 +273,18 @@ A different workspace refuses with `semantic.snapshotWorkspaceMismatch` and
 document mismatch with `semantic.documentSnapshotStale`. The legacy index
 throws `SnapshotQueryAuthorityException`, while the bounded projection returns
 its existing `Unavailable` shape. The preflight precedes all symbol requests.
+For a session started from a source snapshot, server-backed indexing also
+requires the requested snapshot's freshly recomputed `ProjectSnapshot` hash to
+match both its stored hash and the session's starting hash. A mismatch refuses
+with `semantic.sessionSnapshotStale`; callers must start a new session for a
+different snapshot. Session preparation checks the identity before and after
+materializing the overlay and after starting the provider. The TypeScript client
+uses the same model-evidence projection for startup and saved indexing. This
+session-hash condition does not apply to the legacy direct-root start.
 These checks do not attest unopened disk files, build inputs, symlink identity,
-server completeness, or saved-disk freshness.
+server completeness, saved-disk freshness, or safety under concurrent mutation
+of caller-owned snapshot collections. `ProjectSnapshot` hashing also does not
+include `semanticAnalysisAuthority`.
 Standard `changes` and `documentChanges` responses pass strict schema and unsafe
 resource-option refusal, overlay-to-workspace URI remapping, and
 `ExternalWorkspaceEditNormalizer`. An accepted result is not apply authorization:
