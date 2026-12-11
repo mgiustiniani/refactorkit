@@ -115,6 +115,24 @@ Unsupported language/provider definition/reference rows remain refused until
 their implementations qualify. They never fall back to
 fabricated lexical semantics.
 
+Clients that discover `intelligence.query.features.parallelSavedIndexQueries`
+can opt in with `parallelIndexRead: true` on `workspaceSymbols` or
+`documentSymbols`. Supply the exact `expectedSnapshotHash` and positive integer
+`expectedIndexGeneration`. The request uses the saved index. It may omit
+`sourceAuthority` or set its kind to `saved-snapshot`. Editor overlays, Java
+context, semantic leases and other operations are outside this option and
+return JSON-RPC invalid parameters. Omission or `false` uses ordinary serial
+dispatch.
+
+The daemon can compute up to two admitted reads on the captured index.
+Concurrent responses can arrive out of order. Correlate them by JSON-RPC
+`id` and semantic `requestId`. A changed snapshot or index generation gets
+its existing stale refusal. When the saved workspace needs a refresh, the
+daemon drains active reads before applying the refresh. Control, mutation
+and other serial requests wait for the in-flight reads. Cancellation uses
+`intelligence.cancel` and the standard cancellation error. This option
+uses the existing symbol projection and response model.
+
 An unhandled request-handler failure is isolated to its request. The daemon
 returns a JSON-RPC `INTERNAL_ERROR` response for ordinary exceptions and
 non-fatal JVM errors, then keeps the session worker available for queued

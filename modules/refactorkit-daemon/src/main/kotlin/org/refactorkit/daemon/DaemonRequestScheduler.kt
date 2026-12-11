@@ -1,5 +1,6 @@
 package org.refactorkit.daemon
 
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.refactorkit.core.JsonRpcErrorCodes
@@ -12,26 +13,36 @@ import org.refactorkit.core.errorResponse
 import org.refactorkit.core.isNotification
 import org.refactorkit.core.successResponse
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.PriorityBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-/**
- * Single-session scheduler. Stateful/control requests are FIFO barriers; only
- * interactive queries between the same barriers are reordered by priority.
- */
+internal fun interface DaemonPreparedRead {
+    fun execute(cancellation: SemanticCancellationToken): JsonElement
+}
+
+/** Publishes fully detached reads concurrently and drains them before serial dispatch. */
 internal class DaemonRequestScheduler(
-    private val dispatch: (String, JsonObject?, SemanticCancellationToken) -> kotlinx.serialization.json.JsonElement,
+    private val dispatch: (String, JsonObject?, SemanticCancellationToken) -> JsonElement,
     private val respond: (JsonRpcResponse) -> Unit,
+    private val prepareRead: (JsonObject, Boolean) -> DaemonPreparedRead? = { _, _ -> null },
 ) : AutoCloseable {
     constructor(session: DaemonSession, respond: (JsonRpcResponse) -> Unit) : this(
-        { method, params, cancellation -> session.dispatch(method, params, cancellation) },
-        respond,
+        session::dispatch, respond, session::prepareParallelIndexRead,
     )
+
     private val sequence = AtomicLong()
     private val queue = PriorityBlockingQueue<ScheduledRequest>()
     private val registrations = ConcurrentHashMap<String, ScheduledRequest>()
     private val running = AtomicBoolean(true)
+    private val readSlots = Semaphore(READ_WORKERS)
+    private val readWorkers = Executors.newFixedThreadPool(READ_WORKERS) { operation ->
+        Thread(operation, "refactorkit-daemon-index-read").apply { isDaemon = true }
+    }
     private var barrierGroup = 0L
     private val worker = Thread(::runLoop, "refactorkit-daemon-dispatch").apply {
         isDaemon = true
@@ -99,40 +110,92 @@ internal class DaemonRequestScheduler(
     }
 
     private fun runLoop() {
-        while (running.get() || queue.isNotEmpty()) {
-            val task = try { queue.take() } catch (_: InterruptedException) {
-                if (!running.get()) break else continue
+        while (running.get()) {
+            try {
+                awaitReadSlots(1)
+                schedule(queue.take())
+            } catch (_: InterruptedException) {
+                if (!running.get()) return
             }
-            val request = task.request
-            val response = if (task.cancellation.isCancellationRequested()) {
-                cancelledResponse(request)
-            } else try {
-                val result = dispatch(request.method, task.params, task.cancellation)
-                if (task.cancellation.isCancellationRequested()) cancelledResponse(request)
-                else successResponse(request.id, result)
-            } catch (failure: JsonRpcException) {
-                errorResponse(request.id, failure)
-            } catch (_: Exception) {
-                errorResponse(request.id, JsonRpcErrorCodes.INTERNAL_ERROR, "Internal error")
-            } catch (fatal: VirtualMachineError) {
-                throw fatal
-            } catch (fatal: ThreadDeath) {
-                throw fatal
-            } catch (_: Throwable) {
-                // A non-fatal Error from one provider must not silently kill the
-                // single worker and strand every later request in this session.
-                errorResponse(request.id, JsonRpcErrorCodes.INTERNAL_ERROR, "Internal error")
-            }
-            task.semanticRequestId?.let { registrations.remove(it, task) }
-            if (!isNotification(request)) publish(request, response)
         }
+    }
+
+    private fun schedule(task: ScheduledRequest) {
+        if (task.cancellation.isCancellationRequested()) {
+            complete(task, cancelledResponse(task.request))
+            return
+        }
+        val read = try {
+            val params = task.params
+            if (task.request.method == "intelligence.query" && params?.get("parallelIndexRead") == JsonPrimitive(true)) {
+                prepareRead(params, readSlots.availablePermits() == READ_WORKERS)
+            } else null
+        } catch (failure: Throwable) {
+            complete(task, failureResponse(task.request, failure))
+            return
+        }
+        if (read == null) {
+            awaitReadSlots(READ_WORKERS)
+            execute(task) { dispatch(task.request.method, task.params, task.cancellation) }
+        } else {
+            launchRead(task, read)
+        }
+    }
+
+    private fun launchRead(task: ScheduledRequest, read: DaemonPreparedRead) {
+        readSlots.acquire()
+        try {
+            readWorkers.execute {
+                try {
+                    execute(task) { read.execute(task.cancellation) }
+                } finally {
+                    readSlots.release()
+                }
+            }
+        } catch (failure: RejectedExecutionException) {
+            readSlots.release()
+            if (running.get()) complete(task, failureResponse(task.request, failure))
+        }
+    }
+
+    private fun awaitReadSlots(count: Int) {
+        readSlots.acquire(count)
+        readSlots.release(count)
+    }
+
+    private fun execute(task: ScheduledRequest, work: () -> JsonElement) {
+        val request = task.request
+        val response = if (task.cancellation.isCancellationRequested()) {
+            cancelledResponse(request)
+        } else try {
+            val result = work()
+            if (task.cancellation.isCancellationRequested()) cancelledResponse(request)
+            else successResponse(request.id, result)
+        } catch (failure: Throwable) {
+            failureResponse(request, failure)
+        }
+        complete(task, response)
+    }
+
+    private fun failureResponse(request: JsonRpcRequest, failure: Throwable): JsonRpcResponse = when (failure) {
+        is VirtualMachineError -> throw failure
+        is ThreadDeath -> throw failure
+        is JsonRpcException -> errorResponse(request.id, failure)
+        else -> errorResponse(request.id, JsonRpcErrorCodes.INTERNAL_ERROR, "Internal error")
+    }
+
+    private fun complete(task: ScheduledRequest, response: JsonRpcResponse) {
+        task.semanticRequestId?.let { registrations.remove(it, task) }
+        if (!isNotification(task.request)) publish(task.request, response)
     }
 
     override fun close() {
         if (!running.compareAndSet(true, false)) return
         registrations.values.forEach { it.cancellation.cancel() }
         worker.interrupt()
+        readWorkers.shutdownNow()
         worker.join(2_000)
+        readWorkers.awaitTermination(2_000, TimeUnit.MILLISECONDS)
         queue.clear()
         registrations.clear()
     }
@@ -178,5 +241,6 @@ internal class DaemonRequestScheduler(
 
     private companion object {
         const val CONTROL_PRIORITY = 3
+        const val READ_WORKERS = 2
     }
 }

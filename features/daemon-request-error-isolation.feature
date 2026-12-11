@@ -9,3 +9,10 @@ Feature: Daemon request failures preserve session liveness
     When the failing request and a valid follow-up are submitted to one daemon scheduler
     Then the failing request receives a JSON-RPC internal error response
     And the follow-up receives a success response from the same scheduler
+
+  @REQ-DAEMON-REQUEST-ISOLATION-001#snapshot-reads-overlap-and-drain-before-control
+  Scenario: Snapshot reads overlap and drain before control
+    Given a daemon scheduler with two snapshot reads and a control barrier
+    When overlapping reads are followed by a control request
+    Then the interactive read completes while the background read is active
+    And the control request waits for the reads to finish

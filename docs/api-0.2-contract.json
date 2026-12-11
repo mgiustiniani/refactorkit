@@ -413,6 +413,7 @@
         "features": {
           "workspaceSymbols": true,
           "documentSymbols": true,
+          "parallelSavedIndexQueries": true,
           "immutableEditorOverlayDocumentSymbols": true,
           "semanticLease": true,
           "completion": true,

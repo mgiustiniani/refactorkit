@@ -688,19 +688,54 @@ class DaemonSession(
         })
     }
 
+    internal fun prepareParallelIndexRead(params: JsonObject, canRefresh: Boolean): DaemonPreparedRead? {
+        validateParallelIndexRead(params)
+        if (canRefresh) {
+            refreshSavedWorkspaceIfDirty()
+        } else {
+            val watcher = savedWorkspaceWatcher?.status()
+            if (watcher == null || watcher.dirty || watcher.overflowed || watcher.state != "active") return null
+        }
+        val index = workspaceIndex.snapshot() ?: throw JsonRpcException(
+            JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open",
+        )
+        return DaemonPreparedRead { cancellation -> intelligenceQuery(params, cancellation, frozenIndex = index) }
+    }
+
+    private fun validateParallelIndexRead(params: JsonObject) {
+        when (params["parallelIndexRead"]) {
+            null, JsonPrimitive(false) -> return
+            JsonPrimitive(true) -> Unit
+            else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "parallelIndexRead must be boolean")
+        }
+        val authority = params["sourceAuthority"]
+        val generation = (params["expectedIndexGeneration"] as? JsonPrimitive)
+            ?.takeUnless(JsonPrimitive::isString)?.longOrNull
+        if (params.string("kind") !in setOf("workspaceSymbols", "documentSymbols") ||
+            "javaContext" in params || "semanticLease" in params || "javaEditorRenameTargetSelection" in params ||
+            authority != null && (authority as? JsonObject)?.string("kind") != "saved-snapshot" ||
+            generation == null || generation < 1
+        ) throw JsonRpcException(
+            JsonRpcErrorCodes.INVALID_PARAMS,
+            "parallelIndexRead requires saved-index symbols and an explicit positive expectedIndexGeneration",
+        )
+    }
+
     private fun intelligenceQuery(
         params: JsonObject?,
         cancellation: SemanticCancellationToken,
         boundJavaSnapshot: ProjectSnapshot? = null,
         javaAdapter: JavaLanguageAdapter = adapter,
+        frozenIndex: WorkspaceIndex? = null,
     ): JsonElement {
         val p = params ?: missing("params")
+        validateParallelIndexRead(p)
         if ("javaEditorRenameTargetSelection" in p) validateUnifiedJavaRenameSelection(p)
-        if (p.string("kind") == "entryPoints") return javaEntryPointQuery(p, cancellation)
-        if (p.string("kind") in setOf("implementations", "typeHierarchy", "callHierarchy") && p.string("languageId") == "kotlin") {
+        if (frozenIndex == null && p.string("kind") == "entryPoints") return javaEntryPointQuery(p, cancellation)
+        if (frozenIndex == null && p.string("kind") in setOf("implementations", "typeHierarchy", "callHierarchy") && p.string("languageId") == "kotlin") {
             return mixedKotlinNavigation(p, cancellation)
         }
-        if ("javaContext" in p) {
+        if (frozenIndex == null && "javaContext" in p) {
             if (p.string("languageId") == "kotlin" && p.string("kind") == "typeDefinition") {
                 return kotlinExpressionTypeDefinition(p, cancellation)
             }
@@ -717,7 +752,7 @@ class DaemonSession(
             throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "requestId is invalid")
         }
         val expected = p.string("expectedSnapshotHash") ?: missing("expectedSnapshotHash")
-        val index = workspaceIndex.snapshot() ?: throw JsonRpcException(
+        val index = frozenIndex ?: workspaceIndex.snapshot() ?: throw JsonRpcException(
             JsonRpcErrorCodes.PROJECT_NOT_OPEN,
             "No project open",
         )
@@ -771,6 +806,7 @@ class DaemonSession(
         val path = p.string("path")?.let(::protocolRelativePath)
         if (kind in setOf("documentSymbols", "definition", "references", "typeDefinition", "typeHierarchy", "callHierarchy", "implementations") && path == null) missing("path")
         val sourceAuthority = p["sourceAuthority"] as? JsonObject
+        if (frozenIndex != null) return indexedSymbols(requestId, kind, index, languageId, path, query, requestedLimit, cancellation)
         if (sourceAuthority?.string("kind") == "immutable-editor-overlay") {
             if (kind !in setOf("documentSymbols", "completion", "hover", "signatureHelp") || path == null) return intelligenceRefusal(
                 requestId, kind, index, "intelligence.overlayKindUnsupported",
@@ -987,6 +1023,13 @@ class DaemonSession(
             requestId, kind, index, "intelligence.${kind}OverlayRequired",
             "TypeScript $kind currently requires immutable-editor-overlay authority",
         )
+        return indexedSymbols(requestId, kind, index, languageId, path, query, requestedLimit, cancellation)
+    }
+
+    private fun indexedSymbols(
+        requestId: String, kind: String, index: WorkspaceIndex, languageId: String?,
+        path: Path?, query: String, requestedLimit: Int, cancellation: SemanticCancellationToken,
+    ): JsonElement {
         val relevantLanguages = index.sources.asSequence().map { it.languageId }
             .filter { languageId == null || it == languageId }.toSortedSet()
         val relevantProviders = index.contributions.filter { it.languageId in relevantLanguages }
@@ -7751,6 +7794,7 @@ class DaemonSession(
                 mapOf(
                     "workspaceSymbols" to true,
                     "documentSymbols" to true,
+                    "parallelSavedIndexQueries" to true,
                     "immutableEditorOverlayDocumentSymbols" to true,
                     "semanticLease" to true,
                     "completion" to true,
