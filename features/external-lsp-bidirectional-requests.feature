@@ -94,6 +94,66 @@ Feature: External LSP client distinguishes server requests from responses
       | legacy index       |
       | bounded projection |
 
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#symbol-index-requires-workspace-and-open-document-authority
+  Scenario Outline: Symbol index requires workspace and open document authority
+    Given a source-only external language server session with a saved document
+    When the server indexes "<view>" using "<mode>"
+    Then the index authority result is "<outcome>"
+    And the external server session is closed without changing the saved document
+
+    Examples:
+      | view              | mode               | outcome            |
+      | foreign workspace | legacy index       | workspace refused  |
+      | foreign workspace | bounded projection | workspace refused  |
+      | untracked peer    | legacy index       | document refused   |
+      | untracked peer    | bounded projection | document refused   |
+      | tracked peer      | legacy index       | available          |
+      | tracked peer      | bounded projection | available          |
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#symbol-index-handles-equivalent-open-document-paths
+  Scenario Outline: Symbol index handles equivalent open document paths
+    Given a source-only external language server session with a saved document
+    When the server indexes "<paths>" using "<mode>"
+    Then the equivalent path result is "<outcome>"
+    And the external server session is closed without changing the saved document
+
+    Examples:
+      | paths             | mode               | outcome           |
+      | one absolute path | legacy index       | one open          |
+      | one absolute path | bounded projection | one open          |
+      | duplicate paths   | legacy index       | duplicate refused |
+      | duplicate paths   | bounded projection | duplicate refused |
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#symbol-index-rejects-cross-language-drift-and-snapshot-aliases
+  Scenario Outline: Symbol index rejects cross language drift and snapshot aliases
+    Given a source-only external language server session with a saved document
+    When the server indexes "<view>" using "<mode>"
+    Then the index authority result is "document refused"
+    And the external server session is closed without changing the saved document
+
+    Examples:
+      | view                 | mode               |
+      | changed tracked peer | legacy index       |
+      | changed tracked peer | bounded projection |
+      | aliased snapshot     | legacy index       |
+      | aliased snapshot     | bounded projection |
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#direct-root-symbol-index-requires-workspace-and-open-document-authority
+  Scenario Outline: Direct root symbol index requires workspace and open document authority
+    Given a direct-root external language server session with a saved document
+    When the server indexes "<view>" using "<mode>"
+    Then the index authority result is "<outcome>"
+    And the external server session is closed without changing the saved document
+
+    Examples:
+      | view              | mode               | outcome           |
+      | foreign workspace | legacy index       | workspace refused |
+      | foreign workspace | bounded projection | workspace refused |
+      | untracked peer    | legacy index       | document refused  |
+      | untracked peer    | bounded projection | document refused  |
+      | tracked peer      | legacy index       | available         |
+      | tracked peer      | bounded projection | available         |
+
   Scenario Outline: Server requests cannot impersonate a pending client response
     Given a source-only external language server session with a saved document
     When the server sends an unsupported request with "<id>" before its response

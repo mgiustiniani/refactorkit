@@ -305,9 +305,7 @@ class ExternalLspAdapter(
     override fun buildSymbols(project: ProjectSnapshot): SymbolIndex = sessionQueue.withLock {
         val files = project.files.filter { it.languageId == languageId }.sortedBy { it.path.toString() }
         val items = if (isRunning && supportsServerCapability("documentSymbolProvider")) {
-            if (!openDocumentsMatchSnapshot(files)) throw SnapshotQueryAuthorityException(
-                "semantic.documentSnapshotStale", "An open document differs from the requested symbol snapshot",
-            )
+            symbolSnapshotFailure(project)?.let { throw SnapshotQueryAuthorityException(it.code, it.message) }
             if (files.size > MAX_DOCUMENT_SYMBOL_FILES) {
                 lastFailure = ExternalSemanticFailure(
                     "semantic.documentSymbolFileLimit",
@@ -315,9 +313,8 @@ class ExternalLspAdapter(
                 )
                 emptyList()
             } else {
-                val synchronized = files.all { file ->
-                    openDocuments[file.path.normalize()] != null || openDocument(file, 1)
-                }
+                val opened = openSemanticPaths()
+                val synchronized = files.all { file -> ensureSymbolDocumentOpen(file, opened) }
                 if (!synchronized) emptyList() else files.flatMap(::requestDocumentSymbols)
             }
         } else {
@@ -392,15 +389,13 @@ class ExternalLspAdapter(
             lastFailure = failure
             return ExternalSymbolProjection.Unavailable(failure)
         }
-        if (!openDocumentsMatchSnapshot(files)) {
-            val failure = ExternalSemanticFailure(
-                "semantic.documentSnapshotStale", "An open document differs from the requested symbol snapshot",
-            )
+        symbolSnapshotFailure(project)?.let { failure ->
             lastFailure = failure
             return ExternalSymbolProjection.Unavailable(failure)
         }
         fun deadlineExceeded(): Boolean = deadline - System.nanoTime() <= 0
         val symbols = linkedMapOf<SymbolId, Symbol>()
+        val opened = openSemanticPaths()
         for (file in files) {
             cancelledSymbolProjection(cancellation)?.let { return it }
             if (deadlineExceeded()) {
@@ -411,7 +406,7 @@ class ExternalLspAdapter(
                 lastFailure = failure
                 return ExternalSymbolProjection.Unavailable(failure)
             }
-            if (openDocuments[file.path.normalize()] == null && !openDocument(file, 1)) {
+            if (!ensureSymbolDocumentOpen(file, opened)) {
                 val failure = lastFailure ?: ExternalSemanticFailure(
                     "semantic.documentSynchronizationFailed",
                     "Document-symbol source synchronization failed",
@@ -956,12 +951,36 @@ class ExternalLspAdapter(
         return expected == current
     }
 
-    private fun openDocumentsMatchSnapshot(files: List<SourceFile>): Boolean {
+    private fun symbolSnapshotFailure(project: ProjectSnapshot): ExternalSemanticFailure? {
+        val root = project.workspace.root.toAbsolutePath().normalize()
+        val sameRoot = workspaceOverlay?.representsWorkspace(root)
+            ?: (runCatching { Path.of(URI(rootUri.get())).toAbsolutePath().normalize() == root }.getOrDefault(false))
+        if (!sameRoot) return ExternalSemanticFailure(
+            "semantic.snapshotWorkspaceMismatch", "The symbol snapshot belongs to a different workspace",
+        )
+        if (!openDocumentsMatchSnapshot(project)) return ExternalSemanticFailure(
+            "semantic.documentSnapshotStale", "An open document is absent from or differs from the requested symbol snapshot",
+        )
+        return null
+    }
+
+    private fun openSemanticPaths(): MutableSet<Path> = openDocuments.keys.mapNotNull(::indexedSemanticPath).toMutableSet()
+
+    private fun ensureSymbolDocumentOpen(file: SourceFile, opened: MutableSet<Path>): Boolean {
+        val path = indexedSemanticPath(file.path) ?: return false
+        if (path in opened) return true
+        if (!openDocument(file, 1)) return false
+        opened.add(path)
+        return true
+    }
+
+    private fun openDocumentsMatchSnapshot(project: ProjectSnapshot): Boolean {
+        val snapshotByPath = project.trackedFiles.groupBy { indexedSemanticPath(it.path) }
+        if (snapshotByPath.containsKey(null) || snapshotByPath.values.any { it.size != 1 }) return false
         val openByPath = openDocuments.entries.groupBy { indexedSemanticPath(it.key) }
-        return files.all { file ->
-            val path = indexedSemanticPath(file.path) ?: return@all false
-            val matches = openByPath[path] ?: return@all true
-            matches.size == 1 && matches.single().value.contentSha256 == sha256(file.content)
+        return openByPath.all { (path, entries) ->
+            val saved = snapshotByPath[path]?.singleOrNull()
+            path != null && entries.size == 1 && saved != null && entries.single().value.contentSha256 == sha256(saved.content)
         }
     }
 

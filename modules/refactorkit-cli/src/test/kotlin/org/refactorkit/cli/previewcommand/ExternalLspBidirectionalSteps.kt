@@ -70,7 +70,12 @@ class ExternalLspBidirectionalSteps {
     private var mismatchedIndexMode: String? = null
 
     @Given("a source-only external language server session with a saved document")
-    fun start() {
+    fun start() = startSession(directRoot = false)
+
+    @Given("a direct-root external language server session with a saved document")
+    fun startDirectRoot() = startSession(directRoot = true)
+
+    private fun startSession(directRoot: Boolean) {
         println("ExternalLspAdapter code source=${ExternalLspAdapter::class.java.protectionDomain.codeSource.location}")
         root = Files.createTempDirectory("rk-lsp-server-request-")
         Files.writeString(root.resolve("sample.ts"), source)
@@ -83,7 +88,7 @@ class ExternalLspBidirectionalSteps {
         val provider = ExternalLspAdapter("typescript", listOf(java, "@$arguments", ExternalLspServerRequestFixture::class.java.name),
             requestTimeoutMillis = 15_000).also { adapter = it }
         snapshot = ProjectSnapshot(Workspace(root), emptyList(), listOf(SourceFile(Path.of("sample.ts"), source, "typescript")))
-        provider.start(snapshot)
+        if (directRoot) provider.start(root.toUri().toString()) else provider.start(snapshot)
         assertTrue(provider.isRunning, provider.lastFailure.toString())
         providerPid = assertNotNull(provider.sessionProvenance).process.pid
     }
@@ -166,9 +171,14 @@ class ExternalLspBidirectionalSteps {
         val provider = requireNotNull(adapter)
         val peer = SourceFile(Path.of("peer.ts"), "export const peer = 1;\n", "typescript")
         if (state.startsWith("peer ")) Files.writeString(root.resolve("peer.ts"), peer.content)
-        if (state == "peer changed" || state == "peer closed") assertTrue(provider.openDocument(peer))
+        if (state == "peer changed" || state == "peer closed") {
+            snapshot = ProjectSnapshot(Workspace(root), emptyList(), snapshot.files + peer)
+            assertTrue(provider.openDocument(peer))
+        }
         assertNotNull(provider.sendRequest("workspace/symbol", "{\"query\":\"index:one exact symbol\"}"))
         indexedSymbols = provider.buildSymbols(snapshot).symbols
+        assertTrue(indexedSymbols.isNotEmpty())
+        indexedSymbols = indexedSymbols.filter { it.location.path.fileName.toString() == "sample.ts" }
         assertEquals(1, indexedSymbols.size)
         if (state == "changed" || state == "changed and reset") {
             assertTrue(provider.changeDocument(SourceFile(Path.of("sample.ts"), source.replace("value", "other"), "typescript"), 2))
@@ -205,7 +215,71 @@ class ExternalLspBidirectionalSteps {
         requireNotNull(adapter).stop()
         assertEquals(source, Files.readString(root.resolve("sample.ts")))
         if (Files.exists(root.resolve("peer.ts"))) assertEquals("export const peer = 1;\n", Files.readString(root.resolve("peer.ts")))
+        if (Files.exists(root.resolve("peer.js"))) assertEquals("export const peer = 1;\n", Files.readString(root.resolve("peer.js")))
         assertTrue(ProcessHandle.of(requireNotNull(providerPid)).isEmpty || !ProcessHandle.of(requireNotNull(providerPid)).get().isAlive)
+    }
+
+    @When("the server indexes {string} using {string}")
+    fun indexAuthorityView(view: String, mode: String) {
+        val provider = requireNotNull(adapter)
+        when (view) {
+            "foreign workspace" -> snapshot = ProjectSnapshot(Workspace(root.resolve("other-workspace")), emptyList(), snapshot.files)
+            "untracked peer", "tracked peer", "changed tracked peer" -> {
+                val peer = SourceFile(Path.of("peer.js"), "export const peer = 1;\n", "javascript")
+                Files.writeString(root.resolve(peer.path), peer.content)
+                if (view != "untracked peer") snapshot = ProjectSnapshot(Workspace(root), emptyList(), snapshot.files + peer)
+                assertTrue(provider.openDocument(peer))
+                if (view == "changed tracked peer") assertTrue(provider.changeDocument(peer.copy(content = "export const peer = 2;\n"), 2))
+            }
+            "aliased snapshot" -> snapshot = ProjectSnapshot(Workspace(root), emptyList(), snapshot.files +
+                SourceFile(root.resolve("sample.ts"), source, "typescript"))
+            "one absolute path", "duplicate paths" -> {
+                assertTrue(provider.openDocument(SourceFile(root.resolve("sample.ts"), source, "typescript")))
+                if (view == "duplicate paths") assertTrue(provider.openDocument(SourceFile(Path.of("sample.ts"), source, "typescript")))
+            }
+            else -> error("unknown authority view")
+        }
+        assertNotNull(provider.sendRequest("workspace/symbol", "{\"query\":\"index:one exact symbol\"}"))
+        mismatchedIndexMode = mode
+    }
+
+    @Then("the index authority result is {string}")
+    fun indexAuthorityResult(outcome: String) {
+        val provider = requireNotNull(adapter)
+        if (outcome == "available") {
+            val index = if (mismatchedIndexMode == "legacy index") provider.buildSymbols(snapshot)
+                else assertIs<ExternalSymbolProjection.Available>(provider.buildSymbolProjection(snapshot, 20)).index
+            assertEquals(1, index.symbols.size)
+        } else {
+            val code = if (outcome == "workspace refused") "semantic.snapshotWorkspaceMismatch" else "semantic.documentSnapshotStale"
+            if (mismatchedIndexMode == "legacy index") {
+                assertEquals(code, assertFailsWith<SnapshotQueryAuthorityException> { provider.buildSymbols(snapshot) }.refusalCode)
+            } else {
+                assertEquals(code, assertIs<ExternalSymbolProjection.Unavailable>(provider.buildSymbolProjection(snapshot, 20)).failure.code)
+            }
+        }
+        val count = assertNotNull(provider.sendRequest("workspace/symbol", "{\"query\":\"symbol-count\"}"))
+        assertEquals(if (outcome == "available") 1 else 0, Json.parseToJsonElement(count).jsonObject.getValue("result").jsonPrimitive.int)
+    }
+
+    @Then("the equivalent path result is {string}")
+    fun equivalentPathResult(outcome: String) {
+        val provider = requireNotNull(adapter)
+        if (outcome == "one open") {
+            val index = if (mismatchedIndexMode == "legacy index") provider.buildSymbols(snapshot)
+                else assertIs<ExternalSymbolProjection.Available>(provider.buildSymbolProjection(snapshot, 20)).index
+            assertEquals(1, index.symbols.size)
+        } else {
+            if (mismatchedIndexMode == "legacy index") {
+                assertEquals("semantic.documentSnapshotStale", assertFailsWith<SnapshotQueryAuthorityException> {
+                    provider.buildSymbols(snapshot)
+                }.refusalCode)
+            } else assertEquals("semantic.documentSnapshotStale", assertIs<ExternalSymbolProjection.Unavailable>(
+                provider.buildSymbolProjection(snapshot, 20),
+            ).failure.code)
+        }
+        val count = assertNotNull(provider.sendRequest("workspace/symbol", "{\"query\":\"open-count\"}"))
+        assertEquals(if (outcome == "one open") 1 else 2, Json.parseToJsonElement(count).jsonObject.getValue("result").jsonPrimitive.int)
     }
 
     @When("the server indexes a saved snapshot after its document was changed using {string}")
@@ -656,6 +730,7 @@ object ExternalLspServerRequestFixture {
         var indexMode: String? = null
         var referenceCount = 0
         var symbolCount = 0
+        var openCount = 0
         while (true) {
             val frame = readFrame(input) ?: return
             val method = frame["method"]?.jsonPrimitive?.content ?: continue
@@ -665,6 +740,7 @@ object ExternalLspServerRequestFixture {
                     put("capabilities", buildJsonObject { put("workspaceSymbolProvider", true); put("hoverProvider", true); put("completionProvider", true); put("signatureHelpProvider", true); put("documentSymbolProvider", true) })
                 }) })
                 "textDocument/didOpen" -> {
+                    openCount++
                     currentText = frame.getValue("params").jsonObject.getValue("textDocument").jsonObject.getValue("text").jsonPrimitive.content
                     if ("// wait:" in currentText) queueSignals = currentText.substringAfter("// wait:").trim().split('|')
                     if ("// SECOND" in currentText && queueSignals.size == 3) Files.writeString(Path.of(queueSignals[2]), "opened")
@@ -750,6 +826,10 @@ object ExternalLspServerRequestFixture {
                 }
                 "workspace/symbol" -> {
                     val mode = frame.getValue("params").jsonObject.getValue("query").jsonPrimitive.content
+                    if (mode == "open-count") {
+                        send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", openCount) })
+                        continue
+                    }
                     if (mode == "symbol-count") {
                         send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", symbolCount) })
                         continue

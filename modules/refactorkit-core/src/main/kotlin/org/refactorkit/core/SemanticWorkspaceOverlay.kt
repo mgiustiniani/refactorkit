@@ -15,6 +15,8 @@ class SemanticWorkspaceOverlay private constructor(
     private val workspaceRoot: Path,
     private val sourceHashes: Map<Path, String>,
 ) : AutoCloseable {
+    fun representsWorkspace(path: Path): Boolean = workspaceRoot == path.toAbsolutePath().normalize()
+
     fun toOverlayPath(workspacePath: Path): Path? {
         val normalized = if (workspacePath.isAbsolute) workspacePath.normalize() else workspaceRoot.resolve(workspacePath).normalize()
         if (!normalized.startsWith(workspaceRoot) || normalized == workspaceRoot) return null
