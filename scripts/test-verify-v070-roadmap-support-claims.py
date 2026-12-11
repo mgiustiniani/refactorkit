@@ -169,7 +169,7 @@ class RoadmapSupportClaimVerifierTest(unittest.TestCase):
         self.assertEqual(4, receipt["nativeRows"])
         self.assertEqual("PASSED", receipt["nativeEvidenceState"])
         self.assertFalse(receipt["nativeParentRowsOpen"])
-        self.assertEqual(6, receipt["exactTemurin2111Pins"])
+        self.assertEqual(7, receipt["exactTemurin2111Pins"])
         self.assertEqual(7, len(receipt["closedRoadmapRowsVerified"]))
 
     def test_reopened_qualified_kotlin_foundation_row_fails(self) -> None:
@@ -284,10 +284,33 @@ class RoadmapSupportClaimVerifierTest(unittest.TestCase):
         result, receipt = self._run()
         self.assertNotEqual(0, result.returncode)
         self.assertIn(
-            "CI must pin build, dedicated authority, runtime, K1/K2 foundation, and both K5 jobs to exactly six setup-java 21.0.11+10.0.LTS entries, found 5",
+            "CI job build must have exactly one setup-java Temurin 21.0.11+10.0.LTS pin, found 0",
             receipt["failures"],
         )
         self.assertIn("CI contains unavailable setup-java version 21.0.11+9", receipt["failures"])
+
+
+    def test_partition_pin_cannot_substitute_for_build_pin(self) -> None:
+        path = self.root / ".github/workflows/ci.yml"
+        text = path.read_text(encoding="utf-8").replace(
+            "java-version: '21.0.11+10.0.LTS'", "java-version: '21'", 1,
+        )
+        prefix, body = text.split("  cli-c-regression:\n", 1)
+        body = body.replace(
+            "      - name: Prepare the pinned Clang 22.1.8 C qualification toolchain",
+            "      - uses: actions/setup-java@v4\n"
+            "        with:\n"
+            "          distribution: temurin\n"
+            "          java-version: '21.0.11+10.0.LTS'\n"
+            "      - name: Prepare the pinned Clang 22.1.8 C qualification toolchain",
+            1,
+        )
+        path.write_text(prefix + "  cli-c-regression:\n" + body, encoding="utf-8")
+        result, receipt = self._run()
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual(7, receipt["exactTemurin2111Pins"])
+        self.assertIn("CI job build must have exactly one setup-java Temurin 21.0.11+10.0.LTS pin, found 0", receipt["failures"])
+        self.assertIn("CI job cli-c-regression must have exactly one setup-java Temurin 21.0.11+10.0.LTS pin, found 2", receipt["failures"])
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ Feature: Reconcile historical support without demanding deferred hosts
   fail-closed native verification without widening support claims.
 
   @REQ-C-HOST-RECONCILE-001 @interim-host-support-reconciliation
+  @REQ-C-HOST-RECONCILE-001#interim-support-reconciliation-retains-historical-evidence-and-current-guards
   Scenario Outline: Interim support reconciliation retains historical evidence and current guards
     Given the support reconciler observes "<condition>" in an interim workflow
     When support claims are reconciled against that workflow
