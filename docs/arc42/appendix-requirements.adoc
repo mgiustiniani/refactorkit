@@ -10214,6 +10214,16 @@ gap is reported. This qualifies shared context/navigation/editor-preview only. S
 Gradle sessions for saved refactor/rollback and editor prepare/confirm/undo/discovery/
 recover consumption remain actionable. Backend package/SHA remains unchanged.
 
+Consumer qualification for `REQ-IDE-REFACTORKIT-JAVA-REFACTORING-001`:
+the IDE agent reports passing AppImage runs with a real packaged daemon,
+JDK 21 and offline Maven on X11 and KWin Wayland. Palette preview/cancel
+preserved the dirty member-rename buffer. F2 preview, Apply and Undo
+restored that buffer and every saved input. Process cleanup found no
+survivors. This qualifies the reported native IDE member-rename workflow
+with the existing provider contract. Dirty local-variable rename continues
+to use JDT LS pending separate RefactorKit qualification. The report
+covers Maven and those two Linux display backends.
+
 [[JavaEditorDiscoveryLineage]]
 === Complete document discovery for IDE restart recovery
 
