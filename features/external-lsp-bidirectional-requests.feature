@@ -53,3 +53,14 @@ Feature: External LSP client distinguishes server requests from responses
     When the server stalls an overlay hover and the session is stopped
     Then the overlay query reports session closure and the provider terminates promptly
     And the external session preserves saved source bytes
+
+  Scenario Outline: Overlay admission remains bounded behind a saved semantic query
+    Given a source-only external language server session with a saved document
+    When an overlay query is "<action>" behind a saved semantic query awaiting the server
+    Then the overlay is refused before the saved query finishes without opening its document
+    And the external session preserves saved source bytes
+
+    Examples:
+      | action    |
+      | cancelled |
+      | timed out |

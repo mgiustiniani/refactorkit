@@ -1340,10 +1340,31 @@ serial TypeScript hover runs measured 221/228 ms for the first query and 1–5 m
 for subsequent queries before this change; the candidate measured 239/229 ms
 and 1–6 ms. These small local samples do not establish a general performance
 change. The timeout bounds waiting behind another overlay, not the complete
-operation: the first overlay can still wait on a non-overlay operation holding
-the session monitor without promptly observing cancellation. A unified,
-cancellation-aware session admission policy and end-to-end deadlines remain
-actionable work; parallel access to a mutable provider is not claimed safe.
+operation: that archive could still wait on a non-overlay operation holding
+the session monitor without promptly observing cancellation.
+
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#overlay-admission-remains-bounded-behind-a-saved-semantic-query`
+qualifies the subsequent shared session queue. An overlay waiting behind an
+active saved workspace-symbol request now returns a typed cancellation or
+admission timeout before opening the overlay document; the saved request can
+then finish. Both cases timed out against the previous archive. Linux archive
+`ef106c31d75d651067310934e083da17be9fc0783af5e2b52099c1896602f5cb`
+passed the new two-case Story, the preceding Stories, 200-file packaged
+checks, real TypeScript reads and managed rename/WAL/rollback. Eight pairs of
+real concurrent hovers again returned their own types. The evidence and the
+hash-bound receipt are under
+`.refactorkit/runs/strategic-realignment/external-lsp-saved-overlay-evidence/`.
+
+The public JVM method names and descriptors remain unchanged; their JVM
+`synchronized` modifiers were replaced by an internal reentrant session queue.
+Code that explicitly synchronizes on the adapter object no longer shares its
+internal lock and must not rely on that monitor for provider ordering. The
+queue timeout still does not constitute an end-to-end deadline, and admission
+for non-overlay callers is not yet cancellation-aware. Parallel access to one
+mutable provider is not claimed safe. Two alternating 16-query serial runs on
+the host and toolchains identified below measured first-query times of
+247/243 ms before and 245/266 ms after; subsequent queries took 1–6 ms in
+both. These small local samples do not establish a general performance change.
 
 An exploratory source-only JDT LS 1.62.0 probe used the packaged generic
 adapter, a Java 25 server JVM and a temporary shadow workspace with build

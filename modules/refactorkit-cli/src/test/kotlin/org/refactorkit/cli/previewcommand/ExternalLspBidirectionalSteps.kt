@@ -45,6 +45,7 @@ class ExternalLspBidirectionalSteps {
     private var openedMarker: Path? = null
     private var firstHover: Future<ExternalHoverProjection>? = null
     private var queuedHover: Future<ExternalHoverProjection>? = null
+    private var queuedFailureCode: String? = null
     private val source = "export const value = 7;\n"
 
     @Given("a source-only external language server session with a saved document")
@@ -163,6 +164,49 @@ class ExternalLspBidirectionalSteps {
         assertTrue(Files.exists(started), "the first hover did not reach the provider")
     }
 
+    @When("an overlay query is {string} behind a saved semantic query awaiting the server")
+    fun queueBehindSavedQuery(action: String) {
+        val started = emptyMarker()
+        val release = emptyMarker().also { releaseMarker = it }
+        val opened = emptyMarker().also { openedMarker = it }
+        val pool = Executors.newFixedThreadPool(2).also { stalledPool = it }
+        stalledRequest = pool.submit<String?> {
+            requireNotNull(adapter).sendRequest("workspace/symbol", buildJsonObject {
+                put("query", "stalled-until-release"); put("started", started.toString())
+                put("release", release.toString()); put("opened", opened.toString())
+            }.toString())
+        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!Files.exists(started) && System.nanoTime() < deadline) Thread.sleep(10)
+        assertTrue(Files.exists(started), "the saved query did not reach the provider")
+        val path = Path.of("sample.ts")
+        val overlay = ImmutableEditorOverlay.create(snapshot, listOf(ImmutableEditorOverlayDocument(path, 8, source.trimEnd() + " // SECOND\n")), "typescript")
+        val cancelled = AtomicBoolean(false)
+        val entered = CountDownLatch(1)
+        val timeout = if (action == "timed out") 200L else 15_000L
+        queuedFailureCode = if (action == "timed out") "semantic.requestTimeout" else "semantic.requestCancelled"
+        queuedHover = pool.submit<ExternalHoverProjection> {
+            entered.countDown()
+            requireNotNull(adapter).buildOverlayHover(snapshot, overlay, path, SourcePosition(0, 15), SemanticCancellationToken(cancelled::get), timeout)
+        }
+        assertTrue(entered.await(2, TimeUnit.SECONDS))
+        if (action == "cancelled") {
+            Thread.sleep(150)
+            assertTrue(!requireNotNull(queuedHover).isDone)
+            cancelled.set(true)
+        }
+    }
+
+    @Then("the overlay is refused before the saved query finishes without opening its document")
+    fun verifyOverlayBehindSavedQuery() {
+        val result = assertIs<ExternalHoverProjection.Unavailable>(requireNotNull(queuedHover).get(2, TimeUnit.SECONDS))
+        assertEquals(queuedFailureCode, result.failure.code)
+        assertTrue(!requireNotNull(stalledRequest).isDone)
+        assertTrue(!Files.exists(requireNotNull(openedMarker)))
+        Files.writeString(requireNotNull(releaseMarker), "release")
+        assertNotNull(requireNotNull(stalledRequest).get(5, TimeUnit.SECONDS))
+    }
+
     @Then("the overlay query reports session closure and the provider terminates promptly")
     fun verifyOverlayStopped() {
         val provider = requireNotNull(adapter)
@@ -243,6 +287,20 @@ object ExternalLspServerRequestFixture {
                 }
                 "workspace/symbol" -> {
                     val mode = frame.getValue("params").jsonObject.getValue("query").jsonPrimitive.content
+                    if (mode == "stalled-until-release") {
+                        val params = frame.getValue("params").jsonObject
+                        val started = Path.of(params.getValue("started").jsonPrimitive.content)
+                        val release = Path.of(params.getValue("release").jsonPrimitive.content)
+                        queueSignals = listOf(started.toString(), release.toString(), params.getValue("opened").jsonPrimitive.content)
+                        Files.writeString(started, "started")
+                        val requestId = id!!
+                        Thread {
+                            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                            while (!Files.exists(release) && System.nanoTime() < deadline) Thread.sleep(10)
+                            if (Files.exists(release)) send(buildJsonObject { put("jsonrpc", "2.0"); put("id", requestId); put("result", "released") })
+                        }.apply { isDaemon = true; start() }
+                        continue
+                    }
                     if (mode == "stalled") {
                         Files.writeString(Path.of(frame.getValue("params").jsonObject.getValue("marker").jsonPrimitive.content), "started")
                         continue

@@ -59,6 +59,7 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Language adapter that delegates to an external LSP server process.
@@ -152,7 +153,7 @@ class ExternalLspAdapter(
 
     private val nextId  = AtomicInteger(1)
     private val pendingStops = AtomicInteger(0)
-    private val overlayQueue = ReentrantLock(true)
+    private val sessionQueue = ReentrantLock(true)
     private var shutdownInProgress = false
     private val rootUri = AtomicReference<String>("")
     private var managedProcess: ManagedSemanticProcess? = null
@@ -177,8 +178,7 @@ class ExternalLspAdapter(
     // ── lifecycle ─────────────────────────────────────────────────────────────
 
     /** Starts against a source-only overlay so the real workspace is never the LSP root. */
-    @Synchronized
-    fun start(snapshot: ProjectSnapshot) {
+    fun start(snapshot: ProjectSnapshot) = sessionQueue.withLock {
         require(workspaceOverlay == null) { "external LSP overlay is already active" }
         val overlay = SemanticWorkspaceOverlay.create(snapshot)
         workspaceOverlay = overlay
@@ -192,8 +192,7 @@ class ExternalLspAdapter(
     }
 
     /** Prototype direct-root start. Production callers should use [start] with a snapshot overlay. */
-    @Synchronized
-    fun start(rootUri: String) {
+    fun start(rootUri: String) = sessionQueue.withLock {
         require(!isRunning) { "external LSP adapter is already running" }
         val workspace = workspacePath(rootUri)
         this.rootUri.set(rootUri)
@@ -256,7 +255,7 @@ class ExternalLspAdapter(
     fun stop() {
         pendingStops.incrementAndGet()
         try {
-            synchronized(this) {
+            sessionQueue.withLock {
                 shutdownInProgress = true
                 try { stopLocked() } finally { shutdownInProgress = false }
             }
@@ -299,8 +298,7 @@ class ExternalLspAdapter(
 
     override fun parse(file: SourceFile): ParseResult = ParseResult(file)
 
-    @Synchronized
-    override fun buildSymbols(project: ProjectSnapshot): SymbolIndex {
+    override fun buildSymbols(project: ProjectSnapshot): SymbolIndex = sessionQueue.withLock {
         val files = project.files.filter { it.languageId == languageId }.sortedBy { it.path.toString() }
         val items = if (isRunning && supportsServerCapability("documentSymbolProvider")) {
             if (files.size > MAX_DOCUMENT_SYMBOL_FILES) {
@@ -344,12 +342,11 @@ class ExternalLspAdapter(
      * Provider failures never publish a partial index; symbol-cap truncation is
      * explicit and deterministic.
      */
-    @Synchronized
     fun buildSymbolProjection(
         project: ProjectSnapshot,
         maxSymbols: Int,
         timeoutMillis: Long = requestTimeoutMillis,
-    ): ExternalSymbolProjection {
+    ): ExternalSymbolProjection = sessionQueue.withLock {
         require(maxSymbols in 1..org.refactorkit.core.ProtocolLimits.MAX_WORKSPACE_INDEX_PROVIDER_SYMBOLS) {
             "symbol projection limit is outside the safe range"
         }
@@ -444,11 +441,10 @@ class ExternalLspAdapter(
         buildOverlayDocumentSymbolProjectionLocked(savedSnapshot, overlay, targetPath, maxSymbols, cancellation, timeoutMillis)
     }
 
-    @Synchronized
     private fun buildOverlayDocumentSymbolProjectionLocked(
         savedSnapshot: ProjectSnapshot, overlay: ImmutableEditorOverlay, targetPath: Path, maxSymbols: Int,
         cancellation: SemanticCancellationToken, timeoutMillis: Long,
-    ): ExternalSymbolProjection {
+    ): ExternalSymbolProjection = sessionQueue.withLock {
         require(overlay.baseSnapshotHash == savedSnapshot.hash) { "editor overlay snapshot is stale" }
         require(maxSymbols in 1..org.refactorkit.core.ProtocolLimits.MAX_SYMBOL_RESULTS) {
             "document symbol projection limit is outside the safe range"
@@ -518,12 +514,11 @@ class ExternalLspAdapter(
         buildOverlayCompletionLocked(savedSnapshot, overlay, targetPath, position, trigger, triggerCharacter, limit, cancellation, timeoutMillis)
     }
 
-    @Synchronized
     private fun buildOverlayCompletionLocked(
         savedSnapshot: ProjectSnapshot, overlay: ImmutableEditorOverlay, targetPath: Path, position: SourcePosition,
         trigger: CompletionTrigger, triggerCharacter: String?, limit: Int,
         cancellation: SemanticCancellationToken, timeoutMillis: Long,
-    ): ExternalCompletionProjection {
+    ): ExternalCompletionProjection = sessionQueue.withLock {
         require(overlay.baseSnapshotHash == savedSnapshot.hash) { "editor overlay snapshot is stale" }
         require(limit in 1..org.refactorkit.core.ProtocolLimits.MAX_SYMBOL_RESULTS) { "completion limit is invalid" }
         val target = targetPath.normalize()
@@ -605,11 +600,10 @@ class ExternalLspAdapter(
         buildOverlaySignatureHelpLocked(savedSnapshot, overlay, targetPath, position, triggerCharacter, retrigger, cancellation, timeoutMillis)
     }
 
-    @Synchronized
     private fun buildOverlaySignatureHelpLocked(
         savedSnapshot: ProjectSnapshot, overlay: ImmutableEditorOverlay, targetPath: Path, position: SourcePosition,
         triggerCharacter: String?, retrigger: Boolean, cancellation: SemanticCancellationToken, timeoutMillis: Long,
-    ): ExternalSignatureHelpProjection {
+    ): ExternalSignatureHelpProjection = sessionQueue.withLock {
         require(overlay.baseSnapshotHash == savedSnapshot.hash) { "editor overlay snapshot is stale" }
         val target = targetPath.normalize()
         require(overlay.document(target) != null) { "signature-help target is not part of the editor overlay" }
@@ -687,11 +681,10 @@ class ExternalLspAdapter(
         buildOverlayHoverLocked(savedSnapshot, overlay, targetPath, position, cancellation, timeoutMillis)
     }
 
-    @Synchronized
     private fun buildOverlayHoverLocked(
         savedSnapshot: ProjectSnapshot, overlay: ImmutableEditorOverlay, targetPath: Path, position: SourcePosition,
         cancellation: SemanticCancellationToken, timeoutMillis: Long,
-    ): ExternalHoverProjection {
+    ): ExternalHoverProjection = sessionQueue.withLock {
         require(overlay.baseSnapshotHash == savedSnapshot.hash) { "editor overlay snapshot is stale" }
         val target = targetPath.normalize()
         require(overlay.document(target) != null) { "hover target is not part of the editor overlay" }
@@ -762,8 +755,8 @@ class ExternalLspAdapter(
         while (true) {
             overlayAdmissionFailure(cancellation)?.let { return unavailable(it) }
             val remaining = deadline - System.nanoTime()
-            if (remaining <= 0) return unavailable(overlayQueueTimeout(timeoutMillis))
-            val acquired = try { overlayQueue.tryLock(minOf(remaining, TimeUnit.MILLISECONDS.toNanos(25)), TimeUnit.NANOSECONDS) } catch (_: InterruptedException) {
+            if (remaining <= 0) return unavailable(sessionQueueTimeout(timeoutMillis))
+            val acquired = try { sessionQueue.tryLock(minOf(remaining, TimeUnit.MILLISECONDS.toNanos(25)), TimeUnit.NANOSECONDS) } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return unavailable(ExternalSemanticFailure("semantic.requestCancelled", "LSP request was interrupted"))
             }
@@ -771,13 +764,13 @@ class ExternalLspAdapter(
         }
         return try {
             overlayAdmissionFailure(cancellation)?.let { unavailable(it) }
-                ?: if (System.nanoTime() >= deadline) unavailable(overlayQueueTimeout(timeoutMillis)) else query()
+                ?: if (System.nanoTime() >= deadline) unavailable(sessionQueueTimeout(timeoutMillis)) else query()
         } finally {
-            overlayQueue.unlock()
+            sessionQueue.unlock()
         }
     }
 
-    private fun overlayQueueTimeout(timeoutMillis: Long) = ExternalSemanticFailure(
+    private fun sessionQueueTimeout(timeoutMillis: Long) = ExternalSemanticFailure(
         "semantic.requestTimeout", "LSP overlay admission exceeded ${timeoutMillis}ms",
     )
 
@@ -787,8 +780,7 @@ class ExternalLspAdapter(
         else -> null
     }
 
-    @Synchronized
-    fun searchWorkspaceSymbols(query: String): List<Symbol> {
+    fun searchWorkspaceSymbols(query: String): List<Symbol> = sessionQueue.withLock {
         if (!isRunning || !supportsServerCapability("workspaceSymbolProvider") ||
             query.length > 1_024 || '\u0000' in query) return emptyList()
         val response = sendRequest("workspace/symbol", """{"query":${LspJson.quote(query)}}""") ?: return emptyList()
@@ -823,8 +815,7 @@ class ExternalLspAdapter(
      * Returns [SymbolResolution] with a best-effort [Symbol] constructed from the
      * returned location. Returns `SymbolResolution(null)` when not running or no result.
      */
-    @Synchronized
-    override fun resolveSymbol(location: SourceLocation): SymbolResolution {
+    override fun resolveSymbol(location: SourceLocation): SymbolResolution = sessionQueue.withLock {
         if (!isRunning) return SymbolResolution(null)
         val uri = LspJson.pathToUri(semanticPath(location.path) ?: return SymbolResolution(null))
         val response = sendRequest(
@@ -866,8 +857,7 @@ class ExternalLspAdapter(
      * Returns an empty list when the adapter is not running or the symbol was
      * not found in the cached index.
      */
-    @Synchronized
-    override fun findReferences(symbolId: SymbolId): List<Reference> {
+    override fun findReferences(symbolId: SymbolId): List<Reference> = sessionQueue.withLock {
         if (!isRunning) return emptyList()
         val symbol = lastIndex.get()?.symbols?.find { it.id == symbolId }
             ?: return emptyList()
@@ -898,8 +888,7 @@ class ExternalLspAdapter(
      * Returns diagnostics from pending `textDocument/publishDiagnostics` notifications
      * collected during earlier requests.
      */
-    @Synchronized
-    override fun diagnostics(project: ProjectSnapshot): List<Diagnostic> {
+    override fun diagnostics(project: ProjectSnapshot): List<Diagnostic> = sessionQueue.withLock {
         if (pendingDiagParams.isEmpty()) return emptyList()
         val result = mutableListOf<Diagnostic>()
         while (pendingDiagParams.isNotEmpty()) {
@@ -917,8 +906,7 @@ class ExternalLspAdapter(
      * accepts diagnostics only when every document publishes the exact version.
      * Missing or unversioned publications fail closed for managed apply gates.
      */
-    @Synchronized
-    fun synchronizedDiagnostics(project: ProjectSnapshot): ExternalSemanticDiagnostics {
+    fun synchronizedDiagnostics(project: ProjectSnapshot): ExternalSemanticDiagnostics = sessionQueue.withLock {
         if (!isRunning) return unavailableDiagnostics("semantic.notRunning", "External semantic server is not running")
         if (!supportsServerCapability("documentSymbolProvider")) return unavailableDiagnostics(
             "semantic.diagnosticsBarrierUnavailable", "Exact diagnostics require documentSymbolProvider",
@@ -1001,8 +989,7 @@ class ExternalLspAdapter(
     fun supportsServerCapability(name: String): Boolean =
         sessionProvenance?.advertisedCapabilities?.get(name) == true
 
-    @Synchronized
-    fun openDocument(file: SourceFile, version: Long = 1): Boolean {
+    fun openDocument(file: SourceFile, version: Long = 1): Boolean = sessionQueue.withLock {
         if (!isRunning || version < 0 || openDocuments.size >= MAX_OPEN_DOCUMENTS && file.path.normalize() !in openDocuments) return false
         if (file.content.toByteArray(Charsets.UTF_8).size > MAX_DOCUMENT_BYTES) return false
         val path = file.path.normalize()
@@ -1014,8 +1001,7 @@ class ExternalLspAdapter(
         return true
     }
 
-    @Synchronized
-    fun changeDocument(file: SourceFile, version: Long): Boolean {
+    fun changeDocument(file: SourceFile, version: Long): Boolean = sessionQueue.withLock {
         val current = openDocuments[file.path.normalize()] ?: return false
         if (current.contentSha256 == sha256(file.content)) return false
         return forceChangeDocument(file, version)
@@ -1033,8 +1019,7 @@ class ExternalLspAdapter(
         return true
     }
 
-    @Synchronized
-    fun closeDocument(path: Path): Boolean {
+    fun closeDocument(path: Path): Boolean = sessionQueue.withLock {
         val normalized = path.normalize()
         if (normalized !in openDocuments) return false
         val semantic = semanticPath(normalized) ?: return false
@@ -1043,12 +1028,11 @@ class ExternalLspAdapter(
         return true
     }
 
-    @Synchronized
     fun requestRename(
         snapshot: ProjectSnapshot,
         location: SourceLocation,
         newName: String,
-    ): ExternalWorkspaceEditNormalization {
+    ): ExternalWorkspaceEditNormalization = sessionQueue.withLock {
         if (!supportsServerCapability("renameProvider")) return ExternalWorkspaceEditNormalization.Refused(listOf(externalDiagnostic(
             "semantic.capabilityUnavailable", "External semantic server does not advertise renameProvider",
         )))
@@ -1150,13 +1134,12 @@ class ExternalLspAdapter(
      * the generated request `id`. Notifications and foreign responses are buffered
      * and handled via [handleFrame].
      */
-    @Synchronized
     fun sendRequest(
         method: String,
         paramsJson: String?,
         timeoutMillis: Long = requestTimeoutMillis,
         cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
-    ): String? {
+    ): String? = sessionQueue.withLock {
         require(LSP_METHOD.matches(method)) { "LSP method name is invalid" }
         require(paramsJson == null || LspJson.isValidValue(paramsJson)) { "LSP request params are invalid JSON" }
         require(timeoutMillis in 1..requestTimeoutMillis) { "LSP request timeout is outside the session bound" }
@@ -1228,13 +1211,12 @@ class ExternalLspAdapter(
      * normalizes it against the immutable snapshot. The accepted result remains
      * an unapproved proposal and must still pass PatchPlan/diagnostics/apply gates.
      */
-    @Synchronized
     fun requestWorkspaceEdit(
         method: String,
         paramsJson: String,
         snapshot: ProjectSnapshot,
         normalizer: ExternalWorkspaceEditNormalizer = ExternalWorkspaceEditNormalizer(),
-    ): ExternalWorkspaceEditNormalization {
+    ): ExternalWorkspaceEditNormalization = sessionQueue.withLock {
         if (!isRunning) return ExternalWorkspaceEditNormalization.Refused(listOf(externalDiagnostic(
             "semantic.notRunning", "External semantic process is not running",
         )))
@@ -1299,7 +1281,7 @@ class ExternalLspAdapter(
         require(LSP_METHOD.matches(method)) { "LSP method name is invalid" }
         require(paramsJson == null || LspJson.isValidValue(paramsJson)) { "LSP notification params are invalid JSON" }
         if (method == "\$/cancelRequest") return writeNotification(method, paramsJson)
-        synchronized(this) { writeNotification(method, paramsJson) }
+        sessionQueue.withLock { writeNotification(method, paramsJson) }
     }
 
     private fun writeNotification(method: String, paramsJson: String?) {
@@ -1462,8 +1444,7 @@ class ExternalLspAdapter(
         category = org.refactorkit.core.DiagnosticCategory.SAFETY,
     )
 
-    @Synchronized
-    private fun failAndStop(code: String, message: String) {
+    private fun failAndStop(code: String, message: String) = sessionQueue.withLock {
         lastFailure = ExternalSemanticFailure(code, message)
         managedProcess?.cancel()
         requestExecutor?.shutdownNow()
