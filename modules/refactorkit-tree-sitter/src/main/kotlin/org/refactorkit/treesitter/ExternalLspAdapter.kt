@@ -58,6 +58,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * Language adapter that delegates to an external LSP server process.
@@ -150,6 +151,9 @@ class ExternalLspAdapter(
     }
 
     private val nextId  = AtomicInteger(1)
+    private val pendingStops = AtomicInteger(0)
+    private val overlayQueue = ReentrantLock(true)
+    private var shutdownInProgress = false
     private val rootUri = AtomicReference<String>("")
     private var managedProcess: ManagedSemanticProcess? = null
     private var writer: OutputStream? = null
@@ -249,8 +253,19 @@ class ExternalLspAdapter(
         sendNotification("initialized", "{}")
     }
 
-    @Synchronized
     fun stop() {
+        pendingStops.incrementAndGet()
+        try {
+            synchronized(this) {
+                shutdownInProgress = true
+                try { stopLocked() } finally { shutdownInProgress = false }
+            }
+        } finally {
+            pendingStops.decrementAndGet()
+        }
+    }
+
+    private fun stopLocked() {
         if (isRunning) {
             runCatching { sendRequest("shutdown", null) }
             runCatching { sendNotification("exit", null) }
@@ -284,6 +299,7 @@ class ExternalLspAdapter(
 
     override fun parse(file: SourceFile): ParseResult = ParseResult(file)
 
+    @Synchronized
     override fun buildSymbols(project: ProjectSnapshot): SymbolIndex {
         val files = project.files.filter { it.languageId == languageId }.sortedBy { it.path.toString() }
         val items = if (isRunning && supportsServerCapability("documentSymbolProvider")) {
@@ -328,6 +344,7 @@ class ExternalLspAdapter(
      * Provider failures never publish a partial index; symbol-cap truncation is
      * explicit and deterministic.
      */
+    @Synchronized
     fun buildSymbolProjection(
         project: ProjectSnapshot,
         maxSymbols: Int,
@@ -423,6 +440,14 @@ class ExternalLspAdapter(
         maxSymbols: Int,
         cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
         timeoutMillis: Long = requestTimeoutMillis,
+    ): ExternalSymbolProjection = withOverlayAdmission(cancellation, timeoutMillis, { ExternalSymbolProjection.Unavailable(it) }) {
+        buildOverlayDocumentSymbolProjectionLocked(savedSnapshot, overlay, targetPath, maxSymbols, cancellation, timeoutMillis)
+    }
+
+    @Synchronized
+    private fun buildOverlayDocumentSymbolProjectionLocked(
+        savedSnapshot: ProjectSnapshot, overlay: ImmutableEditorOverlay, targetPath: Path, maxSymbols: Int,
+        cancellation: SemanticCancellationToken, timeoutMillis: Long,
     ): ExternalSymbolProjection {
         require(overlay.baseSnapshotHash == savedSnapshot.hash) { "editor overlay snapshot is stale" }
         require(maxSymbols in 1..org.refactorkit.core.ProtocolLimits.MAX_SYMBOL_RESULTS) {
@@ -431,6 +456,7 @@ class ExternalLspAdapter(
         require(timeoutMillis in 100..MAX_REQUEST_TIMEOUT_MILLIS) { "document symbol timeout is outside the safe range" }
         val target = targetPath.normalize()
         require(overlay.document(target) != null) { "target document is not part of the editor overlay" }
+        overlayAdmissionFailure(cancellation)?.let { return ExternalSymbolProjection.Unavailable(it) }
         val saved = savedSnapshot.files.associateBy { it.path.normalize() }
         val provider = overlay.providerSnapshot.files.associateBy { it.path.normalize() }
         lastFailure = null
@@ -469,7 +495,7 @@ class ExternalLspAdapter(
                 restored = openDocument(saved.getValue(path), 1) && restored
             }
             if (!restored) {
-                failAndStop("semantic.overlayRestoreFailed", "Saved document state could not be restored after overlay query")
+                failOverlayRestore("Saved document state could not be restored after overlay query")
                 result = ExternalSymbolProjection.Unavailable(requireNotNull(lastFailure))
             }
         }
@@ -488,11 +514,21 @@ class ExternalLspAdapter(
         limit: Int,
         cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
         timeoutMillis: Long = requestTimeoutMillis,
+    ): ExternalCompletionProjection = withOverlayAdmission(cancellation, timeoutMillis, { ExternalCompletionProjection.Unavailable(it) }) {
+        buildOverlayCompletionLocked(savedSnapshot, overlay, targetPath, position, trigger, triggerCharacter, limit, cancellation, timeoutMillis)
+    }
+
+    @Synchronized
+    private fun buildOverlayCompletionLocked(
+        savedSnapshot: ProjectSnapshot, overlay: ImmutableEditorOverlay, targetPath: Path, position: SourcePosition,
+        trigger: CompletionTrigger, triggerCharacter: String?, limit: Int,
+        cancellation: SemanticCancellationToken, timeoutMillis: Long,
     ): ExternalCompletionProjection {
         require(overlay.baseSnapshotHash == savedSnapshot.hash) { "editor overlay snapshot is stale" }
         require(limit in 1..org.refactorkit.core.ProtocolLimits.MAX_SYMBOL_RESULTS) { "completion limit is invalid" }
         val target = targetPath.normalize()
         require(overlay.document(target) != null) { "completion target is not part of the editor overlay" }
+        overlayAdmissionFailure(cancellation)?.let { return ExternalCompletionProjection.Unavailable(it) }
         val saved = savedSnapshot.files.associateBy { it.path.normalize() }
         val provider = overlay.providerSnapshot.files.associateBy { it.path.normalize() }
         lastFailure = null
@@ -547,7 +583,7 @@ class ExternalLspAdapter(
                 restored = openDocument(saved.getValue(path), 1) && restored
             }
             if (!restored) {
-                failAndStop("semantic.overlayRestoreFailed", "Saved document state could not be restored after completion query")
+                failOverlayRestore("Saved document state could not be restored after completion query")
                 result = ExternalCompletionProjection.Unavailable(requireNotNull(lastFailure))
             }
         }
@@ -565,10 +601,19 @@ class ExternalLspAdapter(
         retrigger: Boolean,
         cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
         timeoutMillis: Long = requestTimeoutMillis,
+    ): ExternalSignatureHelpProjection = withOverlayAdmission(cancellation, timeoutMillis, { ExternalSignatureHelpProjection.Unavailable(it) }) {
+        buildOverlaySignatureHelpLocked(savedSnapshot, overlay, targetPath, position, triggerCharacter, retrigger, cancellation, timeoutMillis)
+    }
+
+    @Synchronized
+    private fun buildOverlaySignatureHelpLocked(
+        savedSnapshot: ProjectSnapshot, overlay: ImmutableEditorOverlay, targetPath: Path, position: SourcePosition,
+        triggerCharacter: String?, retrigger: Boolean, cancellation: SemanticCancellationToken, timeoutMillis: Long,
     ): ExternalSignatureHelpProjection {
         require(overlay.baseSnapshotHash == savedSnapshot.hash) { "editor overlay snapshot is stale" }
         val target = targetPath.normalize()
         require(overlay.document(target) != null) { "signature-help target is not part of the editor overlay" }
+        overlayAdmissionFailure(cancellation)?.let { return ExternalSignatureHelpProjection.Unavailable(it) }
         val saved = savedSnapshot.files.associateBy { it.path.normalize() }
         val provider = overlay.providerSnapshot.files.associateBy { it.path.normalize() }
         lastFailure = null
@@ -622,7 +667,7 @@ class ExternalLspAdapter(
                 restored = openDocument(saved.getValue(path), 1) && restored
             }
             if (!restored) {
-                failAndStop("semantic.overlayRestoreFailed", "Saved document state could not be restored after signature-help query")
+                failOverlayRestore("Saved document state could not be restored after signature-help query")
                 result = ExternalSignatureHelpProjection.Unavailable(requireNotNull(lastFailure))
             }
         }
@@ -638,10 +683,19 @@ class ExternalLspAdapter(
         position: SourcePosition,
         cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
         timeoutMillis: Long = requestTimeoutMillis,
+    ): ExternalHoverProjection = withOverlayAdmission(cancellation, timeoutMillis, { ExternalHoverProjection.Unavailable(it) }) {
+        buildOverlayHoverLocked(savedSnapshot, overlay, targetPath, position, cancellation, timeoutMillis)
+    }
+
+    @Synchronized
+    private fun buildOverlayHoverLocked(
+        savedSnapshot: ProjectSnapshot, overlay: ImmutableEditorOverlay, targetPath: Path, position: SourcePosition,
+        cancellation: SemanticCancellationToken, timeoutMillis: Long,
     ): ExternalHoverProjection {
         require(overlay.baseSnapshotHash == savedSnapshot.hash) { "editor overlay snapshot is stale" }
         val target = targetPath.normalize()
         require(overlay.document(target) != null) { "hover target is not part of the editor overlay" }
+        overlayAdmissionFailure(cancellation)?.let { return ExternalHoverProjection.Unavailable(it) }
         val saved = savedSnapshot.files.associateBy { it.path.normalize() }
         val provider = overlay.providerSnapshot.files.associateBy { it.path.normalize() }
         lastFailure = null
@@ -685,7 +739,7 @@ class ExternalLspAdapter(
                 restored = openDocument(saved.getValue(path), 1) && restored
             }
             if (!restored) {
-                failAndStop("semantic.overlayRestoreFailed", "Saved document state could not be restored after hover query")
+                failOverlayRestore("Saved document state could not be restored after hover query")
                 result = ExternalHoverProjection.Unavailable(requireNotNull(lastFailure))
             }
         }
@@ -694,6 +748,46 @@ class ExternalLspAdapter(
         )
     }
 
+    private fun failOverlayRestore(message: String) {
+        val closed = lastFailure?.takeIf { it.code == "semantic.sessionClosed" }
+        failAndStop(closed?.code ?: "semantic.overlayRestoreFailed", closed?.message ?: message)
+    }
+
+    private inline fun <T : Any> withOverlayAdmission(
+        cancellation: SemanticCancellationToken, timeoutMillis: Long,
+        unavailable: (ExternalSemanticFailure) -> T, query: () -> T,
+    ): T {
+        require(timeoutMillis in 1..MAX_REQUEST_TIMEOUT_MILLIS) { "overlay timeout is outside the allowed bound" }
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (true) {
+            overlayAdmissionFailure(cancellation)?.let { return unavailable(it) }
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0) return unavailable(overlayQueueTimeout(timeoutMillis))
+            val acquired = try { overlayQueue.tryLock(minOf(remaining, TimeUnit.MILLISECONDS.toNanos(25)), TimeUnit.NANOSECONDS) } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return unavailable(ExternalSemanticFailure("semantic.requestCancelled", "LSP request was interrupted"))
+            }
+            if (acquired) break
+        }
+        return try {
+            overlayAdmissionFailure(cancellation)?.let { unavailable(it) }
+                ?: if (System.nanoTime() >= deadline) unavailable(overlayQueueTimeout(timeoutMillis)) else query()
+        } finally {
+            overlayQueue.unlock()
+        }
+    }
+
+    private fun overlayQueueTimeout(timeoutMillis: Long) = ExternalSemanticFailure(
+        "semantic.requestTimeout", "LSP overlay admission exceeded ${timeoutMillis}ms",
+    )
+
+    private fun overlayAdmissionFailure(cancellation: SemanticCancellationToken): ExternalSemanticFailure? = when {
+        cancellation.isCancellationRequested() -> ExternalSemanticFailure("semantic.requestCancelled", "LSP request was cancelled")
+        pendingStops.get() > 0 -> ExternalSemanticFailure("semantic.sessionClosed", "External semantic session is stopping")
+        else -> null
+    }
+
+    @Synchronized
     fun searchWorkspaceSymbols(query: String): List<Symbol> {
         if (!isRunning || !supportsServerCapability("workspaceSymbolProvider") ||
             query.length > 1_024 || '\u0000' in query) return emptyList()
@@ -729,6 +823,7 @@ class ExternalLspAdapter(
      * Returns [SymbolResolution] with a best-effort [Symbol] constructed from the
      * returned location. Returns `SymbolResolution(null)` when not running or no result.
      */
+    @Synchronized
     override fun resolveSymbol(location: SourceLocation): SymbolResolution {
         if (!isRunning) return SymbolResolution(null)
         val uri = LspJson.pathToUri(semanticPath(location.path) ?: return SymbolResolution(null))
@@ -771,6 +866,7 @@ class ExternalLspAdapter(
      * Returns an empty list when the adapter is not running or the symbol was
      * not found in the cached index.
      */
+    @Synchronized
     override fun findReferences(symbolId: SymbolId): List<Reference> {
         if (!isRunning) return emptyList()
         val symbol = lastIndex.get()?.symbols?.find { it.id == symbolId }
@@ -802,6 +898,7 @@ class ExternalLspAdapter(
      * Returns diagnostics from pending `textDocument/publishDiagnostics` notifications
      * collected during earlier requests.
      */
+    @Synchronized
     override fun diagnostics(project: ProjectSnapshot): List<Diagnostic> {
         if (pendingDiagParams.isEmpty()) return emptyList()
         val result = mutableListOf<Diagnostic>()
@@ -946,6 +1043,7 @@ class ExternalLspAdapter(
         return true
     }
 
+    @Synchronized
     fun requestRename(
         snapshot: ProjectSnapshot,
         location: SourceLocation,
@@ -1052,6 +1150,7 @@ class ExternalLspAdapter(
      * the generated request `id`. Notifications and foreign responses are buffered
      * and handled via [handleFrame].
      */
+    @Synchronized
     fun sendRequest(
         method: String,
         paramsJson: String?,
@@ -1061,6 +1160,14 @@ class ExternalLspAdapter(
         require(LSP_METHOD.matches(method)) { "LSP method name is invalid" }
         require(paramsJson == null || LspJson.isValidValue(paramsJson)) { "LSP request params are invalid JSON" }
         require(timeoutMillis in 1..requestTimeoutMillis) { "LSP request timeout is outside the session bound" }
+        if (pendingStops.get() > 0 && !shutdownInProgress) {
+            lastFailure = ExternalSemanticFailure("semantic.sessionClosed", "External semantic session is stopping")
+            return null
+        }
+        if (cancellation.isCancellationRequested()) {
+            lastFailure = ExternalSemanticFailure("semantic.requestCancelled", "LSP request '$method' was cancelled")
+            return null
+        }
         val id   = nextId.getAndIncrement()
         val body = buildString {
             append("""{"jsonrpc":"2.0","id":$id,"method":${LspJson.quote(method)}""")
@@ -1074,6 +1181,11 @@ class ExternalLspAdapter(
         var cancellationSentAt: Long? = null
         return try {
             while (true) {
+                if (pendingStops.get() > 0 && !shutdownInProgress) {
+                    pending.cancel(true)
+                    failAndStop("semantic.sessionClosed", "External semantic session is stopping")
+                    return null
+                }
                 if (cancellation.isCancellationRequested() && cancellationSentAt == null) {
                     sendNotification("$/cancelRequest", """{"id":$id}""")
                     cancellationSentAt = System.nanoTime()
@@ -1116,6 +1228,7 @@ class ExternalLspAdapter(
      * normalizes it against the immutable snapshot. The accepted result remains
      * an unapproved proposal and must still pass PatchPlan/diagnostics/apply gates.
      */
+    @Synchronized
     fun requestWorkspaceEdit(
         method: String,
         paramsJson: String,
@@ -1185,6 +1298,11 @@ class ExternalLspAdapter(
     fun sendNotification(method: String, paramsJson: String?) {
         require(LSP_METHOD.matches(method)) { "LSP method name is invalid" }
         require(paramsJson == null || LspJson.isValidValue(paramsJson)) { "LSP notification params are invalid JSON" }
+        if (method == "\$/cancelRequest") return writeNotification(method, paramsJson)
+        synchronized(this) { writeNotification(method, paramsJson) }
+    }
+
+    private fun writeNotification(method: String, paramsJson: String?) {
         val body = buildString {
             append("""{"jsonrpc":"2.0","method":${LspJson.quote(method)}""")
             if (paramsJson != null) append(""","params":$paramsJson""")

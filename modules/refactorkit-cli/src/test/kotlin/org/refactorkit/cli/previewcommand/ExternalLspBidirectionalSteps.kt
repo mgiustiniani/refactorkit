@@ -7,23 +7,44 @@ import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
 import kotlinx.serialization.json.*
 import org.refactorkit.core.ProjectSnapshot
+import org.refactorkit.core.ImmutableEditorOverlay
+import org.refactorkit.core.ImmutableEditorOverlayDocument
+import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourceFile
+import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.Workspace
+import org.refactorkit.treesitter.ExternalHoverProjection
 import org.refactorkit.treesitter.ExternalLspAdapter
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class ExternalLspBidirectionalSteps {
     private lateinit var root: Path
+    private lateinit var snapshot: ProjectSnapshot
     private var adapter: ExternalLspAdapter? = null
     private var response: String? = null
     private var providerPid: Long? = null
     private var invalidMode: String? = null
+    private var stalledPool: ExecutorService? = null
+    private var stalledRequest: Future<String?>? = null
+    private var marker: Path? = null
+    private val queueMarkers = mutableListOf<Path>()
+    private var releaseMarker: Path? = null
+    private var openedMarker: Path? = null
+    private var firstHover: Future<ExternalHoverProjection>? = null
+    private var queuedHover: Future<ExternalHoverProjection>? = null
     private val source = "export const value = 7;\n"
 
     @Given("a source-only external language server session with a saved document")
@@ -39,7 +60,8 @@ class ExternalLspBidirectionalSteps {
         val java = Path.of(System.getProperty("java.home"), "bin", executable).toAbsolutePath().toString()
         val provider = ExternalLspAdapter("typescript", listOf(java, "@$arguments", ExternalLspServerRequestFixture::class.java.name),
             requestTimeoutMillis = 15_000).also { adapter = it }
-        provider.start(ProjectSnapshot(Workspace(root), emptyList(), listOf(SourceFile(Path.of("sample.ts"), source, "typescript"))))
+        snapshot = ProjectSnapshot(Workspace(root), emptyList(), listOf(SourceFile(Path.of("sample.ts"), source, "typescript")))
+        provider.start(snapshot)
         assertTrue(provider.isRunning, provider.lastFailure.toString())
         providerPid = assertNotNull(provider.sessionProvenance).process.pid
     }
@@ -79,13 +101,110 @@ class ExternalLspBidirectionalSteps {
         assertTrue(!requireNotNull(adapter).isRunning)
     }
 
+    @When("the server stalls an active query and the session is stopped")
+    fun stallQuery() {
+        val signal = Files.createTempFile("rk-lsp-stalled-", ".marker").also { marker = it }
+        Files.delete(signal)
+        val pool = Executors.newSingleThreadExecutor().also { stalledPool = it }
+        stalledRequest = pool.submit<String?> {
+            requireNotNull(adapter).sendRequest("workspace/symbol", buildJsonObject {
+                put("query", "stalled"); put("marker", signal.toString())
+            }.toString())
+        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!Files.exists(signal) && System.nanoTime() < deadline) Thread.sleep(10)
+        assertTrue(Files.exists(signal), "the provider did not receive the request")
+    }
+
+    @Then("the query ends and the provider terminates within the bounded stop interval")
+    fun verifyStopped() {
+        val provider = requireNotNull(adapter)
+        val stopper = Thread { provider.stop() }.apply { start() }
+        stopper.join(6_000)
+        assertTrue(!stopper.isAlive, "stop did not finish within six seconds")
+        assertEquals(null, requireNotNull(stalledRequest).get(2, TimeUnit.SECONDS))
+        assertTrue(!provider.isRunning)
+        assertEquals("semantic.sessionClosed", provider.lastFailure?.code)
+    }
+
+    @When("a second overlay query is cancelled while the first awaits the server")
+    fun cancelQueuedOverlay() = startQueuedOverlay(15_000, true)
+
+    @When("a second overlay query reaches its timeout while the first awaits the server")
+    fun timeoutQueuedOverlay() = startQueuedOverlay(200, false)
+
+    private fun startQueuedOverlay(timeoutMillis: Long, cancel: Boolean) {
+        startStalledHover()
+        val path = Path.of("sample.ts")
+        val second = ImmutableEditorOverlay.create(snapshot, listOf(ImmutableEditorOverlayDocument(path, 8, source.trimEnd() + " // SECOND\n")), "typescript")
+        val pool = requireNotNull(stalledPool)
+        val cancelled = AtomicBoolean(false)
+        val entered = CountDownLatch(1)
+        queuedHover = pool.submit<ExternalHoverProjection> {
+            entered.countDown()
+            requireNotNull(adapter).buildOverlayHover(snapshot, second, path, SourcePosition(0, 15), SemanticCancellationToken(cancelled::get), timeoutMillis)
+        }
+        assertTrue(entered.await(2, TimeUnit.SECONDS))
+        if (cancel) cancelled.set(true)
+    }
+
+    @When("the server stalls an overlay hover and the session is stopped")
+    fun startStalledHover() {
+        val started = emptyMarker()
+        val release = emptyMarker().also { releaseMarker = it }
+        val opened = emptyMarker().also { openedMarker = it }
+        val path = Path.of("sample.ts")
+        val firstText = source.trimEnd() + " // wait:$started|$release|$opened\n"
+        val first = ImmutableEditorOverlay.create(snapshot, listOf(ImmutableEditorOverlayDocument(path, 7, firstText)), "typescript")
+        val pool = Executors.newFixedThreadPool(2).also { stalledPool = it }
+        firstHover = pool.submit<ExternalHoverProjection> { requireNotNull(adapter).buildOverlayHover(snapshot, first, path, SourcePosition(0, 15)) }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!Files.exists(started) && System.nanoTime() < deadline) Thread.sleep(10)
+        assertTrue(Files.exists(started), "the first hover did not reach the provider")
+    }
+
+    @Then("the overlay query reports session closure and the provider terminates promptly")
+    fun verifyOverlayStopped() {
+        val provider = requireNotNull(adapter)
+        val stopper = Thread { provider.stop() }.apply { start() }
+        stopper.join(6_000)
+        assertTrue(!stopper.isAlive, "stop did not finish within six seconds")
+        val result = assertIs<ExternalHoverProjection.Unavailable>(requireNotNull(firstHover).get(2, TimeUnit.SECONDS))
+        assertEquals("semantic.sessionClosed", result.failure.code)
+        assertTrue(!provider.isRunning)
+    }
+
+    private fun emptyMarker(): Path = Files.createTempFile("rk-lsp-queue-", ".marker").also {
+        Files.delete(it)
+        queueMarkers.add(it)
+    }
+
+    @Then("the cancelled query returns without opening its document before the first finishes")
+    fun verifyQueuedCancellation() = verifyQueuedRefusal("semantic.requestCancelled")
+
+    @Then("the timed out query returns without opening its document before the first finishes")
+    fun verifyQueuedTimeout() = verifyQueuedRefusal("semantic.requestTimeout")
+
+    private fun verifyQueuedRefusal(code: String) {
+        val cancelled = assertIs<ExternalHoverProjection.Unavailable>(requireNotNull(queuedHover).get(2, TimeUnit.SECONDS))
+        assertEquals(code, cancelled.failure.code)
+        assertTrue(!requireNotNull(firstHover).isDone)
+        assertTrue(!Files.exists(requireNotNull(openedMarker)))
+        Files.writeString(requireNotNull(releaseMarker), "release")
+        assertIs<ExternalHoverProjection.Available>(requireNotNull(firstHover).get(5, TimeUnit.SECONDS))
+    }
+
     @And("the external session preserves saved source bytes")
     fun verifySource() = assertEquals(source, Files.readString(root.resolve("sample.ts")))
 
     @After
     fun cleanup() {
+        releaseMarker?.let { Files.writeString(it, "release") }
+        stalledPool?.shutdownNow()
         adapter?.close()
         providerPid?.let { assertTrue(!ProcessHandle.of(it).map(ProcessHandle::isAlive).orElse(false)) }
+        marker?.let { Files.deleteIfExists(it) }
+        queueMarkers.forEach { Files.deleteIfExists(it) }
         if (::root.isInitialized) root.toFile().deleteRecursively()
     }
 }
@@ -94,16 +213,40 @@ class ExternalLspBidirectionalSteps {
 object ExternalLspServerRequestFixture {
     @JvmStatic fun main(args: Array<String>) {
         val input = System.`in`
+        var currentText = ""
+        var queueSignals = emptyList<String>()
         while (true) {
             val frame = readFrame(input) ?: return
             val method = frame["method"]?.jsonPrimitive?.content ?: continue
             val id = frame["id"]
             when (method) {
                 "initialize" -> send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", buildJsonObject {
-                    put("capabilities", buildJsonObject { put("workspaceSymbolProvider", true) })
+                    put("capabilities", buildJsonObject { put("workspaceSymbolProvider", true); put("hoverProvider", true) })
                 }) })
+                "textDocument/didOpen" -> {
+                    currentText = frame.getValue("params").jsonObject.getValue("textDocument").jsonObject.getValue("text").jsonPrimitive.content
+                    if ("// wait:" in currentText) queueSignals = currentText.substringAfter("// wait:").trim().split('|')
+                    if ("// SECOND" in currentText && queueSignals.size == 3) Files.writeString(Path.of(queueSignals[2]), "opened")
+                }
+                "textDocument/hover" -> {
+                    val signals = queueSignals.toList()
+                    check(signals.size == 3)
+                    Files.writeString(Path.of(signals[0]), "started")
+                    val hoverId = id!!
+                    Thread {
+                        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                        while (!Files.exists(Path.of(signals[1])) && System.nanoTime() < deadline) Thread.sleep(10)
+                        if (Files.exists(Path.of(signals[1]))) send(buildJsonObject {
+                            put("jsonrpc", "2.0"); put("id", hoverId); put("result", buildJsonObject { put("contents", "first") })
+                        })
+                    }.apply { isDaemon = true; start() }
+                }
                 "workspace/symbol" -> {
                     val mode = frame.getValue("params").jsonObject.getValue("query").jsonPrimitive.content
+                    if (mode == "stalled") {
+                        Files.writeString(Path.of(frame.getValue("params").jsonObject.getValue("marker").jsonPrimitive.content), "started")
+                        continue
+                    }
                     if (mode == "conflicting response fields") {
                         send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", "invalid"); put("error", buildJsonObject { put("code", -32603); put("message", "invalid") }) })
                         continue
@@ -130,9 +273,11 @@ object ExternalLspServerRequestFixture {
 
     private fun send(frame: JsonObject) {
         val bytes = frame.toString().toByteArray(Charsets.UTF_8)
-        System.out.write("Content-Length: ${bytes.size}\r\n\r\n".toByteArray(Charsets.US_ASCII))
-        System.out.write(bytes)
-        System.out.flush()
+        synchronized(System.out) {
+            System.out.write("Content-Length: ${bytes.size}\r\n\r\n".toByteArray(Charsets.US_ASCII))
+            System.out.write(bytes)
+            System.out.flush()
+        }
     }
 
     private fun readFrame(input: InputStream): JsonObject? {

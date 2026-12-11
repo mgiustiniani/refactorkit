@@ -1316,6 +1316,35 @@ third response. This does not qualify every malformed JSON-RPC shape. The
 comparison receipts and packaged test logs are under
 `.refactorkit/runs/strategic-realignment/external-lsp-invalid-frame-evidence/`.
 
+Concurrent overlay queries against one mutable external LSP session previously
+returned another query's document contents or failed to restore the saved view.
+The session now serializes each capture, request and restoration, while separate
+sessions remain independent. Overlay requests waiting behind another overlay can
+be cancelled or time out before opening their documents. Stopping an active
+request interrupts it, and stopping an active overlay retains the typed session
+closure instead of masking it as a restoration failure. These changes do not
+alter the protocol or managed mutation authority. Five individually receipted
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001` scenarios qualify the concurrency, stop,
+queued cancellation, queue timeout and overlay-stop cases. The Linux archive
+`e5d586623eadd3220adbe2e5c334642dd5c985852f71cabbe32ef999519f4e5b`
+passed those Stories, protocol regressions, 200-file packaged checks and real
+TypeScript language-server and managed rename/rollback replays. The real server
+returned the correct type in eight simultaneous pairs; controlled protocol peers
+exercise timing and failure cases. Evidence and receipts are under
+`.refactorkit/runs/strategic-realignment/external-lsp-overlay-concurrency-evidence/`
+and the adjacent stop, queued-cancel, queue-timeout and overlay-stop evidence
+directories.
+
+On the Linux host and toolchains identified below, two alternating 16-query
+serial TypeScript hover runs measured 221/228 ms for the first query and 1–5 ms
+for subsequent queries before this change; the candidate measured 239/229 ms
+and 1–6 ms. These small local samples do not establish a general performance
+change. The timeout bounds waiting behind another overlay, not the complete
+operation: the first overlay can still wait on a non-overlay operation holding
+the session monitor without promptly observing cancellation. A unified,
+cancellation-aware session admission policy and end-to-end deadlines remain
+actionable work; parallel access to a mutable provider is not claimed safe.
+
 An exploratory source-only JDT LS 1.62.0 probe used the packaged generic
 adapter, a Java 25 server JVM and a temporary shadow workspace with build
 imports disabled. An open-call signature projection returned both overloads

@@ -24,3 +24,32 @@ Feature: External LSP client distinguishes server requests from responses
       | invalid server request ID      |
       | oversized server request ID    |
       | conflicting response fields    |
+
+  Scenario: Concurrent TypeScript overlay reads keep captured document authority
+    Given a real TypeScript language server and two distinct captured overlays
+    When two callers repeatedly request hover for those overlays concurrently
+    Then each hover reflects its own overlay and saved source bytes remain unchanged
+
+  Scenario: Stopping an external session interrupts an active request
+    Given a source-only external language server session with a saved document
+    When the server stalls an active query and the session is stopped
+    Then the query ends and the provider terminates within the bounded stop interval
+    And the external session preserves saved source bytes
+
+  Scenario: Cancelled overlay queries do not wait for an active overlay
+    Given a source-only external language server session with a saved document
+    When a second overlay query is cancelled while the first awaits the server
+    Then the cancelled query returns without opening its document before the first finishes
+    And the external session preserves saved source bytes
+
+  Scenario: Overlay queue timeout does not open a stale document
+    Given a source-only external language server session with a saved document
+    When a second overlay query reaches its timeout while the first awaits the server
+    Then the timed out query returns without opening its document before the first finishes
+    And the external session preserves saved source bytes
+
+  Scenario: Stopping an active overlay preserves the session closure reason
+    Given a source-only external language server session with a saved document
+    When the server stalls an overlay hover and the session is stopped
+    Then the overlay query reports session closure and the provider terminates promptly
+    And the external session preserves saved source bytes
