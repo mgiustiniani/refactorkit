@@ -146,6 +146,13 @@ data class RegisteredLanguageAdapter(
     }
 }
 
+/** Snapshot-scoped symbol queries implemented only by adapters that own these reads. */
+interface SnapshotSymbolQueries {
+    fun searchSymbols(project: ProjectSnapshot, query: String): List<Symbol>
+    fun findSymbol(project: ProjectSnapshot, symbolId: SymbolId): Symbol?
+    fun findReferences(project: ProjectSnapshot, symbolId: SymbolId): List<Reference>
+}
+
 sealed interface LanguageRoute {
     data class Resolved(val registration: RegisteredLanguageAdapter) : LanguageRoute
     data class Refused(val diagnostic: Diagnostic) : LanguageRoute
@@ -172,6 +179,12 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
     }
 
     fun descriptors(): List<LanguageAdapterDescriptor> = byLanguage.values.map(RegisteredLanguageAdapter::descriptor)
+
+    fun withAdapters(additional: Collection<RegisteredLanguageAdapter>): LanguageAdapterRegistry =
+        LanguageAdapterRegistry(byLanguage.values + additional)
+
+    fun symbolQueries(languageId: String): SnapshotSymbolQueries? =
+        byLanguage[languageId]?.adapter as? SnapshotSymbolQueries
 
     fun route(file: SourceFile): LanguageRoute = route(file.languageId)
 

@@ -22,6 +22,7 @@ import org.refactorkit.core.SourceFile
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceRange
+import org.refactorkit.core.SnapshotSymbolQueries
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolId
 import org.refactorkit.core.SymbolIndex
@@ -155,7 +156,7 @@ sealed interface JavaSymbolLookupResult {
 
 class JavaLanguageAdapter(
     private val jdtCache: JdtJavaAnalysisCache = JdtJavaAnalysisCache(),
-) : LanguageAdapter {
+) : LanguageAdapter, SnapshotSymbolQueries {
     @Volatile private var lastSnapshot: ProjectSnapshot? = null
 
     override fun languageId(): String = "java"
@@ -233,7 +234,7 @@ class JavaLanguageAdapter(
     override fun findReferences(symbolId: SymbolId): List<Reference> =
         lastSnapshot?.let { findReferences(it, symbolId) } ?: emptyList()
 
-    fun searchSymbols(project: ProjectSnapshot, query: String): List<Symbol> {
+    override fun searchSymbols(project: ProjectSnapshot, query: String): List<Symbol> {
         lastSnapshot = project
         val combined = (buildSymbols(project).symbols + signedJdtMemberSymbols(project))
             .distinctBy { it.id.value }
@@ -248,7 +249,7 @@ class JavaLanguageAdapter(
     }
 
     /** Nullable compatibility API; callers needing refusal evidence use lookupSymbol. */
-    fun findSymbol(project: ProjectSnapshot, symbolId: SymbolId): Symbol? =
+    override fun findSymbol(project: ProjectSnapshot, symbolId: SymbolId): Symbol? =
         (lookupSymbol(project, symbolId) as? JavaSymbolLookupResult.Found)?.symbol
 
     fun lookupSymbol(project: ProjectSnapshot, symbolId: SymbolId): JavaSymbolLookupResult {
@@ -272,7 +273,7 @@ class JavaLanguageAdapter(
         return JavaSymbolLookupResult.Found(symbol.toCoreSymbol())
     }
 
-    fun findReferences(project: ProjectSnapshot, symbolId: SymbolId): List<Reference> {
+    override fun findReferences(project: ProjectSnapshot, symbolId: SymbolId): List<Reference> {
         lastSnapshot = project
         findJdtSignedReferences(project, symbolId)?.let { return it }
         val index = buildSymbols(project)

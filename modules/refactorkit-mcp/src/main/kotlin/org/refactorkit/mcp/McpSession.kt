@@ -73,6 +73,9 @@ import org.refactorkit.java.JavaRenameMavenModulePlanner
 import org.refactorkit.java.JavaProjectScanner
 import org.refactorkit.java.JavaRefactoringPreviewCommand
 import org.refactorkit.java.JavaRefactoringPreviewDispatcher
+import org.refactorkit.core.RegisteredLanguageAdapter
+import org.refactorkit.core.SnapshotSymbolQueries
+import org.refactorkit.core.SymbolId
 import org.refactorkit.jvm.JvmLanguageAdapters
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
@@ -795,8 +798,7 @@ class McpSession(
         val snap = requireSnapshot()
         val languageId = args.string("languageId") ?: "java"
         if (languageId == "c") return CCompilerSymbolSearch.search(snap, args) { discoverCToolchain(args) }.toString()
-        val results = if (languageId == "java") adapter.searchSymbols(snap, query) else
-            requireSemanticAdapter(languageId).searchWorkspaceSymbols(snap, query)
+        val results = snapshotSymbolQueries(languageId).searchSymbols(snap, query)
         if (results.isEmpty()) return "No symbols found for query: $query"
         return results.take(100).joinToString("\n") { "${it.kind} ${it.id.value} at ${it.location.path}:${it.location.range.start.line + 1}" }
     }
@@ -806,8 +808,7 @@ class McpSession(
         val snap = requireSnapshot()
         val languageId = args.string("languageId") ?: "java"
         if (languageId == "c") return CCompilerSymbolNavigation.definition(snap, args) { discoverCToolchain(args) }.toString()
-        val sym = if (languageId == "java") adapter.findSymbol(snap, org.refactorkit.core.SymbolId(symbolId)) else
-            requireSemanticAdapter(languageId).buildSymbols(snap).symbols.singleOrNull { it.id.value == symbolId }
+        val sym = snapshotSymbolQueries(languageId).findSymbol(snap, SymbolId(symbolId))
         sym ?: return "Symbol not found: $symbolId"
         return "${sym.kind} ${sym.id.value}\nFile: ${sym.location.path}:${sym.location.range.start.line + 1}"
     }
@@ -817,11 +818,7 @@ class McpSession(
         val snap = requireSnapshot()
         val languageId = args.string("languageId") ?: "java"
         if (languageId == "c") return CCompilerSymbolNavigation.references(snap, args) { discoverCToolchain(args) }.toString()
-        val refs = if (languageId == "java") adapter.findReferences(snap, org.refactorkit.core.SymbolId(symbolId)) else {
-            val semantic = requireSemanticAdapter(languageId)
-            semantic.buildSymbols(snap)
-            semantic.findReferences(org.refactorkit.core.SymbolId(symbolId))
-        }
+        val refs = snapshotSymbolQueries(languageId).findReferences(snap, SymbolId(symbolId))
         if (refs.isEmpty()) return "No references found for: $symbolId"
         return refs.joinToString("\n") { "${it.location.path}:${it.location.range.start.line + 1}" }
     }
@@ -1846,11 +1843,21 @@ class McpSession(
         kotlinSemanticLease = null
     }
 
+    private fun snapshotSymbolQueries(languageId: String): SnapshotSymbolQueries {
+        val activeRegistrations = semanticAdapters.map { (id, adapter) ->
+            RegisteredLanguageAdapter(TypeScriptSemanticAdapter.descriptor(id), adapter)
+        }
+        return JvmLanguageAdapters.registry(adapter, kotlinAdapter).withAdapters(activeRegistrations)
+            .symbolQueries(languageId) ?: throw unavailableSemanticAdapter(languageId)
+    }
+
     private fun requireSemanticAdapter(languageId: String): TypeScriptSemanticAdapter =
-        semanticAdapters[languageId] ?: throw JsonRpcException(
-            JsonRpcErrorCodes.INVALID_PARAMS,
-            "Semantic adapter for $languageId is not started; call typescript_semantic_start",
-        )
+        semanticAdapters[languageId] ?: throw unavailableSemanticAdapter(languageId)
+
+    private fun unavailableSemanticAdapter(languageId: String) = JsonRpcException(
+        JsonRpcErrorCodes.INVALID_PARAMS,
+        "Semantic adapter for $languageId is not started; call typescript_semantic_start",
+    )
 
     private fun validKotlinMutationAuthority(params: JsonObject, current: ProjectSnapshot): Boolean =
         params.string("semanticLease") == kotlinSemanticLease &&

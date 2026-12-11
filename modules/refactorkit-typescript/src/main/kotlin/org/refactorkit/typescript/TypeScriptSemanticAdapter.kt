@@ -16,6 +16,7 @@ import org.refactorkit.core.ExternalWorkspaceEditNormalizer
 import org.refactorkit.core.FileEdit
 import org.refactorkit.core.ImmutableEditorOverlay
 import org.refactorkit.core.LanguageAdapter
+import org.refactorkit.core.SnapshotSymbolQueries
 import org.refactorkit.core.LanguageAdapterDescriptor
 import org.refactorkit.core.LanguageCapability
 import org.refactorkit.core.MutationAuthority
@@ -415,7 +416,7 @@ class TypeScriptSemanticAdapter(
     private val projectModel: TypeScriptProjectModel,
     private val client: TypeScriptSemanticClient = ExternalTypeScriptSemanticClient(languageId, toolchain, projectModel),
     private val currentTimeMillis: () -> Long = System::currentTimeMillis,
-) : LanguageAdapter, AutoCloseable {
+) : LanguageAdapter, SnapshotSymbolQueries, AutoCloseable {
     private var activeSnapshot: ProjectSnapshot? = null
     private var semanticGeneration = 0L
     private var acceptedServerProvenance: ServerProvenanceSignature? = null
@@ -767,6 +768,17 @@ class TypeScriptSemanticAdapter(
         val edits = listOfNotNull(item.replacementRange?.let { TextEdit(it, item.insertText ?: item.label) }) + item.additionalTextEdits
         edits.all { validPosition(content, it.range.start) && validPosition(content, it.range.end) } &&
             edits.indices.none { left -> edits.indices.any { right -> left < right && edits[left].range.overlaps(edits[right].range) } }
+    }
+
+    override fun searchSymbols(project: ProjectSnapshot, query: String): List<org.refactorkit.core.Symbol> =
+        searchWorkspaceSymbols(project, query)
+
+    override fun findSymbol(project: ProjectSnapshot, symbolId: SymbolId): org.refactorkit.core.Symbol? =
+        buildSymbols(project).symbols.singleOrNull { it.id == symbolId }
+
+    override fun findReferences(project: ProjectSnapshot, symbolId: SymbolId): List<Reference> {
+        buildSymbols(project)
+        return findReferences(symbolId)
     }
 
     fun searchWorkspaceSymbols(project: ProjectSnapshot, query: String): List<org.refactorkit.core.Symbol> =

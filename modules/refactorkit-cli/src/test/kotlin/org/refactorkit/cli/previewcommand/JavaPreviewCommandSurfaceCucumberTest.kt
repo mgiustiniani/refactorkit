@@ -32,6 +32,7 @@ import kotlin.test.assertTrue
 @SelectClasspathResource("java-refactoring-preview-command-boundary.feature")
 @SelectClasspathResource("owned-source-ancestor-identity.feature")
 @SelectClasspathResource("release-json-rpc-envelope.feature")
+@SelectClasspathResource("snapshot-symbol-queries.feature")
 @SelectClasspathResource("java-change-visibility.feature")
 // Select the admitted parameter-rename and remove-parameter refusal scenarios.
 @SelectClasspathResource(value = "java-capability-truth.feature", line = 18)

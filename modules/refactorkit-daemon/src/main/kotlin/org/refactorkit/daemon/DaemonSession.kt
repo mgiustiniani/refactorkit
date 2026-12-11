@@ -34,6 +34,7 @@ import org.refactorkit.core.LanguageCapabilityProtocol
 import org.refactorkit.core.LanguageAdapterRegistry
 import org.refactorkit.core.LanguageRoute
 import org.refactorkit.core.RegisteredLanguageAdapter
+import org.refactorkit.core.SnapshotSymbolQueries
 import org.refactorkit.core.SemanticQueryEnvelope
 import org.refactorkit.core.SemanticQueryRequest
 import org.refactorkit.core.SemanticQueryResponse
@@ -3634,9 +3635,11 @@ class DaemonSession(
             throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, failure.message ?: "editor overlay is invalid")
         }
 
-    private fun activeTypeScriptRegistry() = LanguageAdapterRegistry(semanticAdapters.map { (id, adapter) ->
+    private fun activeTypeScriptRegistry() = LanguageAdapterRegistry(activeTypeScriptRegistrations())
+
+    private fun activeTypeScriptRegistrations() = semanticAdapters.map { (id, adapter) ->
         RegisteredLanguageAdapter(TypeScriptSemanticAdapter.descriptor(id), adapter)
-    })
+    }
 
     private fun typeScriptOverlayRequest(
         params: JsonObject, kind: String, path: Path, limit: Int,
@@ -4364,8 +4367,7 @@ class DaemonSession(
             val values = params ?: missing("params")
             return CCompilerSymbolSearch.search(snap, values) { discoverCToolchain(values) }
         }
-        val results = if (languageId == "java") adapter.searchSymbols(snap, query) else
-            requireSemanticAdapter(languageId).searchWorkspaceSymbols(snap, query)
+        val results = snapshotSymbolQueries(languageId).searchSymbols(snap, query)
         return buildJsonArray {
             results.take(200).forEach { sym ->
                 add(buildJsonObject {
@@ -4387,8 +4389,7 @@ class DaemonSession(
             val values = params ?: missing("params")
             return CCompilerSymbolNavigation.definition(snap, values) { discoverCToolchain(values) }
         }
-        val symbol = if (languageId == "java") adapter.findSymbol(snap, SymbolId(symbolId)) else
-            requireSemanticAdapter(languageId).buildSymbols(snap).symbols.singleOrNull { it.id == SymbolId(symbolId) }
+        val symbol = snapshotSymbolQueries(languageId).findSymbol(snap, SymbolId(symbolId))
         symbol ?: throw JsonRpcException(JsonRpcErrorCodes.SYMBOL_NOT_FOUND, "Symbol not found: $symbolId")
         return buildJsonObject {
             put("id", symbol.id.value)
@@ -4408,11 +4409,7 @@ class DaemonSession(
             val values = params ?: missing("params")
             return CCompilerSymbolNavigation.references(snap, values) { discoverCToolchain(values) }
         }
-        val refs = if (languageId == "java") adapter.findReferences(snap, SymbolId(symbolId)) else {
-            val semantic = requireSemanticAdapter(languageId)
-            semantic.buildSymbols(snap)
-            semantic.findReferences(SymbolId(symbolId))
-        }
+        val refs = snapshotSymbolQueries(languageId).findReferences(snap, SymbolId(symbolId))
         return buildJsonArray {
             refs.take(ProtocolLimits.MAX_REFERENCE_RESULTS).forEach { ref ->
                 add(buildJsonObject {
@@ -7204,14 +7201,19 @@ class DaemonSession(
         else "<outside-workspace>"
     }
 
-    private fun requireSemanticAdapter(languageId: String): TypeScriptSemanticAdapter {
-        if (languageId !in setOf("typescript", "javascript")) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Unsupported semantic languageId: $languageId")
-        }
-        return semanticAdapters[languageId] ?: throw JsonRpcException(
-            JsonRpcErrorCodes.INVALID_PARAMS,
-            "Semantic adapter for $languageId is not started; call typescript.semantic.start",
-        )
+    private fun snapshotSymbolQueries(languageId: String): SnapshotSymbolQueries =
+        JvmLanguageAdapters.registry(adapter, kotlinAdapter)
+            .withAdapters(activeTypeScriptRegistrations())
+            .symbolQueries(languageId) ?: throw unavailableSemanticAdapter(languageId)
+
+    private fun requireSemanticAdapter(languageId: String): TypeScriptSemanticAdapter =
+        semanticAdapters[languageId] ?: throw unavailableSemanticAdapter(languageId)
+
+    private fun unavailableSemanticAdapter(languageId: String): JsonRpcException {
+        val message = if (languageId in setOf("typescript", "javascript"))
+            "Semantic adapter for $languageId is not started; call typescript.semantic.start"
+        else "Unsupported semantic languageId: $languageId"
+        return JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, message)
     }
 
     private fun requireKotlinMutationAuthority(
