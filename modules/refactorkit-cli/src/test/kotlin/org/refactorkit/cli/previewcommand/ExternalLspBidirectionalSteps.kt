@@ -15,6 +15,7 @@ import org.refactorkit.core.SourceFile
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceRange
+import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolResolution
 import org.refactorkit.core.Workspace
 import org.refactorkit.treesitter.ExternalHoverProjection
@@ -60,6 +61,9 @@ class ExternalLspBidirectionalSteps {
     private var queuedFailureCode: String? = null
     private val source = "export const /* 😀 */ value = 7;\n"
     private lateinit var definitionResult: SymbolResolution
+    private var indexedSymbols: List<Symbol> = emptyList()
+    private var restoredDefinition: SymbolResolution? = null
+    private var restoredIndexedSymbol: Symbol? = null
 
     @Given("a source-only external language server session with a saved document")
     fun start() {
@@ -111,6 +115,72 @@ class ExternalLspBidirectionalSteps {
             "no symbol" -> assertEquals(null, definitionResult.symbol)
             else -> error("unknown link result")
         }
+    }
+
+    @When("the server resolves a definition against {string}")
+    fun indexedDefinition(index: String) {
+        val provider = requireNotNull(adapter)
+        assertNotNull(provider.sendRequest("workspace/symbol", buildJsonObject { put("query", "index:$index") }.toString()))
+        indexedSymbols = provider.buildSymbols(snapshot).symbols
+        assertEquals(if (index == "two exact symbols") 2 else 1, indexedSymbols.size)
+        val position = SourcePosition(0, 0)
+        val location = SourceLocation(root.resolve("sample.ts"), SourceRange(position, position))
+        if (index == "target changed then restored") {
+            assertTrue(provider.changeDocument(SourceFile(Path.of("sample.ts"), source.replace("value", "other"), "typescript"), 2))
+        }
+        definitionResult = provider.resolveSymbol(location)
+        if (index == "target changed then restored") {
+            assertTrue(provider.changeDocument(SourceFile(Path.of("sample.ts"), source, "typescript"), 3))
+            restoredDefinition = provider.resolveSymbol(location)
+        }
+    }
+
+    @When("the server resolves a definition after {string}")
+    fun projectedDefinition(projection: String) {
+        val provider = requireNotNull(adapter)
+        val truncated = projection == "truncated two matches"
+        val index = if (truncated) "two exact symbols" else "one exact symbol"
+        assertNotNull(provider.sendRequest("workspace/symbol", buildJsonObject { put("query", "index:$index") }.toString()))
+        val result = assertIs<ExternalSymbolProjection.Available>(provider.buildSymbolProjection(snapshot, 1))
+        assertEquals(truncated, result.truncated)
+        indexedSymbols = result.index.symbols
+        assertEquals(1, indexedSymbols.size)
+        val position = SourcePosition(0, 0)
+        val location = SourceLocation(root.resolve("sample.ts"), SourceRange(position, position))
+        definitionResult = provider.resolveSymbol(location)
+        if (truncated) {
+            assertNotNull(provider.sendRequest("workspace/symbol", buildJsonObject { put("query", "index:one exact symbol") }.toString()))
+            val complete = assertIs<ExternalSymbolProjection.Available>(provider.buildSymbolProjection(snapshot, 1))
+            assertTrue(!complete.truncated)
+            restoredIndexedSymbol = complete.index.symbols.single()
+            restoredDefinition = provider.resolveSymbol(location)
+        }
+    }
+
+    @Then("the indexed definition has {string}")
+    fun indexedDefinitionResult(outcome: String) {
+        val symbol = assertNotNull(definitionResult.symbol)
+        when (outcome) {
+            "selected indexed symbol" -> {
+                assertEquals(indexedSymbols.single().id, symbol.id)
+                assertEquals(Symbol.Kind.VARIABLE, symbol.kind)
+            }
+            "unclassified local target", "unclassified foreign target" -> {
+                assertEquals(Symbol.Kind.UNKNOWN, symbol.kind)
+                assertTrue(indexedSymbols.none { it.id == symbol.id })
+                if (outcome == "unclassified foreign target") assertTrue(!symbol.location.path.startsWith(root))
+                restoredDefinition?.let { assertEquals(assertNotNull(restoredIndexedSymbol).id, assertNotNull(it.symbol).id) }
+            }
+            "unclassified then restored" -> {
+                assertEquals(Symbol.Kind.UNKNOWN, symbol.kind)
+                val restored = assertNotNull(restoredDefinition?.symbol)
+                assertEquals(indexedSymbols.single().id, restored.id)
+                assertEquals(Symbol.Kind.VARIABLE, restored.kind)
+                assertEquals(SourceRange(SourcePosition(0, 22), SourcePosition(0, 27)), restored.location.range)
+            }
+            else -> error("unknown indexed definition result")
+        }
+        assertEquals(SourceRange(SourcePosition(0, 22), SourcePosition(0, 27)), symbol.location.range)
     }
 
     @When("the server sends an unsupported request with {string} before its response")
@@ -493,6 +563,7 @@ object ExternalLspServerRequestFixture {
         var currentText = ""
         var queueSignals = emptyList<String>()
         var stalledSymbol: Path? = null
+        var indexMode: String? = null
         while (true) {
             val frame = readFrame(input) ?: return
             val method = frame["method"]?.jsonPrimitive?.content ?: continue
@@ -506,13 +577,20 @@ object ExternalLspServerRequestFixture {
                     if ("// wait:" in currentText) queueSignals = currentText.substringAfter("// wait:").trim().split('|')
                     if ("// SECOND" in currentText && queueSignals.size == 3) Files.writeString(Path.of(queueSignals[2]), "opened")
                 }
+                "textDocument/didChange" -> {
+                    currentText = frame.getValue("params").jsonObject.getValue("contentChanges").jsonArray
+                        .single().jsonObject.getValue("text").jsonPrimitive.content
+                }
                 "textDocument/definition" -> {
                     val params = frame.getValue("params").jsonObject
                     val uri = params.getValue("textDocument").jsonObject.getValue("uri")
                     val mode = params.getValue("position").jsonObject.getValue("character").jsonPrimitive.int
                     val target = range(0, 32)
                     val link = buildJsonObject {
-                        put("targetUri", uri)
+                        if (indexMode == "same filename outside workspace") {
+                            val foreign = Path.of(java.net.URI(uri.jsonPrimitive.content)).parent.parent.resolve("rk-other-owner/sample.ts")
+                            put("targetUri", foreign.toUri().toString())
+                        } else put("targetUri", uri)
                         put("targetRange", target)
                         when (mode) {
                             0 -> put("targetSelectionRange", range(22, 27))
@@ -530,7 +608,19 @@ object ExternalLspServerRequestFixture {
                     }
                     if (method == "textDocument/documentSymbol" && "// DEADLINE" !in currentText) {
                         if (queueSignals.size == 3) Files.writeString(Path.of(queueSignals[2]), "symbols")
-                        send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", buildJsonArray {}) })
+                        val mode = indexMode
+                        val result = buildJsonArray {
+                            if (mode != null) {
+                                val indexedRange = when (mode) {
+                                    "one enclosing symbol" -> range(0, 32)
+                                    "partially overlapping symbol" -> range(0, 24)
+                                    else -> range(22, 27)
+                                }
+                                add(indexedSymbol("value", indexedRange))
+                                if (mode == "two exact symbols") add(indexedSymbol("peer", indexedRange))
+                            }
+                        }
+                        send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", result) })
                         continue
                     }
                     if ("// DEADLINE" in currentText) {
@@ -560,6 +650,11 @@ object ExternalLspServerRequestFixture {
                 }
                 "workspace/symbol" -> {
                     val mode = frame.getValue("params").jsonObject.getValue("query").jsonPrimitive.content
+                    if (mode.startsWith("index:")) {
+                        indexMode = mode.removePrefix("index:")
+                        send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", "configured") })
+                        continue
+                    }
                     if (mode == "stall-next-symbol") {
                         stalledSymbol = Path.of(frame.getValue("params").jsonObject.getValue("started").jsonPrimitive.content)
                         send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", "configured") })
@@ -611,6 +706,10 @@ object ExternalLspServerRequestFixture {
     private fun range(start: Int, end: Int) = buildJsonObject {
         put("start", buildJsonObject { put("line", 0); put("character", start) })
         put("end", buildJsonObject { put("line", 0); put("character", end) })
+    }
+
+    private fun indexedSymbol(name: String, selection: JsonObject) = buildJsonObject {
+        put("name", name); put("kind", 13); put("range", selection); put("selectionRange", selection)
     }
 
     private fun send(frame: JsonObject) {

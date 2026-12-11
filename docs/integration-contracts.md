@@ -253,6 +253,11 @@ contained `targetSelectionRange` is projected as the navigable range; invalid
 links are omitted. An absent selection retains the legacy `targetRange`
 fallback. These ranges remain server evidence, not independently verified
 source bindings.
+Indexed identity and kind are reused only for one symbol with the same exact
+semantic path and range, an unchanged open-document digest and no explicit
+projection truncation; otherwise the returned definition remains unclassified.
+This does not independently verify the server's binding or current saved-disk
+bytes.
 Standard `changes` and `documentChanges` responses pass strict schema and unsafe
 resource-option refusal, overlay-to-workspace URI remapping, and
 `ExternalWorkspaceEditNormalizer`. An accepted result is not apply authorization:

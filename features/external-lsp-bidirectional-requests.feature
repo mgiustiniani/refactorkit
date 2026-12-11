@@ -16,6 +16,34 @@ Feature: External LSP client distinguishes server requests from responses
       | selection outside target | no symbol              |
       | reversed selection       | no symbol              |
 
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#definition-reuses-only-a-unique-exact-indexed-symbol
+  Scenario Outline: Definition reuses only a unique exact indexed symbol
+    Given a source-only external language server session with a saved document
+    When the server resolves a definition against "<index>"
+    Then the indexed definition has "<outcome>"
+    And the external session preserves saved source bytes
+
+    Examples:
+      | index                           | outcome                    |
+      | one exact symbol                | selected indexed symbol    |
+      | one enclosing symbol            | unclassified local target  |
+      | two exact symbols               | unclassified local target  |
+      | partially overlapping symbol    | unclassified local target  |
+      | same filename outside workspace | unclassified foreign target |
+      | target changed then restored    | unclassified then restored |
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#definition-does-not-infer-uniqueness-from-a-truncated-index
+  Scenario Outline: Definition does not infer uniqueness from a truncated index
+    Given a source-only external language server session with a saved document
+    When the server resolves a definition after "<projection>"
+    Then the indexed definition has "<outcome>"
+    And the external session preserves saved source bytes
+
+    Examples:
+      | projection            | outcome                   |
+      | complete single match | selected indexed symbol   |
+      | truncated two matches | unclassified local target |
+
   Scenario Outline: Server requests cannot impersonate a pending client response
     Given a source-only external language server session with a saved document
     When the server sends an unsupported request with "<id>" before its response

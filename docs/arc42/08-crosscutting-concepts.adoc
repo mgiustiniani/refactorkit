@@ -1399,6 +1399,59 @@ parser-only measurement does not establish IDE latency. Evidence and the
 hash-bound receipt are under
 `.refactorkit/runs/strategic-realignment/external-location-link-evidence/`.
 
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#definition-reuses-only-a-unique-exact-indexed-symbol`
+qualifies the adjacent index lookup for an external definition. A cached
+symbol supplies its identity and classification only when its path in the
+semantic workspace and its complete range exactly match the returned definition,
+exactly one indexed symbol matches, the projection was not explicitly truncated,
+and the open target's content digest still matches its digest when the index was
+built. Filename suffixes, partial overlaps,
+enclosing ranges and ambiguous matches no longer establish identity. Stopping
+or retiring a session clears the cached index. The
+definition location remains available with the existing unknown-symbol
+fallback; consumers requiring a classified symbol may consequently refuse a
+previously guessed target. This does not prove that the server's own binding
+or document range is correct, establish that a server supplied every symbol,
+or independently prove saved disk freshness. This check is on definition
+resolution; it does not add the same freshness guard to the legacy
+`findReferences` API.
+
+The focused RED selected an unproven indexed symbol in four cases; a second RED
+reproduced stale reuse after a same-range document edit. GREEN passed six
+examples against a framed peer with a populated index, including an exact
+match, an enclosing range, duplicate matches, partial overlap, an unrelated
+path with the same filename and an edited then restored document. A separate
+two-case Story verifies that an explicitly truncated projection cannot imply
+uniqueness. Linux archive SHA-256
+`67f792ec31e5a1e7b350662e41caf104d40f5195179a0c0abfe66033d081960e`
+passed those examples and the preceding four LocationLink cases with its
+extracted adapter JAR, a 200-file check, 26 daemon/MCP query regressions and
+the real TypeScript packaged smoke including rename, journal and exact rollback.
+Sixteen existing lifecycle/index parser tests also passed with the temporary
+JUnit cache override described above. The ambiguous and foreign-owner frames
+are controlled fixtures; native GUI and other real providers remain unqualified.
+
+On the same Linux host and JDK, two alternating in-process runs used a framed
+peer, a synthetic 10,000-symbol index and 1,000 open-document records, 40
+warmups and 160 measured queries per placement. With the unique target first,
+median/p95 were 0.046–0.061 / 0.089–0.126 ms before and 0.433–0.495 /
+0.641–0.760 ms after. With the target last, median/p95 were 0.162–0.200 /
+0.237–0.257 ms before and 0.370–0.401 / 0.504–0.556 ms after. The current
+freshness check scans open-document records and uniqueness scans the index.
+This small controlled measurement is not a general IDE latency claim. Receipts,
+benchmark source and reports are under
+`.refactorkit/runs/strategic-realignment/external-indexed-definition-evidence/`.
+
+An independent concurrent packaged replay exposed an actionable stdio boundary
+gap: in this sandbox, two JVMs sharing `/tmp` emitted a HotSpot `perf,memops`
+lock warning on stdout before an NDJSON daemon response, so the client could
+not parse the first frame. The controlled concurrent run reproduced it twice;
+the same query passed sequentially. A shared perfdata file and repeated PID
+across isolated process namespaces are a plausible explanation, not yet a
+verified root cause or a claim about ordinary single-host launches. The raw
+frame and companion replay log are retained in the same evidence directory.
+No launcher or protocol fix is qualified yet.
+
 Concurrent overlay queries against one mutable external LSP session previously
 returned another query's document contents or failed to restore the saved view.
 The session now serializes each capture, request and restoration, while separate

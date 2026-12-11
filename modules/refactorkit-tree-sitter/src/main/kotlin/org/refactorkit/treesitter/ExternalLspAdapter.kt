@@ -169,6 +169,8 @@ class ExternalLspAdapter(
 
     /** Last symbol index built by [buildSymbols]; used by [findReferences]. */
     private val lastIndex = AtomicReference<SymbolIndex?>(null)
+    private var indexedDocumentHashes: Map<Path, String> = emptyMap()
+    private var indexExplicitlyTruncated = false
 
     /** Pending `textDocument/publishDiagnostics` payloads (params JSON). */
     private val pendingDiagParams = ArrayDeque<String>()
@@ -282,6 +284,7 @@ class ExternalLspAdapter(
         overlay?.close()
         workspaceOverlay = null
         openDocuments.clear()
+        clearIndex()
         writer = null
         reader = null
         managedProcess = null
@@ -333,7 +336,7 @@ class ExternalLspAdapter(
             }
         }
         val index = SymbolIndex(items.distinctBy { it.id }.sortedBy { it.id.value })
-        lastIndex.set(index)
+        rememberIndex(index)
         return index
     }
 
@@ -439,14 +442,14 @@ class ExternalLspAdapter(
                 if (symbols.size > maxSymbols) {
                     cancelledSymbolProjection(cancellation)?.let { return it }
                     val bounded = SymbolIndex(symbols.values.take(maxSymbols).sortedBy { it.id.value })
-                    lastIndex.set(bounded)
+                    rememberIndex(bounded, truncated = true)
                     return ExternalSymbolProjection.Available(bounded, truncated = true)
                 }
             }
         }
         cancelledSymbolProjection(cancellation)?.let { return it }
         val index = SymbolIndex(symbols.values.sortedBy { it.id.value })
-        lastIndex.set(index)
+        rememberIndex(index)
         return ExternalSymbolProjection.Available(index, truncated = false)
     }
 
@@ -901,21 +904,51 @@ class ExternalLspAdapter(
         val startPos  = SourcePosition(first.startLine, first.startChar)
         val endPos    = SourcePosition(first.endLine, first.endChar)
 
-        // Try to look up a richer Symbol from the cached index
-        val cached = lastIndex.get()?.symbols?.find { sym ->
-            (sym.location.path == filePath || filePath.endsWith(sym.location.path.normalize())) &&
-            sym.location.range.start.line == first.startLine &&
-            first.startChar in sym.location.range.start.character..sym.location.range.end.character
-        }
+        // A coincident start or filename suffix does not prove symbol identity.
+        val targetRange = SourceRange(startPos, endPos)
+        val cached = lastIndex.get()?.takeIf { !indexExplicitlyTruncated && indexedDocumentIsCurrent(semanticFilePath) }?.symbols?.asSequence()?.filter { sym ->
+            sym.location.range == targetRange && sym.location.path.fileName == semanticFilePath.fileName &&
+                indexedSemanticPath(sym.location.path) == semanticFilePath
+        }?.singleOrNull()
 
         val sym = cached ?: Symbol(
             id = SymbolId("${filePath}::$baseName"),
             name = baseName,
             kind = Symbol.Kind.UNKNOWN,
-            location = SourceLocation(filePath, SourceRange(startPos, endPos)),
+            location = SourceLocation(filePath, targetRange),
             languageId = languageId,
         )
         return SymbolResolution(symbol = sym)
+    }
+
+    private fun indexedSemanticPath(path: Path): Path? {
+        val overlay = workspaceOverlay
+        if (overlay != null) return overlay.toOverlayPath(path)
+        val root = runCatching { Path.of(URI(rootUri.get())) }.getOrNull() ?: return null
+        return (if (path.isAbsolute) path else root.resolve(path)).toAbsolutePath().normalize()
+    }
+
+    private fun rememberIndex(index: SymbolIndex, truncated: Boolean = false) {
+        indexedDocumentHashes = openDocuments.entries.mapNotNull { (path, state) ->
+            indexedSemanticPath(path)?.let { it to state.contentSha256 }
+        }.groupBy({ it.first }, { it.second }).mapNotNull { (path, hashes) ->
+            hashes.singleOrNull()?.let { path to it }
+        }.toMap()
+        indexExplicitlyTruncated = truncated
+        lastIndex.set(index)
+    }
+
+    private fun indexedDocumentIsCurrent(path: Path): Boolean {
+        val expected = indexedDocumentHashes[path] ?: return false
+        val current = openDocuments.entries.asSequence().filter { indexedSemanticPath(it.key) == path }
+            .map { it.value.contentSha256 }.singleOrNull()
+        return expected == current
+    }
+
+    private fun clearIndex() {
+        lastIndex.set(null)
+        indexedDocumentHashes = emptyMap()
+        indexExplicitlyTruncated = false
     }
 
     /**
@@ -1546,6 +1579,7 @@ class ExternalLspAdapter(
         workspaceOverlay?.close()
         workspaceOverlay = null
         openDocuments.clear()
+        clearIndex()
         writer = null
         reader = null
         managedProcess = null
