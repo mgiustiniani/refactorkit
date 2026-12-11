@@ -191,6 +191,9 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
     fun symbolQueries(languageId: String): SnapshotSymbolQueries? =
         byLanguage[languageId]?.adapter as? SnapshotSymbolQueries
 
+    fun definitionLookup(languageId: String): SnapshotDefinitionLookup? =
+        byLanguage[languageId]?.adapter as? SnapshotDefinitionLookup
+
     fun positionQueries(languageId: String): SnapshotPositionQueries? =
         byLanguage[languageId]?.adapter as? SnapshotPositionQueries
 

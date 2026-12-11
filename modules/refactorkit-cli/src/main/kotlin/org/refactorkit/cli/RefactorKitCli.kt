@@ -28,6 +28,7 @@ import org.refactorkit.core.RollbackLookupVisibility
 import org.refactorkit.core.RollbackMode
 import org.refactorkit.core.RollbackPreflightDecision
 import org.refactorkit.core.RollbackPreflightGuard
+import org.refactorkit.core.SnapshotDefinitionResult
 import org.refactorkit.core.TransactionLog
 import org.refactorkit.daemon.DaemonSession
 import org.refactorkit.java.JavaChangeSignaturePlanner
@@ -46,7 +47,6 @@ import org.refactorkit.java.MavenDependencyIdentity
 import org.refactorkit.java.MavenDependencyRewrite
 import org.refactorkit.java.JavaOrganizeImportsPlanner
 import org.refactorkit.java.JavaProjectScanner
-import org.refactorkit.java.JavaSymbolLookupResult
 import org.refactorkit.java.JavaRenameClassPlanner
 import org.refactorkit.java.JavaRenameMemberPlanner
 import org.refactorkit.java.JavaSafeDeletePlanner
@@ -399,21 +399,24 @@ class RefactorKitCli(
         val parsed = parseOptions(args)
         val symbol = parsed.options["symbol"] ?: run { cliErr().println("--symbol required"); return 2 }
         val snap = scanFrom(parsed.positionals.firstOrNull() ?: ".") ?: return 1
-        return when (val lookup = javaAdapter.lookupSymbol(snap, org.refactorkit.core.SymbolId(symbol))) {
-            is JavaSymbolLookupResult.Found -> {
+        val provider = checkNotNull(languageAdapters.definitionLookup("java"))
+        return when (val lookup = provider.lookupDefinition(snap, org.refactorkit.core.SymbolId(symbol))) {
+            is SnapshotDefinitionResult.Found -> {
                 val location = lookup.symbol.location
                 cliOut().println("${location.path}:${location.range.start.line + 1}")
                 0
             }
-            JavaSymbolLookupResult.NotFound -> {
+            SnapshotDefinitionResult.NotFound -> {
                 cliOut().println("Symbol not found: $symbol")
                 1
             }
-            is JavaSymbolLookupResult.AnalysisUnavailable -> {
+            is SnapshotDefinitionResult.AnalysisUnavailable -> {
+                val diagnostic = lookup.firstDiagnostic
+                val location = checkNotNull(diagnostic.location)
                 cliErr().println(
-                    "java.definition.analysisIncomplete: signed definition unavailable " +
-                        "(${lookup.warningCount} semantic warning(s)); " +
-                        "${lookup.firstWarningPath}:${lookup.firstWarningLine + 1}: ${lookup.firstWarningMessage}",
+                    "${diagnostic.code}: signed definition unavailable " +
+                        "(${lookup.diagnosticCount} semantic warning(s)); " +
+                        "${location.path}:${location.range.start.line + 1}: ${diagnostic.message}",
                 )
                 2
             }

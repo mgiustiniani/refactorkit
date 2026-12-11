@@ -4,6 +4,7 @@ import org.refactorkit.core.CodeSelection
 import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.DiagnosticCategory
 import org.refactorkit.core.DiagnosticEvidence
+import org.refactorkit.core.DiagnosticLocationPrecision
 import org.refactorkit.core.FileEdit
 import org.refactorkit.core.LanguageAdapter
 import org.refactorkit.core.ParseResult
@@ -22,6 +23,8 @@ import org.refactorkit.core.SourceFile
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceRange
+import org.refactorkit.core.SnapshotDefinitionLookup
+import org.refactorkit.core.SnapshotDefinitionResult
 import org.refactorkit.core.SnapshotPositionQueries
 import org.refactorkit.core.SnapshotSymbolQueries
 import org.refactorkit.core.Symbol
@@ -157,7 +160,7 @@ sealed interface JavaSymbolLookupResult {
 
 class JavaLanguageAdapter(
     private val jdtCache: JdtJavaAnalysisCache = JdtJavaAnalysisCache(),
-) : LanguageAdapter, SnapshotPositionQueries, SnapshotSymbolQueries {
+) : LanguageAdapter, SnapshotDefinitionLookup, SnapshotPositionQueries, SnapshotSymbolQueries {
     @Volatile private var lastSnapshot: ProjectSnapshot? = null
 
     override fun languageId(): String = "java"
@@ -249,29 +252,44 @@ class JavaLanguageAdapter(
         }
     }
 
-    /** Nullable compatibility API; callers needing refusal evidence use lookupSymbol. */
+    /** Nullable compatibility API; callers needing refusal evidence use lookupDefinition. */
     override fun findSymbol(project: ProjectSnapshot, symbolId: SymbolId): Symbol? =
-        (lookupSymbol(project, symbolId) as? JavaSymbolLookupResult.Found)?.symbol
+        (lookupDefinition(project, symbolId) as? SnapshotDefinitionResult.Found)?.symbol
 
-    fun lookupSymbol(project: ProjectSnapshot, symbolId: SymbolId): JavaSymbolLookupResult {
-        lastSnapshot = project
+    fun lookupSymbol(project: ProjectSnapshot, symbolId: SymbolId): JavaSymbolLookupResult =
+        when (val result = lookupDefinition(project, symbolId)) {
+            is SnapshotDefinitionResult.Found -> JavaSymbolLookupResult.Found(result.symbol)
+            SnapshotDefinitionResult.NotFound -> JavaSymbolLookupResult.NotFound
+            is SnapshotDefinitionResult.AnalysisUnavailable -> {
+                val diagnostic = result.firstDiagnostic
+                val location = checkNotNull(diagnostic.location)
+                JavaSymbolLookupResult.AnalysisUnavailable(
+                    result.diagnosticCount, location.path.toString(), location.range.start.line, diagnostic.message,
+                )
+            }
+        }
+
+    override fun lookupDefinition(project: ProjectSnapshot, symbolId: SymbolId): SnapshotDefinitionResult {
         val lexicalSymbol = buildSymbols(project).symbols.find { it.id == symbolId }
-        if (lexicalSymbol != null) return JavaSymbolLookupResult.Found(lexicalSymbol)
-        if (!symbolId.value.isSignedMemberId()) return JavaSymbolLookupResult.NotFound
+        if (lexicalSymbol != null) return SnapshotDefinitionResult.Found(lexicalSymbol)
+        if (!symbolId.value.isSignedMemberId()) return SnapshotDefinitionResult.NotFound
         val analysis = jdtCache.get(project).analysis
-        // Keep the existing fail-closed authority policy; do not disguise it as absence.
-        val warnings = analysis.warnings
-        if (warnings.isNotEmpty()) {
-            val first = warnings.first()
-            // Project immutable values; never expose the cached analysis's mutable warning list.
-            return JavaSymbolLookupResult.AnalysisUnavailable(
-                warnings.size, first.path.toString(), first.line, first.message,
-            )
+        analysis.warnings.firstOrNull()?.let { warning ->
+            return SnapshotDefinitionResult.AnalysisUnavailable(analysis.warnings.size, definitionDiagnostic(warning))
         }
         val symbol = analysis.symbols.singleOrNull { it.qualifiedName == symbolId.value }
-            ?: return JavaSymbolLookupResult.NotFound
-        if (symbol.bindingKey.isNullOrBlank()) return JavaSymbolLookupResult.NotFound
-        return JavaSymbolLookupResult.Found(symbol.toCoreSymbol())
+            ?: return SnapshotDefinitionResult.NotFound
+        if (symbol.bindingKey.isNullOrBlank()) return SnapshotDefinitionResult.NotFound
+        return SnapshotDefinitionResult.Found(symbol.toCoreSymbol())
+    }
+
+    private fun definitionDiagnostic(warning: JdtJavaSemanticWarning): Diagnostic {
+        val point = SourcePosition(warning.line, 0)
+        return compilerDiagnostic(warning).copy(
+            code = "java.definition.analysisIncomplete",
+            location = SourceLocation(warning.path, SourceRange(point, point)),
+            locationPrecision = DiagnosticLocationPrecision.LINE_ONLY,
+        )
     }
 
     override fun findReferences(project: ProjectSnapshot, symbolId: SymbolId): List<Reference> {

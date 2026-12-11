@@ -1066,6 +1066,26 @@ under `.refactorkit/runs/strategic-realignment/position-symbol-evidence/`.
 The integration effect is internal dispatch across the existing read contracts.
 Native GUI and IDE migration do not apply to this slice.
 
+`REQ-JAVA-ANNOTATED-NAVIGATION-001#packaged-navigation-preserves-annotated-declarations-and-distinguishes-unresolved-analysis`
+now exercises CLI definition through the registry's optional
+`SnapshotDefinitionLookup` capability. The Java provider returns a found
+symbol, an absent symbol or a bounded compiler diagnostic summary. The Java
+library's existing `lookupSymbol` and the nullable compatibility queries
+project the same lookup into their established return types. Providers without
+this capability retain their existing query contracts.
+
+Linux archive `300f7ffa30ae80c924ef81aaba63d2b48e2f6124a379249ec248dd2da7aa6a0d`
+passed the existing four-step packaged Story. A separate replay verified all
+200 runtime files and matched the previous archive's CLI exit status and
+streams, Java library results, and workspace bytes across five cases.
+A packaged library probe verified that the ability is optional and that the
+incomplete result carries a compiler diagnostic, two warnings and a line-only
+location. The 26 daemon and MCP checks and CLI/LSP saved-versus-draft replay
+also matched. Evidence is under
+`.refactorkit/runs/strategic-realignment/definition-symbol-evidence/`.
+The scope is saved-snapshot read dispatch. Native GUI qualification is N/A
+because this slice has no editor behavior or protocol changes.
+
 Status: implementation-informed baseline; API `1.0` freeze planned.
 
 == Versioned Java CLI Command Catalogues
