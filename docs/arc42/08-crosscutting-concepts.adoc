@@ -1270,6 +1270,8 @@ A 2026-12-11 local probe used the packaged daemon over stdio on Linux x86-64, AM
 
 The matching Gradle MAIN fixture evaluated Gradle 8.10.2 offline with an explicit SDK. Synchronization took 8.93 s. Five sequential hovers took 2.72–3.32 s and the three queued interactive hovers took 5.12–5.31 s. The same completion, signature help and local selection refusals were reproduced, with method selection ready. The probe preserved source bytes and produced no class files or transaction journal.
 
+The link:appendix-requirements.adoc#JavaEditorSignatureHelp[Java Signature Help replay] measures the first and repeated SDK-bound requests. A separate Maven JFR probe used the packaged libraries on the full GraalVM 21 JVM to enable sampling. Of 25 execution samples containing the overlay query, 13 included Java project-context acquisition and 11 included authoritative JDT analysis. Ten included platform resolution and six ended at ZIP entry iteration. These inclusive counts overlap and do not estimate wall-clock shares. Compare the cost of SDK attestation and signature projection reuse in a larger before/after workload before changing process scheduling or relaxing any authority check.
+
 Current evidence includes structured diagnostics and command outputs. No dedicated logging, metrics, tracing, telemetry, or accepted performance-budget evidence was found beyond module-specific protocol behavior.
 
 Status: confirmed stable requirement; planned implementation/evidence.

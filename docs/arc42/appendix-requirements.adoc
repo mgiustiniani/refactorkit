@@ -9317,6 +9317,55 @@ of analyzing saved code as a fallback. Saved cursor selection and an editor-medi
 versioned dirty edit/apply/undo/recovery contract remain actionable. Independent IDE
 overlay acceptance is unknown; full M2 and release remain open.
 
+[[JavaEditorSignatureHelp]]
+=== Complete-call Java Signature Help on an immutable overlay
+
+`REQ-JAVA-EDITOR-OVERLAY-001#signature-help-selects-the-compiler-proven-java-call`
+verifies an additive SDK-bound query. JDT parses the selected caller unit
+against the closed staged Java sources and the evaluated classpath. The
+provider projects the existing core signature type, with UTF-16 label
+spans and the formal parameter ordinal. The saved workspace index and
+mutation paths remain separate. The wire is documented in
+link:../java-project-context-protocol.md#complete-call-java-signature-help[the Java protocol].
+
+The six focused Cucumber examples reproduced the unsupported baseline
+and pass with compiler evidence for complete calls, overload selection,
+ambiguity, incomplete calls and stale frames. JDT 3.44 can expose a
+non-recovered candidate for an open or inapplicable invocation. This cell
+requires a complete invocation and checks JDT errors at the call before
+using the binding. Oversized signatures return a typed refusal.
+
+Linux R002 runtime SHA-256
+`fc85e9fdee176312527a4706db561c3684f0d236786391cdaf950ad8c395ef5b`
+passed the packaged Maven and evaluated Gradle 8.10.2 MAIN fixtures with
+GraalVM JDK 21.0.11. The replays checked all 200 runtime files, schema-valid
+responses, both CRLF overlay documents, the cursor after an emoji,
+nested calls, overloads, version and digest mismatches, context identity,
+the result limit, preserved source bytes and zero class outputs.
+Six separate Cucumber regressions verify the existing Java overlay reads and
+version refusals.
+Fourteen TypeScript/JavaScript frames from real Node/TypeScript language-server
+sessions match the recorded baseline across the shared response renderer.
+
+On Linux x86-64, AMD Ryzen AI MAX+ 395 with 32 logical CPUs, the packaged
+stdio replay measured the first signature query after context acquisition at
+1601 ms for Maven and 2311 ms for Gradle. Five repeats in the same sessions
+ranged from 1495–1612 ms and 2218–2383 ms respectively. The warm range includes
+authority reacquisition and response rendering. The Gradle sync and SDK
+configuration precede timing.
+
+A separate JDT LS 1.62.0 probe on GraalVM 25 used a shadow copy of the same
+two JDK 21 source roots with build imports disabled and no external dependencies.
+It returned signatures for complete and open calls and completions for the
+method prefix. Its four accessible overload suggestions differ from the
+single resolved compiler signature. Individual warmed requests reported
+22, 32 and 41 ms respectively under this narrower setup. This comparison
+does not establish evaluated Maven/Gradle import parity or an interactive
+latency improvement. JDT LS remains the IDE transition for incomplete
+typing and low-latency assistance. Native consumer qualification for the
+new cell remains open. Scripts and reports are retained under
+`.refactorkit/runs/strategic-realignment/`.
+
 [[JavaSemanticNavigationQueries]]
 === Compiler-bound Java type, call and implementation navigation
 

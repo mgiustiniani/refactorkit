@@ -37,8 +37,8 @@ Schema-aware query analysis belongs in RefactorKit, including SQL/JPQL and futur
 |`LanguageAdapterRegistry` was used in core tests. CLI, daemon, LSP and MCP built capability lists directly and own concrete instances. Their operation-specific handlers still require progressive migration.
 
 |Java overlay completion and signature help
-|Confirmed gaps
-|`DaemonSession.javaEditorOverlayQuery` admits a bounded set of Java operations and returns `intelligence.overlayKindUnsupported` for these kinds. Kotlin and TypeScript/JavaScript have separate bounded semantic paths. Current Java overlay navigation and diagnostics remain governed by their existing qualified guards.
+|Confirmed baseline gaps; complete-call signature help implemented
+|At the baseline, `DaemonSession.javaEditorOverlayQuery` refused both query kinds. The additive SDK-bound complete-call cell now uses the JDT-selected method and core signature shape. Open-call signatures and completion still use the IDE's JDT LS transition. See link:appendix-requirements.adoc#JavaEditorSignatureHelp[the provider qualification and latency evidence].
 
 |Machine-readable daemon method inventory
 |Confirmed documentation defect; corrected

@@ -1596,6 +1596,34 @@ returns `java.renameLocalVariable.invalidName`. Candidate binding changes
 return `java.renameLocalVariable.capture`. The usual selector, overlay, SDK,
 snapshot, retained-plan and approval refusals still apply.
 
+### Complete-call Java Signature Help
+
+Discover `javaImmutableEditorOverlaySignatureHelp` in the
+`intelligence.query` method's features. Send `languageId: "java"`,
+`kind: "signatureHelp"`, a workspace-relative caller `path`, zero-based
+UTF-16 `position`, `expectedSnapshotHash`, explicit `javaContext` and an
+`immutable-editor-overlay` with the caller and any captured Java peers.
+The usual index generation, document history and context guards apply.
+An optional `expectedDocumentVersion` and `expectedDocumentSha256` pair
+identifies the captured caller. `expectedOverlayHash` can pin the whole
+capture. These return `java.overlay.documentStale` and
+`java.overlay.hashStale` on mismatch.
+
+A ready response includes the SDK context and complete overlay authority,
+compiler provenance, and a single `signatures` item. Each parameter contains
+UTF-16 `labelStart` and `labelEnd` offsets within the signature label.
+`activeSignature` is zero, and `activeParameter` is the zero-based formal
+parameter ordinal or null when the method has no parameters. The innermost
+complete invocation at the cursor supplies the signature. Overload selection
+comes from the JDT binding in the captured Java source-set environment.
+
+Open calls, ambiguous or inapplicable overloads, and unsupported cursor
+shapes return `java.signatureHelp.bindingUnavailable`. Results with more
+than 64 parameters or a label over 8192 UTF-16 units return
+`java.signatureHelp.limitExceeded`. This read operates within the Maven
+and evaluated Gradle MAIN cells verified on JDK 21. JDT LS remains the
+transition for Java prefix completion and open-call signature suggestions.
+
 ### Unified Java editor rename selection
 
 Discover `javaUnifiedEditorRenameSelection` in the
