@@ -1283,8 +1283,9 @@ captures an immutable `WorkspaceIndex`; two bounded workers can compute the
 same symbol projection used by serial requests. The scheduler drains those
 workers before mutation, provider lifecycle and other serial dispatch. A
 dirty watcher causes the next admission to wait for the drain before
-refreshing. Compiler-backed, editor-overlay and semantic-lease calls remain
-on the serial path. The request selector and correlation rules belong to
+refreshing. Semantic leases and ordinary editor/provider calls use serial dispatch.
+A separately qualified Java Signature Help admission shares the two-worker
+limit. The request selector and correlation rules belong to
 link:../daemon-protocol.md#central-workspace-index-and-intelligence-query[the daemon protocol].
 
 Linux R001 SHA-256

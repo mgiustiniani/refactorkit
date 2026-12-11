@@ -133,6 +133,11 @@ and other serial requests wait for the in-flight reads. Cancellation uses
 `intelligence.cancel` and the standard cancellation error. This option
 uses the existing symbol projection and response model.
 
+The same scheduler also admits explicitly opted-in
+[Java complete-call signatures](java-project-context-protocol.md#complete-call-java-signature-help)
+with confirmed editor and SDK authority. Both request types share the two-worker
+limit and the same control and mutation barriers.
+
 An unhandled request-handler failure is isolated to its request. The daemon
 returns a JSON-RPC `INTERNAL_ERROR` response for ordinary exceptions and
 non-fatal JVM errors, then keeps the session worker available for queued

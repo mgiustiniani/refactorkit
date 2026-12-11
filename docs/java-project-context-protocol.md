@@ -1624,6 +1624,22 @@ than 64 parameters or a label over 8192 UTF-16 units return
 and evaluated Gradle MAIN cells verified on JDK 21. JDT LS remains the
 transition for Java prefix completion and open-call signature suggestions.
 
+Discover `intelligence.query.features.parallelJavaSignatureHelp` before
+sending `parallelJavaSignatureHelp: true` on this route. Include an explicit
+positive integer `expectedIndexGeneration`. The two parallel request options
+are mutually exclusive. The daemon can admit up to two eligible reads of a
+previously confirmed capture. Each worker uses a detached copy of that capture's
+document-version evidence, stages its own analysis and reattests workspace and SDK
+authority. Scope is Java MAIN in an offline Maven or evaluated Gradle project
+using the current JDK 21 system image. A first capture, changed capture,
+unavailable watcher or other ineligible project proceeds through serial admission
+and retains the ordinary signature response.
+
+Correlate concurrent responses by JSON-RPC ID and semantic request ID. Stale
+pins keep their existing refusals. An observed editor version can advance only
+through the serial admission path. The daemon drains in-flight reads before
+control and mutation requests.
+
 ### Unified Java editor rename selection
 
 Discover `javaUnifiedEditorRenameSelection` in the

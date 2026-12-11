@@ -9406,6 +9406,44 @@ interactive latency budget. Scripts and raw evidence are retained under
 `.refactorkit/runs/strategic-realignment/` with the
 `java-signature-reuse-*` names.
 
+==== Concurrent signatures within one confirmed editor capture
+
+`REQ-DAEMON-REQUEST-ISOLATION-001#parallel-java-signature-help-preserves-editor-authority`
+qualifies the opt-in Java Signature Help read on the daemon scheduler. The
+coordinator admits a previously confirmed Java MAIN capture against the pinned
+workspace index, the full overlay digest and its observed document versions.
+An eligible read has its own Java editor session and JDT staging root and
+reuses only detached saved-source analysis. It computes against the offline
+scanner and freshly verifies SDK and source authority. Cold or changed
+captures take the serial path, which owns editor history. Mutation and
+control barriers drain both workers. The qualified cell uses Maven or evaluated
+Gradle MAIN with the current JDK 21 system image.
+
+Linux R001 SHA-256
+`ef4786ce8f41a3d02a5ce068a2d0a4045cdd4271f686a9f66eebfb23dcf47dea`
+passed the four-step Story and packaged Maven and Gradle 8.10.2 replays.
+The packages verified all 200 runtime files, signatures at two UTF-16
+positions, exact authority and equivalent ordinary replies, serial admission
+of a changed capture, and typed refusal for the older version. The Maven
+replay with an isolated SDK refused concurrent requests after a same-size,
+same-timestamp change to SDK metadata. A separate managed formatting replay
+drained both Java reads before Apply, refused the stale capture afterward,
+and restored the exact source bytes on Rollback. The saved-index lane and
+its cancellation and control Story also passed their regressions.
+
+Five timed pairs in each packaged fixture sent the interactive request
+100 ms after the background request. The Linux x86-64 host used an AMD Ryzen
+AI MAX+ 395 and GraalVM JDK 21.0.11. The median interactive round trip was
+2185 ms serial and 1214 ms concurrent on Maven, and 3638 ms serial and
+1822 ms concurrent on Gradle. These figures apply to the previously confirmed
+two-file capture. Native IDE use of the concurrent option remains open.
+The wire option is described in
+link:../java-project-context-protocol.md#complete-call-java-signature-help[the Java protocol].
+Scripts and raw evidence are retained under
+`.refactorkit/runs/strategic-realignment/` with the
+`daemon-parallel-signature-*` and `qualify-daemon-parallel-java-signatures.py`
+names.
+
 [[JavaSemanticNavigationQueries]]
 === Compiler-bound Java type, call and implementation navigation
 
