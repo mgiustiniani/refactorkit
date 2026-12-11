@@ -14,6 +14,8 @@ import org.refactorkit.core.ApplyAuthorization
 import org.refactorkit.core.ApplyResult
 import org.refactorkit.core.CodeSelection
 import org.refactorkit.core.LanguageAdapterRegistry
+import org.refactorkit.core.LanguageAdapter
+import org.refactorkit.core.MutationAuthority
 import org.refactorkit.core.PatchEngine
 import org.refactorkit.core.PatchPlan
 import org.refactorkit.core.PatchStatus
@@ -57,6 +59,7 @@ class TypeScriptSnapshotAuthoritySteps {
     private lateinit var proposal: PatchPlan
     private lateinit var applyResult: ApplyResult
     private lateinit var beforeRename: String
+    private var providerInvocations = 0
 
     @Given("a real {string} semantic session with a saved symbol and reference")
     fun prepare(language: String) {
@@ -209,6 +212,40 @@ class TypeScriptSnapshotAuthoritySteps {
         val refusal = assertIs<ApplyResult.Refused>(applyResult)
         assertTrue(refusal.diagnostics.any { it.code == "referenceAnalysis.incomplete" })
         assertTrue(!proposal.managedWriteEligible)
+        assertEquals(beforeRename, Files.readString(requireNotNull(workspace).resolve(snapshot.files.single().path)))
+        assertTrue(!Files.exists(requireNotNull(workspace).resolve(".refactorkit/transactions")))
+    }
+
+    @When("the registry receives a rename with no declared mutation authority")
+    fun requestWithoutMutationAuthority() {
+        val session = requireNotNull(adapter)
+        val file = snapshot.files.single()
+        beforeRename = Files.readString(requireNotNull(workspace).resolve(file.path))
+        val provider = object : LanguageAdapter by session {
+            override fun applyRefactoring(request: RefactoringRequest): PatchPlan {
+                providerInvocations++
+                return session.applyRefactoring(request)
+            }
+        }
+        val descriptor = TypeScriptSemanticAdapter.descriptor(file.languageId).let { original ->
+            original.copy(capabilities = original.capabilities.map {
+                if (it.operation == "renameSymbol") it.copy(mutationAuthority = MutationAuthority.NONE) else it
+            })
+        }
+        val start = SourcePosition(0, file.content.indexOf("target"))
+        proposal = LanguageAdapterRegistry(listOf(RegisteredLanguageAdapter(descriptor, provider))).applyRefactoring(
+            RefactoringRequest("renameSymbol", selection = CodeSelection(SourceLocation(file.path, SourceRange(start, start))),
+                arguments = mapOf("languageId" to file.languageId, "newName" to "renamed", "allowExternalConsumers" to "true"),
+                snapshot = snapshot),
+        )
+    }
+
+    @Then("it refuses before invoking the provider and preserves saved bytes")
+    fun assertNoMutationAuthority() {
+        assertEquals(PatchStatus.REFUSED, proposal.status, proposal.toString())
+        assertEquals("language.mutationAuthorityUnavailable", proposal.refusalCode)
+        assertTrue(!proposal.managedWriteEligible)
+        assertEquals(0, providerInvocations)
         assertEquals(beforeRename, Files.readString(requireNotNull(workspace).resolve(snapshot.files.single().path)))
         assertTrue(!Files.exists(requireNotNull(workspace).resolve(".refactorkit/transactions")))
     }

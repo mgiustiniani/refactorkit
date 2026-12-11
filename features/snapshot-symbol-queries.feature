@@ -73,3 +73,14 @@ Feature: Saved snapshot symbol queries preserve language authority
       | language   |
       | typescript |
       | javascript |
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  Scenario Outline: Registry refuses mutation without declared authority
+    Given a real "<language>" semantic session with a saved symbol and reference
+    When the registry receives a rename with no declared mutation authority
+    Then it refuses before invoking the provider and preserves saved bytes
+
+    Examples:
+      | language   |
+      | typescript |
+      | javascript |

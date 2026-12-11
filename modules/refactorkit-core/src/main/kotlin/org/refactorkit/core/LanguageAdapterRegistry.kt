@@ -309,7 +309,13 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
                     CapabilityStability.REFUSED,
                     CapabilityStability.NOT_APPLICABLE,
                 )) refusedPlan(request, "language.operationUnsupported", "Operation '${request.operation}' is not available for ${route.registration.descriptor.languageId}")
-            else {
+            else if (capability.mutationAuthority == MutationAuthority.NONE) {
+                refusedPlan(
+                    request,
+                    "language.mutationAuthorityUnavailable",
+                    "Operation '${request.operation}' has no declared mutation authority",
+                ).copy(managedWriteEligible = false)
+            } else {
                 val plan = route.registration.adapter.applyRefactoring(request)
                 if (capability.mutationAuthority == MutationAuthority.MANAGED_STABLE &&
                     !evidenceSatisfies(capability.evidence, plan.evidence)) {

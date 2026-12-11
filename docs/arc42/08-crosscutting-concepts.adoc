@@ -1255,6 +1255,22 @@ GREEN and runtime logs are under
 `.refactorkit/runs/strategic-realignment/registry-proposal-authority-evidence/`.
 Native GUI qualification is not required for this library-only dispatch guard.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#registry-refuses-mutation-without-declared-authority`
+qualifies the adjacent `MutationAuthority.NONE` boundary. The registry refuses
+an attempted refactoring with `language.mutationAuthorityUnavailable` and
+`managedWriteEligible=false` before invoking the adapter. Read capabilities
+continue through their separate interfaces. The Story retains the real
+TypeScript/JavaScript provider while substituting a descriptor with no mutation
+authority and counts provider invocations; it does not claim that existing
+provider registrations advertise this renamed capability as `NONE`.
+
+Linux archive `6568d3c3481ee8a583f63410c72d880c4c235221d0ca3d6c96888d8d3f6338f1`
+passed 200-file packaged read regressions and the real TypeScript managed
+rename, WAL and rollback smoke test. RED/GREEN evidence and the pre-edit receipt
+are under `.refactorkit/runs/strategic-realignment/registry-no-mutation-authority-evidence/`.
+This library dispatch refusal does not establish a new daemon or IDE capability;
+native GUI qualification is N/A for this boundary.
+
 Status: implementation-informed baseline; API `1.0` freeze planned.
 
 == Versioned Java CLI Command Catalogues
