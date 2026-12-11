@@ -173,9 +173,11 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
 
     fun descriptors(): List<LanguageAdapterDescriptor> = byLanguage.values.map(RegisteredLanguageAdapter::descriptor)
 
-    fun route(file: SourceFile): LanguageRoute = byLanguage[file.languageId]
+    fun route(file: SourceFile): LanguageRoute = route(file.languageId)
+
+    fun route(languageId: String): LanguageRoute = byLanguage[languageId]
         ?.let(LanguageRoute::Resolved)
-        ?: refused("language.unsupported", "No adapter is registered for language '${file.languageId}'")
+        ?: refused("language.unsupported", "No adapter is registered for language '$languageId'")
 
     fun route(path: Path): LanguageRoute {
         val extension = path.fileName?.toString()?.substringAfterLast('.', missingDelimiterValue = "")?.lowercase().orEmpty()

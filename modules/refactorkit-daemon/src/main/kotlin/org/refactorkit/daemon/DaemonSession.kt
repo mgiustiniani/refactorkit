@@ -31,6 +31,12 @@ import org.refactorkit.core.JsonRpcException
 import org.refactorkit.core.OwnedSourceCaptureException
 import org.refactorkit.core.OwnedSourceInventoryReader
 import org.refactorkit.core.LanguageCapabilityProtocol
+import org.refactorkit.core.LanguageAdapterRegistry
+import org.refactorkit.core.LanguageRoute
+import org.refactorkit.core.RegisteredLanguageAdapter
+import org.refactorkit.core.SemanticQueryEnvelope
+import org.refactorkit.core.SemanticQueryRequest
+import org.refactorkit.core.SemanticQueryResponse
 import org.refactorkit.core.ManagedRollbackExecutor
 import org.refactorkit.core.ManagedRollbackOutcome
 import org.refactorkit.core.PatchDiffRenderer
@@ -178,9 +184,7 @@ import org.refactorkit.java.recipe.ManagedRecipeContext
 import org.refactorkit.java.recipe.ManagedRecipePreview
 import org.refactorkit.typescript.TypeScriptRefactoringProtocol
 import org.refactorkit.typescript.TypeScriptSemanticAdapter
-import org.refactorkit.typescript.TypeScriptCompletionProjection
-import org.refactorkit.typescript.TypeScriptHoverProjection
-import org.refactorkit.typescript.TypeScriptSignatureHelpProjection
+import org.refactorkit.typescript.TypeScriptOverlayQueryProvider
 import org.refactorkit.typescript.TypeScriptSemanticStart
 import org.refactorkit.typescript.TypeScriptSemanticToolchain
 import org.refactorkit.typescript.TypeScriptSymbolProjection
@@ -785,91 +789,26 @@ class DaemonSession(
             if (overlay.document(path) == null) throw JsonRpcException(
                 JsonRpcErrorCodes.INVALID_PARAMS, "$kind path must be present in the editor overlay",
             )
-            val semantic = semanticAdapters[overlayLanguage] ?: return intelligenceRefusal(
-                requestId, kind, index, "intelligence.semanticSessionNotReady",
-                "TypeScript semantic provider is not started",
-            )
-            if (kind in setOf("completion", "hover", "signatureHelp")) {
-                val positionObject = p["position"] as? JsonObject ?: missing("position")
-                val line = positionObject.string("line")?.toIntOrNull() ?: missing("position.line")
-                val character = positionObject.string("character")?.toIntOrNull() ?: missing("position.character")
-                if (line < 0 || character < 0) throw JsonRpcException(
-                    JsonRpcErrorCodes.INVALID_PARAMS, "$kind position must be non-negative",
+            val semantic = activeTypeScriptRegistry().route(overlayLanguage)
+                .let { (it as? LanguageRoute.Resolved)?.registration?.adapter as? TypeScriptSemanticAdapter }
+                ?: return intelligenceRefusal(
+                    requestId, kind, index, "intelligence.semanticSessionNotReady",
+                    "TypeScript semantic provider is not started",
                 )
-                val position = SourcePosition(line, character)
-                if (kind == "completion") {
-                    val trigger = when (p.string("trigger") ?: "invoked") {
-                        "invoked" -> CompletionTrigger.INVOKED
-                        "trigger-character" -> CompletionTrigger.TRIGGER_CHARACTER
-                        "incomplete-retrigger" -> CompletionTrigger.INCOMPLETE_RETRIGGER
-                        else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "completion trigger is invalid")
-                    }
-                    val triggerCharacter = p.string("triggerCharacter")
-                    if ((trigger == CompletionTrigger.TRIGGER_CHARACTER) != (triggerCharacter != null) ||
-                        triggerCharacter != null && (triggerCharacter.isEmpty() || triggerCharacter.length > 8)) {
-                        throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "completion triggerCharacter is invalid")
-                    }
-                    val completion = semantic.overlayCompletion(
-                        (boundJavaSnapshot ?: requireSnapshot()), overlay, path, position, trigger, triggerCharacter, requestedLimit, cancellation,
-                    )
-                    invalidateStoppedTypeScriptProvider(overlayLanguage, semantic)
-                    return when (completion) {
-                        is TypeScriptCompletionProjection.Available -> overlayCompletionResponse(
-                            requestId, index, overlayLanguage, overlay, completion,
-                        )
-                        is TypeScriptCompletionProjection.Refused -> intelligenceRefusal(
-                            requestId, kind, index,
-                            completion.diagnostic.code ?: "intelligence.completionUnavailable",
-                            completion.diagnostic.message,
-                        )
-                    }
-                }
-                if (kind == "signatureHelp") {
-                    val triggerCharacter = p.string("triggerCharacter")
-                    if (triggerCharacter != null && (triggerCharacter.isEmpty() || triggerCharacter.length > 8)) {
-                        throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "signatureHelp triggerCharacter is invalid")
-                    }
-                    val retrigger = p.string("retrigger")?.toBooleanStrictOrNull()
-                        ?: if ("retrigger" in p) throw JsonRpcException(
-                            JsonRpcErrorCodes.INVALID_PARAMS, "signatureHelp retrigger must be boolean",
-                        ) else false
-                    val signature = semantic.overlaySignatureHelp(
-                        (boundJavaSnapshot ?: requireSnapshot()), overlay, path, position, triggerCharacter, retrigger, cancellation,
-                    )
-                    invalidateStoppedTypeScriptProvider(overlayLanguage, semantic)
-                    return when (signature) {
-                        is TypeScriptSignatureHelpProjection.Available -> overlaySignatureHelpResponse(
-                            requestId, index, overlayLanguage, overlay, signature,
-                        )
-                        is TypeScriptSignatureHelpProjection.Refused -> intelligenceRefusal(
-                            requestId, kind, index,
-                            signature.diagnostic.code ?: "intelligence.signatureHelpUnavailable",
-                            signature.diagnostic.message,
-                        )
-                    }
-                }
-                val hover = semantic.overlayHover(
-                    (boundJavaSnapshot ?: requireSnapshot()), overlay, path, position, cancellation,
-                )
-                invalidateStoppedTypeScriptProvider(overlayLanguage, semantic)
-                return when (hover) {
-                    is TypeScriptHoverProjection.Available -> overlayHoverResponse(
-                        requestId, index, overlayLanguage, overlay, hover,
-                    )
-                    is TypeScriptHoverProjection.Refused -> intelligenceRefusal(
-                        requestId, kind, index, hover.diagnostic.code ?: "intelligence.hoverUnavailable", hover.diagnostic.message,
-                    )
-                }
-            }
-            val projection = semantic.overlayDocumentSymbols(
-                (boundJavaSnapshot ?: requireSnapshot()), overlay, path, requestedLimit, cancellation,
+            val request = typeScriptOverlayRequest(p, kind, path, requestedLimit)
+            val envelope = SemanticQueryEnvelope(
+                requestId, expected, expectedGeneration, overlay.authority(path), overlay, request,
             )
+            val result = TypeScriptOverlayQueryProvider(semantic)
+                .queryWithProvenance(boundJavaSnapshot ?: requireSnapshot(), index, envelope, cancellation)
             invalidateStoppedTypeScriptProvider(overlayLanguage, semantic)
-            return when (projection) {
-                is TypeScriptSymbolProjection.Available -> overlayDocumentSymbolsResponse(requestId, index, overlayLanguage, overlay, projection)
-                is TypeScriptSymbolProjection.Refused -> intelligenceRefusal(
-                    requestId, kind, index, projection.diagnostic.code ?: "intelligence.overlayUnavailable", projection.diagnostic.message,
-                )
+            return when (val response = result.response) {
+                is SemanticQueryResponse.Symbols -> overlayDocumentSymbolsResponse(index, overlayLanguage, overlay, response, requireNotNull(result.provenanceHash))
+                is SemanticQueryResponse.Completion -> overlayCompletionResponse(index, overlay, response, requireNotNull(result.provenanceHash))
+                is SemanticQueryResponse.SignatureHelp -> overlaySignatureHelpResponse(index, overlay, response, requireNotNull(result.provenanceHash))
+                is SemanticQueryResponse.Hover -> overlayHoverResponse(index, overlay, response, requireNotNull(result.provenanceHash))
+                is SemanticQueryResponse.Refused -> intelligenceRefusal(requestId, kind, index, response.code, response.message)
+                else -> error("Unexpected TypeScript overlay query result")
             }
         } else if (sourceAuthority != null) {
             if (sourceAuthority.string("kind") != "saved-snapshot" || sourceAuthority.keys != setOf("kind")) {
@@ -3584,15 +3523,59 @@ class DaemonSession(
             throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, failure.message ?: "editor overlay is invalid")
         }
 
+    private fun activeTypeScriptRegistry() = LanguageAdapterRegistry(semanticAdapters.map { (id, adapter) ->
+        RegisteredLanguageAdapter(TypeScriptSemanticAdapter.descriptor(id), adapter)
+    })
+
+    private fun typeScriptOverlayRequest(
+        params: JsonObject, kind: String, path: Path, limit: Int,
+    ): SemanticQueryRequest {
+        if (kind == "documentSymbols") return SemanticQueryRequest.WorkspaceSymbols(documentPath = path, limit = limit)
+        val point = params["position"] as? JsonObject ?: missing("position")
+        val line = point.string("line")?.toIntOrNull() ?: missing("position.line")
+        val character = point.string("character")?.toIntOrNull() ?: missing("position.character")
+        if (line < 0 || character < 0) throw JsonRpcException(
+            JsonRpcErrorCodes.INVALID_PARAMS, "$kind position must be non-negative",
+        )
+        val position = SourcePosition(line, character)
+        return when (kind) {
+            "completion" -> {
+                val trigger = when (params.string("trigger") ?: "invoked") {
+                    "invoked" -> CompletionTrigger.INVOKED
+                    "trigger-character" -> CompletionTrigger.TRIGGER_CHARACTER
+                    "incomplete-retrigger" -> CompletionTrigger.INCOMPLETE_RETRIGGER
+                    else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "completion trigger is invalid")
+                }
+                val characterTrigger = params.string("triggerCharacter")
+                if ((trigger == CompletionTrigger.TRIGGER_CHARACTER) != (characterTrigger != null) ||
+                    characterTrigger != null && (characterTrigger.isEmpty() || characterTrigger.length > 8)
+                ) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "completion triggerCharacter is invalid")
+                SemanticQueryRequest.Completion(position, trigger, characterTrigger, limit)
+            }
+            "signatureHelp" -> {
+                val trigger = params.string("triggerCharacter")
+                if (trigger != null && (trigger.isEmpty() || trigger.length > 8))
+                    throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "signatureHelp triggerCharacter is invalid")
+                val retrigger = params.string("retrigger")?.toBooleanStrictOrNull()
+                    ?: if ("retrigger" in params) throw JsonRpcException(
+                        JsonRpcErrorCodes.INVALID_PARAMS, "signatureHelp retrigger must be boolean",
+                    ) else false
+                SemanticQueryRequest.SignatureHelp(position, trigger, retrigger)
+            }
+            "hover" -> SemanticQueryRequest.Hover(position)
+            else -> error("Unexpected TypeScript overlay query kind")
+        }
+    }
+
     private fun overlayDocumentSymbolsResponse(
-        requestId: String,
         index: WorkspaceIndex,
         languageId: String,
         overlay: ImmutableEditorOverlay,
-        projection: TypeScriptSymbolProjection.Available,
+        projection: SemanticQueryResponse.Symbols,
+        provenanceHash: String,
     ): JsonElement = buildJsonObject {
         put("schemaVersion", 1)
-        put("requestId", requestId)
+        put("requestId", projection.requestId)
         put("status", "ready")
         put("kind", "documentSymbols")
         put("snapshotHash", index.snapshotHash)
@@ -3600,49 +3583,40 @@ class DaemonSession(
         put("indexGeneration", index.generation)
         put("coverage", "declarations")
         put("missingProviderLanguages", buildJsonArray { })
-        put("total", projection.index.symbols.size)
-        put("returned", projection.index.symbols.size)
+        put("total", projection.total)
+        put("returned", projection.items.size)
         put("truncated", projection.truncated)
-        put("sourceAuthority", buildJsonObject {
-            put("kind", "immutable-editor-overlay")
-            put("baseSnapshotHash", overlay.baseSnapshotHash)
-            put("overlayHash", overlay.overlayHash)
-            put("documents", buildJsonArray {
-                overlay.documents.forEach { document -> add(buildJsonObject {
-                    put("path", ProtocolPath.serialize(document.path))
-                    put("version", document.version)
-                    put("contentSha256", overlay.authority(document.path)!!.contentSha256)
-                }) }
-            })
-        })
+        put("sourceAuthority", overlaySourceAuthority(overlay))
         put("items", buildJsonArray {
-            projection.index.symbols.forEach { symbol -> add(buildJsonObject {
-                put("id", symbol.id.value)
-                put("name", symbol.name)
-                put("symbolKind", symbol.kind.name.lowercase().replace('_', '-'))
-                put("languageId", languageId)
-                put("providerId", typeScriptIndexProviderId(languageId))
-                put("backend", TypeScriptToolchainProvenance.PROVIDER_ID)
-                put("evidence", "language-server")
-                put("completeness", "declarations")
-                put("provenanceHash", projection.provenanceHash)
-                put("location", intelligenceLocationToJson(symbol.location))
-            }) }
+            projection.items.forEach { item ->
+                val symbol = item.symbol
+                add(buildJsonObject {
+                    put("id", symbol.id.value)
+                    put("name", symbol.name)
+                    put("symbolKind", symbol.kind.name.lowercase().replace('_', '-'))
+                    put("languageId", languageId)
+                    put("providerId", item.providerId)
+                    put("backend", item.backend)
+                    put("evidence", "language-server")
+                    put("completeness", "declarations")
+                    put("provenanceHash", provenanceHash)
+                    put("location", intelligenceLocationToJson(symbol.location))
+                })
+            }
         })
     }
 
     private fun overlayCompletionResponse(
-        requestId: String,
         index: WorkspaceIndex,
-        languageId: String,
         overlay: ImmutableEditorOverlay,
-        completion: TypeScriptCompletionProjection.Available,
+        completion: SemanticQueryResponse.Completion,
+        provenanceHash: String,
     ): JsonElement = buildJsonObject {
-        put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", "completion")
+        put("schemaVersion", 1); put("requestId", completion.requestId); put("status", "ready"); put("kind", "completion")
         put("snapshotHash", index.snapshotHash); put("providerSnapshotHash", overlay.providerSnapshot.hash)
         put("indexGeneration", index.generation); put("incomplete", completion.incomplete)
-        put("providerId", typeScriptIndexProviderId(languageId)); put("backend", TypeScriptToolchainProvenance.PROVIDER_ID)
-        put("evidence", "language-server"); put("provenanceHash", completion.provenanceHash)
+        put("providerId", completion.attestation.providerId); put("backend", completion.attestation.backend)
+        put("evidence", "language-server"); put("provenanceHash", provenanceHash)
         put("items", buildJsonArray { completion.items.forEach { item -> add(buildJsonObject {
             put("label", item.label); put("symbolKind", item.kind.name.lowercase().replace('_', '-'))
             item.detail?.let { put("detail", it) }; item.documentation?.let { put("documentation", it) }
@@ -3668,17 +3642,16 @@ class DaemonSession(
     }
 
     private fun overlaySignatureHelpResponse(
-        requestId: String,
         index: WorkspaceIndex,
-        languageId: String,
         overlay: ImmutableEditorOverlay,
-        signature: TypeScriptSignatureHelpProjection.Available,
+        signature: SemanticQueryResponse.SignatureHelp,
+        provenanceHash: String,
     ): JsonElement = buildJsonObject {
-        put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", "signatureHelp")
+        put("schemaVersion", 1); put("requestId", signature.requestId); put("status", "ready"); put("kind", "signatureHelp")
         put("snapshotHash", index.snapshotHash); put("providerSnapshotHash", overlay.providerSnapshot.hash)
         put("indexGeneration", index.generation)
-        put("providerId", typeScriptIndexProviderId(languageId)); put("backend", TypeScriptToolchainProvenance.PROVIDER_ID)
-        put("evidence", "language-server"); put("provenanceHash", signature.provenanceHash)
+        put("providerId", signature.attestation.providerId); put("backend", signature.attestation.backend)
+        put("evidence", "language-server"); put("provenanceHash", provenanceHash)
         put("activeSignature", signature.activeSignature?.let { JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull)
         put("activeParameter", signature.activeParameter?.let { JsonPrimitive(it) } ?: kotlinx.serialization.json.JsonNull)
         put("signatures", buildJsonArray { signature.signatures.forEach { item -> add(buildJsonObject {
@@ -3692,17 +3665,16 @@ class DaemonSession(
     }
 
     private fun overlayHoverResponse(
-        requestId: String,
         index: WorkspaceIndex,
-        languageId: String,
         overlay: ImmutableEditorOverlay,
-        hover: TypeScriptHoverProjection.Available,
+        hover: SemanticQueryResponse.Hover,
+        provenanceHash: String,
     ): JsonElement = buildJsonObject {
-        put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", "hover")
+        put("schemaVersion", 1); put("requestId", hover.requestId); put("status", "ready"); put("kind", "hover")
         put("snapshotHash", index.snapshotHash); put("providerSnapshotHash", overlay.providerSnapshot.hash)
         put("indexGeneration", index.generation)
-        put("providerId", typeScriptIndexProviderId(languageId)); put("backend", TypeScriptToolchainProvenance.PROVIDER_ID)
-        put("evidence", "language-server"); put("provenanceHash", hover.provenanceHash)
+        put("providerId", hover.attestation.providerId); put("backend", hover.attestation.backend)
+        put("evidence", "language-server"); put("provenanceHash", provenanceHash)
         put("range", hover.range?.let(::rangeToJson) ?: kotlinx.serialization.json.JsonNull)
         put("contents", buildJsonArray { hover.sections.forEach { section -> add(buildJsonObject {
             put("format", section.format.name.lowercase().replace('_', '-')); put("value", section.value)

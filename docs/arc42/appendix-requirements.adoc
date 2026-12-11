@@ -10249,6 +10249,21 @@ roundtrips on Maven and Gradle. The existing member/class requests retain the
 original selector and transaction paths. IDE integration and native AppImage
 qualification remain open. JDT LS remains available in the IDE.
 
+Assessment for a unified Java editor selector under
+`REQ-IDE-REFACTORKIT-JAVA-REFACTORING-001`: the same packaged candidate
+on Maven and Gradle MAIN distinguishes a local variable from its
+same-spelled field. Both local anchors return one exact variable identity,
+and ordinary selection identifies the qualified field, method and type
+under their own kinds. The existing local-only opt-in refuses those
+other kinds. A future additive auto-classification mode can gather
+bounded local declaration/use evidence from the same parsed JDT unit used
+for ordinary selection, without adding locals to the workspace index.
+Exact cursor range, binding uniqueness and document authority determine
+the result. The preview must still rebind the approved capture and the
+candidate edit independently. No unified wire mode was introduced.
+Assessment reports are retained under
+`.refactorkit/runs/strategic-realignment/java-unified-selector-{maven,gradle}.json`.
+
 [[JavaEditorDiscoveryLineage]]
 === Complete document discovery for IDE restart recovery
 
