@@ -2,6 +2,20 @@
 Feature: External LSP client distinguishes server requests from responses
   Authority: this Story; architecture: docs/arc42/08-crosscutting-concepts.adoc.
 
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#definition-locationlink-selects-the-proven-target
+  Scenario Outline: Definition LocationLink selects the proven target
+    Given a source-only external language server session with a saved document
+    When the server returns a definition link with "<shape>"
+    Then the external definition result has "<outcome>"
+    And the external session preserves saved source bytes
+
+    Examples:
+      | shape                    | outcome                |
+      | contained selection      | exact symbol selection |
+      | missing selection        | legacy target range    |
+      | selection outside target | no symbol              |
+      | reversed selection       | no symbol              |
+
   Scenario Outline: Server requests cannot impersonate a pending client response
     Given a source-only external language server session with a saved document
     When the server sends an unsupported request with "<id>" before its response

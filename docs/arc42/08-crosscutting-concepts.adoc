@@ -1368,6 +1368,37 @@ third response. This does not qualify every malformed JSON-RPC shape. The
 comparison receipts and packaged test logs are under
 `.refactorkit/runs/strategic-realignment/external-lsp-invalid-frame-evidence/`.
 
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#definition-locationlink-selects-the-proven-target`
+qualifies one external definition projection. When a `LocationLink` supplies a
+valid `targetSelectionRange`, the adapter reveals that range instead of the
+enclosing `targetRange`. A present selection must be ordered, nonnegative and
+contained in the ordered target; an invalid link is omitted. For compatibility
+with the previously supported incomplete link shape, an absent selection still
+uses the target range. The adapter does not independently prove the server's
+symbol binding or range against document contents. Standard `Location` handling
+and the advertised LSP capabilities are unchanged.
+
+The focused RED against the prior packaged adapter reproduced three incorrect
+results; GREEN passed four examples using a framed protocol peer, including a
+UTF-16 selection after an emoji, a legacy link and two invalid selections. The
+Linux runtime archive SHA-256
+`bd28fde3923e86df1915e8c5823740ca4c016270ecb901ef6616c078f8ee3a86`
+passed those examples with its extracted adapter JAR, a 200-file archive check,
+26 daemon/MCP query regressions and concurrent overlays with the real TypeScript
+server. Existing malformed-frame and queued-overlay Stories also passed. The
+18 existing parser tests passed with a temporary JUnit 5.11.2/Platform 1.11.2
+cache override; their declared 5.10.1/1.10.1 artifacts were unavailable offline.
+The controlled peer, not the TypeScript server, supplied the `LocationLink`;
+native GUI and other language-server qualification remain open.
+
+On Linux x86-64, AMD Ryzen AI MAX+ 395 and GraalVM 21.0.11, two alternating
+in-process runs of 30,000 parses after 10,000 warmups measured ordinary
+`Location` at 2.86–3.10 µs before and 2.82–3.05 µs after; a link with a
+selection measured 2.67–2.77 µs before and 4.10–4.69 µs after. This synthetic
+parser-only measurement does not establish IDE latency. Evidence and the
+hash-bound receipt are under
+`.refactorkit/runs/strategic-realignment/external-location-link-evidence/`.
+
 Concurrent overlay queries against one mutable external LSP session previously
 returned another query's document contents or failed to restore the saved view.
 The session now serializes each capture, request and restoration, while separate

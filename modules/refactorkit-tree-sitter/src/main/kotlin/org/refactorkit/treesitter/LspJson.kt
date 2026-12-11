@@ -80,7 +80,7 @@ internal object LspJson {
 
     /**
      * Parse an LSP result that may be `null`, a single `Location`, or `Location[]`.
-     * Also handles `LocationLink[]` via the `targetUri` / `targetRange` fields.
+     * For `LocationLink[]`, reveal the target selection when provided.
      */
     fun parseLocations(resultJson: String): List<Location> {
         val trimmed = resultJson.trim()
@@ -107,18 +107,34 @@ internal object LspJson {
     // ── LSP LocationLink support ──────────────────────────────────────────────
 
     private fun parseLinkAsLocation(json: String): Location? {
-        // LocationLink uses targetUri + targetRange instead of uri + range
         val uriField   = extractField(json, "targetUri")   ?: return null
         val uri        = unquote(uriField)
-        val rangeField = extractField(json, "targetRange") ?: return null
-        val startField = extractField(rangeField, "start") ?: return null
-        val endField   = extractField(rangeField, "end")   ?: return null
+        val target = parseLinkRange(uri, extractField(json, "targetRange") ?: return null) ?: return null
+        if (!target.isOrdered()) return null
+        val selectionField = extractField(json, "targetSelectionRange") ?: return target
+        val selection = parseLinkRange(uri, selectionField) ?: return null
+        return selection.takeIf { it.isOrdered() && it.isWithin(target) }
+    }
+
+    private fun parseLinkRange(uri: String, range: String): Location? {
+        val startField = extractField(range, "start") ?: return null
+        val endField   = extractField(range, "end")   ?: return null
         val startLine  = extractField(startField, "line")?.toIntOrNull()      ?: return null
         val startChar  = extractField(startField, "character")?.toIntOrNull() ?: return null
         val endLine    = extractField(endField, "line")?.toIntOrNull()        ?: return null
         val endChar    = extractField(endField, "character")?.toIntOrNull()   ?: return null
         return Location(uri, startLine, startChar, endLine, endChar)
     }
+
+    private fun Location.isOrdered(): Boolean = startLine >= 0 && startChar >= 0 && endLine >= 0 && endChar >= 0 &&
+        beforeOrEqual(startLine, startChar, endLine, endChar)
+
+    private fun Location.isWithin(target: Location): Boolean =
+        beforeOrEqual(target.startLine, target.startChar, startLine, startChar) &&
+            beforeOrEqual(endLine, endChar, target.endLine, target.endChar)
+
+    private fun beforeOrEqual(line: Int, character: Int, otherLine: Int, otherCharacter: Int): Boolean =
+        line < otherLine || line == otherLine && character <= otherCharacter
 
     // ── value extraction ──────────────────────────────────────────────────────
 

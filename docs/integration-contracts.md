@@ -248,6 +248,11 @@ It exposes no references or write authority.
 External LSP processes are internal proposal providers. They run under the
 bounded semantic process lifecycle with explicit environment and provenance,
 byte-counted framed request deadlines, and a source-only workspace overlay.
+For external definition `LocationLink` results, a present, ordered and
+contained `targetSelectionRange` is projected as the navigable range; invalid
+links are omitted. An absent selection retains the legacy `targetRange`
+fallback. These ranges remain server evidence, not independently verified
+source bindings.
 Standard `changes` and `documentChanges` responses pass strict schema and unsafe
 resource-option refusal, overlay-to-workspace URI remapping, and
 `ExternalWorkspaceEditNormalizer`. An accepted result is not apply authorization:

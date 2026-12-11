@@ -12,7 +12,10 @@ import org.refactorkit.core.ImmutableEditorOverlay
 import org.refactorkit.core.ImmutableEditorOverlayDocument
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourceFile
+import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourcePosition
+import org.refactorkit.core.SourceRange
+import org.refactorkit.core.SymbolResolution
 import org.refactorkit.core.Workspace
 import org.refactorkit.treesitter.ExternalHoverProjection
 import org.refactorkit.treesitter.ExternalCompletionProjection
@@ -55,7 +58,8 @@ class ExternalLspBidirectionalSteps {
     private var queuedSymbols: Future<ExternalSymbolProjection>? = null
     private var symbolCancellationPhase: String? = null
     private var queuedFailureCode: String? = null
-    private val source = "export const value = 7;\n"
+    private val source = "export const /* 😀 */ value = 7;\n"
+    private lateinit var definitionResult: SymbolResolution
 
     @Given("a source-only external language server session with a saved document")
     fun start() {
@@ -74,6 +78,39 @@ class ExternalLspBidirectionalSteps {
         provider.start(snapshot)
         assertTrue(provider.isRunning, provider.lastFailure.toString())
         providerPid = assertNotNull(provider.sessionProvenance).process.pid
+    }
+
+    @When("the server returns a definition link with {string}")
+    fun definitionLink(shape: String) {
+        val character = when (shape) {
+            "contained selection" -> 0
+            "missing selection" -> 1
+            "selection outside target" -> 2
+            "reversed selection" -> 3
+            else -> error("unknown link shape")
+        }
+        val position = SourcePosition(0, character)
+        definitionResult = requireNotNull(adapter).resolveSymbol(
+            SourceLocation(root.resolve("sample.ts"), SourceRange(position, position)),
+        )
+    }
+
+    @Then("the external definition result has {string}")
+    fun definitionLinkResult(outcome: String) {
+        assertEquals("value", source.substring(22, 27))
+        if (outcome != "no symbol") assertEquals(root.resolve("sample.ts"), assertNotNull(definitionResult.symbol).location.path)
+        when (outcome) {
+            "exact symbol selection" -> assertEquals(
+                SourceRange(SourcePosition(0, 22), SourcePosition(0, 27)),
+                assertNotNull(definitionResult.symbol).location.range,
+            )
+            "legacy target range" -> assertEquals(
+                SourceRange(SourcePosition(0, 0), SourcePosition(0, 32)),
+                assertNotNull(definitionResult.symbol).location.range,
+            )
+            "no symbol" -> assertEquals(null, definitionResult.symbol)
+            else -> error("unknown link result")
+        }
     }
 
     @When("the server sends an unsupported request with {string} before its response")
@@ -469,6 +506,22 @@ object ExternalLspServerRequestFixture {
                     if ("// wait:" in currentText) queueSignals = currentText.substringAfter("// wait:").trim().split('|')
                     if ("// SECOND" in currentText && queueSignals.size == 3) Files.writeString(Path.of(queueSignals[2]), "opened")
                 }
+                "textDocument/definition" -> {
+                    val params = frame.getValue("params").jsonObject
+                    val uri = params.getValue("textDocument").jsonObject.getValue("uri")
+                    val mode = params.getValue("position").jsonObject.getValue("character").jsonPrimitive.int
+                    val target = range(0, 32)
+                    val link = buildJsonObject {
+                        put("targetUri", uri)
+                        put("targetRange", target)
+                        when (mode) {
+                            0 -> put("targetSelectionRange", range(22, 27))
+                            2 -> put("targetSelectionRange", range(22, 40))
+                            3 -> put("targetSelectionRange", range(27, 22))
+                        }
+                    }
+                    send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", buildJsonArray { add(link) }) })
+                }
                 "textDocument/hover", "textDocument/completion", "textDocument/signatureHelp", "textDocument/documentSymbol" -> {
                     if (method == "textDocument/documentSymbol" && stalledSymbol != null) {
                         Files.writeString(requireNotNull(stalledSymbol), "started")
@@ -553,6 +606,11 @@ object ExternalLspServerRequestFixture {
                 "exit" -> return
             }
         }
+    }
+
+    private fun range(start: Int, end: Int) = buildJsonObject {
+        put("start", buildJsonObject { put("line", 0); put("character", start) })
+        put("end", buildJsonObject { put("line", 0); put("character", end) })
     }
 
     private fun send(frame: JsonObject) {
