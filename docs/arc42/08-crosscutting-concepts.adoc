@@ -1803,6 +1803,24 @@ opt-in remains pending. Replay scripts, BDD receipt and reports are retained
 under `.refactorkit/runs/strategic-realignment/` with the
 `daemon-parallel-*` and `qualify-daemon-parallel-*` names.
 
+`REQ-DAEMON-REQUEST-ISOLATION-001#cancellation-cannot-overtake-a-committed-lifecycle`
+qualifies an internal atomic arbitration primitive for future staged lifecycle
+operations. Cancellation accepted before the commit prevents the staged change;
+after the commit the scheduler refuses cancellation and preserves the successful
+response. Existing requests do not invoke the commit gate, and no lifecycle
+endpoint is made cancellable by this change. The two controlled scheduler cases
+failed on the preceding runtime and passed on Linux archive
+`6adfd6ddeb1050520bfc82db8c0f8f4a05439834ceb627ba25ac139e08cbf294`,
+alongside the existing error isolation, parallel read and Java signature Stories,
+200-file packaged checks and real TypeScript rename/WAL/rollback. This fixture
+proves arbitration, not a transactional TypeScript start or restart. The
+receipt and logs are under
+`.refactorkit/runs/strategic-realignment/daemon-lifecycle-gate-evidence/`.
+On the Linux host and JDK identified above, two alternating 101-query serial
+saved-index runs over one Java file measured warm median/p95 round trips of
+0.240/0.509 and 0.220/0.491 ms before, versus 0.215/0.523 and 0.231/0.531 ms
+after. These small stdio samples do not establish a general performance change.
+
 Current evidence includes structured diagnostics and command outputs. No dedicated logging, metrics, tracing, telemetry, or accepted performance-budget evidence was found beyond module-specific protocol behavior.
 
 Status: confirmed stable requirement; planned implementation/evidence.

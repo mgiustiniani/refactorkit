@@ -23,3 +23,14 @@ Feature: Daemon request failures preserve session liveness
     When two signature reads pin the confirmed Java capture
     Then the prepared reads bind each cursor with the same authority
     And a changed capture goes through serial admission
+
+  @REQ-DAEMON-REQUEST-ISOLATION-001#cancellation-cannot-overtake-a-committed-lifecycle
+  Scenario Outline: Cancellation cannot overtake a committed lifecycle
+    Given a daemon scheduler with a staged lifecycle operation
+    When cancellation arrives "<phase>" the lifecycle commit
+    Then cancellation and the lifecycle result agree on the committed state
+
+    Examples:
+      | phase  |
+      | before |
+      | after  |

@@ -101,7 +101,7 @@ internal class DaemonRequestScheduler(
 
     fun cancel(requestId: String): Boolean {
         val task = registrations[requestId] ?: return false
-        task.cancellation.cancel()
+        if (!task.cancellation.cancel()) return false
         if (queue.remove(task)) {
             registrations.remove(requestId, task)
             if (!isNotification(task.request)) publish(task.request, cancelledResponse(task.request))
@@ -234,10 +234,24 @@ internal class DaemonRequestScheduler(
             compareValuesBy(this, other, ScheduledRequest::group, ScheduledRequest::priority, ScheduledRequest::sequence)
     }
 
-    private class CancellationSource : SemanticCancellationToken {
-        private val cancelled = AtomicBoolean()
-        override fun isCancellationRequested(): Boolean = cancelled.get()
-        fun cancel() = cancelled.set(true)
+    private class CancellationSource : DaemonLifecycleCommitToken {
+        private val state = java.util.concurrent.atomic.AtomicInteger(ACTIVE)
+        override fun isCancellationRequested(): Boolean = state.get() == CANCELLED
+        override fun tryCommitLifecycle(): Boolean = state.compareAndSet(ACTIVE, COMMITTED)
+
+        fun cancel(): Boolean {
+            while (true) when (state.get()) {
+                CANCELLED -> return true
+                COMMITTED -> return false
+                else -> if (state.compareAndSet(ACTIVE, CANCELLED)) return true
+            }
+        }
+
+        companion object {
+            private const val ACTIVE = 0
+            private const val CANCELLED = 1
+            private const val COMMITTED = 2
+        }
     }
 
     private fun JsonObject.string(name: String): String? = (this[name] as? JsonPrimitive)?.content
