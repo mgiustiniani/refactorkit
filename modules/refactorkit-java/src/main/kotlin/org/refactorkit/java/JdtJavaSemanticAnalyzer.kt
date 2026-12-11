@@ -255,15 +255,24 @@ class JdtJavaSemanticAnalyzer {
         cancellation: SemanticCancellationToken,
         additionalClasspathEntries: List<Path>,
     ): JdtJavaSemanticAnalysisResult {
+        return analyzeWithBoundUnit(snapshot, cancellation, additionalClasspathEntries, null)
+    }
+
+    internal fun analyzeWithBoundUnit(
+        snapshot: ProjectSnapshot,
+        cancellation: SemanticCancellationToken,
+        additionalClasspathEntries: List<Path>,
+        observeUnit: ((SourceFile, CompilationUnit) -> Unit)?,
+    ): JdtJavaSemanticAnalysisResult {
         val configured = snapshot.semanticAnalysisAuthority
             ?: return try {
-                analyzeInternal(snapshot, cancellation, additionalClasspathEntries, emptyMap(), emptyMap())
+                analyzeInternal(snapshot, cancellation, additionalClasspathEntries, emptyMap(), emptyMap(), observeUnit)
             } catch (failure: JdtJpmsAnalysisException) {
                 throw JavaContextAuthorityException(failure.code, failure.message.orEmpty())
             }
         require(configured is JavaContextAuthority) { "Unsupported Java semantic analysis authority" }
         configured.requireCurrent()
-        return when (val resolution = analyzeAuthoritatively(snapshot, configured.platforms, cancellation, additionalClasspathEntries)) {
+        return when (val resolution = analyzeAuthoritatively(snapshot, configured.platforms, cancellation, additionalClasspathEntries, observeUnit)) {
             is JdtAuthoritativeJavaAnalysisResolution.Available -> resolution.analysis
             is JdtAuthoritativeJavaAnalysisResolution.Refused -> throw JavaContextAuthorityException(resolution.code, resolution.message)
         }
@@ -274,6 +283,16 @@ class JdtJavaSemanticAnalyzer {
         platformAuthorities: Map<Int, JavaReleasePlatformAuthority>,
         cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
         additionalClasspathEntries: List<Path> = emptyList(),
+    ): JdtAuthoritativeJavaAnalysisResolution {
+        return analyzeAuthoritatively(snapshot, platformAuthorities, cancellation, additionalClasspathEntries, null)
+    }
+
+    private fun analyzeAuthoritatively(
+        snapshot: ProjectSnapshot,
+        platformAuthorities: Map<Int, JavaReleasePlatformAuthority>,
+        cancellation: SemanticCancellationToken,
+        additionalClasspathEntries: List<Path>,
+        observeUnit: ((SourceFile, CompilationUnit) -> Unit)?,
     ): JdtAuthoritativeJavaAnalysisResolution {
         val requiredReleases = snapshot.files.filter { it.languageId == "java" }.map { file ->
             val compatibilityOwner = snapshot.modules
@@ -338,7 +357,7 @@ class JdtJavaSemanticAnalyzer {
             )
         }
         val result = try {
-            analyzeInternal(snapshot, cancellation, additionalClasspathEntries, rebound, projections)
+            analyzeInternal(snapshot, cancellation, additionalClasspathEntries, rebound, projections, observeUnit)
         } catch (failure: JavaContextAuthorityException) {
             return JdtAuthoritativeJavaAnalysisResolution.Refused(failure.code, failure.message.orEmpty())
         } catch (failure: JdtJpmsAnalysisException) {
@@ -364,6 +383,7 @@ class JdtJavaSemanticAnalyzer {
         additionalClasspathEntries: List<Path>,
         platformAuthorities: Map<Int, JavaReleasePlatformAuthority>,
         platformClasspaths: Map<Int, JavaReleasePlatformClasspath>,
+        observeUnit: ((SourceFile, CompilationUnit) -> Unit)?,
     ): JdtJavaSemanticAnalysisResult = JdtClasspathResourceScope().use { classpathResources ->
         val buildEnvironments = mutableMapOf<String, JavaBuildSourceSetContext>()
         val fileAnalyses = snapshot.files
@@ -438,7 +458,7 @@ class JdtJavaSemanticAnalyzer {
                     file, sourceRoots, classpathEntries, sourceLevel,
                     platformAuthorities[apiProfile], platformClasspaths[apiProfile], classpathResources, cancellation,
                     buildEnvironment?.jpms ?: JavaJpmsSourceSetContext.NOT_APPLICABLE,
-                    buildEnvironment?.compilerOptions.orEmpty(),
+                    buildEnvironment?.compilerOptions.orEmpty(), observeUnit,
                 )
             }
         if (cancellation.isCancellationRequested()) throw JdtJavaAnalysisCancelledException()
@@ -616,6 +636,7 @@ class JdtJavaSemanticAnalyzer {
         cancellation: SemanticCancellationToken,
         jpmsContext: JavaJpmsSourceSetContext = JavaJpmsSourceSetContext.NOT_APPLICABLE,
         compilerOptions: List<org.refactorkit.core.BuildCompilerOption> = emptyList(),
+        observeUnit: ((SourceFile, CompilationUnit) -> Unit)? = null,
     ): FileAnalysis {
         if (cancellation.isCancellationRequested()) throw JdtJavaAnalysisCancelledException()
         if (file.languageId != "java") return FileAnalysis(emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
@@ -631,6 +652,7 @@ class JdtJavaSemanticAnalyzer {
             compilerOptions = compilerOptions,
             cancellation = cancellation,
         )
+        observeUnit?.invoke(file, compilationUnit)
         val packageName = compilationUnit.`package`?.name?.fullyQualifiedName ?: JavaPackageUtil.extractPackage(file.content)
         val symbols = mutableListOf<JdtJavaSemanticSymbol>()
         val rawReferences = mutableListOf<RawReference>()

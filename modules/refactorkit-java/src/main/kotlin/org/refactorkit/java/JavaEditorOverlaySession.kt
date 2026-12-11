@@ -3,7 +3,7 @@ package org.refactorkit.java
 import org.refactorkit.core.*
 import java.nio.file.Path
 
-enum class JavaEditorQueryKind { HOVER, DEFINITION, REFERENCES, DOCUMENT_SYMBOLS, WORKSPACE_SYMBOLS, MUTATION_SELECTION, DIAGNOSTICS }
+enum class JavaEditorQueryKind { HOVER, DEFINITION, REFERENCES, DOCUMENT_SYMBOLS, WORKSPACE_SYMBOLS, MUTATION_SELECTION, DIAGNOSTICS, RENAME_TARGET_SELECTION }
 data class JavaEditorQueryRequest(val kind: JavaEditorQueryKind, val path: Path, val position: SourcePosition,
                                  val limit: Int, val includeDeclaration: Boolean = true, val query: String = "",
                                  val selectLocalVariable: Boolean = false)
@@ -161,6 +161,8 @@ class JavaEditorOverlaySession {
                             if (native == null) JdtJavaAnalysisCache.PROVIDER_ID else if (legacy == null) "java-sdk-compiler-diagnostics-v1" else "java-sdk-and-jdt-compiler-diagnostics-v1",
                             if (native == null) JdtJavaAnalysisCache.BACKEND else native.backend + if (legacy == null) "" else "+${JdtJavaAnalysisCache.BACKEND}")
                     }
+                    JavaEditorQueryKind.RENAME_TARGET_SELECTION ->
+                        selectRenameTarget(context, overlay, providerSnapshot, staged, request, cancellation)
                     JavaEditorQueryKind.MUTATION_SELECTION -> if (request.selectLocalVariable) {
                         val selection = JavaEditorLocalRename.select(staged, providerSnapshot.hash, context.view.contextHash, request.path, request.position)
                         JavaEditorQueryPayload.MutationSelection(JavaEditorMutationSelection.create(overlay, selection), context)
@@ -230,6 +232,36 @@ class JavaEditorOverlaySession {
                 "java.context.dirtyMutationUnsupported", "Java editor mutations require a qualified editor-mediated apply contract")
         }
     }
+    private fun selectRenameTarget(
+        context: JavaBoundContext, overlay: ImmutableEditorOverlay, provider: ProjectSnapshot,
+        staged: ProjectSnapshot, request: JavaEditorQueryRequest, cancellation: SemanticCancellationToken,
+    ): JavaEditorQueryPayload.MutationSelection {
+        var local: JavaMutationSelection? = null
+        var observed = false
+        val analysis = JdtJavaSemanticAnalyzer().analyzeWithBoundUnit(staged, cancellation, emptyList()) { file, unit ->
+            if (file.path != request.path) return@analyzeWithBoundUnit
+            if (JavaGeneratedSourcePolicy.reason(file) != null)
+                throw JavaContextAuthorityException("java.selection.generatedSource", "Generated declarations cannot be mutation targets")
+            observed = true
+            local = JavaEditorLocalRename.selectFromBoundUnit(
+                unit, file.content, provider.hash, context.view.contextHash, request.path, request.position,
+            )
+        }
+        if (!observed) throw JavaContextAuthorityException("java.selection.notBound", "The captured Java unit was not analyzed")
+        local?.let { return JavaEditorQueryPayload.MutationSelection(JavaEditorMutationSelection.create(overlay, it), context) }
+
+        val bound = JavaBoundContext.closedEditorContext(context, provider, analysis.copy(snapshotHash = provider.hash))
+        val selection = JavaMutationSelectionService.select(bound, request.path, request.position)
+        if (selection.symbolKind !in renameTargetKinds)
+            throw JavaContextAuthorityException("java.selection.operationIncompatible", "The selected symbol is outside editor rename scope")
+        return JavaEditorQueryPayload.MutationSelection(JavaEditorMutationSelection.create(overlay, selection), bound)
+    }
+
+    private val renameTargetKinds = setOf(
+        Symbol.Kind.CLASS, Symbol.Kind.INTERFACE, Symbol.Kind.ENUM, Symbol.Kind.RECORD, Symbol.Kind.ANNOTATION,
+        Symbol.Kind.METHOD, Symbol.Kind.FIELD, Symbol.Kind.RECORD_COMPONENT,
+    )
+
     private fun diagnosticsContextRefusal(context: JavaBoundContext, overlay: ImmutableEditorOverlay): JavaEditorQueryResult.Refused? {
         for (file in overlay.providerSnapshot.files.filter { it.languageId == "java" }) {
             val owner = context.snapshot.owningJavaBuildSourceRoots(file.path).singleOrNull()

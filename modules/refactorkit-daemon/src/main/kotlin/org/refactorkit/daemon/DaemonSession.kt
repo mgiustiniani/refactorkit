@@ -695,6 +695,7 @@ class DaemonSession(
         javaAdapter: JavaLanguageAdapter = adapter,
     ): JsonElement {
         val p = params ?: missing("params")
+        if ("javaEditorRenameTargetSelection" in p) validateUnifiedJavaRenameSelection(p)
         if (p.string("kind") == "entryPoints") return javaEntryPointQuery(p, cancellation)
         if (p.string("kind") in setOf("implementations", "typeHierarchy", "callHierarchy") && p.string("languageId") == "kotlin") {
             return mixedKotlinNavigation(p, cancellation)
@@ -1070,6 +1071,15 @@ class DaemonSession(
         } catch (failure: IllegalArgumentException) {
             throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, failure.message ?: "Invalid entry-point request")
         }
+    }
+
+    private fun validateUnifiedJavaRenameSelection(params: JsonObject) {
+        val option = (params["javaEditorRenameTargetSelection"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)
+        if (option?.booleanOrNull == null || "javaLocalVariableSelection" in params ||
+            params.string("languageId") != "java" || params.string("kind") != "mutationSelection" || "javaContext" !in params ||
+            (params["sourceAuthority"] as? JsonObject)?.string("kind") != "immutable-editor-overlay"
+        ) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS,
+            "javaEditorRenameTargetSelection requires a Java overlay mutationSelection with javaContext and no javaLocalVariableSelection")
     }
 
     private fun javaContextQuery(params: JsonObject, cancellation: SemanticCancellationToken): JsonElement {
@@ -1679,8 +1689,10 @@ class DaemonSession(
             (value as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.booleanOrNull
                 ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "javaLocalVariableSelection must be boolean")
         } ?: false
+        val selectionKind = if (params.string("javaEditorRenameTargetSelection") == "true")
+            org.refactorkit.java.JavaEditorQueryKind.RENAME_TARGET_SELECTION else queryKind
         return when (val result = javaEditorOverlaySession.query(javaContextRequest(params),
-            org.refactorkit.java.JavaEditorQueryRequest(queryKind, path, position, limit, includeDeclaration, query, selectLocalVariable),
+            org.refactorkit.java.JavaEditorQueryRequest(selectionKind, path, position, limit, includeDeclaration, query, selectLocalVariable),
             { scanWorkspace(root) }, { saved ->
                 val captured = intelligenceOverlayDocuments(params.getValue("sourceAuthority").jsonObject)
                 val paths = captured.mapTo(mutableSetOf()) { it.path }
@@ -7732,6 +7744,7 @@ class DaemonSession(
                     "immutableEditorOverlayHover" to true,
                     "javaSavedSnapshotHover" to true,
                     "javaImmutableEditorOverlayDiagnostics" to true,
+                    "javaUnifiedEditorRenameSelection" to true,
                     "javaEntryPointsClassicDeclared" to true,
                     "javaEntryPointsEnclosingType" to true,
                     "javaEntryPointsBoundedFrame" to true,

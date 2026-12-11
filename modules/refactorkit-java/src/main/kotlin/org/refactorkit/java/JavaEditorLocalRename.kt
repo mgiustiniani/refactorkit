@@ -1,7 +1,9 @@
 package org.refactorkit.java
 
+import org.eclipse.jdt.core.compiler.IProblem
 import org.eclipse.jdt.core.dom.ASTVisitor
 import org.eclipse.jdt.core.dom.Block
+import org.eclipse.jdt.core.dom.CompilationUnit
 import org.eclipse.jdt.core.dom.IVariableBinding
 import org.eclipse.jdt.core.dom.MethodDeclaration
 import org.eclipse.jdt.core.dom.SimpleName
@@ -35,6 +37,34 @@ internal object JavaEditorLocalRename {
             ?: refuse("selectionUnavailable", "The cursor is outside the captured Java document")
         val local = bindingAt(snapshot, path, offset)
             ?: refuse("selectionUnavailable", "The cursor must select an ordinary compiler-bound local variable")
+        return selection(content, providerHash, contextHash, path, point, local)
+    }
+
+    /** Returns null for type and member candidates, leaving their existing selector authoritative. */
+    fun selectFromBoundUnit(
+        unit: CompilationUnit, content: String, providerHash: String, contextHash: String, path: Path, point: SourcePosition,
+    ): JavaMutationSelection? {
+        val offset = runCatching { TextEdits.offsetOf(content, point) }.getOrNull()
+            ?: throw JavaContextAuthorityException("java.selection.notBound", "The cursor is outside the editor capture")
+        // JDT can expose a best-effort binding for an ambiguous invocation.
+        if (unit.problems.any { it.id in ambiguousBindings && offset in it.sourceStart..it.sourceEnd })
+            throw JavaContextAuthorityException("java.selection.ambiguous", "JDT reports an ambiguous binding at the cursor")
+        val names = namesIn(unit)
+        val candidates = names.filter { offset in it.startPosition until it.startPosition + it.length }
+        if (candidates.size > 1)
+            throw JavaContextAuthorityException("java.selection.ambiguous", "The editor cursor selects multiple Java names")
+        val binding = candidates.singleOrNull()?.resolveBinding()
+        if (binding == null || binding.isRecovered)
+            throw JavaContextAuthorityException("java.selection.notBound", "The cursor does not select an exact Java binding")
+        if (binding !is IVariableBinding || binding.isField || binding.isRecordComponent) return null
+        val local = bindingAt(unit, names, candidates.single())
+            ?: throw JavaContextAuthorityException("java.selection.operationIncompatible", "The selected variable is outside ordinary local rename scope")
+        return selection(content, providerHash, contextHash, path, point, local)
+    }
+
+    private fun selection(
+        content: String, providerHash: String, contextHash: String, path: Path, point: SourcePosition, local: LocalBinding,
+    ): JavaMutationSelection {
         val declaration = SourceLocation(path, TextEdits.rangeForOffset(content, local.declaration, local.name.length))
         val digest = editorPlanSha256(content)
         val provenance = editorPlanSha256(listOf(contextHash, providerHash, local.key, local.occurrences).joinToString("\u0000"))
@@ -74,20 +104,31 @@ internal object JavaEditorLocalRename {
 
     private fun bindingAt(snapshot: ProjectSnapshot, path: Path, offset: Int): LocalBinding? {
         val result = JdtJavaSemanticAnalyzer().withBoundCompilationUnit(snapshot, path) { unit, _ ->
-            if (unit.problems.any { it.isError }) return@withBoundCompilationUnit null
-            val names = mutableListOf<SimpleName>()
-            unit.accept(object : ASTVisitor() {
-                override fun visit(node: SimpleName): Boolean { names += node; return true }
-            })
+            val names = namesIn(unit)
             val selected = names.singleOrNull { offset in it.startPosition until it.startPosition + it.length }
-            val key = selected?.localKey() ?: return@withBoundCompilationUnit null
-            val matches = names.filter { it.localKey() == key }
-            val declaration = matches.singleOrNull { it.isOrdinaryLocalDeclaration() } ?: return@withBoundCompilationUnit null
-            if (matches.any { it.identifier != declaration.identifier || it.length != declaration.identifier.length })
-                return@withBoundCompilationUnit null
-            LocalBinding(key, declaration.identifier, declaration.startPosition, matches.map { it.startPosition }.sorted())
+            selected?.let { bindingAt(unit, names, it) }
         }
         return (result as? JdtBoundCompilationUnitResolution.Available)?.value
+    }
+
+    private fun namesIn(unit: CompilationUnit): List<SimpleName> {
+        val names = mutableListOf<SimpleName>()
+        unit.accept(object : ASTVisitor() {
+            override fun visit(node: SimpleName): Boolean {
+                names += node
+                return true
+            }
+        })
+        return names
+    }
+
+    private fun bindingAt(unit: CompilationUnit, names: List<SimpleName>, selected: SimpleName): LocalBinding? {
+        if (unit.problems.any { it.isError }) return null
+        val key = selected.localKey() ?: return null
+        val matches = names.filter { it.localKey() == key }
+        val declaration = matches.singleOrNull { it.isOrdinaryLocalDeclaration() } ?: return null
+        if (matches.any { it.identifier != declaration.identifier || it.length != declaration.identifier.length }) return null
+        return LocalBinding(key, declaration.identifier, declaration.startPosition, matches.map { it.startPosition }.sorted())
     }
 
     private fun SimpleName.localKey(): String? {
@@ -110,6 +151,14 @@ internal object JavaEditorLocalRename {
 
     private fun refuse(code: String, message: String): Nothing =
         throw JavaContextAuthorityException("java.renameLocalVariable.$code", message)
+
+    private val ambiguousBindings = setOf(
+        IProblem.AmbiguousType, IProblem.AmbiguousField, IProblem.AmbiguousMethod, IProblem.AmbiguousConstructor,
+        IProblem.SuperclassAmbiguous, IProblem.InterfaceAmbiguous, IProblem.FieldTypeAmbiguous,
+        IProblem.ArgumentTypeAmbiguous, IProblem.ExceptionTypeAmbiguous, IProblem.ReturnTypeAmbiguous,
+        IProblem.ImportAmbiguous, IProblem.JavadocAmbiguousType, IProblem.JavadocAmbiguousField,
+        IProblem.JavadocAmbiguousConstructor, IProblem.JavadocAmbiguousMethod, IProblem.JavadocAmbiguousMethodReference,
+    )
 
     private data class LocalBinding(val key: String, val name: String, val declaration: Int, val occurrences: List<Int>)
 }

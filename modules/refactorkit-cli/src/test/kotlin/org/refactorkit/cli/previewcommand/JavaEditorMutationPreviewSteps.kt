@@ -153,6 +153,64 @@ class JavaEditorMutationPreviewSteps {
         completeEditorTransaction(assertNotNull(result), event)
     }
 
+    private lateinit var unifiedPosition: SourcePosition
+    private lateinit var unifiedPath: String
+    private lateinit var unifiedSelection: JsonObject
+
+    @When("the unified dirty Java rename selector reads the {string}")
+    fun unifiedRenameSelection(cursor: String) {
+        val locals = """
+            class Locals {
+                int draftLocal = 8;
+                int value(int parameter) { /* 😀 */ int draftLocal = 3; return draftLocal + this.draftLocal + parameter; }
+            }
+        """.trimIndent()
+        dirty = dirty + (runner to (dirty.getValue(runner) + locals + "\n").replace("\n", "\r\n"))
+        unifiedPath = if (cursor in setOf("method invocation", "class use")) caller else runner
+        val content = dirty.getValue(unifiedPath)
+        val tokenOffset = when (cursor) {
+            "local declaration" -> content.indexOf("draftLocal = 3")
+            "local read" -> content.indexOf("return draftLocal") + "return ".length
+            "qualified field" -> content.indexOf("this.draftLocal") + "this.".length
+            "method invocation" -> content.indexOf("runner.call") + "runner.".length
+            "class use" -> content.indexOf("Runner runner")
+            "ordinary parameter" -> content.indexOf("int parameter") + "int ".length
+            else -> error(cursor)
+        }
+        check(tokenOffset >= 0)
+        unifiedPosition = TextEdits.rangeForOffset(content, tokenOffset + 1, 1).start
+        unifiedSelection = queryRenameSelection("javaEditorRenameTargetSelection")
+    }
+
+    @Then("the unified selection reports {string} against the existing selector")
+    fun checkUnifiedRenameSelection(expected: String) {
+        if (expected == "unsupported") {
+            assertEquals("refused", unifiedSelection.getValue("status").jsonPrimitive.content)
+            assertTrue(unifiedSelection.toString().contains("java.selection.operationIncompatible"), unifiedSelection.toString())
+            return
+        }
+        assertEquals("ready", unifiedSelection.getValue("status").jsonPrimitive.content, unifiedSelection.toString())
+        val receipt = unifiedSelection.getValue("selection").jsonObject
+        assertEquals(expected, receipt.getValue("selection").jsonObject.getValue("symbolKind").jsonPrimitive.content)
+        val old = queryRenameSelection("javaLocalVariableSelection".takeIf { expected == "variable" })
+        assertEquals(old.getValue("selection"), receipt)
+    }
+
+    private fun queryRenameSelection(optIn: String?): JsonObject = rpc("intelligence.query", buildJsonObject {
+        put("requestId", "java-unified-rename-selection")
+        put("kind", "mutationSelection")
+        put("languageId", "java")
+        put("path", unifiedPath)
+        put("expectedSnapshotHash", hash)
+        put("javaContext", context)
+        put("sourceAuthority", sourceAuthority(30))
+        put("position", buildJsonObject {
+            put("line", unifiedPosition.line)
+            put("character", unifiedPosition.character)
+        })
+        optIn?.let { put(it, true) }
+    })
+
     @When("the editor renames the dirty local from {string} after {string}")
     fun localRename(anchor: String, event: String) {
         val content = dirty.getValue(runner) + """

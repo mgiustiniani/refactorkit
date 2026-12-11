@@ -66,6 +66,22 @@ Feature: Dirty Java mutation preview with versioned editor edits
       | use         | advanced buffer    | java.editor.planStale              |
       | declaration | name capture       | java.renameLocalVariable.capture   |
 
+  @REQ-JAVA-EDITOR-PREVIEW-001#unified-dirty-java-rename-selection-preserves-per-target-authority
+  Scenario Outline: Unified dirty Java rename selection preserves per-target authority
+    Given closed dirty Java mutation buffers with explicit SDK authority
+    When the unified dirty Java rename selector reads the "<cursor>"
+    Then the unified selection reports "<outcome>" against the existing selector
+    And editor preview preserves saved source bytes and refuses ordinary managed apply
+
+    Examples:
+      | cursor             | outcome     |
+      | local declaration  | variable    |
+      | local read         | variable    |
+      | qualified field    | field       |
+      | method invocation  | method      |
+      | class use          | class       |
+      | ordinary parameter | unsupported |
+
   Scenario Outline: Editor owned transactions confirm exact edits and undo or refuse stale authority
     Given closed dirty Java mutation buffers with explicit SDK authority
     When the editor prepares "<operation>" and confirms its own edits after "<event>"
