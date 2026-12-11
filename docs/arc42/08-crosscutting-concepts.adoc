@@ -1134,6 +1134,23 @@ are under `.refactorkit/runs/strategic-realignment/lexical-index-evidence/`.
 The discovery addition is wire additive. This internal read-dispatch slice
 has no GUI behavior and makes no performance claim.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#daemon-refresh-retains-lexical-index-authority-across-saved-changes`
+routes the daemon's Java declaration contribution at project open and saved
+workspace refresh through the same registry `snapshotSymbols` capability.
+The existing provider identity, lexical evidence, truncation policy and
+workspace-index generation remain authoritative.
+
+Linux archive `f57827754b04055f0bdace3bb0b75cd688630895e7eaac22dd763f69dd61d2e7`
+passed the Story and verified all 200 runtime files. A packaged comparison
+matched project open, index status, saved refresh and stale-snapshot refusal
+against the previous archive. A managed rename replay exercised concurrent
+saved-index reads, Apply and Rollback barriers, rejected old snapshots and
+restored original bytes. The 26 Java/TypeScript/JavaScript daemon/MCP query
+checks matched. Evidence is under
+`.refactorkit/runs/strategic-realignment/daemon-index-registry-evidence/`.
+The contribution and wire formats are unchanged. GUI qualification is N/A for
+this internal dispatch change.
+
 Status: implementation-informed baseline; API `1.0` freeze planned.
 
 == Versioned Java CLI Command Catalogues

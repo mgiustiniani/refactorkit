@@ -45,16 +45,16 @@ Schema-aware query analysis belongs in RefactorKit, including SQL/JPQL and futur
 |The inventory omitted `kotlin.dependencySource`, `kotlin.changeSignatureParameters` and `kotlin.entryPoints`, and differed from the advertised order around `kotlin.script.query`. The current inventory matches the running daemon. This changes neither the wire nor the methods' qualification scope.
 
 |Dirty Java local rename
-|Confirmed scope gap; editor transaction foundation already implemented
-|`JavaMutationSelectionService` admits class, method, field and record component rename targets. A local variable does not pass that gate. Existing editor preview, prepare/confirm, guarded undo and recovery remain reusable. IDE request `REQ-IDE-REFACTORKIT-JAVA-REFACTORING-001` requires a separate Maven/Gradle qualification of a dirty local before migration.
+|Confirmed baseline gap; bounded local selection implemented and qualified
+|At the audit baseline the selector admitted class, method, field and record component targets, while locals were refused. The current immutable-overlay selector supports bounded local rename with guarded editor Apply/Undo. The provider and IDE X11 Maven/Gradle qualification, cold annotation-processing limitation and current Wayland boundary are recorded in link:appendix-requirements.adoc#JavaEditorLocalRename[the local-rename requirement].
 
 |Direct IDE language-server access
 |Accepted transition
 |Existing versioned provider and editor-buffer paths remain authoritative for their qualified cells until equivalent RefactorKit scopes pass consumer acceptance.
 
 |One daemon dispatch worker
-|Confirmed design; performance impact unverified
-|`DaemonRequestScheduler` has a single worker, priority groups, FIFO barriers and cooperative cancellation. Interactive requests can wait behind a running analysis. Workload latency and memory require measurement.
+|Confirmed baseline; bounded opt-in read concurrency implemented
+|At the audit baseline one worker serialized dispatch. The current scheduler also admits bounded parallel saved-index reads and previously confirmed Java Signature Help captures, with control and mutation barriers. The measured fixtures, supported authority and remaining IDE adoption are recorded in link:08-crosscutting-concepts.adoc#parallel-saved-index-reads[the concurrency concept] and link:appendix-requirements.adoc#JavaEditorSignatureHelp[the Signature Help requirement]. Other requests retain serialized dispatch.
 
 |Large, mixed-responsibility implementations
 |Confirmed review candidates

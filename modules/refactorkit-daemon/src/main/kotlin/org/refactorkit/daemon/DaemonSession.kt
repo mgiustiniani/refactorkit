@@ -531,8 +531,8 @@ class DaemonSession(
     }
 
     private fun openWorkspaceIndex(snap: ProjectSnapshot): WorkspaceIndex {
+        val discovered = checkNotNull(JvmLanguageAdapters.registry(adapter, kotlinAdapter).snapshotIndex("java", snap)).symbols
         workspaceIndex.open(snap)
-        val discovered = adapter.buildSymbols(snap).symbols
         val limit = ProtocolLimits.MAX_WORKSPACE_INDEX_PROVIDER_SYMBOLS
         return workspaceIndex.contribute(WorkspaceSymbolContribution(
             providerId = "java-source-declarations-v1",
@@ -620,7 +620,7 @@ class DaemonSession(
         }
         var refreshed = reconciliation.index
         if ("java-source-declarations-v1" in reconciliation.invalidatedProviders) {
-            val symbols = adapter.buildSymbols(next).symbols
+            val symbols = checkNotNull(JvmLanguageAdapters.registry(adapter, kotlinAdapter).snapshotIndex("java", next)).symbols
             val limit = ProtocolLimits.MAX_WORKSPACE_INDEX_PROVIDER_SYMBOLS
             refreshed = workspaceIndex.contribute(WorkspaceSymbolContribution(
                 providerId = "java-source-declarations-v1",

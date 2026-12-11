@@ -22,3 +22,9 @@ Feature: Saved snapshot symbol queries preserve language authority
     Given a registered Java adapter with a saved lexical symbol index
     When a consumer requests the lexical index through the language registry
     Then the returned index preserves Java declarations and refuses unqualified capabilities
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  Scenario: Daemon refresh retains lexical index authority across saved changes
+    Given a saved Java declaration is indexed by the daemon
+    When the saved declaration changes and the workspace is refreshed
+    Then the index replaces its declaration and rejects the previous snapshot
