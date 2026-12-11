@@ -34,7 +34,13 @@ class JavaEditorOverlaySession {
     private data class Observation(val version: Long, val hash: String)
     private val observed = LinkedHashMap<Path, Observation>()
     private var root: Path? = null
-    fun clear() { observed.clear(); root = null }
+    private var signatureBase: JavaSavedContextAnalysis? = null
+
+    fun clear() {
+        observed.clear()
+        root = null
+        signatureBase = null
+    }
 
     /** Application callback stays inside staging of this exact closed overlay and shared version history. */
     fun <T> read(contextRequest: JavaProjectContextRequest, path: Path, expectedOverlayHash: String,
@@ -102,9 +108,13 @@ class JavaEditorOverlaySession {
               attestReferences: ((JavaBoundContext, ImmutableEditorOverlay, SourceLocation) -> Unit)? = null,
               requiresDefinitionAttestation: (() -> Boolean)? = null,
     ): JavaEditorQueryResult {
-        val acquired = JavaBoundContext.acquire(contextRequest, scan, cancellation)
-        if (acquired is JavaBoundContextResolution.Refused) return refused(acquired.code, acquired.message)
-        val context = (acquired as JavaBoundContextResolution.Available).context
+        val signatureHelp = request.kind == JavaEditorQueryKind.SIGNATURE_HELP
+        val available = JavaBoundContext.acquire(contextRequest, scan, cancellation, signatureBase.takeIf { signatureHelp })
+        if (available is JavaBoundContextResolution.Refused) {
+            if (signatureHelp) signatureBase = null
+            return refused(available.code, available.message)
+        }
+        val context = (available as JavaBoundContextResolution.Available).context
         val overlay = overlayFactory(context.snapshot)
         if (overlay.document(request.path) == null) return refused("java.overlay.selectionMissing", "Query path must be present in the closed overlay")
         checkOverlay?.invoke(overlay)?.let { return it }
@@ -120,6 +130,7 @@ class JavaEditorOverlaySession {
             } == true }) return refused("java.overlay.versionStale", "Editor document version or content identity is obsolete")
         if ((observed.keys + current.keys).size > 5_000) return refused("java.overlay.limitExceeded", "Editor version history exceeds the bounded project limit")
         observed.putAll(current)
+        if (signatureHelp) signatureBase = retainedSignatureBase(context)
         return try {
             val providerSnapshot = AuthoritativeDiagnosticsEvaluation(overlay.providerSnapshot, emptyList()).snapshot
                 .copy(semanticAnalysisAuthority = context.authority)
@@ -236,6 +247,13 @@ class JavaEditorOverlaySession {
                 "java.context.dirtyMutationUnsupported", "Java editor mutations require a qualified editor-mediated apply contract")
         }
     }
+    private fun retainedSignatureBase(context: JavaBoundContext): JavaSavedContextAnalysis? {
+        val sources = context.snapshot.files.filter { it.languageId == "java" }
+        if (sources.size > 1_000 || sources.sumOf { it.content.length.toLong() } > 8_388_608) return null
+        val view = context.view
+        return JavaSavedContextAnalysis(view.contextHash, context.contextSchemaVersion, requireNotNull(view.analysis))
+    }
+
     private fun selectRenameTarget(
         context: JavaBoundContext, overlay: ImmutableEditorOverlay, provider: ProjectSnapshot,
         staged: ProjectSnapshot, request: JavaEditorQueryRequest, cancellation: SemanticCancellationToken,

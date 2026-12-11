@@ -17,7 +17,8 @@ import org.junit.platform.suite.api.Suite
 @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "org.refactorkit.cli.previewcommand")
 @ConfigurationParameter(
     key = FILTER_TAGS_PROPERTY_NAME,
-    value = "@REQ-JAVA-EDITOR-OVERLAY-001#signature-help-selects-the-compiler-proven-java-call or " +
+    value = "@REQ-JAVA-EDITOR-OVERLAY-001#signature-help-revalidates-saved-authority-across-editor-reads or " +
+        "@REQ-JAVA-EDITOR-OVERLAY-001#signature-help-selects-the-compiler-proven-java-call or " +
         "@REQ-JAVA-EDITOR-PREVIEW-001#unified-dirty-java-rename-selection-preserves-per-target-authority or " +
         "@REQ-JAVA-EDITOR-PREVIEW-001#dirty-java-local-rename-preserves-binding-and-editor-ownership or " +
         "@REQ-JAVA-EDITOR-PREVIEW-001#dirty-cursors-select-exact-bindings-with-current-overlay-version-authority or " +

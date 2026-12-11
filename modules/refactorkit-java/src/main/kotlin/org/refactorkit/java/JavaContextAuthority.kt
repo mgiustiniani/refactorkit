@@ -343,7 +343,12 @@ class JavaBoundContext private constructor(
 
         fun acquire(request: JavaProjectContextRequest, scan: () -> ProjectSnapshot,
                     cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE): JavaBoundContextResolution =
-            when (val resolution = JavaEffectiveProjectContextProvider().read(request, scan, cancellation)) {
+            acquire(request, scan, cancellation, null)
+
+        internal fun acquire(request: JavaProjectContextRequest, scan: () -> ProjectSnapshot,
+                             cancellation: SemanticCancellationToken,
+                             previous: JavaSavedContextAnalysis?): JavaBoundContextResolution =
+            when (val resolution = JavaEffectiveProjectContextProvider().read(request, scan, cancellation, previous)) {
                 is JavaProjectContextResolution.Refused -> JavaBoundContextResolution.Refused(resolution.code, resolution.message)
                 is JavaProjectContextResolution.Available -> if (resolution.view.effective && resolution.view.sdk.isNotEmpty()) {
                     JavaBoundContextResolution.Available(JavaBoundContext(resolution.view, request.contextSchemaVersion))

@@ -31,3 +31,16 @@ Feature: SDK-bound immutable Java editor queries
       | incomplete  | java.signatureHelp.bindingUnavailable  | none   |
       | ambiguous   | java.signatureHelp.bindingUnavailable  | none   |
       | stale       | java.overlay.versionStale              | none   |
+
+  @REQ-JAVA-EDITOR-OVERLAY-001#signature-help-revalidates-saved-authority-across-editor-reads
+  Scenario Outline: Signature help revalidates saved authority across editor reads
+    Given saved Java sources and an explicit SDK context with two unsaved editor documents
+    When Java signature help repeats a proven call after "<change>"
+    Then the repeated Java signature query reports "<outcome>" with revalidated authority
+    And Java overlay analysis leaves saved sources and transaction state unchanged
+
+    Examples:
+      | change                  | outcome                         |
+      | no change               | same signature                  |
+      | a newer draft           | different overload              |
+      | a changed saved source  | java.context.snapshotStale      |

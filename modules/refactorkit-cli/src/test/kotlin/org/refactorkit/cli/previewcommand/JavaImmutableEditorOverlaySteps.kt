@@ -16,6 +16,7 @@ class JavaImmutableEditorOverlaySteps {
     private lateinit var baseline: Map<String, String>
     private lateinit var response: JsonObject
     private lateinit var queryKind: String
+    private lateinit var firstSignature: JsonObject
     private val runnerPath = "src/main/java/pkg/Runner.java"
     private val consumerPath = "src/main/java/pkg/Consumer.java"
     private val childPath = "src/main/java/pkg/Child.java"
@@ -72,6 +73,10 @@ class JavaImmutableEditorOverlaySteps {
     }
     @When("Java signature help reads the {string} in the immutable overlay")
     fun readSignature(call: String) {
+        response = signatureQuery(call, 41)
+    }
+
+    private fun signatureQuery(call: String, version: Long): JsonObject {
         val runner = """
             package pkg;
             public class Runner {
@@ -93,7 +98,7 @@ class JavaImmutableEditorOverlaySteps {
         val column = if (call in setOf("first", "stale")) line.indexOf("score(") + "score(".length
             else line.indexOf(',', line.indexOf("score(")) + 1
         if (call == "stale") query("hover", 42, dirtyRunner)
-        response = session!!.dispatch("intelligence.query", buildJsonObject {
+        return session!!.dispatch("intelligence.query", buildJsonObject {
             put("requestId", "java-signature")
             put("kind", "signatureHelp")
             put("languageId", "java")
@@ -105,7 +110,7 @@ class JavaImmutableEditorOverlaySteps {
                 put("kind", "immutable-editor-overlay")
                 put("documents", buildJsonArray {
                     mapOf(runnerPath to runner, consumerPath to consumer).forEach { (path, content) ->
-                        add(buildJsonObject { put("path", path); put("version", 41); put("content", content) })
+                        add(buildJsonObject { put("path", path); put("version", version); put("content", content) })
                     }
                 })
             })
@@ -136,6 +141,48 @@ class JavaImmutableEditorOverlaySteps {
         assertEquals(setOf(runnerPath, consumerPath), documents.map { it.jsonObject.getValue("path").jsonPrimitive.content }.toSet())
         assertTrue(documents.all { it.jsonObject.getValue("version").jsonPrimitive.int == 41 })
         assertFalse(Files.exists(root.resolve("target")))
+    }
+
+    @When("Java signature help repeats a proven call after {string}")
+    fun repeatSignature(change: String) {
+        firstSignature = signatureQuery("second", 41)
+        assertEquals("ready", firstSignature.getValue("status").jsonPrimitive.content, firstSignature.toString())
+        response = when (change) {
+            "no change" -> signatureQuery("second", 41)
+            "a newer draft" -> signatureQuery("overload", 42)
+            "a changed saved source" -> {
+                val path = root.resolve(childPath)
+                val timestamp = Files.getLastModifiedTime(path)
+                val original = baseline.getValue(childPath)
+                write(childPath, original.replace("class Child", "class Other"))
+                Files.setLastModifiedTime(path, timestamp)
+                try {
+                    signatureQuery("second", 41)
+                } finally {
+                    write(childPath, original)
+                    Files.setLastModifiedTime(path, timestamp)
+                }
+            }
+            else -> error(change)
+        }
+    }
+
+    @Then("the repeated Java signature query reports {string} with revalidated authority")
+    fun repeatedSignatureOutcome(outcome: String) {
+        when (outcome) {
+            "same signature" -> assertEquals(firstSignature, response)
+            "different overload" -> {
+                assertEquals("ready", response.getValue("status").jsonPrimitive.content, response.toString())
+                assertEquals(firstSignature["contextHash"], response["contextHash"])
+                assertEquals(firstSignature["snapshotHash"], response["snapshotHash"])
+                assertNotEquals(firstSignature["providerSnapshotHash"], response["providerSnapshotHash"])
+                val signature = response.getValue("signatures").jsonArray.single().jsonObject
+                assertEquals("int score(String text, int count)", signature.getValue("label").jsonPrimitive.content)
+                val documents = response.getValue("sourceAuthority").jsonObject.getValue("documents").jsonArray
+                assertTrue(documents.all { it.jsonObject.getValue("version").jsonPrimitive.int == 42 })
+            }
+            else -> signatureOutcome(outcome, "none")
+        }
     }
 
     @When("I query Java types and calls through the immutable editor overlay")

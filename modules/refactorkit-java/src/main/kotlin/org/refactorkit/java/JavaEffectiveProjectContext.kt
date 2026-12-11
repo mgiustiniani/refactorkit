@@ -595,6 +595,13 @@ data class JavaProjectContextView(
     val effective: Boolean get() = metadataAvailable && analysis != null
 }
 
+/** Detached saved-source analysis. A fresh acquisition must reproduce its complete authority. */
+internal class JavaSavedContextAnalysis(
+    val contextHash: String,
+    val schemaVersion: String,
+    val result: JdtAuthoritativeJavaAnalysisResolution.Available,
+)
+
 sealed interface JavaProjectContextResolution {
     data class Available(val view: JavaProjectContextView) : JavaProjectContextResolution
     data class Refused(val snapshotHash: String?, val code: String, val message: String) : JavaProjectContextResolution
@@ -606,8 +613,15 @@ class JavaEffectiveProjectContextProvider {
         request: JavaProjectContextRequest,
         scan: () -> ProjectSnapshot,
         cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
+    ): JavaProjectContextResolution = read(request, scan, cancellation, null)
+
+    internal fun read(
+        request: JavaProjectContextRequest,
+        scan: () -> ProjectSnapshot,
+        cancellation: SemanticCancellationToken,
+        previous: JavaSavedContextAnalysis?,
     ): JavaProjectContextResolution = try {
-        acquire(request, scan, cancellation)
+        acquire(request, scan, cancellation, previous)
     } catch (_: JdtJavaAnalysisCancelledException) {
         refused(null, "java.context.cancelled", "Project context acquisition was cancelled")
     } catch (_: Exception) {
@@ -618,6 +632,7 @@ class JavaEffectiveProjectContextProvider {
         request: JavaProjectContextRequest,
         scan: () -> ProjectSnapshot,
         cancellation: SemanticCancellationToken,
+        previous: JavaSavedContextAnalysis?,
     ): JavaProjectContextResolution {
         if (cancellation.isCancellationRequested()) return refused(null, "java.context.cancelled", "Project context acquisition was cancelled")
         val snapshot = scan()
@@ -816,7 +831,10 @@ class JavaEffectiveProjectContextProvider {
         }
         val analysisResolution = if (metadataOnlyReleases.isEmpty() && supportedBuildModels &&
             (semanticSourceSelectionRequested || jpmsAllowsOrdinaryAnalysis)) {
-            JdtJavaSemanticAnalyzer().analyzeAuthoritatively(snapshot, sdk.associateBy { it.release }, cancellation)
+            previous?.takeIf {
+                it.contextHash == hash && it.schemaVersion == request.contextSchemaVersion &&
+                    it.result.analysis.snapshotHash == snapshot.hash
+            }?.result ?: JdtJavaSemanticAnalyzer().analyzeAuthoritatively(snapshot, sdk.associateBy { it.release }, cancellation)
         } else null
         val analysis = analysisResolution as? JdtAuthoritativeJavaAnalysisResolution.Available
         if (analysisResolution is JdtAuthoritativeJavaAnalysisResolution.Refused) return refused(snapshot.hash,
