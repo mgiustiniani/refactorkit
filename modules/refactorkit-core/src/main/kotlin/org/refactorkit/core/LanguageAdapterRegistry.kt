@@ -1,6 +1,7 @@
 package org.refactorkit.core
 
 import java.nio.file.Path
+import java.util.Collections
 
 /** Language-neutral evidence vocabulary for adapter capability negotiation. */
 enum class SemanticEvidenceKind {
@@ -146,6 +147,25 @@ data class RegisteredLanguageAdapter(
     }
 }
 
+/** Detach declarations from caller-owned collections before they become authority. */
+private fun RegisteredLanguageAdapter.snapshotDeclaration(): RegisteredLanguageAdapter {
+    val capabilities = descriptor.capabilities.map { capability ->
+        if (capability.extensions == null && capability.diagnosticSnapshotModes == null) capability
+        else capability.copy(
+            extensions = capability.extensions?.let(::immutableSet),
+            diagnosticSnapshotModes = capability.diagnosticSnapshotModes?.let(::immutableSet),
+        )
+    }
+    val snapshot = descriptor.copy(
+        extensions = immutableSet(descriptor.extensions),
+        capabilities = Collections.unmodifiableList(capabilities),
+    )
+    return RegisteredLanguageAdapter(snapshot, adapter)
+}
+
+private fun <T> immutableSet(values: Set<T>): Set<T> =
+    Collections.unmodifiableSet(LinkedHashSet(values))
+
 /** Snapshot-scoped symbol queries implemented only by adapters that own these reads. */
 interface SnapshotSymbolQueries {
     fun searchSymbols(project: ProjectSnapshot, query: String): List<Symbol>
@@ -206,13 +226,14 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
 
     init {
         require(registrations.size <= MAX_ADAPTERS) { "language adapter registry exceeds bounded size" }
-        val languages = registrations.groupBy { it.descriptor.languageId }
+        val snapshot = registrations.map(RegisteredLanguageAdapter::snapshotDeclaration)
+        val languages = snapshot.groupBy { it.descriptor.languageId }
         require(languages.none { it.value.size > 1 }) { "language adapter IDs must be unique" }
-        val extensions = registrations.flatMap { registration ->
+        val extensions = snapshot.flatMap { registration ->
             registration.descriptor.extensions.map { it to registration }
         }.groupBy(Pair<String, RegisteredLanguageAdapter>::first)
         require(extensions.none { it.value.size > 1 }) { "language extension ownership must be unambiguous" }
-        byLanguage = registrations.associateBy { it.descriptor.languageId }.toSortedMap()
+        byLanguage = snapshot.associateBy { it.descriptor.languageId }.toSortedMap()
         byExtension = extensions.mapValues { it.value.single().second }.toSortedMap()
     }
 

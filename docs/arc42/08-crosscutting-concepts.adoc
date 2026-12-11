@@ -1313,6 +1313,33 @@ fields; it changes no interactive query path, and no performance improvement is
 claimed. Native GUI qualification is N/A for this library-only boundary; no
 new daemon or IDE capability is advertised.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#registry-freezes-adapter-capability-declarations`
+qualifies declaration ownership at registry construction. The registry detaches
+and exposes read-only copies of descriptor extensions, capability lists and
+the nested capability extension and diagnostic-mode sets. Later mutation of
+the caller's collections cannot grant authority or change discovery; a new
+registry is required for a changed declaration. The adapter instance and its
+lifecycle are unchanged. This does not claim safety against concurrent mutation
+while a registry is being constructed or against changes to the adapter itself.
+
+All six controlled RED cases changed the registry after construction; GREEN
+keeps the original descriptor and refuses managed mutation without invoking the
+provider or writing a journal. Linux archive
+`7e18d8b5df0fc8856ea6af8a52fc2dbd14881132408935ca1d059f9ebcf942f2`
+passed the Story and six existing registry Stories against its extracted core
+JAR, all 200-file comparisons, 26 daemon/MCP queries, CLI/LSP navigation and
+TypeScript managed rename/WAL/rollback. CLI, daemon, LSP and MCP capability
+responses matched the previous archive. Native GUI qualification is N/A for
+this internal ownership correction; no new protocol capability is advertised.
+
+On Linux x86-64, AMD Ryzen AI MAX+ 395 with 32 logical CPUs and GraalVM
+21.0.11+9.1, two alternating stdio runs issued one cold and 100 warm Java
+`symbol.search` requests over one source file. Warm median/p95 values were
+0.590/1.226 and 0.595/1.365 ms before, versus 0.584/1.298 and 0.766/1.580 ms
+after. The small fixture and two runs do not establish a general performance
+change or interactive budget. Receipt, RED/GREEN, packaged replays and timing
+are under `.refactorkit/runs/strategic-realignment/registry-declaration-snapshot-evidence/`.
+
 [[ExternalLspBidirectionalRequests]]
 `REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#server-requests-cannot-impersonate-a-pending-client-response`
 qualifies one external LSP transport boundary. Client and server request IDs

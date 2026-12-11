@@ -106,3 +106,19 @@ Feature: Saved snapshot symbol queries preserve language authority
       | already applied     |
       | stale proposal      |
       | provider refusal    |
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#registry-freezes-adapter-capability-declarations
+  Scenario Outline: Registry freezes adapter capability declarations
+    Given a registry is constructed from mutable adapter declarations
+    When the caller mutates "<declaration>" after construction
+    Then the registry retains its admitted capability and routing authority
+
+    Examples:
+      | declaration               |
+      | input capabilities        |
+      | exposed capabilities      |
+      | input extensions          |
+      | exposed extensions        |
+      | capability extensions     |
+      | diagnostic snapshot modes |

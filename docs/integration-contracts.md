@@ -209,6 +209,11 @@ preview with the requested operation and snapshot hash. A mismatch returns
 `language.planIdentityMismatch`, an empty edit and `managedWriteEligible=false`;
 existing provider refusals are preserved. This library check does not bind a
 workspace root or replace the managed transaction's authority checks.
+Each registry captures detached, read-only copies of adapter extensions,
+capability lists and their nested extension and diagnostic-mode sets at
+construction. Later changes to the caller's collections cannot alter that
+registry's routing or mutation authority. Register a new registry to change
+declarations; the adapter instance and its own lifecycle remain unchanged.
 `RefactoringEvidence` additively
 includes `LANGUAGE_SERVER` and `NATIVE_AST`; integrations must tolerate unknown
 future enum values under the pre-1.0 compatibility policy. Capability schema v1
