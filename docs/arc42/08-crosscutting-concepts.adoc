@@ -1043,8 +1043,28 @@ LSP. The migrated-surface replay preserved source files and had no mutation
 journal. Reports and replay inputs are retained under
 `.refactorkit/runs/strategic-realignment/snapshot-symbol-evidence/`.
 The slice changes internal dispatch, with no wire, GUI, or IDE routing change.
-CLI rich Java lookup and LSP positional navigation remain separate authority
-paths. This slice makes no latency claim.
+
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#cli-and-lsp-navigate-their-own-java-snapshot-authority`
+extends registry dispatch to Java CLI references by signed ID and LSP definition
+and references by cursor. The registry selects the same Java adapter for the
+CLI's saved snapshot and the LSP session's snapshot with open documents.
+Cursor resolution uses the snapshot explicitly. CLI definition retains its rich
+Java lookup result for the distinction between incomplete analysis and an absent
+symbol. Dedicated C navigation retains its compiler route.
+
+Linux archive `4b773b049a436eaf61041a6505f3de9ac43d876bf08f808eba8c52377035769d`
+matched the prior package in CLI and LSP replay with JDK 21. All 200 runtime
+files were verified. LSP located the same declaration and the exact caller
+range in the saved CRLF file, in the dirty draft after an emoji, and after
+closing the draft. Empty cursor queries returned null and the workspace bytes
+were preserved. CLI reported the saved caller throughout. The source-built
+Story and the packaged annotated-member navigation Story passed. The latter
+exercised the typed incomplete-analysis result on a workspace with a missing
+Java type. The daemon and MCP replay reproduced all 26 Java, TypeScript and
+JavaScript checks. Evidence is
+under `.refactorkit/runs/strategic-realignment/position-symbol-evidence/`.
+The integration effect is internal dispatch across the existing read contracts.
+Native GUI and IDE migration do not apply to this slice.
 
 Status: implementation-informed baseline; API `1.0` freeze planned.
 

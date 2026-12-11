@@ -121,6 +121,7 @@ import kotlin.math.max
 class LspSession {
     private val adapter = JavaLanguageAdapter()
     private val kotlinAdapter = KotlinLanguageAdapter()
+    private val languageAdapters = JvmLanguageAdapters.registry(adapter, kotlinAdapter)
     private val moveClassDispatcher = JavaMoveClassOperationDispatcher(adapter)
     private val scanner = JavaProjectScanner()
     private val structuralAdapter = TreeSitterAdapter()
@@ -427,7 +428,8 @@ class LspSession {
         val snap = snapshot ?: return JsonNull
         val file = snap.files.find { snap.workspace.root.resolve(it.path).toUri().toString() == fileUri }
             ?: return JsonNull
-        val symbol = adapter.resolveSymbol(snap, pointLocation(file.path, line, char)).symbol ?: return JsonNull
+        val queries = checkNotNull(languageAdapters.positionQueries("java"))
+        val symbol = queries.resolveSymbol(snap, pointLocation(file.path, line, char)).symbol ?: return JsonNull
         val absPath = snap.workspace.root.resolve(symbol.location.path).toAbsolutePath()
         return buildJsonObject {
             put("uri", absPath.toUri().toString())
@@ -483,8 +485,10 @@ class LspSession {
         val snap = snapshot ?: return JsonNull
         val file = snap.files.find { snap.workspace.root.resolve(it.path).toUri().toString() == fileUri }
             ?: return JsonNull
-        val symbol = adapter.resolveSymbol(snap, pointLocation(file.path, line, char)).symbol ?: return JsonNull
-        val refs = adapter.findReferences(snap, symbol.id)
+        val queries = checkNotNull(languageAdapters.positionQueries("java"))
+        val symbol = queries.resolveSymbol(snap, pointLocation(file.path, line, char)).symbol ?: return JsonNull
+        val symbolQueries = checkNotNull(languageAdapters.symbolQueries("java"))
+        val refs = symbolQueries.findReferences(snap, symbol.id)
         return buildJsonArray {
             refs.forEach { ref ->
                 val absPath = snap.workspace.root.resolve(ref.location.path).toAbsolutePath()

@@ -4,3 +4,9 @@ Feature: Saved snapshot symbol queries preserve language authority
     Given a saved Java project and an unstarted TypeScript provider
     When daemon and MCP search and navigate symbols by ID in their saved snapshots
     Then each protocol preserves its Java results and refuses the unstarted provider
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  Scenario: CLI and LSP navigate their own Java snapshot authority
+    Given a Java method has one saved caller and one unsaved editor caller
+    When CLI references and LSP navigation select the same signed Java method
+    Then CLI reports saved references and LSP reports exact editor ranges without writing sources

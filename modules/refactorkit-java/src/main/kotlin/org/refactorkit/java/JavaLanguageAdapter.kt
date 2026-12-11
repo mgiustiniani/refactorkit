@@ -22,6 +22,7 @@ import org.refactorkit.core.SourceFile
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceRange
+import org.refactorkit.core.SnapshotPositionQueries
 import org.refactorkit.core.SnapshotSymbolQueries
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolId
@@ -156,7 +157,7 @@ sealed interface JavaSymbolLookupResult {
 
 class JavaLanguageAdapter(
     private val jdtCache: JdtJavaAnalysisCache = JdtJavaAnalysisCache(),
-) : LanguageAdapter, SnapshotSymbolQueries {
+) : LanguageAdapter, SnapshotPositionQueries, SnapshotSymbolQueries {
     @Volatile private var lastSnapshot: ProjectSnapshot? = null
 
     override fun languageId(): String = "java"
@@ -184,7 +185,7 @@ class JavaLanguageAdapter(
         return resolveSymbol(project, location)
     }
 
-    fun resolveSymbol(project: ProjectSnapshot, location: SourceLocation): SymbolResolution {
+    override fun resolveSymbol(project: ProjectSnapshot, location: SourceLocation): SymbolResolution {
         lastSnapshot = project
         val file = project.files.find { it.path == location.path } ?: return SymbolResolution(
             symbol = null,

@@ -153,6 +153,11 @@ interface SnapshotSymbolQueries {
     fun findReferences(project: ProjectSnapshot, symbolId: SymbolId): List<Reference>
 }
 
+/** Cursor resolution in the exact snapshot owned by the caller. */
+interface SnapshotPositionQueries {
+    fun resolveSymbol(project: ProjectSnapshot, location: SourceLocation): SymbolResolution
+}
+
 sealed interface LanguageRoute {
     data class Resolved(val registration: RegisteredLanguageAdapter) : LanguageRoute
     data class Refused(val diagnostic: Diagnostic) : LanguageRoute
@@ -185,6 +190,9 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
 
     fun symbolQueries(languageId: String): SnapshotSymbolQueries? =
         byLanguage[languageId]?.adapter as? SnapshotSymbolQueries
+
+    fun positionQueries(languageId: String): SnapshotPositionQueries? =
+        byLanguage[languageId]?.adapter as? SnapshotPositionQueries
 
     fun route(file: SourceFile): LanguageRoute = route(file.languageId)
 
