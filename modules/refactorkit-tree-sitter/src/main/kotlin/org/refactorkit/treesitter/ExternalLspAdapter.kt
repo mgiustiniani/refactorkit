@@ -1225,15 +1225,27 @@ class ExternalLspAdapter(
 
     /** Returns true if [json] is a JSON-RPC response with the given [expectedId]. */
     private fun isMatchingResponse(json: String, expectedId: Int): Boolean {
-        // Fast check before full parse: look for the id field
+        // Client and server request IDs are independent, even when their values match.
+        if (LspJson.extractField(json, "method") != null) return false
         val idField = LspJson.extractField(json, "id") ?: return false
-        return idField.trim() == expectedId.toString()
+        if (idField.trim() != expectedId.toString()) return false
+        val result = LspJson.extractField(json, "result")
+        val error = LspJson.extractField(json, "error")
+        check((result == null) != (error == null)) { "LSP response must contain exactly one result or error" }
+        return true
     }
 
     /** Handle a frame that is not our expected response. */
     private fun handleFrame(json: String) {
         val method = LspJson.extractField(json, "method") ?: return
-        val cleanMethod = LspJson.unquote(method)
+        val cleanMethod = LspJson.stringValue(method) ?: error("LSP server method must be a string")
+        if (LspJson.extractField(json, "id") != null) {
+            val id = LspJson.serverRequestId(json) ?: error("LSP server request ID is invalid")
+            val reply = """{"jsonrpc":"2.0","id":$id,"error":{"code":-32601,"message":"Unsupported server request"}}"""
+            check(reply.toByteArray(Charsets.UTF_8).size <= MAX_FRAME_BYTES) { "LSP server request ID is too large" }
+            writeFramed(reply)
+            return
+        }
         if (cleanMethod == "textDocument/publishDiagnostics") {
             LspJson.extractField(json, "params")?.let {
                 if (pendingDiagParams.size >= MAX_PENDING_DIAGNOSTIC_NOTIFICATIONS) pendingDiagParams.removeFirst()

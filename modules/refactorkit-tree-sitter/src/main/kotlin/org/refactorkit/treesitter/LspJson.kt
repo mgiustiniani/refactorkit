@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
 import java.net.URI
 import java.nio.file.Path
 
@@ -47,6 +48,16 @@ internal object LspJson {
     fun quote(value: String): String = JsonPrimitive(value).toString()
 
     fun isValidValue(json: String): Boolean = runCatching { parser.parseToJsonElement(json) }.isSuccess
+
+    /** A server request ID must be an integer or a JSON string, never null or a container. */
+    fun serverRequestId(json: String): String? = runCatching {
+        val value = (parser.parseToJsonElement(json) as? JsonObject)?.get("id") as? JsonPrimitive
+        value?.takeIf { it.isString || it.longOrNull != null }?.toString()
+    }.getOrNull()
+
+    fun stringValue(json: String): String? = runCatching {
+        (parser.parseToJsonElement(json) as? JsonPrimitive)?.takeIf { it.isString }?.content
+    }.getOrNull()
 
     /** Remove surrounding `"` and fully decode a JSON string value. */
     fun unquote(json: String): String = runCatching {

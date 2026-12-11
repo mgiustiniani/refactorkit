@@ -9366,6 +9366,10 @@ typing and low-latency assistance. Native consumer qualification for the
 new cell remains open. Scripts and reports are retained under
 `.refactorkit/runs/strategic-realignment/`.
 
+A later external-client probe and the bidirectional LSP request boundary are
+recorded in link:08-crosscutting-concepts.adoc#ExternalLspBidirectionalRequests[the external LSP concept].
+The probe does not qualify Java completion or open-call signature help.
+
 ==== Reattested reuse of saved analysis
 
 `REQ-JAVA-EDITOR-OVERLAY-001#signature-help-revalidates-saved-authority-across-editor-reads`

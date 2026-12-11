@@ -1288,6 +1288,45 @@ stable-evidence registry regression also passed. RED/GREEN records and receipts
 are under `.refactorkit/runs/strategic-realignment/registry-java-refusal-evidence/`.
 Native GUI qualification is N/A for this library-only dispatch correction.
 
+[[ExternalLspBidirectionalRequests]]
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#server-requests-cannot-impersonate-a-pending-client-response`
+qualifies one external LSP transport boundary. Client and server request IDs
+are independent: an incoming frame with a method is not a response even if
+its ID matches the pending request. Unsupported server requests receive a
+JSON-RPC `-32601` error with their own integer or string ID. The implementation
+also rejects invalid request IDs and malformed matching responses; those
+negative cases remain unqualified. Server-request support is not advertised
+by this change. In particular, it does not yet
+implement `workspace/configuration` or execute server-requested workspace edits.
+
+The RED/GREEN Story uses a separate framed protocol peer with both a colliding
+numeric ID and a Unicode string ID. It verifies the refusal, the original and
+following responses, and preserved source bytes. Linux archive
+`2fcb8d4c8b20b7600e0adeb7a24ad3daf509f0d8b442b12a5eb3335c76657aa0`
+passed the 200-file packaged read replays, real TypeScript language-server
+regressions and managed rename/WAL/rollback smoke. The Story's protocol peer
+is a controlled fixture, not a qualified Java language server integration.
+
+An exploratory source-only JDT LS 1.62.0 probe used the packaged generic
+adapter, a Java 25 server JVM and a temporary shadow workspace with build
+imports disabled. An open-call signature projection returned both overloads
+in some runs but was empty in others. Completion projection was empty in
+five repeated requests; a raw request after a 1.5-second diagnostic delay
+returned two items which the existing parser normalized. The observations
+suggest, but do not prove, an asynchronous synchronization gap. JDT LS also
+returned completion commands which that projection does not expose. No
+completion or open-call Java capability is qualified by this probe: evaluated
+Maven/Gradle context, classpath identity, synchronization and command handling
+remain actionable. JDT LS in the IDE remains the transitional provider.
+Reproducible scripts, toolchain identities and logs are under
+`.refactorkit/runs/strategic-realignment/external-lsp-bidirectional-evidence/`.
+On Linux x86-64, AMD Ryzen AI MAX+ 395 with 32 logical CPUs, JDK 21.0.11,
+Node 22.23.0, TypeScript 5.9.3 and TypeScript Language Server 5.1.3, two
+paired 14-query overlay replays took 3.563/3.579 seconds and 3.583/3.556
+seconds before/after. Each measurement includes archive extraction and
+provider startup; it is not an interactive latency result or a performance
+improvement claim.
+
 Status: implementation-informed baseline; API `1.0` freeze planned.
 
 == Versioned Java CLI Command Catalogues
