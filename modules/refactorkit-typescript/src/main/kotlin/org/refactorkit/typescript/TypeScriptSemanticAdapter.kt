@@ -514,7 +514,7 @@ class TypeScriptSemanticAdapter(
         if (client.isRunning) return refusedStart(
             "typescript.semanticAlreadyStarted", "TypeScript semantic adapter is still running",
         )
-        if (previous.hash != snapshot.hash) return refusedStart(
+        if (previous.hash != snapshot.hash || !sameWorkspace(previous, snapshot)) return refusedStart(
             "typescript.restartSnapshotMismatch", "TypeScript semantic restart requires the original snapshot",
         )
         val now = currentTimeMillis()
@@ -1130,9 +1130,11 @@ class TypeScriptSemanticAdapter(
 
     private fun active(snapshot: ProjectSnapshot): Boolean {
         val current = activeSnapshot ?: return false
-        return current.hash == snapshot.hash && client.isRunning &&
-            current.workspace.root.toAbsolutePath().normalize() == snapshot.workspace.root.toAbsolutePath().normalize()
+        return current.hash == snapshot.hash && client.isRunning && sameWorkspace(current, snapshot)
     }
+
+    private fun sameWorkspace(first: ProjectSnapshot, second: ProjectSnapshot): Boolean =
+        first.workspace.root.toAbsolutePath().normalize() == second.workspace.root.toAbsolutePath().normalize()
 
     private fun semanticScopeCompatible(snapshot: ProjectSnapshot): Boolean {
         val active = activeSnapshot ?: return false
@@ -1142,7 +1144,7 @@ class TypeScriptSemanticAdapter(
     private fun diagnosticScopeCompatible(snapshot: ProjectSnapshot): Boolean {
         val active = activeSnapshot ?: return false
         return client.isRunning &&
-            active.workspace.root.toAbsolutePath().normalize() == snapshot.workspace.root.toAbsolutePath().normalize() &&
+            sameWorkspace(active, snapshot) &&
             active.modules == snapshot.modules && active.buildModels == snapshot.buildModels &&
             active.classpathEvidence == snapshot.classpathEvidence
     }

@@ -26,6 +26,7 @@ import org.refactorkit.typescript.TypeScriptToolchainDiscovery
 import org.refactorkit.typescript.TypeScriptToolchainRequest
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
@@ -40,6 +41,7 @@ class TypeScriptSnapshotAuthoritySteps {
     private lateinit var stale: ProjectSnapshot
     private lateinit var foreign: ProjectSnapshot
     private var symbol: SymbolId? = null
+    private lateinit var restartResult: TypeScriptSemanticStart
 
     @Given("a real {string} semantic session with a saved symbol and reference")
     fun prepare(language: String) {
@@ -134,6 +136,32 @@ class TypeScriptSnapshotAuthoritySteps {
         val session = requireNotNull(adapter)
         assertEquals(symbol, assertNotNull(session.findSymbol(snapshot, requireNotNull(symbol))).id)
         assertTrue(session.findReferences(snapshot, requireNotNull(symbol)).isNotEmpty())
+    }
+
+    @When("the provider crashes and restart receives a different workspace with the same hash")
+    fun crashAndRestartForeign() {
+        val session = requireNotNull(adapter)
+        val process = ProcessHandle.of(assertNotNull(session.sessionProvenance()).process.pid).orElseThrow()
+        val descendants = process.descendants().use { it.toList() }
+        try {
+            assertTrue(process.destroyForcibly())
+            process.onExit().get(5, TimeUnit.SECONDS)
+        } finally {
+            descendants.asReversed().forEach {
+                if (it.isAlive) it.destroyForcibly()
+                it.onExit().get(5, TimeUnit.SECONDS)
+            }
+        }
+        restartResult = session.restart(foreign)
+    }
+
+    @Then("restart refuses the foreign workspace and recovers the original session")
+    fun recoverOriginal() {
+        val refused = assertIs<TypeScriptSemanticStart.Refused>(restartResult)
+        assertTrue(refused.diagnostics.any { it.code == "typescript.restartSnapshotMismatch" })
+        val session = requireNotNull(adapter)
+        assertIs<TypeScriptSemanticStart.Started>(session.restart(snapshot))
+        assertEquals(symbol, assertNotNull(session.findSymbol(snapshot, requireNotNull(symbol))).id)
     }
 
     @After

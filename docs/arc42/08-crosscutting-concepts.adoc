@@ -1218,6 +1218,19 @@ the injection simulates an authority mismatch and is not an end-to-end race
 or native GUI qualification. Evidence and the pre-edit receipt are under
 `.refactorkit/runs/strategic-realignment/typescript-query-authority-evidence/`.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#typescript-restart-preserves-workspace-authority-after-a-crash`
+extends the same workspace identity check to bounded semantic-session restart.
+The provider rejects a different workspace even when its snapshot hash matches,
+using the existing `typescript.restartSnapshotMismatch` refusal before consuming
+a restart attempt. The original workspace remains eligible for recovery.
+The Story forcibly terminates the owned real language-server process and
+verifies refusal and recovery for TypeScript and JavaScript. Linux archive
+`b3fff0d15f032a4e67005ce74ad7e474c67c4a1b1c333c71cd7a9046db4d43a5`
+passed the 200-file packaged query, overlay, navigation and index replays.
+Crash-injection receipts and logs are under
+`.refactorkit/runs/strategic-realignment/typescript-restart-authority-evidence/`;
+native GUI recovery remains unqualified.
+
 Status: implementation-informed baseline; API `1.0` freeze planned.
 
 == Versioned Java CLI Command Catalogues

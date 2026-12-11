@@ -51,3 +51,14 @@ Feature: Saved snapshot symbol queries preserve language authority
       | language   |
       | typescript |
       | javascript |
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  Scenario Outline: TypeScript restart preserves workspace authority after a crash
+    Given a real "<language>" semantic session with a saved symbol and reference
+    When the provider crashes and restart receives a different workspace with the same hash
+    Then restart refuses the foreign workspace and recovers the original session
+
+    Examples:
+      | language   |
+      | typescript |
+      | javascript |
