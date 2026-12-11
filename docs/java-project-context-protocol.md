@@ -1596,6 +1596,36 @@ returns `java.renameLocalVariable.invalidName`. Candidate binding changes
 return `java.renameLocalVariable.capture`. The usual selector, overlay, SDK,
 snapshot, retained-plan and approval refusals still apply.
 
+### Unified Java editor rename selection
+
+Discover `javaUnifiedEditorRenameSelection` in the
+`intelligence.query` method's features. With `languageId: "java"`,
+`kind: "mutationSelection"`, an explicit `javaContext` and an
+`immutable-editor-overlay`, set `javaEditorRenameTargetSelection: true`.
+Send the cursor `path`, UTF-16 `position`, `expectedSnapshotHash` and
+the usual captured document versions and contents. The unified and
+local-only selector fields are mutually exclusive. Omitting the unified
+field or setting it to `false` retains ordinary selection.
+
+Read the target from `selection.selection.symbolKind` and pass the entire
+`selection` object unchanged as `javaEditorSelection` to
+`refactor.editor.preview`. Route `variable` to `renameLocalVariable`,
+`class`, `interface`, `enum`, `record` and `annotation` to
+`renameClass`, and `method`, `field` and `record-component` to
+`renameMember`. The selection uses the existing
+`java-editor-mutation-selection-v1` wrapper and per-target receipt.
+Preview retains its own binding, scope and mutation admission checks.
+
+Selection is read-only. JDT obtains the local evidence from the selected
+parsed unit in the same Java analysis that supplies type and member
+bindings. A missing compiler binding returns `java.selection.notBound`,
+an ambiguous binding or owner returns `java.selection.ambiguous`, and an
+unsupported target such as an ordinary parameter returns
+`java.selection.operationIncompatible`. An obsolete document version or
+digest returns `java.overlay.versionStale`. The existing SDK, workspace,
+generated-source and saved-snapshot checks apply. The verified integration
+scope is JDK 21 Maven and evaluated Gradle MAIN.
+
 ## Qualified editor mutation admission (current contract)
 
 Discover supported operations through

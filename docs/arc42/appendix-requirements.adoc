@@ -10246,8 +10246,14 @@ workspace. Apply/Undo restored the exact draft; saved bytes and the absence
 of build outputs were verified. The same candidate passed six class/member
 selector regressions and two packaged legacy member-rename prepare/confirm/Undo
 roundtrips on Maven and Gradle. The existing member/class requests retain the
-original selector and transaction paths. IDE integration and native AppImage
-qualification remain open. JDT LS remains available in the IDE.
+original selector and transaction paths. The downstream IDE reported that its
+fresh Linux X11 AppImage passed on JDK 21 Maven and evaluated Gradle 9.8.1 on
+this candidate. It refused local name capture, retained context after the
+refusal, then applied and undid the exact dirty-buffer edits while preserving
+the same-named field. Member rename passed its regression. The Gradle
+annotation-processing fixture required prepared outputs for binding and
+refused the cold selection. KWin Wayland qualification was still running at
+the time of this report. JDT LS remains available in the IDE.
 
 Assessment for a unified Java editor selector under
 `REQ-IDE-REFACTORKIT-JAVA-REFACTORING-001`: the same packaged candidate
@@ -10263,6 +10269,49 @@ the result. The preview must still rebind the approved capture and the
 candidate edit independently. No unified wire mode was introduced.
 Assessment reports are retained under
 `.refactorkit/runs/strategic-realignment/java-unified-selector-{maven,gradle}.json`.
+
+[[JavaUnifiedEditorRename]]
+=== Unified Java editor rename target selection
+
+`REQ-JAVA-EDITOR-PREVIEW-001#unified-dirty-java-rename-selection-preserves-per-target-authority`
+implements the additive selection requested by
+`REQ-IDE-REFACTORKIT-JAVA-REFACTORING-001`. The bound JDT unit supplies local
+classification within the ordinary source-set analysis. Type and member
+selection reuse the existing binding inventory. Each accepted target has
+the same receipt as its pre-existing selector on the same captured bytes.
+The unified request adds neither a write capability nor a mutation strategy.
+Preview, approval, guarded editor-owned Apply and Undo keep their existing
+contracts. See link:../java-project-context-protocol.md#unified-java-editor-rename-selection[the wire contract].
+
+JDT can return a best-effort binding for an ambiguous invocation. The selector
+checks the compiler's ambiguity diagnostic at the cursor and returns
+`java.selection.ambiguous` before issuing a receipt. The initial packaged
+probe with String and Integer overloads and a null argument reproduced
+the incorrect receipt. Six Maven Cucumber examples cover local declaration
+and use, a qualified field of the same name, a method invocation, a type
+use and an unsupported parameter. The selected BDD report contains six
+executed and passing examples.
+
+Linux R002 runtime SHA-256
+`ac80f922f9976a4b3eb8a2a2374d159b8515b075c2c3a1029c5217069aafb665`
+was replayed with GraalVM JDK 21.0.11 against Maven and evaluated Gradle 8.10.2
+MAIN fixtures. The focused legacy selector regression also passed six
+examples. Packaged replays verified all 200 runtime files, exact UTF-16
+positions in CRLF after an emoji, receipt equality with the old selectors,
+the same-spelled field and distinct overload, and exact preview,
+guarded Apply and byte-exact Undo for local, method and type targets.
+The top-level type replay also exercised the physical rename and inverse
+rename through the editor. Selection and refusals preserved saved bytes,
+produced no class files and created no transaction journal. The editor
+transaction refused stale preparation and a plan from another workspace.
+R002 is available to the IDE. Native AppImage acceptance of this unified
+route remains pending. The qualification does not make latency claims.
+
+The replay scripts and XML/JSON reports are retained under
+`.refactorkit/runs/strategic-realignment/` with the
+`qualify-java-unified-*` and `unified-selector-r002-*` names.
+
+
 
 [[JavaEditorDiscoveryLineage]]
 === Complete document discovery for IDE restart recovery
