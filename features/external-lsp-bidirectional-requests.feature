@@ -12,3 +12,15 @@ Feature: External LSP client distinguishes server requests from responses
       | id             |
       | matching number|
       | unicode string |
+
+  Scenario Outline: Invalid server frames retire the external session
+    Given a source-only external language server session with a saved document
+    When the server sends "<frame>" for a pending request
+    Then the external client reports a protocol failure and terminates the provider
+    And the external session preserves saved source bytes
+
+    Examples:
+      | frame                          |
+      | invalid server request ID      |
+      | oversized server request ID    |
+      | conflicting response fields    |

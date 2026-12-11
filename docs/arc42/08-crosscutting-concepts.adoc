@@ -1293,10 +1293,8 @@ Native GUI qualification is N/A for this library-only dispatch correction.
 qualifies one external LSP transport boundary. Client and server request IDs
 are independent: an incoming frame with a method is not a response even if
 its ID matches the pending request. Unsupported server requests receive a
-JSON-RPC `-32601` error with their own integer or string ID. The implementation
-also rejects invalid request IDs and malformed matching responses; those
-negative cases remain unqualified. Server-request support is not advertised
-by this change. In particular, it does not yet
+JSON-RPC `-32601` error with their own integer or string ID. Server-request
+support is not advertised by this change. In particular, it does not yet
 implement `workspace/configuration` or execute server-requested workspace edits.
 
 The RED/GREEN Story uses a separate framed protocol peer with both a colliding
@@ -1306,6 +1304,17 @@ following responses, and preserved source bytes. Linux archive
 passed the 200-file packaged read replays, real TypeScript language-server
 regressions and managed rename/WAL/rollback smoke. The Story's protocol peer
 is a controlled fixture, not a qualified Java language server integration.
+
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#invalid-server-frames-retire-the-external-session`
+qualifies three additional failure cases against the same extracted archive:
+an object-valued server request ID, a valid inbound request whose ID would
+make the response exceed the 8 MiB frame bound, and a matching response with
+both `result` and `error`. Each produces `semantic.protocolFailure` with the
+specific cause, terminates the owned provider and preserves saved bytes. The
+previous packaged runtime timed out on the first two and returned the invalid
+third response. This does not qualify every malformed JSON-RPC shape. The
+comparison receipts and packaged test logs are under
+`.refactorkit/runs/strategic-realignment/external-lsp-invalid-frame-evidence/`.
 
 An exploratory source-only JDT LS 1.62.0 probe used the packaged generic
 adapter, a Java 25 server JVM and a temporary shadow workspace with build

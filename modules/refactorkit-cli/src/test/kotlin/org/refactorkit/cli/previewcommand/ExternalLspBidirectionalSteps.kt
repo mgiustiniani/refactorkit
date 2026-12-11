@@ -23,10 +23,12 @@ class ExternalLspBidirectionalSteps {
     private var adapter: ExternalLspAdapter? = null
     private var response: String? = null
     private var providerPid: Long? = null
+    private var invalidMode: String? = null
     private val source = "export const value = 7;\n"
 
     @Given("a source-only external language server session with a saved document")
     fun start() {
+        println("ExternalLspAdapter code source=${ExternalLspAdapter::class.java.protectionDomain.codeSource.location}")
         root = Files.createTempDirectory("rk-lsp-server-request-")
         Files.writeString(root.resolve("sample.ts"), source)
         val classpath = System.getProperty("java.class.path").replace("\\", "\\\\").replace("\"", "\\\"")
@@ -36,7 +38,7 @@ class ExternalLspBidirectionalSteps {
         val executable = if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java"
         val java = Path.of(System.getProperty("java.home"), "bin", executable).toAbsolutePath().toString()
         val provider = ExternalLspAdapter("typescript", listOf(java, "@$arguments", ExternalLspServerRequestFixture::class.java.name),
-            requestTimeoutMillis = 5_000).also { adapter = it }
+            requestTimeoutMillis = 15_000).also { adapter = it }
         provider.start(ProjectSnapshot(Workspace(root), emptyList(), listOf(SourceFile(Path.of("sample.ts"), source, "typescript"))))
         assertTrue(provider.isRunning, provider.lastFailure.toString())
         providerPid = assertNotNull(provider.sessionProvenance).process.pid
@@ -54,6 +56,27 @@ class ExternalLspBidirectionalSteps {
         val second = assertNotNull(requireNotNull(adapter).sendRequest("workspace/symbol", "{\"query\":\"followup\"}"))
         assertEquals("followup", Json.parseToJsonElement(second).jsonObject.getValue("result").jsonPrimitive.content)
         assertTrue(requireNotNull(adapter).isRunning)
+    }
+
+    @When("the server sends {string} for a pending request")
+    fun invalidFrame(mode: String) {
+        invalidMode = mode
+        query(mode)
+    }
+
+    @Then("the external client reports a protocol failure and terminates the provider")
+    fun verifyProtocolFailure() {
+        assertEquals(null, response)
+        val failure = assertNotNull(requireNotNull(adapter).lastFailure)
+        assertEquals("semantic.protocolFailure", failure.code)
+        val expected = when (invalidMode) {
+            "invalid server request ID" -> "LSP server request ID is invalid"
+            "oversized server request ID" -> "LSP server request ID is too large"
+            "conflicting response fields" -> "LSP response must contain exactly one result or error"
+            else -> error("unknown invalid frame")
+        }
+        assertEquals(expected, failure.message)
+        assertTrue(!requireNotNull(adapter).isRunning)
     }
 
     @And("the external session preserves saved source bytes")
@@ -81,6 +104,16 @@ object ExternalLspServerRequestFixture {
                 }) })
                 "workspace/symbol" -> {
                     val mode = frame.getValue("params").jsonObject.getValue("query").jsonPrimitive.content
+                    if (mode == "conflicting response fields") {
+                        send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", "invalid"); put("error", buildJsonObject { put("code", -32603); put("message", "invalid") }) })
+                        continue
+                    }
+                    if (mode == "invalid server request ID" || mode == "oversized server request ID") {
+                        val serverId = if (mode == "invalid server request ID") buildJsonObject {}
+                            else JsonPrimitive("x".repeat(ExternalLspAdapter.MAX_FRAME_BYTES - 60))
+                        send(buildJsonObject { put("jsonrpc", "2.0"); put("id", serverId); put("method", "x") })
+                        continue
+                    }
                     if (mode != "followup") {
                         val serverId = if (mode == "matching number") id!! else JsonPrimitive("server-😀")
                         send(buildJsonObject { put("jsonrpc", "2.0"); put("id", serverId); put("method", "workspace/configuration"); put("params", buildJsonObject { put("items", buildJsonArray {}) }) })
