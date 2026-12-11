@@ -21908,6 +21908,19 @@ were still running. The retained job log is
 `.refactorkit/runs/strategic-realignment/c17-artifact-handoff/source/.refactorkit/runs/c17-artifact-handoff/runtime-48877839036.log`.
 This is a partial observation, not an end-to-end CI or release pass.
 
+At 2026-12-11 23:56 UTC the same run remained active: all four clean/installed
+C CLI search and rename partitions, both K5 jobs, K1/K2, Maven move-class and
+the interim-admission job had succeeded. The main build was still in its
+`Build and test` step. The Linux runtime job remained failed: in addition to
+the fixture preparation failure above, its separately attempted packaged
+qualification encountered a Maven Central HTTP 429 resolving a Kotlin Gradle
+plugin BOM. No skipped or failed runtime step is counted as a pass. The run
+is for `ff689cdb`, an older candidate than current development, and cannot
+establish qualification of later changes. The raw job observation is retained
+at `.refactorkit/runs/strategic-realignment/c17-live-audit/observed-48877839036-jobs-2356.json`;
+the failed runtime log above retains the original messages. C17 and release
+acceptance remain open while the running job is observed to completion.
+
 A subsequent local replay downloaded the runtime artifact from that run and
 verified SHA-256 `1e8b88c7a5b0ccf9fb59ac60e6bae619dbacbdb4da2e00a2efaf9e0b9e25558e`
 against the separately uploaded build and native-runtime candidate checksums.
