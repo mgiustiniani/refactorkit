@@ -1568,13 +1568,42 @@ owns integrated backend/consumer status. Runtime method feature metadata now mat
 the catalogue for preview and transaction methods.
 
 
+### Dirty Java local-variable rename
+
+Discover `renameLocalVariable` in `javaContextRefactoring.editorPreviewOperations`
+or `editorMutationOperations`. Use the versioned Java overlay query with
+`kind: "mutationSelection"` and the boolean `javaLocalVariableSelection: true`.
+The ordinary selector remains the default. The opt-in is valid only for
+the immutable Java editor overlay. A ready response supplies the existing
+`java-editor-mutation-selection-v1` wrapper with nested `symbolKind: "variable"`,
+compiler binding identity, exact UTF-16 declaration range, and all document
+versions and digests. The cursor may select the declaration or a bound use.
+
+Forward the receipt unchanged as `javaEditorSelection` to
+`refactor.editor.preview` with `operation: "renameLocalVariable"` and
+`arguments: {"newName": "updated"}`. Review the retained plan and forward its
+exact approval hash through the existing editor-owned handshake below.
+The planner qualifies ordinary variable declarations directly inside a
+method body with complete JDT resolution. It rebinds the changed source
+and compares the full set of renamed occurrences to reject name capture.
+Parameters, fields, nested-block declarations and generated sources are
+outside this operation's scope.
+
+`java.renameLocalVariable.selectionRequired` identifies a missing local
+receipt or invalid argument set. `java.renameLocalVariable.selectionUnavailable`
+identifies an unqualified local binding. An invalid or unchanged identifier
+returns `java.renameLocalVariable.invalidName`. Candidate binding changes
+return `java.renameLocalVariable.capture`. The usual selector, overlay, SDK,
+snapshot, retained-plan and approval refusals still apply.
+
 ## Qualified editor mutation admission (current contract)
 
-`javaContextRefactoring.dirtyEditorMutationAuthority` is now true for exactly
-`renameClass`, `renameMember`, `formatFile` and `organizeImports`, listed as
-`editorMutationOperations`. All four pass complete durable prepare/confirm/inverse/
-confirm roundtrips. Ordinary `refactor.preview`/`refactor.apply` retain saved-source
-authority and do not accept editor plans.
+Discover supported operations through
+`server.capabilities.javaContextRefactoring.editorMutationOperations`.
+The original class/member rename, format and organize-import cells retain
+their qualified durable roundtrips. The additive local-variable cell below
+has its own supported scope. Ordinary `refactor.preview` and `refactor.apply`
+retain saved-source authority.
 
 For a mutating editor workflow, explicitly add
 `editorMutationMode: "durable-editor-owned"` to `refactor.editor.preview`. Its v1

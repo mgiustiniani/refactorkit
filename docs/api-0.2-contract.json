@@ -3978,7 +3978,8 @@
         "renameClass",
         "renameMember",
         "formatFile",
-        "organizeImports"
+        "organizeImports",
+        "renameLocalVariable"
       ],
       "editorSelectionSchemaVersion": "java-editor-mutation-selection-v1",
       "editorTransactionSchemaVersion": "java-editor-transaction-v1",
@@ -3990,7 +3991,8 @@
         "renameClass",
         "renameMember",
         "formatFile",
-        "organizeImports"
+        "organizeImports",
+        "renameLocalVariable"
       ],
       "editorMutationModes": [
         "read-only-preview",

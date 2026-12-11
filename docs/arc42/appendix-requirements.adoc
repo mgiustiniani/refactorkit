@@ -10224,6 +10224,31 @@ with the existing provider contract. Dirty local-variable rename continues
 to use JDT LS pending separate RefactorKit qualification. The report
 covers Maven and those two Linux display backends.
 
+[[JavaEditorLocalRename]]
+=== Qualified provider scope for dirty Java local-variable rename
+
+`REQ-IDE-REFACTORKIT-JAVA-REFACTORING-001` is covered by
+`REQ-JAVA-EDITOR-PREVIEW-001#dirty-java-local-rename-preserves-binding-and-editor-ownership`.
+The JDT selector and candidate rebind prove the Java local declaration and
+its exact uses on the SDK-bound immutable editor overlay. Only the exact
+retained plan enters the existing editor-owned approval, confirmation and
+guarded inverse handshake. The managed disk plan store remains separate.
+See link:../java-project-context-protocol.md#dirty-java-local-variable-rename[the editor protocol].
+
+Linux candidate
+`49fd951161ea01db7657a509863488f8b9b2542dba51c8c73a5775d7d81fd716`
+passed four selected Cucumber examples and packaged Maven/Gradle MAIN replay
+on JDK 21. Both replays verified all 200 runtime files and exact UTF-16
+positions in CRLF source after an emoji. Three proven edits preserved the
+unrelated local of the same name. The provider refused capture, stale
+selection and buffer versions, incorrect approval and a plan from another
+workspace. Apply/Undo restored the exact draft; saved bytes and the absence
+of build outputs were verified. The same candidate passed six class/member
+selector regressions and two packaged legacy member-rename prepare/confirm/Undo
+roundtrips on Maven and Gradle. The existing member/class requests retain the
+original selector and transaction paths. IDE integration and native AppImage
+qualification remain open. JDT LS remains available in the IDE.
+
 [[JavaEditorDiscoveryLineage]]
 === Complete document discovery for IDE restart recovery
 
