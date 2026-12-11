@@ -1272,6 +1272,8 @@ The matching Gradle MAIN fixture evaluated Gradle 8.10.2 offline with an explici
 
 The link:appendix-requirements.adoc#JavaEditorSignatureHelp[Java Signature Help replay] measures the first and repeated SDK-bound requests. A separate Maven JFR probe used the packaged libraries on the full GraalVM 21 JVM to enable sampling. Of 25 execution samples containing the overlay query, 13 included Java project-context acquisition and 11 included authoritative JDT analysis. Ten included platform resolution and six ended at ZIP entry iteration. These inclusive counts overlap and do not estimate wall-clock shares. Compare the cost of SDK attestation and signature projection reuse in a larger before/after workload before changing process scheduling or relaxing any authority check.
 
+The R003 Signature Help candidate reuses only the detached saved-source analysis after exact authority is re-established. In a separate two-source Maven queue replay, an interactive signature request followed a background request by 100 ms. Three R002 interactive round trips took 2859–2877 ms, and three R003 interactive round trips took 2116–2147 ms. The background responses arrived first in every pair. This reduction comes from less backend work in the existing worker. The queue replay remains the baseline for testing independent concurrent reads.
+
 Current evidence includes structured diagnostics and command outputs. No dedicated logging, metrics, tracing, telemetry, or accepted performance-budget evidence was found beyond module-specific protocol behavior.
 
 Status: confirmed stable requirement; planned implementation/evidence.

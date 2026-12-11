@@ -9366,6 +9366,41 @@ typing and low-latency assistance. Native consumer qualification for the
 new cell remains open. Scripts and reports are retained under
 `.refactorkit/runs/strategic-realignment/`.
 
+==== Reattested reuse of saved analysis
+
+`REQ-JAVA-EDITOR-OVERLAY-001#signature-help-revalidates-saved-authority-across-editor-reads`
+covers repeated requests, an overload change in a newer overlay and saved
+content drift with the original file length and timestamp. The Java editor
+session keeps at most one detached saved-source analysis for Signature Help.
+Workspaces with more than 1000 Java sources or over 8 Mi UTF-16 code units
+use fresh analysis. A retained result is admitted only after the current
+saved snapshot, complete computed context hash and context schema version
+match. Context acquisition resolves the SDK and environment again. The
+existing after-acquisition and after-query checks still run. The selected
+draft unit is parsed on every query. The session clears the retained
+analysis on project reset, and mutation acquisition uses its original path.
+
+Linux R003 SHA-256
+`caf9c0762dba29fb54b1d83c1cf3d37b38899859bec976b09134078d5de46a4b`
+passed three reuse examples and six Signature Help regressions. Maven and
+evaluated Gradle MAIN packaged replays on the earlier JDK 21.0.11 fixture
+verified all 200 runtime files and the existing schema, overload, authority,
+limit and refusal behavior. Independent ready response projections matched
+after excluding the hashes that depend on the temporary workspace root.
+Maven also refused same-size, timestamp-preserving changes to an isolated SDK
+and to a system-path JAR. The session responded correctly after exact
+restoration. No IDE contract changed. Native adoption is still pending.
+
+On the same Linux host, the R002-to-R003 paired replays measured five
+repeated requests per package after context acquisition and one initial
+request. The 42-source Maven fixture had a median of 1599 ms before and
+1131 ms after. The two-source Gradle fixture had a median of 2396 ms before
+and 1817 ms after. First requests were 1647/1715 ms for Maven and
+2445/2252 ms for Gradle. These fixture measurements do not establish an
+interactive latency budget. Scripts and raw evidence are retained under
+`.refactorkit/runs/strategic-realignment/` with the
+`java-signature-reuse-*` names.
+
 [[JavaSemanticNavigationQueries]]
 === Compiler-bound Java type, call and implementation navigation
 
@@ -10353,8 +10388,13 @@ The top-level type replay also exercised the physical rename and inverse
 rename through the editor. Selection and refusals preserved saved bytes,
 produced no class files and created no transaction journal. The editor
 transaction refused stale preparation and a plan from another workspace.
-R002 is available to the IDE. Native AppImage acceptance of this unified
-route remains pending. The qualification does not make latency claims.
+R002 passed the independent IDE native packaged Linux X11 replay on JDK 21.
+Maven F2 covered the local declaration, member and top-level class. Evaluated
+Gradle 9.8.1 covered the local use. The IDE verified selection hash before
+Preview. Two collision refusals preserved context, Apply/Undo restored drafts
+and saved inputs, the class move and inverse were exact, and cleanup had zero
+survivors. The older member-selector compatibility replay was still running
+when this result was reported.
 
 The replay scripts and XML/JSON reports are retained under
 `.refactorkit/runs/strategic-realignment/` with the
