@@ -21898,6 +21898,24 @@ move-next job passed, but does not replace the interrupted packaged step or the
 skipped gates. The run is not release acceptance; no reason for cancellation
 is inferred from elapsed time alone.
 
+A subsequent local replay downloaded the runtime artifact from that run and
+verified SHA-256 `1e8b88c7a5b0ccf9fb59ac60e6bae619dbacbdb4da2e00a2efaf9e0b9e25558e`
+against the separately uploaded build and native-runtime candidate checksums.
+All 226 extracted files matched the archive. On Linux x86-64, AMD Ryzen AI
+MAX+ 395 (32 logical CPUs, 131003676 KiB memory), GraalVM 21.0.11+9.1,
+Node 22.23.0, Kotlin compiler 2.0.21, TypeScript 5.9.3 and TypeScript Language
+Server 5.1.3, the exact packaged K5 move-next smoke passed. The separate
+kill-during-write replay restored the durable APPLYING journal and source bytes.
+The 1,000-file reference fixture recorded scan 0 s, symbols 1 s and diagnostics
+2 s against ceilings of 30, 60 and 120 s respectively; these whole-second local
+measurements are not CI performance claims. The pinned Syft 1.42.3 producer
+generated an SPDX document and receipt bound to this ZIP and its 226 files.
+The artifact, source log, replay logs, SPDX and receipt are retained under
+`.refactorkit/runs/strategic-realignment/c17-live-audit/artifacts/`.
+These are local follow-up observations, using a different JDK from CI, not a
+replacement for the cancelled and skipped CI steps, component identity and
+license review, or release approval.
+
 
 [[c17-resolved-runtime-component-producer-2026-11-19]]
 === Resolved runtime components from actual Gradle identities
