@@ -4389,7 +4389,7 @@ class DaemonSession(
             val values = params ?: missing("params")
             return CCompilerSymbolNavigation.definition(snap, values) { discoverCToolchain(values) }
         }
-        val symbol = snapshotSymbolQueries(languageId).findSymbol(snap, SymbolId(symbolId))
+        val symbol = snapshotSymbolQueries(languageId, "definition").findSymbol(snap, SymbolId(symbolId))
         symbol ?: throw JsonRpcException(JsonRpcErrorCodes.SYMBOL_NOT_FOUND, "Symbol not found: $symbolId")
         return buildJsonObject {
             put("id", symbol.id.value)
@@ -4409,7 +4409,7 @@ class DaemonSession(
             val values = params ?: missing("params")
             return CCompilerSymbolNavigation.references(snap, values) { discoverCToolchain(values) }
         }
-        val refs = snapshotSymbolQueries(languageId).findReferences(snap, SymbolId(symbolId))
+        val refs = snapshotSymbolQueries(languageId, "references").findReferences(snap, SymbolId(symbolId))
         return buildJsonArray {
             refs.take(ProtocolLimits.MAX_REFERENCE_RESULTS).forEach { ref ->
                 add(buildJsonObject {
@@ -7201,10 +7201,11 @@ class DaemonSession(
         else "<outside-workspace>"
     }
 
-    private fun snapshotSymbolQueries(languageId: String): SnapshotSymbolQueries =
-        JvmLanguageAdapters.registry(adapter, kotlinAdapter)
-            .withAdapters(activeTypeScriptRegistrations())
-            .symbolQueries(languageId) ?: throw unavailableSemanticAdapter(languageId)
+    private fun snapshotSymbolQueries(languageId: String, operation: String? = null): SnapshotSymbolQueries {
+        val registry = JvmLanguageAdapters.registry(adapter, kotlinAdapter).withAdapters(activeTypeScriptRegistrations())
+        return (if (operation == null) registry.symbolQueries(languageId) else registry.symbolQueries(languageId, operation))
+            ?: throw unavailableSemanticAdapter(languageId)
+    }
 
     private fun requireSemanticAdapter(languageId: String): TypeScriptSemanticAdapter =
         semanticAdapters[languageId] ?: throw unavailableSemanticAdapter(languageId)

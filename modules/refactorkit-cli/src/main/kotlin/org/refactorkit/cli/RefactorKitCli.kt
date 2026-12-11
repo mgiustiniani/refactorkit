@@ -386,7 +386,7 @@ class RefactorKitCli(
         val parsed = parseOptions(args)
         val symbol = parsed.options["symbol"] ?: run { cliErr().println("--symbol required"); return 2 }
         val snap = scanFrom(parsed.positionals.firstOrNull() ?: ".") ?: return 1
-        val queries = checkNotNull(languageAdapters.symbolQueries("java"))
+        val queries = checkNotNull(languageAdapters.symbolQueries("java", "references"))
         val refs = queries.findReferences(snap, org.refactorkit.core.SymbolId(symbol))
         if (refs.isEmpty()) { cliOut().println("No references found for $symbol."); return 0 }
         refs.forEach { ref -> cliOut().println("${ref.location.path}:${ref.location.range.start.line + 1}") }

@@ -485,9 +485,9 @@ class LspSession {
         val snap = snapshot ?: return JsonNull
         val file = snap.files.find { snap.workspace.root.resolve(it.path).toUri().toString() == fileUri }
             ?: return JsonNull
-        val queries = checkNotNull(languageAdapters.positionQueries("java"))
+        val queries = checkNotNull(languageAdapters.positionQueries("java", "references"))
         val symbol = queries.resolveSymbol(snap, pointLocation(file.path, line, char)).symbol ?: return JsonNull
-        val symbolQueries = checkNotNull(languageAdapters.symbolQueries("java"))
+        val symbolQueries = checkNotNull(languageAdapters.symbolQueries("java", "references"))
         val refs = symbolQueries.findReferences(snap, symbol.id)
         return buildJsonArray {
             refs.forEach { ref ->

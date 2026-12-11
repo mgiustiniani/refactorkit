@@ -10,3 +10,9 @@ Feature: Saved snapshot symbol queries preserve language authority
     Given a Java method has one saved caller and one unsaved editor caller
     When CLI references and LSP navigation select the same signed Java method
     Then CLI reports saved references and LSP reports exact editor ranges without writing sources
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  Scenario: Registry admits reads only when the adapter advertises the operation
+    Given a registered Java adapter with independently declared read capabilities
+    When the registry is asked for definition and reference providers
+    Then each read is available only when its advertised capability permits it

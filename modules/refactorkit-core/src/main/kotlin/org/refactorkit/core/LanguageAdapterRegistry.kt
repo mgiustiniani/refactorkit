@@ -191,11 +191,25 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
     fun symbolQueries(languageId: String): SnapshotSymbolQueries? =
         byLanguage[languageId]?.adapter as? SnapshotSymbolQueries
 
+    fun symbolQueries(languageId: String, operation: String): SnapshotSymbolQueries? =
+        admittedRead(languageId, operation)?.adapter as? SnapshotSymbolQueries
+
     fun definitionLookup(languageId: String): SnapshotDefinitionLookup? =
-        byLanguage[languageId]?.adapter as? SnapshotDefinitionLookup
+        admittedRead(languageId, "definition")?.adapter as? SnapshotDefinitionLookup
 
     fun positionQueries(languageId: String): SnapshotPositionQueries? =
-        byLanguage[languageId]?.adapter as? SnapshotPositionQueries
+        positionQueries(languageId, "definition")
+
+    fun positionQueries(languageId: String, operation: String): SnapshotPositionQueries? =
+        admittedRead(languageId, operation)?.adapter as? SnapshotPositionQueries
+
+    private fun admittedRead(languageId: String, operation: String): RegisteredLanguageAdapter? {
+        if (operation !in setOf("definition", "references")) return null
+        val registration = byLanguage[languageId] ?: return null
+        val capability = registration.descriptor.capabilities.singleOrNull { it.operation == operation } ?: return null
+        if (capability.stability in setOf(CapabilityStability.REFUSED, CapabilityStability.NOT_APPLICABLE)) return null
+        return registration
+    }
 
     fun route(file: SourceFile): LanguageRoute = route(file.languageId)
 

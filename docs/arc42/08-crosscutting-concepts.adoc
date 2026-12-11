@@ -1086,6 +1086,24 @@ also matched. Evidence is under
 The scope is saved-snapshot read dispatch. Native GUI qualification is N/A
 because this slice has no editor behavior or protocol changes.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#registry-admits-reads-only-when-the-adapter-advertises-the-operation`
+qualifies operation-specific admission for saved definition and reference reads.
+The registry requires a registered provider, the requested capability, and a
+stability other than `REFUSED` or `NOT_APPLICABLE`. CLI, LSP, daemon and MCP
+use this admission for their migrated definition and reference paths. The
+existing search accessor retains its prior contract and does not attest
+operation-specific admission.
+
+Linux archive `8b6a5badd6894768d468c5d4c6616f0218573b73df9f36e1e2b547089be7b11f`
+passed the Story for independently present, missing and refused capabilities,
+including an unrelated operation. All 200 runtime files were verified. The
+packaged Java/TypeScript/JavaScript daemon and MCP comparisons, CLI/LSP
+saved and dirty navigation, and five Java CLI/library definition comparisons
+matched their baselines. Replay evidence is retained under
+`.refactorkit/runs/strategic-realignment/capability-read-evidence/`.
+The change concerns internal read admission. Native GUI qualification is N/A
+for this unchanged wire contract.
+
 Status: implementation-informed baseline; API `1.0` freeze planned.
 
 == Versioned Java CLI Command Catalogues

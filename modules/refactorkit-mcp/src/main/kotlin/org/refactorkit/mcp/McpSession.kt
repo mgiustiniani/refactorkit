@@ -808,7 +808,7 @@ class McpSession(
         val snap = requireSnapshot()
         val languageId = args.string("languageId") ?: "java"
         if (languageId == "c") return CCompilerSymbolNavigation.definition(snap, args) { discoverCToolchain(args) }.toString()
-        val sym = snapshotSymbolQueries(languageId).findSymbol(snap, SymbolId(symbolId))
+        val sym = snapshotSymbolQueries(languageId, "definition").findSymbol(snap, SymbolId(symbolId))
         sym ?: return "Symbol not found: $symbolId"
         return "${sym.kind} ${sym.id.value}\nFile: ${sym.location.path}:${sym.location.range.start.line + 1}"
     }
@@ -818,7 +818,7 @@ class McpSession(
         val snap = requireSnapshot()
         val languageId = args.string("languageId") ?: "java"
         if (languageId == "c") return CCompilerSymbolNavigation.references(snap, args) { discoverCToolchain(args) }.toString()
-        val refs = snapshotSymbolQueries(languageId).findReferences(snap, SymbolId(symbolId))
+        val refs = snapshotSymbolQueries(languageId, "references").findReferences(snap, SymbolId(symbolId))
         if (refs.isEmpty()) return "No references found for: $symbolId"
         return refs.joinToString("\n") { "${it.location.path}:${it.location.range.start.line + 1}" }
     }
@@ -1843,12 +1843,13 @@ class McpSession(
         kotlinSemanticLease = null
     }
 
-    private fun snapshotSymbolQueries(languageId: String): SnapshotSymbolQueries {
+    private fun snapshotSymbolQueries(languageId: String, operation: String? = null): SnapshotSymbolQueries {
         val activeRegistrations = semanticAdapters.map { (id, adapter) ->
             RegisteredLanguageAdapter(TypeScriptSemanticAdapter.descriptor(id), adapter)
         }
-        return JvmLanguageAdapters.registry(adapter, kotlinAdapter).withAdapters(activeRegistrations)
-            .symbolQueries(languageId) ?: throw unavailableSemanticAdapter(languageId)
+        val registry = JvmLanguageAdapters.registry(adapter, kotlinAdapter).withAdapters(activeRegistrations)
+        return (if (operation == null) registry.symbolQueries(languageId) else registry.symbolQueries(languageId, operation))
+            ?: throw unavailableSemanticAdapter(languageId)
     }
 
     private fun requireSemanticAdapter(languageId: String): TypeScriptSemanticAdapter =
