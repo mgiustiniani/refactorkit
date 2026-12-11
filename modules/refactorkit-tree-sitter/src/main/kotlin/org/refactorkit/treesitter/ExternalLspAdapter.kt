@@ -38,6 +38,7 @@ import org.refactorkit.core.SourceFile
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceRange
+import org.refactorkit.core.SnapshotQueryAuthorityException
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolId
 import org.refactorkit.core.SymbolIndex
@@ -945,6 +946,13 @@ class ExternalLspAdapter(
         return expected == current
     }
 
+    private fun indexedDocumentsAreCurrent(): Boolean {
+        if (indexedDocumentHashes.size != openDocuments.size) return false
+        return openDocuments.all { (path, state) ->
+            indexedSemanticPath(path)?.let { indexedDocumentHashes[it] == state.contentSha256 } == true
+        }
+    }
+
     private fun clearIndex() {
         lastIndex.set(null)
         indexedDocumentHashes = emptyMap()
@@ -956,12 +964,18 @@ class ExternalLspAdapter(
      * symbol's location from the last [buildSymbols] call.
      *
      * Returns an empty list when the adapter is not running or the symbol was
-     * not found in the cached index.
+     * not found in the cached index. An altered open-document set refuses the
+     * query until the indexed content is restored or a new index is built.
      */
     override fun findReferences(symbolId: SymbolId): List<Reference> = sessionQueue.withLock {
         if (!isRunning) return emptyList()
         val symbol = lastIndex.get()?.symbols?.find { it.id == symbolId }
             ?: return emptyList()
+        val indexedTarget = indexedSemanticPath(symbol.location.path)
+        if (indexedTarget == null || !indexedDocumentIsCurrent(indexedTarget) || !indexedDocumentsAreCurrent()) throw SnapshotQueryAuthorityException(
+            "semantic.referenceIndexStale",
+            "The open documents no longer match the reference index",
+        )
 
         val uri = LspJson.pathToUri(semanticPath(symbol.location.path) ?: return emptyList())
         val loc = symbol.location

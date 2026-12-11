@@ -15,6 +15,7 @@ import org.refactorkit.core.SourceFile
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceRange
+import org.refactorkit.core.SnapshotQueryAuthorityException
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolResolution
 import org.refactorkit.core.Workspace
@@ -34,6 +35,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -64,6 +66,7 @@ class ExternalLspBidirectionalSteps {
     private var indexedSymbols: List<Symbol> = emptyList()
     private var restoredDefinition: SymbolResolution? = null
     private var restoredIndexedSymbol: Symbol? = null
+    private var referenceState: String? = null
 
     @Given("a source-only external language server session with a saved document")
     fun start() {
@@ -155,6 +158,53 @@ class ExternalLspBidirectionalSteps {
             restoredIndexedSymbol = complete.index.symbols.single()
             restoredDefinition = provider.resolveSymbol(location)
         }
+    }
+
+    @When("references are requested after the indexed documents are {string}")
+    fun indexedReferences(state: String) {
+        val provider = requireNotNull(adapter)
+        val peer = SourceFile(Path.of("peer.ts"), "export const peer = 1;\n", "typescript")
+        if (state.startsWith("peer ")) Files.writeString(root.resolve("peer.ts"), peer.content)
+        if (state == "peer changed" || state == "peer closed") assertTrue(provider.openDocument(peer))
+        assertNotNull(provider.sendRequest("workspace/symbol", "{\"query\":\"index:one exact symbol\"}"))
+        indexedSymbols = provider.buildSymbols(snapshot).symbols
+        assertEquals(1, indexedSymbols.size)
+        if (state == "changed" || state == "changed and reset") {
+            assertTrue(provider.changeDocument(SourceFile(Path.of("sample.ts"), source.replace("value", "other"), "typescript"), 2))
+        }
+        if (state == "changed and reset") {
+            assertTrue(provider.changeDocument(SourceFile(Path.of("sample.ts"), source, "typescript"), 3))
+        }
+        when (state) {
+            "peer added" -> assertTrue(provider.openDocument(peer))
+            "peer changed" -> assertTrue(provider.changeDocument(peer.copy(content = "export const peer = 2;\n"), 2))
+            "peer closed" -> assertTrue(provider.closeDocument(peer.path))
+        }
+        referenceState = state
+    }
+
+    @Then("the indexed reference query is {string}")
+    fun indexedReferenceResult(outcome: String) {
+        val provider = requireNotNull(adapter)
+        val id = indexedSymbols.single().id
+        if (outcome == "stale") {
+            val failure = assertFailsWith<SnapshotQueryAuthorityException> { provider.findReferences(id) }
+            assertEquals("semantic.referenceIndexStale", failure.refusalCode)
+        } else {
+            val refs = provider.findReferences(id)
+            assertEquals(1, refs.size, referenceState)
+            assertEquals(SourceRange(SourcePosition(0, 22), SourcePosition(0, 27)), refs.single().location.range)
+        }
+        val count = assertNotNull(provider.sendRequest("workspace/symbol", "{\"query\":\"reference-count\"}"))
+        assertEquals(if (outcome == "stale") 0 else 1, Json.parseToJsonElement(count).jsonObject.getValue("result").jsonPrimitive.int)
+    }
+
+    @Then("the external server session is closed without changing the saved document")
+    fun indexedReferenceCleanup() {
+        requireNotNull(adapter).stop()
+        assertEquals(source, Files.readString(root.resolve("sample.ts")))
+        if (Files.exists(root.resolve("peer.ts"))) assertEquals("export const peer = 1;\n", Files.readString(root.resolve("peer.ts")))
+        assertTrue(ProcessHandle.of(requireNotNull(providerPid)).isEmpty || !ProcessHandle.of(requireNotNull(providerPid)).get().isAlive)
     }
 
     @Then("the indexed definition has {string}")
@@ -564,6 +614,7 @@ object ExternalLspServerRequestFixture {
         var queueSignals = emptyList<String>()
         var stalledSymbol: Path? = null
         var indexMode: String? = null
+        var referenceCount = 0
         while (true) {
             val frame = readFrame(input) ?: return
             val method = frame["method"]?.jsonPrimitive?.content ?: continue
@@ -599,6 +650,13 @@ object ExternalLspServerRequestFixture {
                         }
                     }
                     send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", buildJsonArray { add(link) }) })
+                }
+                "textDocument/references" -> {
+                    referenceCount++
+                    val uri = frame.getValue("params").jsonObject.getValue("textDocument").jsonObject.getValue("uri")
+                    send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", buildJsonArray {
+                        add(buildJsonObject { put("uri", uri); put("range", range(22, 27)) })
+                    }) })
                 }
                 "textDocument/hover", "textDocument/completion", "textDocument/signatureHelp", "textDocument/documentSymbol" -> {
                     if (method == "textDocument/documentSymbol" && stalledSymbol != null) {
@@ -650,6 +708,10 @@ object ExternalLspServerRequestFixture {
                 }
                 "workspace/symbol" -> {
                     val mode = frame.getValue("params").jsonObject.getValue("query").jsonPrimitive.content
+                    if (mode == "reference-count") {
+                        send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", referenceCount) })
+                        continue
+                    }
                     if (mode.startsWith("index:")) {
                         indexMode = mode.removePrefix("index:")
                         send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", "configured") })

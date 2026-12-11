@@ -258,6 +258,14 @@ semantic path and range, an unchanged open-document digest and no explicit
 projection truncation; otherwise the returned definition remains unclassified.
 This does not independently verify the server's binding or current saved-disk
 bytes.
+The legacy external `findReferences(symbolId)` requires the indexed target and
+the complete set of open-document paths and content digests to match the view
+recorded when that index was built. A mismatch throws
+`SnapshotQueryAuthorityException` with code `semantic.referenceIndexStale`
+before sending the reference request; restoring the contents or rebuilding the
+index permits a new query. An unindexed symbol retains the existing empty result.
+This check does not attest unopened files, server completeness, or that a
+caller-supplied snapshot matched already-open documents when it built the index.
 Standard `changes` and `documentChanges` responses pass strict schema and unsafe
 resource-option refusal, overlay-to-workspace URI remapping, and
 `ExternalWorkspaceEditNormalizer`. An accepted result is not apply authorization:

@@ -1412,9 +1412,7 @@ definition location remains available with the existing unknown-symbol
 fallback; consumers requiring a classified symbol may consequently refuse a
 previously guessed target. This does not prove that the server's own binding
 or document range is correct, establish that a server supplied every symbol,
-or independently prove saved disk freshness. This check is on definition
-resolution; it does not add the same freshness guard to the legacy
-`findReferences` API.
+or independently prove saved disk freshness.
 
 The focused RED selected an unproven indexed symbol in four cases; a second RED
 reproduced stale reuse after a same-range document edit. GREEN passed six
@@ -1441,6 +1439,32 @@ freshness check scans open-document records and uniqueness scans the index.
 This small controlled measurement is not a general IDE latency claim. Receipts,
 benchmark source and reports are under
 `.refactorkit/runs/strategic-realignment/external-indexed-definition-evidence/`.
+
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#references-refuse-an-index-whose-open-documents-changed`
+and `#references-refuse-changes-to-other-open-documents` guard the legacy
+external reference lookup separately. A known indexed target must still be
+open with its indexed digest, and the complete set of open paths and digests
+must match the indexed view. Otherwise the adapter throws
+`semantic.referenceIndexStale` before a reference request. An unchanged view or
+restored content continues to work; an unknown ID keeps its existing empty
+result. This is a compatibility change for clients that previously consumed
+potentially stale locations. It does not attest unopened files, server
+completeness, or whether the snapshot supplied when building the index matched
+documents that were already open; that last authority gap remains actionable.
+
+The controlled-peer RED reproduced stale reuse; six GREEN cases cover target
+change and restoration plus peer open, change and close, checking that the stale
+request never reaches the peer and saved bytes remain intact. Linux archive
+SHA-256 `20b234ff50a81b96f5a2925eb37152f9578d105d4686d8a39c1c3f8e31420983`
+passed both Stories with its extracted adapter JAR, a 200-file check, and the
+real TypeScript packaged smoke including references, managed rename and exact
+rollback. Native GUI and other real language-server providers remain open.
+On Linux x86-64, AMD Ryzen AI MAX+ 395 and GraalVM 21.0.11, two alternating
+framed-peer runs with 1,000 synthetic open documents, 40 warmups and 160
+measurements yielded median/p95 0.147–0.149 / 0.337–0.358 ms before and
+0.550–0.559 / 0.921–0.940 ms after. This is not an IDE latency measurement.
+Receipts, benchmark source and results are under
+`.refactorkit/runs/strategic-realignment/integration/external-indexed-references-evidence/`.
 
 An independent concurrent packaged replay exposed an actionable stdio boundary
 gap: in this sandbox, two JVMs sharing `/tmp` emitted a HotSpot `perf,memops`

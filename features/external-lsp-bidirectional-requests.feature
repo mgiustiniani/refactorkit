@@ -44,6 +44,32 @@ Feature: External LSP client distinguishes server requests from responses
       | complete single match | selected indexed symbol   |
       | truncated two matches | unclassified local target |
 
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#references-refuse-an-index-whose-open-documents-changed
+  Scenario Outline: References refuse an index whose open documents changed
+    Given a source-only external language server session with a saved document
+    When references are requested after the indexed documents are "<state>"
+    Then the indexed reference query is "<outcome>"
+    And the external server session is closed without changing the saved document
+
+    Examples:
+      | state             | outcome          |
+      | unchanged         | available        |
+      | changed           | stale            |
+      | changed and reset | available        |
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#references-refuse-changes-to-other-open-documents
+  Scenario Outline: References refuse changes to other open documents
+    Given a source-only external language server session with a saved document
+    When references are requested after the indexed documents are "<state>"
+    Then the indexed reference query is "stale"
+    And the external server session is closed without changing the saved document
+
+    Examples:
+      | state         |
+      | peer added    |
+      | peer changed  |
+      | peer closed   |
+
   Scenario Outline: Server requests cannot impersonate a pending client response
     Given a source-only external language server session with a saved document
     When the server sends an unsupported request with "<id>" before its response
