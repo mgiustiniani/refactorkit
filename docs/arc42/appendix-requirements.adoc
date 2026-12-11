@@ -21898,6 +21898,16 @@ move-next job passed, but does not replace the interrupted packaged step or the
 skipped gates. The run is not release acceptance; no reason for cancellation
 is inferred from elapsed time alone.
 
+At 2026-12-11 21:35 UTC, follow-up CI run `48877839036` on candidate
+`ff689cdb601250a2365c5d0229a4de033c78a169` was still running. Its native
+runtime job had already failed before the source build because Maven Central
+returned HTTP 429 for `maven-resources-plugin:3.5.0` while preparing the
+offline fixture; the subsequent packaged reports were unavailable. The Maven
+move-class, K1/K2 and K5 move-next jobs passed, while the build and other jobs
+were still running. The retained job log is
+`.refactorkit/runs/strategic-realignment/c17-artifact-handoff/source/.refactorkit/runs/c17-artifact-handoff/runtime-48877839036.log`.
+This is a partial observation, not an end-to-end CI or release pass.
+
 A subsequent local replay downloaded the runtime artifact from that run and
 verified SHA-256 `1e8b88c7a5b0ccf9fb59ac60e6bae619dbacbdb4da2e00a2efaf9e0b9e25558e`
 against the separately uploaded build and native-runtime candidate checksums.

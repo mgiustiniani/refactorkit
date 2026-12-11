@@ -1288,6 +1288,31 @@ stable-evidence registry regression also passed. RED/GREEN records and receipts
 are under `.refactorkit/runs/strategic-realignment/registry-java-refusal-evidence/`.
 Native GUI qualification is N/A for this library-only dispatch correction.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#registry-refuses-unbound-refactoring-previews`
+qualifies an adjacent plan-identity guard. A non-refused adapter result must be
+a preview for the requested operation and snapshot hash. Otherwise the registry
+returns `language.planIdentityMismatch`, an empty edit and
+`managedWriteEligible=false`; PatchEngine rejects it before journal creation.
+An existing provider refusal is returned unchanged. This check compares only
+the plan fields with the request: it does not prove that an adapter is pure,
+bind a workspace root absent from the plan, or replace workspace, lease,
+diagnostic and transaction validation.
+
+The focused RED exposed four accepted mismatches; GREEN passed six cases,
+including an unchanged real JDT rename preview and the original provider
+refusal. Controlled mismatches exercised stale managed/proposal plans, a wrong
+operation and an already-applied status. Existing real TypeScript/JavaScript
+proposal and no-authority Stories and the Java refusal regression passed.
+Linux archive `69cfe0dbd2a22f905e0bb500cef9e796af2e3aa8d0d8140c4e339c6ab4b239a0`
+passed those Stories using its extracted core JAR, 200-file comparison,
+26 daemon/MCP queries, CLI/LSP navigation and TypeScript managed rename/WAL/
+rollback. Receipts and logs are under
+`.refactorkit/runs/strategic-realignment/registry-plan-identity-evidence/`.
+This library guard adds constant-time comparisons of the cached hash and plan
+fields; it changes no interactive query path, and no performance improvement is
+claimed. Native GUI qualification is N/A for this library-only boundary; no
+new daemon or IDE capability is advertised.
+
 [[ExternalLspBidirectionalRequests]]
 `REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#server-requests-cannot-impersonate-a-pending-client-response`
 qualifies one external LSP transport boundary. Client and server request IDs

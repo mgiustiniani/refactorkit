@@ -317,7 +317,14 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
                 ).copy(managedWriteEligible = false)
             } else {
                 val plan = route.registration.adapter.applyRefactoring(request)
-                if (plan.status != PatchStatus.REFUSED && capability.mutationAuthority == MutationAuthority.MANAGED_STABLE &&
+                if (plan.status != PatchStatus.REFUSED && (plan.status != PatchStatus.PREVIEW ||
+                        plan.operation != request.operation || plan.snapshotHash != request.snapshot.hash)) {
+                    refusedPlan(
+                        request,
+                        "language.planIdentityMismatch",
+                        "Adapter returned a non-preview plan or a different operation or snapshot",
+                    ).copy(managedWriteEligible = false)
+                } else if (plan.status != PatchStatus.REFUSED && capability.mutationAuthority == MutationAuthority.MANAGED_STABLE &&
                     !evidenceSatisfies(capability.evidence, plan.evidence)) {
                     refusedPlan(
                         request,

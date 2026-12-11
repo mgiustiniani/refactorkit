@@ -203,7 +203,13 @@ ownership; ambiguity is a typed refusal. Capability descriptors separate
 stability, evidence (`COMPILER`, `LANGUAGE_SERVER`, `NATIVE_AST`,
 `STRUCTURAL_PARSE`, `LEXICAL`, `NONE`), and mutation authority. Stable managed
 authority cannot be lexical, and a returned plan with weaker evidence is replaced
-by `language.evidenceInsufficient` refusal. `RefactoringEvidence` additively
+by `language.evidenceInsufficient` refusal. For
+`LanguageAdapterRegistry.applyRefactoring`, a non-refused result must be a
+preview with the requested operation and snapshot hash. A mismatch returns
+`language.planIdentityMismatch`, an empty edit and `managedWriteEligible=false`;
+existing provider refusals are preserved. This library check does not bind a
+workspace root or replace the managed transaction's authority checks.
+`RefactoringEvidence` additively
 includes `LANGUAGE_SERVER` and `NATIVE_AST`; integrations must tolerate unknown
 future enum values under the pre-1.0 compatibility policy. Capability schema v1
 is exposed by CLI `capabilities`, daemon `server.capabilities.languageKernel`, LSP

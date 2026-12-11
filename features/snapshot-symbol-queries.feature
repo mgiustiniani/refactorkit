@@ -90,3 +90,19 @@ Feature: Saved snapshot symbol queries preserve language authority
     Given a saved Java source and its registered JDT adapter
     When inline variable is requested without a selected Java file
     Then the registry preserves the planner refusal and saved bytes
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#registry-refuses-unbound-refactoring-previews
+  Scenario Outline: Registry refuses unbound refactoring previews
+    Given a registered refactoring provider returns a "<result>" plan
+    When the registry checks the provider plan against the request
+    Then only the matching preview or original refusal is returned without workspace writes
+
+    Examples:
+      | result              |
+      | matching managed    |
+      | stale managed       |
+      | different operation |
+      | already applied     |
+      | stale proposal      |
+      | provider refusal    |
