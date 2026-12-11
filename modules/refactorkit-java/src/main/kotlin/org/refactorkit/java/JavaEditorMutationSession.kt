@@ -6,7 +6,8 @@ import java.security.MessageDigest
 import java.util.Collections
 
 enum class JavaEditorPreviewOperation(val wire: String) {
-    RENAME_CLASS("renameClass"), RENAME_MEMBER("renameMember"), FORMAT_FILE("formatFile"), ORGANIZE_IMPORTS("organizeImports");
+    RENAME_CLASS("renameClass"), RENAME_MEMBER("renameMember"), FORMAT_FILE("formatFile"), ORGANIZE_IMPORTS("organizeImports"),
+    RENAME_LOCAL_VARIABLE(JavaEditorLocalRename.OPERATION);
     companion object {
         fun fromWire(value: String) = entries.singleOrNull { it.wire == value }
             ?: throw JavaContextAuthorityException("java.editor.operationUnsupported", "Operation has no qualified dirty editor preview")
@@ -48,6 +49,10 @@ class JavaEditorMutationSession(private val overlays: JavaEditorOverlaySession) 
                 overlayFactory: (ProjectSnapshot) -> ImmutableEditorOverlay,
                 cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
                 selectionClaim:JavaEditorMutationSelection?=null): JavaEditorMutationPreview {
+        val localRename = operation == JavaEditorPreviewOperation.RENAME_LOCAL_VARIABLE
+        if (localRename && (selectionClaim?.selection?.symbolKind != Symbol.Kind.VARIABLE || arguments.keys != setOf("newName"))) {
+            throw JavaContextAuthorityException("java.renameLocalVariable.selectionRequired", "Local rename requires an exact local cursor selection and newName")
+        }
         val selected = arguments["file"]?.let { path ->
             val supplied=Path.of(path);if(supplied.isAbsolute) scan().workspace.root.relativize(supplied.normalize()) else supplied.normalize()
         }
@@ -57,13 +62,18 @@ class JavaEditorMutationSession(private val overlays: JavaEditorOverlaySession) 
         val closed=overlayFactory(base.snapshot)
         if(closed.documents.any { it.version>Int.MAX_VALUE }) throw JavaContextAuthorityException("java.editor.versionUnsupported","Editor edits require LSP integer document versions")
         val query=if(selectionClaim==null)JavaEditorQueryRequest(JavaEditorQueryKind.DOCUMENT_SYMBOLS,selected ?: closed.documents.first().path,SourcePosition(0,0),1)
-            else JavaEditorQueryRequest(JavaEditorQueryKind.MUTATION_SELECTION,selectionClaim.selection.path,selectionClaim.selection.position,1)
+            else JavaEditorQueryRequest(JavaEditorQueryKind.MUTATION_SELECTION,selectionClaim.selection.path,selectionClaim.selection.position,1, selectLocalVariable = localRename)
         val checked=overlays.query(contextRequest,query,scan,{ closed },cancellation)
         if(checked is JavaEditorQueryResult.Refused) throw JavaContextAuthorityException(checked.code,checked.message)
         val currentSelection=if(selectionClaim==null)null else {
             val payload=(checked as JavaEditorQueryResult.Available).payload as JavaEditorQueryPayload.MutationSelection
             if(payload.value!=selectionClaim)throw JavaContextAuthorityException("java.selection.selectorStale","Editor selector differs from current closed document authority")
-            JavaMutationSelectionService.validate(payload.boundContext,selectionClaim.selection,operation.wire,symbol,arguments)
+            if (localRename) {
+                val selection = payload.value.selection
+                if (symbol != null && symbol != selection.symbolId)
+                    throw JavaContextAuthorityException("java.selection.symbolMismatch", "Requested symbol differs from the compiler selector")
+                selection
+            } else JavaMutationSelectionService.validate(payload.boundContext,selectionClaim.selection,operation.wire,symbol,arguments)
         }
         val provider=AuthoritativeDiagnosticsEvaluation(closed.providerSnapshot,emptyList()).snapshot
             .copy(semanticAnalysisAuthority=base.authority)
@@ -78,7 +88,10 @@ class JavaEditorMutationSession(private val overlays: JavaEditorOverlaySession) 
         // stage closed source content. Binding planners need a full private source tree.
         if(cancellation.isCancellationRequested()) throw JavaContextAuthorityException("intelligence.cancelled","Editor preview was cancelled")
         val raw=try {
-            if(operation==JavaEditorPreviewOperation.FORMAT_FILE) JavaLanguageAdapter().applyRefactoring(request)
+            if (localRename) JavaLanguageAdapter().withDiagnosticsOverlay(provider) { staged ->
+                JavaEditorLocalRename.preview(staged, requireNotNull(currentSelection), arguments["newName"])
+            }
+            else if(operation==JavaEditorPreviewOperation.FORMAT_FILE) JavaLanguageAdapter().applyRefactoring(request)
             else JavaLanguageAdapter().withDiagnosticsOverlay(provider) { staged -> JavaLanguageAdapter().applyRefactoring(request.copy(snapshot=staged)) }
         } catch(failure:JavaContextAuthorityException) { throw failure }
         catch(_:Exception) { throw JavaContextAuthorityException("java.editor.planUnavailable","Closed editor plan could not be generated") }

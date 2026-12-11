@@ -1140,8 +1140,11 @@ class DaemonSession(
         val requestId = params.string("requestId") ?: missing("requestId")
         val kind = params.string("kind") ?: missing("kind")
         val index = workspaceIndex.snapshot() ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
-        if (kind == "mutationSelection" && (params["sourceAuthority"] as? JsonObject)?.string("kind")!="immutable-editor-overlay") return javaMutationSelectionQuery(params, cancellation, requestId, index, root)
-        if ((params["sourceAuthority"] as? JsonObject)?.string("kind") == "immutable-editor-overlay") {
+        val isEditorOverlay = (params["sourceAuthority"] as? JsonObject)?.string("kind") == "immutable-editor-overlay"
+        if ("javaLocalVariableSelection" in params && !isEditorOverlay)
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Local variable selection requires an immutable editor overlay")
+        if (kind == "mutationSelection" && !isEditorOverlay) return javaMutationSelectionQuery(params, cancellation, requestId, index, root)
+        if (isEditorOverlay) {
             return javaEditorOverlayQuery(params, cancellation, requestId, kind, index, root)
         }
         val includeKotlinCallers = kind == "references" && includesSameModuleKotlinCallers(params)
@@ -1731,8 +1734,14 @@ class DaemonSession(
         var definitionMetadata: JsonObject? = null
         var companionReferences: KotlinSavedJavaJvmStaticDefinition.Ready? = null
         var namedReferences: KotlinSavedJavaJvmStaticDefinitionService.NamedFunctionDefinition? = null
+        val selectLocalVariable = params["javaLocalVariableSelection"]?.let { value ->
+            if (queryKind != org.refactorkit.java.JavaEditorQueryKind.MUTATION_SELECTION)
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Local variable selection requires mutationSelection")
+            (value as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.booleanOrNull
+                ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "javaLocalVariableSelection must be boolean")
+        } ?: false
         return when (val result = javaEditorOverlaySession.query(javaContextRequest(params),
-            org.refactorkit.java.JavaEditorQueryRequest(queryKind, path, position, limit, includeDeclaration, query),
+            org.refactorkit.java.JavaEditorQueryRequest(queryKind, path, position, limit, includeDeclaration, query, selectLocalVariable),
             { scanWorkspace(root) }, { saved ->
                 val captured = intelligenceOverlayDocuments(params.getValue("sourceAuthority").jsonObject)
                 val paths = captured.mapTo(mutableSetOf()) { it.path }

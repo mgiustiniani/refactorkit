@@ -5,7 +5,8 @@ import java.nio.file.Path
 
 enum class JavaEditorQueryKind { HOVER, DEFINITION, REFERENCES, DOCUMENT_SYMBOLS, WORKSPACE_SYMBOLS, MUTATION_SELECTION, DIAGNOSTICS }
 data class JavaEditorQueryRequest(val kind: JavaEditorQueryKind, val path: Path, val position: SourcePosition,
-                                 val limit: Int, val includeDeclaration: Boolean = true, val query: String = "")
+                                 val limit: Int, val includeDeclaration: Boolean = true, val query: String = "",
+                                 val selectLocalVariable: Boolean = false)
 sealed interface JavaEditorQueryPayload {
     data class Hover(val value: JavaJdtHoverProjection.Available) : JavaEditorQueryPayload
     data class Definition(val value: JavaJdtDefinitionProjection.Available) : JavaEditorQueryPayload
@@ -160,7 +161,10 @@ class JavaEditorOverlaySession {
                             if (native == null) JdtJavaAnalysisCache.PROVIDER_ID else if (legacy == null) "java-sdk-compiler-diagnostics-v1" else "java-sdk-and-jdt-compiler-diagnostics-v1",
                             if (native == null) JdtJavaAnalysisCache.BACKEND else native.backend + if (legacy == null) "" else "+${JdtJavaAnalysisCache.BACKEND}")
                     }
-                    JavaEditorQueryKind.MUTATION_SELECTION -> {
+                    JavaEditorQueryKind.MUTATION_SELECTION -> if (request.selectLocalVariable) {
+                        val selection = JavaEditorLocalRename.select(staged, providerSnapshot.hash, context.view.contextHash, request.path, request.position)
+                        JavaEditorQueryPayload.MutationSelection(JavaEditorMutationSelection.create(overlay, selection), context)
+                    } else {
                         val bound=JavaBoundContext.closedEditorContext(context,providerSnapshot,cache.get(providerSnapshot,cancellation).analysis)
                         val selection=JavaMutationSelectionService.select(bound,request.path,request.position)
                         JavaEditorQueryPayload.MutationSelection(JavaEditorMutationSelection.create(overlay,selection),bound)

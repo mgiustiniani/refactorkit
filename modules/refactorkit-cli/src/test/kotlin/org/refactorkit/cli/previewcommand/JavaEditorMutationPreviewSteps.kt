@@ -30,7 +30,9 @@ class JavaEditorMutationPreviewSteps {
     @Given("closed dirty Java mutation buffers with explicit SDK authority")
     fun fixture() {
         owned=Files.createTempDirectory("rk-editor-preview-");root=owned.resolve("project");sdk=owned.resolve("sdk")
-        val originalSdk=Path.of("/usr/lib/jvm/java-21-openjdk");Files.createDirectories(sdk.resolve("lib"));Files.copy(originalSdk.resolve("release"), sdk.resolve("release"))
+        val originalSdk = Path.of("/usr/lib/jvm/java-21-openjdk").takeIf(Files::isDirectory)
+            ?: Path.of(System.getProperty("java.home"))
+        Files.createDirectories(sdk.resolve("lib"));Files.copy(originalSdk.resolve("release"), sdk.resolve("release"))
         listOf("ct.sym","modules","jrt-fs.jar").forEach { Files.createSymbolicLink(sdk.resolve("lib/$it"), originalSdk.resolve("lib/$it")) }
         write("pom.xml", "<project><modelVersion>4.0.0</modelVersion><groupId>pkg</groupId><artifactId>app</artifactId><version>1</version><properties><maven.compiler.release>8</maven.compiler.release></properties></project>")
         write(runner, "package pkg;\npublic class Runner { public String call(String value) { return value; } public int call(int value) { return value; } }\n")
@@ -146,7 +148,67 @@ class JavaEditorMutationPreviewSteps {
     private var editorOriginalBuffers: Map<String, String>? = null
     @When("the editor prepares {string} and confirms its own edits after {string}")
     fun transaction(requested:String,event:String) {
-        preview(requested,"none");assertNull(refusal,refusal?.message);val p=assertNotNull(result)
+        preview(requested,"none")
+        assertNull(refusal, refusal?.message)
+        completeEditorTransaction(assertNotNull(result), event)
+    }
+
+    @When("the editor renames the dirty local from {string} after {string}")
+    fun localRename(anchor: String, event: String) {
+        val content = dirty.getValue(runner) + """
+            class Locals {
+                int collision = 8;
+                int value() { /* 😀 */ int draftLocal = 3; return draftLocal + collision; }
+                int peer() { int draftLocal = 4; return draftLocal; }
+            }
+        """.trimIndent() + "\n"
+        dirty = dirty + (runner to content)
+        val localLine = content.lines().indexOfFirst { "int value()" in it }
+        val text = content.lines()[localLine]
+        val column = if (anchor == "declaration") text.indexOf("draftLocal") else text.lastIndexOf("draftLocal")
+        val response = rpc("intelligence.query", buildJsonObject {
+            put("requestId", "java-editor-local-rename"); put("kind", "mutationSelection"); put("languageId", "java")
+            put("path", runner); put("expectedSnapshotHash", hash); put("javaContext", context)
+            put("javaLocalVariableSelection", true); put("sourceAuthority", sourceAuthority(30))
+            put("position", buildJsonObject { put("line", localLine); put("character", column + 1) })
+        })
+        assertEquals("ready", response.getValue("status").jsonPrimitive.content, response.toString())
+        val selector = response.getValue("selection").jsonObject
+        val selection = selector.getValue("selection").jsonObject
+        assertEquals("variable", selection.getValue("symbolKind").jsonPrimitive.content)
+        assertEquals(text.indexOf("draftLocal"), selection.getValue("declaration").jsonObject.getValue("range").jsonObject
+            .getValue("start").jsonObject.getValue("character").jsonPrimitive.int)
+        val replacement = if (event == "name capture") "collision" else "renamedLocal"
+        val preview = try {
+            rpc("refactor.editor.preview", buildJsonObject {
+                put("languageId", "java"); put("operation", "renameLocalVariable"); put("expectedSnapshotHash", hash)
+                put("javaContext", context); put("sourceAuthority", sourceAuthority(30)); put("javaEditorSelection", selector)
+                put("editorMutationMode", "durable-editor-owned")
+                put("arguments", buildJsonObject { put("newName", replacement) })
+            })
+        } catch (failure: JsonRpcException) {
+            refusal = failure
+            return
+        }
+        result = preview
+        assertEquals(selector.getValue("selectorHash"), preview.getValue("selectionHash"))
+        val edit = preview.getValue("workspaceEdit").jsonObject
+        val changes = edit.getValue("documentChanges").jsonArray.single().jsonObject
+        assertEquals(2, changes.getValue("edits").jsonArray.size)
+        val dryRun = mutableMapOf(runner to (30L to content))
+        applyEditorChanges(edit, dryRun)
+        val expected = content.lines().mapIndexed { index, line ->
+            if (index == localLine) line.replace("draftLocal", replacement) else line
+        }.joinToString("\n")
+        assertEquals(expected, dryRun.getValue(runner).second)
+        assertEquals(saved, sources())
+        assertFalse(Files.exists(root.resolve(".refactorkit/editor-transactions")))
+        completeEditorTransaction(preview, event)
+        if (event == "advanced buffer")
+            assertFalse(Files.exists(root.resolve(".refactorkit/editor-transactions")))
+    }
+
+    private fun completeEditorTransaction(p: JsonObject, event: String) {
         val buffers=dirty.mapValues { (path,content)-> (if(path==runner)30L else 12L) to content }.toMutableMap()
         editorBuffers=buffers;editorOriginalBuffers=dirty.toMap()
         if(event=="advanced buffer")buffers[runner]=31L to buffers.getValue(runner).second
@@ -310,7 +372,7 @@ class JavaEditorMutationPreviewSteps {
     fun admissionOutcome(expected:String) {
         val caps=rpc("server.capabilities",buildJsonObject {}).getValue("javaContextRefactoring").jsonObject
         assertTrue(caps.getValue("dirtyEditorMutationAuthority").jsonPrimitive.boolean)
-        assertEquals(setOf("renameClass","renameMember","formatFile","organizeImports"),caps.getValue("editorMutationOperations").jsonArray.map {it.jsonPrimitive.content}.toSet())
+        assertEquals(setOf("renameClass","renameMember","formatFile","organizeImports","renameLocalVariable"),caps.getValue("editorMutationOperations").jsonArray.map {it.jsonPrimitive.content}.toSet())
         assertTrue(caps.getValue("durableEditorRecovery").jsonPrimitive.boolean)
         if(expected=="invalid"){assertNotNull(refusal);assertEquals(JsonRpcErrorCodes.INVALID_PARAMS,refusal!!.code);return}
         assertNull(refusal,refusal?.message);val p=assertNotNull(result)

@@ -17,7 +17,9 @@ import org.junit.platform.suite.api.Suite
 @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "org.refactorkit.cli.previewcommand")
 @ConfigurationParameter(
     key = FILTER_TAGS_PROPERTY_NAME,
-    value = "@REQ-JAVA-PROJECT-CONTEXT-001#native-compiler-diagnostics-retain-explicit-source-set-ownership or " +
+    value = "@REQ-JAVA-EDITOR-PREVIEW-001#dirty-java-local-rename-preserves-binding-and-editor-ownership or " +
+        "@REQ-JAVA-EDITOR-PREVIEW-001#dirty-cursors-select-exact-bindings-with-current-overlay-version-authority or " +
+        "@REQ-JAVA-PROJECT-CONTEXT-001#native-compiler-diagnostics-retain-explicit-source-set-ownership or " +
         "@REQ-JAVA-PROJECT-CONTEXT-001#native-sdk26-api-authority-retains-versioned-schema-boundaries or " +
         "@REQ-JAVA-PROJECT-CONTEXT-001#java26-editor-diagnostics-use-the-selected-compiler-and-platform or " +
         "@REQ-JAVA-PROJECT-CONTEXT-001#java25-editor-diagnostics-retain-native-scope-and-query-authority or " +

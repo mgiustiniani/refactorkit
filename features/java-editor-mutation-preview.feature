@@ -52,6 +52,20 @@ Feature: Dirty Java mutation preview with versioned editor edits
       | class        | new document version | java.selection.selectorStale |
       | class        | same version changed | java.overlay.versionStale   |
 
+  @REQ-JAVA-EDITOR-PREVIEW-001#dirty-java-local-rename-preserves-binding-and-editor-ownership
+  Scenario Outline: Dirty Java local rename preserves binding and editor ownership
+    Given closed dirty Java mutation buffers with explicit SDK authority
+    When the editor renames the dirty local from "<anchor>" after "<event>"
+    Then the editor transaction reports "<outcome>" and preserves guarded buffer ownership
+    And editor preview preserves saved source bytes and refuses ordinary managed apply
+
+    Examples:
+      | anchor      | event              | outcome                            |
+      | declaration | complete roundtrip | undone                             |
+      | use         | complete roundtrip | undone                             |
+      | use         | advanced buffer    | java.editor.planStale              |
+      | declaration | name capture       | java.renameLocalVariable.capture   |
+
   Scenario Outline: Editor owned transactions confirm exact edits and undo or refuse stale authority
     Given closed dirty Java mutation buffers with explicit SDK authority
     When the editor prepares "<operation>" and confirms its own edits after "<event>"
