@@ -1366,6 +1366,30 @@ the host and toolchains identified below measured first-query times of
 247/243 ms before and 245/266 ms after; subsequent queries took 1–6 ms in
 both. These small local samples do not establish a general performance change.
 
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#overlay-analysis-shares-its-budget-with-session-admission`
+qualifies one monotonic analysis budget for overlay document symbols,
+completion, signature help and hover. Time spent waiting for the session is
+deducted before the provider request, and the budget is checked while opening
+the captured documents. A timeout that terminates the provider retains
+`semantic.requestTimeout` instead of being reported as a restoration failure;
+other restoration failures keep their existing treatment. The four controlled
+provider cases returned late results on the preceding archive and return the
+typed timeout on Linux archive
+`264acbae905a3b507f11fed4baaa8d83f79ea9fb18a4cd9ee2b4bb656925e84a`.
+That archive passed the preceding protocol Stories, 200-file packaged
+checks, real TypeScript reads and managed rename/WAL/rollback. Eight pairs of
+real concurrent hovers again returned their own types. The evidence and
+hash-bound receipt are under
+`.refactorkit/runs/strategic-realignment/external-lsp-budget-evidence/`.
+
+This budget does not guarantee a hard end-to-end deadline: synchronous
+transport writes and the restoration or termination needed for safety can
+still take additional time. Admission for non-overlay callers remains
+non-cancellable. On the host and toolchains identified below, two alternating
+16-query serial hover runs measured first-query times of 282/266 ms before and
+263/290 ms after; subsequent queries took 1–7 ms and 1–9 ms respectively.
+These small samples do not establish a general performance change.
+
 An exploratory source-only JDT LS 1.62.0 probe used the packaged generic
 adapter, a Java 25 server JVM and a temporary shadow workspace with build
 imports disabled. An open-call signature projection returned both overloads

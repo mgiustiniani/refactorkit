@@ -7,6 +7,7 @@ import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
 import kotlinx.serialization.json.*
 import org.refactorkit.core.ProjectSnapshot
+import org.refactorkit.core.CompletionTrigger
 import org.refactorkit.core.ImmutableEditorOverlay
 import org.refactorkit.core.ImmutableEditorOverlayDocument
 import org.refactorkit.core.SemanticCancellationToken
@@ -14,6 +15,9 @@ import org.refactorkit.core.SourceFile
 import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.Workspace
 import org.refactorkit.treesitter.ExternalHoverProjection
+import org.refactorkit.treesitter.ExternalCompletionProjection
+import org.refactorkit.treesitter.ExternalSignatureHelpProjection
+import org.refactorkit.treesitter.ExternalSymbolProjection
 import org.refactorkit.treesitter.ExternalLspAdapter
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -45,6 +49,7 @@ class ExternalLspBidirectionalSteps {
     private var openedMarker: Path? = null
     private var firstHover: Future<ExternalHoverProjection>? = null
     private var queuedHover: Future<ExternalHoverProjection>? = null
+    private var budgetQuery: Future<Any>? = null
     private var queuedFailureCode: String? = null
     private val source = "export const value = 7;\n"
 
@@ -166,19 +171,7 @@ class ExternalLspBidirectionalSteps {
 
     @When("an overlay query is {string} behind a saved semantic query awaiting the server")
     fun queueBehindSavedQuery(action: String) {
-        val started = emptyMarker()
-        val release = emptyMarker().also { releaseMarker = it }
-        val opened = emptyMarker().also { openedMarker = it }
-        val pool = Executors.newFixedThreadPool(2).also { stalledPool = it }
-        stalledRequest = pool.submit<String?> {
-            requireNotNull(adapter).sendRequest("workspace/symbol", buildJsonObject {
-                put("query", "stalled-until-release"); put("started", started.toString())
-                put("release", release.toString()); put("opened", opened.toString())
-            }.toString())
-        }
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (!Files.exists(started) && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(Files.exists(started), "the saved query did not reach the provider")
+        val pool = startStalledSavedQuery()
         val path = Path.of("sample.ts")
         val overlay = ImmutableEditorOverlay.create(snapshot, listOf(ImmutableEditorOverlayDocument(path, 8, source.trimEnd() + " // SECOND\n")), "typescript")
         val cancelled = AtomicBoolean(false)
@@ -195,6 +188,61 @@ class ExternalLspBidirectionalSteps {
             assertTrue(!requireNotNull(queuedHover).isDone)
             cancelled.set(true)
         }
+    }
+
+    private fun startStalledSavedQuery(): ExecutorService {
+        val started = emptyMarker()
+        val release = emptyMarker().also { releaseMarker = it }
+        val opened = emptyMarker().also { openedMarker = it }
+        val pool = Executors.newFixedThreadPool(2).also { stalledPool = it }
+        stalledRequest = pool.submit<String?> {
+            requireNotNull(adapter).sendRequest("workspace/symbol", buildJsonObject {
+                put("query", "stalled-until-release"); put("started", started.toString())
+                put("release", release.toString()); put("opened", opened.toString())
+            }.toString())
+        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!Files.exists(started) && System.nanoTime() < deadline) Thread.sleep(10)
+        assertTrue(Files.exists(started), "the saved query did not reach the provider")
+        return pool
+    }
+
+    @When("the {string} overlay spends part of its budget waiting for a saved query")
+    fun queryWithSharedBudget(kind: String) {
+        val pool = startStalledSavedQuery()
+        val path = Path.of("sample.ts")
+        val overlay = ImmutableEditorOverlay.create(snapshot, listOf(ImmutableEditorOverlayDocument(path, 8, source.trimEnd() + " // DEADLINE\n")), "typescript")
+        val entered = CountDownLatch(1)
+        budgetQuery = pool.submit<Any> {
+            entered.countDown()
+            val provider = requireNotNull(adapter)
+            when (kind) {
+                "hover" -> provider.buildOverlayHover(snapshot, overlay, path, SourcePosition(0, 15), timeoutMillis = 750)
+                "completion" -> provider.buildOverlayCompletion(snapshot, overlay, path, SourcePosition(0, 15), CompletionTrigger.INVOKED, null, 10, timeoutMillis = 750)
+                "signature help" -> provider.buildOverlaySignatureHelp(snapshot, overlay, path, SourcePosition(0, 15), null, false, timeoutMillis = 750)
+                "document symbols" -> provider.buildOverlayDocumentSymbolProjection(snapshot, overlay, path, 10, timeoutMillis = 750)
+                else -> error("unknown query: $kind")
+            }
+        }
+        assertTrue(entered.await(2, TimeUnit.SECONDS))
+        Thread.sleep(400)
+        assertTrue(!requireNotNull(budgetQuery).isDone)
+        Files.writeString(requireNotNull(releaseMarker), "release")
+        assertNotNull(requireNotNull(stalledRequest).get(5, TimeUnit.SECONDS))
+    }
+
+    @Then("the remaining budget bounds the provider request and reports a timeout")
+    fun verifySharedBudgetTimeout() {
+        val result = requireNotNull(budgetQuery).get(4, TimeUnit.SECONDS)
+        val failure = when (result) {
+            is ExternalHoverProjection.Unavailable -> result.failure
+            is ExternalCompletionProjection.Unavailable -> result.failure
+            is ExternalSignatureHelpProjection.Unavailable -> result.failure
+            is ExternalSymbolProjection.Unavailable -> result.failure
+            else -> error("expected a timed out query, got $result")
+        }
+        assertEquals("semantic.requestTimeout", failure.code)
+        assertTrue(!requireNotNull(adapter).isRunning)
     }
 
     @Then("the overlay is refused before the saved query finishes without opening its document")
@@ -265,14 +313,27 @@ object ExternalLspServerRequestFixture {
             val id = frame["id"]
             when (method) {
                 "initialize" -> send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", buildJsonObject {
-                    put("capabilities", buildJsonObject { put("workspaceSymbolProvider", true); put("hoverProvider", true) })
+                    put("capabilities", buildJsonObject { put("workspaceSymbolProvider", true); put("hoverProvider", true); put("completionProvider", true); put("signatureHelpProvider", true); put("documentSymbolProvider", true) })
                 }) })
                 "textDocument/didOpen" -> {
                     currentText = frame.getValue("params").jsonObject.getValue("textDocument").jsonObject.getValue("text").jsonPrimitive.content
                     if ("// wait:" in currentText) queueSignals = currentText.substringAfter("// wait:").trim().split('|')
                     if ("// SECOND" in currentText && queueSignals.size == 3) Files.writeString(Path.of(queueSignals[2]), "opened")
                 }
-                "textDocument/hover" -> {
+                "textDocument/hover", "textDocument/completion", "textDocument/signatureHelp", "textDocument/documentSymbol" -> {
+                    if ("// DEADLINE" in currentText) {
+                        val queryId = id!!
+                        Thread {
+                            Thread.sleep(550)
+                            val result: JsonElement = when (method) {
+                                "textDocument/hover" -> buildJsonObject { put("contents", "first") }
+                                "textDocument/signatureHelp" -> buildJsonObject { put("signatures", buildJsonArray {}) }
+                                else -> buildJsonArray {}
+                            }
+                            send(buildJsonObject { put("jsonrpc", "2.0"); put("id", queryId); put("result", result) })
+                        }.apply { isDaemon = true; start() }
+                        continue
+                    }
                     val signals = queueSignals.toList()
                     check(signals.size == 3)
                     Files.writeString(Path.of(signals[0]), "started")

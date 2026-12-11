@@ -64,3 +64,16 @@ Feature: External LSP client distinguishes server requests from responses
       | action    |
       | cancelled |
       | timed out |
+
+  Scenario Outline: Overlay analysis shares its budget with session admission
+    Given a source-only external language server session with a saved document
+    When the "<query>" overlay spends part of its budget waiting for a saved query
+    Then the remaining budget bounds the provider request and reports a timeout
+    And the external session preserves saved source bytes
+
+    Examples:
+      | query            |
+      | hover            |
+      | completion       |
+      | signature help   |
+      | document symbols |
