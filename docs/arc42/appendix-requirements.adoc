@@ -9393,8 +9393,21 @@ restoration. The IDE team qualified the native Java bridge on Maven 3.9.16
 and evaluated Gradle 8.10.2 with JDK 21. Both runs verified two CRLF overlay
 documents, the UTF-16 position after an emoji, the complete signature and
 active parameter, and the typed open-call refusal. Saved source and build
-output bytes were preserved. Interactive Monaco routing remains pending.
-JDT LS continues to supply interactive and open-call assistance.
+output bytes were preserved. The IDE subsequently qualified the explicit
+Show Resolved Java Signature command in a fresh Linux AppImage on X11
+(`run-56m93Y`, Maven and JDK 21, one scenario and eight steps). The IDE
+verified all 200 runtime files against R003, the dirty call, the active second
+parameter, dismissal after moving the caret, unchanged saved sources and
+complete process cleanup. The command took 709 ms on that fixture. On KWin
+Wayland the driver synchronized but left the editor unchanged, before any
+signature RPC. Native Wayland qualification remains open. JDT LS continues to
+supply automatic interactive and open-call assistance. The IDE subsequently
+qualified its bounded, ID-correlated reader at the native Rust service
+boundary against daemon archive `1b2dcbe4`. Two opted-in index replies
+matched sequential results across 2,022 symbols. Out-of-order correlation,
+unknown-ID retirement, a subsequent RPC and source preservation were
+verified. IDE application admission remains serialized and the UI has yet
+to send a parallel-read opt-in.
 
 On the same Linux host, the R002-to-R003 paired replays measured five
 repeated requests per package after context acquisition and one initial
