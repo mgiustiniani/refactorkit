@@ -84,3 +84,9 @@ Feature: Saved snapshot symbol queries preserve language authority
       | language   |
       | typescript |
       | javascript |
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  Scenario: Registry preserves a Java planner's typed refusal
+    Given a saved Java source and its registered JDT adapter
+    When inline variable is requested without a selected Java file
+    Then the registry preserves the planner refusal and saved bytes

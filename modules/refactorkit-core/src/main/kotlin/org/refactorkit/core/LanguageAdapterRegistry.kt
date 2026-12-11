@@ -317,7 +317,7 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
                 ).copy(managedWriteEligible = false)
             } else {
                 val plan = route.registration.adapter.applyRefactoring(request)
-                if (capability.mutationAuthority == MutationAuthority.MANAGED_STABLE &&
+                if (plan.status != PatchStatus.REFUSED && capability.mutationAuthority == MutationAuthority.MANAGED_STABLE &&
                     !evidenceSatisfies(capability.evidence, plan.evidence)) {
                     refusedPlan(
                         request,

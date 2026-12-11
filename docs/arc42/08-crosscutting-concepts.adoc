@@ -1271,6 +1271,23 @@ are under `.refactorkit/runs/strategic-realignment/registry-no-mutation-authorit
 This library dispatch refusal does not establish a new daemon or IDE capability;
 native GUI qualification is N/A for this boundary.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#registry-preserves-a-java-planner-s-typed-refusal`
+qualifies refusal preservation for a managed-stable registry capability. A
+refused plan does not require the evidence needed to authorize a preview:
+the registry retains the adapter's refusal instead of replacing it with
+`language.evidenceInsufficient`. That evidence check continues for plans not
+already refused. The Story compares the real Java adapter's
+`java.inlineVariable.unsupported` response with the routed response, including
+its explanation and unchanged source bytes; it exercises early argument
+validation, not a JDT binding decision.
+
+Linux archive `8aefdaf32ed30996f78f8e7ec22936a54bba63b0aaaa522216895dd224a30736`
+passed the 200-file packaged read replays and TypeScript managed rename/WAL/
+rollback smoke. The prior proposal-only and no-authority Stories and the
+stable-evidence registry regression also passed. RED/GREEN records and receipts
+are under `.refactorkit/runs/strategic-realignment/registry-java-refusal-evidence/`.
+Native GUI qualification is N/A for this library-only dispatch correction.
+
 Status: implementation-informed baseline; API `1.0` freeze planned.
 
 == Versioned Java CLI Command Catalogues
