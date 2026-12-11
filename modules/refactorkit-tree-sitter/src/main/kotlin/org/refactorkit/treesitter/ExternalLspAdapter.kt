@@ -346,11 +346,21 @@ class ExternalLspAdapter(
         project: ProjectSnapshot,
         maxSymbols: Int,
         timeoutMillis: Long = requestTimeoutMillis,
-    ): ExternalSymbolProjection = sessionQueue.withLock {
+    ): ExternalSymbolProjection {
         require(maxSymbols in 1..org.refactorkit.core.ProtocolLimits.MAX_WORKSPACE_INDEX_PROVIDER_SYMBOLS) {
             "symbol projection limit is outside the safe range"
         }
         require(timeoutMillis in 100..MAX_REQUEST_TIMEOUT_MILLIS) { "symbol projection timeout is outside the safe range" }
+        return withSessionAdmission(SemanticCancellationToken.NONE, timeoutMillis, { failure ->
+            ExternalSymbolProjection.Unavailable(if (failure.code == "semantic.requestTimeout") symbolProjectionTimeout(timeoutMillis) else failure)
+        }, "document-symbol") { deadline ->
+            buildSymbolProjectionLocked(project, maxSymbols, timeoutMillis, deadline)
+        }
+    }
+
+    private fun buildSymbolProjectionLocked(
+        project: ProjectSnapshot, maxSymbols: Int, timeoutMillis: Long, deadline: Long,
+    ): ExternalSymbolProjection = sessionQueue.withLock {
         lastFailure = null
         if (!isRunning || !supportsServerCapability("documentSymbolProvider")) {
             return ExternalSymbolProjection.Unavailable(ExternalSemanticFailure(
@@ -367,8 +377,7 @@ class ExternalLspAdapter(
             lastFailure = failure
             return ExternalSymbolProjection.Unavailable(failure)
         }
-        val started = System.nanoTime()
-        fun deadlineExceeded(): Boolean = (System.nanoTime() - started) / 1_000_000L >= timeoutMillis
+        fun deadlineExceeded(): Boolean = deadline - System.nanoTime() <= 0
         val symbols = linkedMapOf<SymbolId, Symbol>()
         for (file in files) {
             if (deadlineExceeded()) {
@@ -387,9 +396,8 @@ class ExternalLspAdapter(
                 lastFailure = failure
                 return ExternalSymbolProjection.Unavailable(failure)
             }
-            val elapsedMillis = (System.nanoTime() - started) / 1_000_000L
-            val remainingMillis = timeoutMillis - elapsedMillis
-            if (remainingMillis <= 0) {
+            val remainingNanos = deadline - System.nanoTime()
+            if (remainingNanos <= 0) {
                 val failure = ExternalSemanticFailure(
                     "semantic.documentSymbolTimeout",
                     "Document-symbol projection exceeded ${timeoutMillis}ms",
@@ -397,6 +405,7 @@ class ExternalLspAdapter(
                 lastFailure = failure
                 return ExternalSymbolProjection.Unavailable(failure)
             }
+            val remainingMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1)
             val returned = requestDocumentSymbols(file, minOf(requestTimeoutMillis, remainingMillis))
             if (lastFailure?.code == "semantic.requestTimeout") {
                 val failure = ExternalSemanticFailure(
@@ -428,6 +437,10 @@ class ExternalLspAdapter(
         lastIndex.set(index)
         return ExternalSymbolProjection.Available(index, truncated = false)
     }
+
+    private fun symbolProjectionTimeout(timeoutMillis: Long) = ExternalSemanticFailure(
+        "semantic.documentSymbolTimeout", "Document-symbol projection exceeded ${timeoutMillis}ms",
+    )
 
     /** Query one temporary immutable editor view and restore saved documents before returning. */
     fun buildOverlayDocumentSymbolProjection(
@@ -826,12 +839,19 @@ class ExternalLspAdapter(
         cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
     ): List<Symbol> {
         val semantic = semanticPath(file.path) ?: return emptyList()
-        val response = sendRequest(
+        val outcome = sendRequestOutcome(
             "textDocument/documentSymbol",
             """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))}}}""",
             timeoutMillis,
             cancellation,
-        ) ?: return emptyList()
+        )
+        val response = when (outcome) {
+            is ExternalLspRequestOutcome.Received -> outcome.response
+            is ExternalLspRequestOutcome.Refused -> {
+                lastFailure = outcome.failure
+                return emptyList()
+            }
+        }
         val result = LspJson.extractField(response, "result") ?: return emptyList()
         if (result.trim() == "null") return emptyList()
         return LspDocumentSymbolParser.parse(result, file.path.normalize(), languageId) { returned ->

@@ -52,6 +52,7 @@ class ExternalLspBidirectionalSteps {
     private var budgetQuery: Future<Any>? = null
     private var queuedRequest: Future<Any?>? = null
     private var queuedAction: String? = null
+    private var queuedSymbols: Future<ExternalSymbolProjection>? = null
     private var queuedFailureCode: String? = null
     private val source = "export const value = 7;\n"
 
@@ -305,6 +306,39 @@ class ExternalLspBidirectionalSteps {
         assertTrue(!provider.isRunning)
     }
 
+    @When("the saved symbol projection is {string} while an overlay query holds the session")
+    fun queueSavedSymbols(action: String) {
+        startStalledHover()
+        queuedAction = action
+        val entered = CountDownLatch(1)
+        val timeout = if (action == "timed out") 300L else 5_000L
+        queuedSymbols = requireNotNull(stalledPool).submit<ExternalSymbolProjection> {
+            entered.countDown()
+            requireNotNull(adapter).buildSymbolProjection(snapshot, 100, timeout)
+        }
+        assertTrue(entered.await(2, TimeUnit.SECONDS))
+        Thread.sleep(150)
+        assertTrue(!requireNotNull(queuedSymbols).isDone)
+        if (action == "released") Files.writeString(requireNotNull(releaseMarker), "release")
+    }
+
+    @Then("the saved projection respects its budget without changing the active overlay")
+    fun verifyQueuedSavedSymbols() {
+        val projection = requireNotNull(queuedSymbols).get(3, TimeUnit.SECONDS)
+        if (queuedAction == "timed out") {
+            assertEquals("semantic.documentSymbolTimeout", assertIs<ExternalSymbolProjection.Unavailable>(projection).failure.code)
+            assertTrue(!requireNotNull(firstHover).isDone)
+            assertTrue(!Files.exists(requireNotNull(openedMarker)))
+            assertEquals(null, requireNotNull(adapter).lastFailure)
+            Files.writeString(requireNotNull(releaseMarker), "release")
+        } else {
+            assertIs<ExternalSymbolProjection.Available>(projection)
+            assertTrue(Files.exists(requireNotNull(openedMarker)))
+        }
+        assertIs<ExternalHoverProjection.Available>(requireNotNull(firstHover).get(5, TimeUnit.SECONDS))
+        assertTrue(requireNotNull(adapter).isRunning)
+    }
+
     @Then("the overlay is refused before the saved query finishes without opening its document")
     fun verifyOverlayBehindSavedQuery() {
         val result = assertIs<ExternalHoverProjection.Unavailable>(requireNotNull(queuedHover).get(2, TimeUnit.SECONDS))
@@ -381,6 +415,11 @@ object ExternalLspServerRequestFixture {
                     if ("// SECOND" in currentText && queueSignals.size == 3) Files.writeString(Path.of(queueSignals[2]), "opened")
                 }
                 "textDocument/hover", "textDocument/completion", "textDocument/signatureHelp", "textDocument/documentSymbol" -> {
+                    if (method == "textDocument/documentSymbol" && "// DEADLINE" !in currentText) {
+                        if (queueSignals.size == 3) Files.writeString(Path.of(queueSignals[2]), "symbols")
+                        send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", buildJsonArray {}) })
+                        continue
+                    }
                     if ("// DEADLINE" in currentText) {
                         val queryId = id!!
                         Thread {

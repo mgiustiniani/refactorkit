@@ -1418,6 +1418,27 @@ overlay hover runs measured first-query times of 242/238 ms before and
 236/244 ms after; subsequent queries took 1–7 ms and 1–6 ms respectively.
 These small samples do not establish a general performance change.
 
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#saved-symbol-projection-includes-session-admission-in-its-budget`
+qualifies production use of the request-scoped outcome for saved external LSP
+document symbols, including the TypeScript semantic adapter's index path.
+The saved symbol projection's existing aggregate timeout now starts before
+session admission. A timeout while queued returns
+`semantic.documentSymbolTimeout` without dispatching a request or changing an
+active overlay's shared failure state; a released request still returns its
+complete bounded projection. This operation does not yet accept a cancellation
+token. The former packaged runtime waited beyond the timeout in the queued
+case. Linux archive
+`f3a6d829adb046f2c1e1b15295fcd5ce68f358cb5220c69ec333317250d16f26`
+passed both cases, the preceding protocol Stories, 200-file packaged checks,
+real TypeScript reads and managed rename/WAL/rollback. Eight pairs of real
+concurrent hovers retained their own types. The receipt and logs are under
+`.refactorkit/runs/strategic-realignment/external-lsp-saved-symbol-budget-evidence/`.
+On the host and toolchains identified below, two alternating six-query runs
+over 12 TypeScript files measured first-query times of 294/290 ms before and
+303/290 ms after; subsequent queries took 3–8 ms and 2–6 ms respectively.
+These small samples do not establish a general performance change. Synchronous
+transport writes and cleanup remain outside a hard end-to-end deadline.
+
 An exploratory source-only JDT LS 1.62.0 probe used the packaged generic
 adapter, a Java 25 server JVM and a temporary shadow workspace with build
 imports disabled. An open-call signature projection returned both overloads

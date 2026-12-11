@@ -89,3 +89,14 @@ Feature: External LSP client distinguishes server requests from responses
       | cancelled |
       | timed out |
       | released  |
+
+  Scenario Outline: Saved symbol projection includes session admission in its budget
+    Given a source-only external language server session with a saved document
+    When the saved symbol projection is "<action>" while an overlay query holds the session
+    Then the saved projection respects its budget without changing the active overlay
+    And the external session preserves saved source bytes
+
+    Examples:
+      | action    |
+      | timed out |
+      | released  |
