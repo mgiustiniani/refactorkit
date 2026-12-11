@@ -169,7 +169,7 @@ class RoadmapSupportClaimVerifierTest(unittest.TestCase):
         self.assertEqual(4, receipt["nativeRows"])
         self.assertEqual("PASSED", receipt["nativeEvidenceState"])
         self.assertFalse(receipt["nativeParentRowsOpen"])
-        self.assertEqual(7, receipt["exactTemurin2111Pins"])
+        self.assertEqual(8, receipt["exactTemurin2111Pins"])
         self.assertEqual(7, len(receipt["closedRoadmapRowsVerified"]))
 
     def test_reopened_qualified_kotlin_foundation_row_fails(self) -> None:
@@ -308,9 +308,18 @@ class RoadmapSupportClaimVerifierTest(unittest.TestCase):
         path.write_text(prefix + "  cli-c-regression:\n" + body, encoding="utf-8")
         result, receipt = self._run()
         self.assertNotEqual(0, result.returncode)
-        self.assertEqual(7, receipt["exactTemurin2111Pins"])
+        self.assertEqual(8, receipt["exactTemurin2111Pins"])
         self.assertIn("CI job build must have exactly one setup-java Temurin 21.0.11+10.0.LTS pin, found 0", receipt["failures"])
         self.assertIn("CI job cli-c-regression must have exactly one setup-java Temurin 21.0.11+10.0.LTS pin, found 2", receipt["failures"])
+
+    def test_follow_up_requires_its_own_exact_jdk_pin(self) -> None:
+        path = self.root / ".github/workflows/ci.yml"
+        prefix, body = path.read_text(encoding="utf-8").split("  packaged-follow-up:\n", 1)
+        body = body.replace("java-version: '21.0.11+10.0.LTS'", "java-version: '21'", 1)
+        path.write_text(prefix + "  packaged-follow-up:\n" + body, encoding="utf-8")
+        result, receipt = self._run()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("CI job packaged-follow-up must have exactly one setup-java Temurin 21.0.11+10.0.LTS pin, found 0", receipt["failures"])
 
 
 if __name__ == "__main__":
