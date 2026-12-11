@@ -62,3 +62,14 @@ Feature: Saved snapshot symbol queries preserve language authority
       | language   |
       | typescript |
       | javascript |
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  Scenario Outline: Registry proposal authority cannot authorize managed writes
+    Given a real "<language>" semantic session with a saved symbol and reference
+    When the registry previews and attempts to apply a proposal-only rename
+    Then the proposal remains reviewable and managed apply refuses without writing
+
+    Examples:
+      | language   |
+      | typescript |
+      | javascript |

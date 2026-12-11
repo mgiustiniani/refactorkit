@@ -10,8 +10,20 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.refactorkit.core.JsonRpcErrorCodes
 import org.refactorkit.core.JsonRpcException
+import org.refactorkit.core.ApplyAuthorization
+import org.refactorkit.core.ApplyResult
+import org.refactorkit.core.CodeSelection
+import org.refactorkit.core.LanguageAdapterRegistry
+import org.refactorkit.core.PatchEngine
+import org.refactorkit.core.PatchPlan
+import org.refactorkit.core.PatchStatus
 import org.refactorkit.core.ProjectSnapshot
+import org.refactorkit.core.RefactoringRequest
+import org.refactorkit.core.RegisteredLanguageAdapter
 import org.refactorkit.core.SourceFile
+import org.refactorkit.core.SourceLocation
+import org.refactorkit.core.SourcePosition
+import org.refactorkit.core.SourceRange
 import org.refactorkit.core.SnapshotQueryAuthorityException
 import org.refactorkit.core.SymbolId
 import org.refactorkit.core.Workspace
@@ -42,6 +54,9 @@ class TypeScriptSnapshotAuthoritySteps {
     private lateinit var foreign: ProjectSnapshot
     private var symbol: SymbolId? = null
     private lateinit var restartResult: TypeScriptSemanticStart
+    private lateinit var proposal: PatchPlan
+    private lateinit var applyResult: ApplyResult
+    private lateinit var beforeRename: String
 
     @Given("a real {string} semantic session with a saved symbol and reference")
     fun prepare(language: String) {
@@ -162,6 +177,40 @@ class TypeScriptSnapshotAuthoritySteps {
         val session = requireNotNull(adapter)
         assertIs<TypeScriptSemanticStart.Started>(session.restart(snapshot))
         assertEquals(symbol, assertNotNull(session.findSymbol(snapshot, requireNotNull(symbol))).id)
+    }
+
+    @When("the registry previews and attempts to apply a proposal-only rename")
+    fun applyProposal() {
+        val session = requireNotNull(adapter)
+        val file = snapshot.files.single()
+        beforeRename = Files.readString(requireNotNull(workspace).resolve(file.path))
+        val start = SourcePosition(0, file.content.indexOf("target"))
+        val registry = LanguageAdapterRegistry(listOf(RegisteredLanguageAdapter(
+            TypeScriptSemanticAdapter.descriptor(file.languageId), session,
+        )))
+        val request = RefactoringRequest(
+            operation = "renameSymbol",
+            selection = CodeSelection(SourceLocation(file.path, SourceRange(start, start))),
+            arguments = mapOf("languageId" to file.languageId, "newName" to "renamed", "allowExternalConsumers" to "true"),
+            snapshot = snapshot,
+        )
+        val directProposal = session.applyRefactoring(request)
+        proposal = registry.applyRefactoring(request)
+        assertEquals(PatchStatus.PREVIEW, proposal.status, proposal.toString())
+        assertEquals(directProposal.copy(id = proposal.id, managedWriteEligible = false), proposal)
+        assertTrue(proposal.workspaceEdit.edits.isNotEmpty())
+        applyResult = PatchEngine(requireNotNull(workspace)).apply(
+            proposal, snapshot, ApplyAuthorization.explicit("registry-proposal-story"), session.diagnosticsGate(),
+        )
+    }
+
+    @Then("the proposal remains reviewable and managed apply refuses without writing")
+    fun assertProposalOnly() {
+        val refusal = assertIs<ApplyResult.Refused>(applyResult)
+        assertTrue(refusal.diagnostics.any { it.code == "referenceAnalysis.incomplete" })
+        assertTrue(!proposal.managedWriteEligible)
+        assertEquals(beforeRename, Files.readString(requireNotNull(workspace).resolve(snapshot.files.single().path)))
+        assertTrue(!Files.exists(requireNotNull(workspace).resolve(".refactorkit/transactions")))
     }
 
     @After

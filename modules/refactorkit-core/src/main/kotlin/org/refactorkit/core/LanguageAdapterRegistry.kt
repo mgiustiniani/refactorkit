@@ -318,6 +318,9 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
                         "language.evidenceInsufficient",
                         "Adapter evidence '${plan.evidence}' does not satisfy stable '${capability.evidence}' authority",
                     )
+                } else if (capability.mutationAuthority == MutationAuthority.PROPOSAL_ONLY &&
+                    plan.status == PatchStatus.PREVIEW) {
+                    plan.copy(managedWriteEligible = false)
                 } else plan
             }
         }

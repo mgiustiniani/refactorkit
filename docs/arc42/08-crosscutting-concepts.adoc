@@ -1231,6 +1231,30 @@ Crash-injection receipts and logs are under
 `.refactorkit/runs/strategic-realignment/typescript-restart-authority-evidence/`;
 native GUI recovery remains unqualified.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#registry-proposal-authority-cannot-authorize-managed-writes`
+qualifies proposal-only mutation capabilities when requested through
+`LanguageAdapterRegistry.applyRefactoring`. A successful preview preserves
+the adapter's plan and edits while setting `managedWriteEligible=false`;
+the existing PatchEngine guard rejects that plan before locking or journaling.
+Its existing refusal code is `referenceAnalysis.incomplete`, which also covers
+an ineligible plan without a reference analysis. This is a conservative
+compatibility code, not a claim that every refusal contains such an analysis.
+Direct adapter and separately qualified managed routes retain their own
+authority checks; a caller that constructs or alters its own plan is outside
+this registry guarantee.
+
+The RED Story applied a proposal-only rename in a disposable workspace with
+each real TypeScript/JavaScript language server. GREEN compares the direct and
+registry previews, apart from independently generated plan IDs and eligibility,
+and checks a refused managed apply and unchanged bytes without a journal.
+Linux archive `12b961b165c2e9c9fe1481fbf30a22949b38ce6170846a76f24f5cae3e8f72cb`
+passed 200-file packaged read regressions and the existing TypeScript managed
+rename, WAL and byte-exact rollback smoke test. The scope does not claim that
+all mutation authority modes or adapters have been qualified. Receipt, RED,
+GREEN and runtime logs are under
+`.refactorkit/runs/strategic-realignment/registry-proposal-authority-evidence/`.
+Native GUI qualification is not required for this library-only dispatch guard.
+
 Status: implementation-informed baseline; API `1.0` freeze planned.
 
 == Versioned Java CLI Command Catalogues
