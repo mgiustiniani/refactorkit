@@ -1041,6 +1041,35 @@ owns item-level range/content validation, leases and its lifecycle; a capability
 withdrawn and restored entirely between the two observations has no generation
 proof here. Mutation dispatch and protocol discovery are unchanged.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#registry-does-not-publish-a-cancelled-semantic-result`
+qualifies a cooperative cancellation boundary on that borrowed view. After the
+kind and authority checks, a request already cancelled is refused without
+invoking the provider. After the provider returns and its authority is checked,
+a newly observed cancellation suppresses a ready result and its provenance;
+an existing provider refusal and authority failures retain their original codes.
+The refusal uses the existing `semantic.requestCancelled` code. A cancellation
+in this window can therefore change a previously ready daemon response into a
+typed refusal; discovery and response shapes are unchanged. Cancellation after
+the final observation is not detected, and provider work or in-memory effects
+already performed are not rolled back.
+
+On Linux x86-64, archive
+`1c3728639ac900bf1053ee13aeb2a9250e96a75ed21b2f46af0aaaed057a9593`
+passed all three selected Story examples from its extracted core JAR. The
+previous archive failed the pre-dispatch and late-ready controls while retaining
+the provider refusal. Eighty-six focused core, TypeScript and daemon tests and
+the prior registry Story passed. Real TypeScript and JavaScript providers
+reproduced 14 existing daemon responses; library cancellation and provenance,
+packaged managed TypeScript rename and rollback, and all four capability
+documents were checked. The late-cancellation timing is a controlled-provider
+test, not a native GUI race or a claim that arbitrary providers are interruptible.
+Two alternating 12-query hover runs on Ryzen AI MAX+ 395, GraalVM 21.0.11 and
+Node 22.23.0 measured first queries at 101.5/100.8 ms before and 101.0/102.3 ms
+after; subsequent queries were 78.2–88.7 ms and 78.5–89.9 ms. These small,
+uncontrolled samples establish no general performance change. Evidence is under
+`.refactorkit/runs/strategic-realignment/integration/semantic-query-cancel-r001/`.
+Independent IDE replay and other platforms remain unqualified for this slice.
+
 The TypeScript/JavaScript daemon overlay path now obtains this view from the
 registry instead of constructing its provider in the handler. Linux archive
 `428a65251e15ca2bfc74660f805f2e43244eb613ffdf412c94d580b7a9929c1c`

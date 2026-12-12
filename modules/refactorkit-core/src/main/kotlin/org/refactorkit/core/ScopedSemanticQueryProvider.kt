@@ -23,11 +23,15 @@ internal class ScopedSemanticQueryProvider(
     ): SemanticQueryExecution {
         if (envelope.query.kind != admitted.kind) return refuse(envelope, index, "semantic.queryCapabilityMismatch")
         if (!stillAdmitted()) return refuse(envelope, index, "semantic.providerAuthorityMismatch")
+        if (cancellation.isCancellationRequested()) return refuse(envelope, index, "semantic.requestCancelled")
         val result = if (delegate is ProvenancedSemanticQueryProvider)
             delegate.executeWithProvenance(snapshot, index, envelope, cancellation)
         else SemanticQueryExecution(delegate.query(snapshot, index, envelope, cancellation))
-        return if (stillAdmitted() && matches(result, snapshot, index, envelope)) result
-        else refuse(envelope, index, "semantic.providerAuthorityMismatch")
+        if (!stillAdmitted() || !matches(result, snapshot, index, envelope))
+            return refuse(envelope, index, "semantic.providerAuthorityMismatch")
+        if (result.response !is SemanticQueryResponse.Refused && cancellation.isCancellationRequested())
+            return refuse(envelope, index, "semantic.requestCancelled")
+        return result
     }
 
     private fun stillAdmitted(): Boolean = delegate.languageId == languageId && delegate.providerId == providerId &&
@@ -51,7 +55,8 @@ internal class ScopedSemanticQueryProvider(
 
     private fun refuse(envelope: SemanticQueryEnvelope, index: WorkspaceIndex, code: String) = SemanticQueryExecution(
         SemanticQueryResponse.Refused(envelope.requestId, envelope.query.kind, code,
-            "Semantic provider response or query does not match admitted authority", index.snapshotHash, index.generation),
+            if (code == "semantic.requestCancelled") "Interactive semantic query was cancelled"
+            else "Semantic provider response or query does not match admitted authority", index.snapshotHash, index.generation),
     )
 
     private fun kind(response: SemanticQueryResponse): SemanticQueryKind = when (response) {

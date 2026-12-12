@@ -10,6 +10,7 @@ import org.refactorkit.java.JavaProjectScanner
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.*
 
 class RegistrySemanticQuerySteps {
@@ -20,6 +21,9 @@ class RegistrySemanticQuerySteps {
     private lateinit var selected: SemanticQueryProvider
     private lateinit var accepted: QueryAdapter
     private lateinit var registry: LanguageAdapterRegistry
+    private lateinit var cancellation: AtomicBoolean
+    private lateinit var cancelledOutcome: SemanticQueryResponse
+    private lateinit var cancellationPhase: String
     private val source = "class Example {}\n"
 
     @Given("a registry contains typed query providers with distinct declarations")
@@ -85,27 +89,65 @@ class RegistrySemanticQuerySteps {
         assertEquals(1, accepted.calls)
         val cancelled = selected.query(snapshot, index, envelope(SemanticQueryRequest.Hover(SourcePosition(0, 0))), SemanticCancellationToken { true })
         assertEquals("semantic.requestCancelled", assertIs<SemanticQueryResponse.Refused>(cancelled).code)
-        assertEquals(2, accepted.calls)
+        assertEquals(1, accepted.calls)
         accepted.wrongSnapshot = true
         val forged = assertIs<SemanticQueryResponse.Refused>(selected.query(snapshot, index, envelope(SemanticQueryRequest.Hover(SourcePosition(0, 0)))))
         assertEquals("semantic.providerAuthorityMismatch", forged.code)
-        assertEquals(3, accepted.calls)
+        assertEquals(2, accepted.calls)
         accepted.wrongSnapshot = false
         accepted.withdrawDuringQuery = true
         val late = assertIs<SemanticQueryResponse.Refused>(selected.query(snapshot, index, envelope(SemanticQueryRequest.Hover(SourcePosition(0, 0)))))
         assertEquals("semantic.providerAuthorityMismatch", late.code)
-        assertEquals(4, accepted.calls)
+        assertEquals(3, accepted.calls)
         val withdrawn = assertIs<SemanticQueryResponse.Refused>(selected.query(snapshot, index, envelope(SemanticQueryRequest.Hover(SourcePosition(0, 0)))))
         assertEquals("semantic.providerAuthorityMismatch", withdrawn.code)
         accepted.enabled = true
         accepted.providerId = "changed-provider"
         val changed = assertIs<SemanticQueryResponse.Refused>(selected.query(snapshot, index, envelope(SemanticQueryRequest.Hover(SourcePosition(0, 0)))))
         assertEquals("semantic.providerAuthorityMismatch", changed.code)
-        assertEquals(4, accepted.calls)
+        assertEquals(3, accepted.calls)
         selected.close()
         assertFalse(accepted.closed, "registry must not close the owning adapter")
         assertEquals(source, Files.readString(root.resolve(authority.path)))
         assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+    }
+
+    @When("the typed semantic request is cancelled {string}")
+    fun cancel(phase: String) {
+        cancellationPhase = phase
+        cancellation = AtomicBoolean(phase == "before dispatch")
+        accepted.cancelAfterResponse = if (phase == "before dispatch") null else cancellation
+        accepted.forcedRefusal = phase == "after provider refusal"
+        selected = assertNotNull(registry.scopedSemanticQueryProvider("java", SemanticQueryKind.HOVER))
+        cancelledOutcome = selected.query(snapshot, index, envelope(SemanticQueryRequest.Hover(SourcePosition(0, 0))),
+            SemanticCancellationToken(cancellation::get))
+    }
+
+    @Then("cancellation preserves the expected refusal and the provider session and workspace")
+    fun verifyCancellation() {
+        val expected = if (cancellationPhase == "after provider refusal") "controlled.refusal" else "semantic.requestCancelled"
+        assertEquals(expected, assertIs<SemanticQueryResponse.Refused>(cancelledOutcome).code)
+        assertEquals(if (cancellationPhase == "before dispatch") 0 else 1, accepted.calls)
+        cancellation.set(false)
+        accepted.cancelAfterResponse = null
+        accepted.forcedRefusal = false
+        assertIs<SemanticQueryResponse.Hover>(selected.query(snapshot, index, envelope(SemanticQueryRequest.Hover(SourcePosition(0, 0)))))
+        if (cancellationPhase == "after provider result") verifyCancelledProvenance()
+        assertFalse(accepted.closed)
+        assertEquals(source, Files.readString(root.resolve(authority.path)))
+        assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+    }
+
+    private fun verifyCancelledProvenance() {
+        val flag = AtomicBoolean(false)
+        val provider = QueryAdapter().apply { cancelAfterResponse = flag }
+        val route = assertNotNull(registry(ProvenancedAdapter(provider, "a".repeat(64)),
+            CapabilityStability.EXPERIMENTAL, SemanticEvidenceKind.COMPILER)
+            .scopedSemanticQueryProvider("java", SemanticQueryKind.HOVER))
+        val result = route.executeWithProvenance(snapshot, index, envelope(SemanticQueryRequest.Hover(SourcePosition(0, 0))),
+            SemanticCancellationToken(flag::get))
+        assertEquals("semantic.requestCancelled", assertIs<SemanticQueryResponse.Refused>(result.response).code)
+        assertNull(result.provenanceHash)
     }
 
     private fun envelope(query: SemanticQueryRequest) = SemanticQueryEnvelope("query-1", snapshot.hash, index.generation, authority, query = query)
@@ -124,6 +166,8 @@ class RegistrySemanticQuerySteps {
         var wrongSnapshot = false
         var enabled = true
         var withdrawDuringQuery = false
+        var cancelAfterResponse: AtomicBoolean? = null
+        var forcedRefusal = false
         override var providerId = "controlled-query"
         override fun capabilities() = if (!enabled) emptySet() else setOf(
             SemanticProviderCapability(SemanticQueryKind.HOVER, SemanticEvidenceKind.COMPILER, WorkspaceIndexCompleteness.SEMANTIC),
@@ -134,10 +178,15 @@ class RegistrySemanticQuerySteps {
             if (cancellation.isCancellationRequested()) return SemanticQueryResponse.Refused(
                 envelope.requestId, envelope.query.kind, "semantic.requestCancelled", "cancelled", index.snapshotHash, index.generation,
             )
+            if (forcedRefusal) {
+                cancelAfterResponse?.set(true)
+                return SemanticQueryResponse.Refused(envelope.requestId, envelope.query.kind, "controlled.refusal", "refused", index.snapshotHash, index.generation)
+            }
             val attestation = SemanticQueryAttestation(providerId, "controlled", SemanticEvidenceKind.COMPILER,
                 WorkspaceIndexCompleteness.SEMANTIC, if (wrongSnapshot) "f".repeat(64) else index.snapshotHash,
                 index.generation, envelope.document)
             if (withdrawDuringQuery) { enabled = false; withdrawDuringQuery = false }
+            cancelAfterResponse?.set(true)
             return SemanticQueryResponse.Hover(envelope.requestId, null, emptyList(), attestation)
         }
         override fun close() { closed = true }

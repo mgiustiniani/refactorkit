@@ -219,3 +219,16 @@ Feature: Saved snapshot symbol queries preserve language authority
     Given a registry contains typed query providers with distinct declarations
     When a caller selects a semantic query route and attempts an unrelated operation
     Then the registry admits only declared evidence and preserves provider authority and workspace bytes
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#registry-does-not-publish-a-cancelled-semantic-result
+  Scenario Outline: Registry does not publish a cancelled semantic result
+    Given a registry contains typed query providers with distinct declarations
+    When the typed semantic request is cancelled "<phase>"
+    Then cancellation preserves the expected refusal and the provider session and workspace
+
+    Examples:
+      | phase                     |
+      | before dispatch           |
+      | after provider result     |
+      | after provider refusal    |
