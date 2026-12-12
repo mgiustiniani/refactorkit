@@ -1033,6 +1033,9 @@ providers are not admitted. The view passes cancellation through, preserves
 the provenance captured with the response, checks provider identity and
 capability before and after the call, and refuses a different operation or an
 outer attestation that disagrees with the request, index or declaration.
+Those scoped refusals use `semantic.queryCapabilityMismatch` and
+`semantic.providerAuthorityMismatch` respectively; the latter can be projected
+by the daemon when a provider's authority is inconsistent.
 Closing the view does not close the session-owned adapter. The provider still
 owns item-level range/content validation, leases and its lifecycle; a capability
 withdrawn and restored entirely between the two observations has no generation
@@ -1061,6 +1064,14 @@ general performance change. Receipts and logs are under
 `.refactorkit/runs/strategic-realignment/integration/semantic-registry-query-r001/`.
 Java/Kotlin query migration, other providers, native GUI and independent IDE
 replay remain outside this qualification.
+
+An offline build from clean implementation commit
+`1f2cafae885630dc5a843d9e096585ce4bb0c9ad` produced archive
+`1b935ca4c4b2372ce71f882ba3a1ccf4e70f9a42c64e64a20e1519e7876d3534`.
+Of its 200 files, 188 match the qualified archive byte for byte, including the
+core JAR; the other 12 project JAR containers differ but every contained file
+matches. This binds the tested implementation contents to the clean export;
+byte-for-byte ZIP reproducibility remains unproven.
 
 `REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#daemon-and-mcp-preserve-snapshot-symbol-query-authority`
 routes saved-snapshot symbol search, definition by ID and references by ID
