@@ -8139,6 +8139,7 @@ class KotlinDraftAssistSteps {
             fun query(
                 id: String, selection: JsonObject, documents: List<JsonObject>, enabled: Boolean,
                 declaration: Boolean = false, limit: Int = 20, expectedHash: String? = null,
+                staleVersion: Boolean = false, staleDigest: Boolean = false,
             ): JsonObject {
                 val current = call("index.status")
                 val path = selection.getValue("path")
@@ -8150,8 +8151,8 @@ class KotlinDraftAssistSteps {
                     put("expectedIndexGeneration", current.getValue("generation"))
                     put("kotlinDefinitionToolchain", compiler); put("includeDeclaration", declaration); put("limit", limit)
                     if (anchor != null) {
-                        put("expectedDocumentVersion", anchor.getValue("version"))
-                        put("expectedDocumentSha256", digest(anchor.getValue("content").jsonPrimitive.content))
+                        put("expectedDocumentVersion", anchor.getValue("version").jsonPrimitive.int + if (staleVersion) 1 else 0)
+                        put("expectedDocumentSha256", if (staleDigest) "0".repeat(64) else digest(anchor.getValue("content").jsonPrimitive.content))
                         expectedHash?.let { put("expectedOverlayHash", it) }
                     }
                     if (enabled) put("includeSameModuleKotlinCallers", true)
@@ -8285,6 +8286,11 @@ class KotlinDraftAssistSteps {
             val targetDoc = document(target, 10, moved)
             val javaOnly = listOf(targetDoc)
             val mixed = listOf(document(caller, 11, javaSource), document(helper, 12, editedInput), document(kotlin, 13, kotlinDraft), targetDoc)
+            val encoded = mixed.sortedBy { it.getValue("path").jsonPrimitive.content }.joinToString("") {
+                it.getValue("path").jsonPrimitive.content + "\u0000" + it.getValue("version").jsonPrimitive.content +
+                    "\u0000" + it.getValue("content").jsonPrimitive.content + "\u0000"
+            }
+            val captureHash = sha(encoded.toByteArray(Charsets.UTF_8))
             val effectiveTexts = mapOf(caller to javaSource, target to moved, kotlin to kotlinDraft)
             check(query("java-only-declaration", intDecl, javaOnly, enabled = true, declaration = true), javaOnly,
                 listOf(javaCall, intDecl, kotlinCall), "(I)I", effectiveTexts + (kotlin to kotlinSource))
@@ -8295,16 +8301,28 @@ class KotlinDraftAssistSteps {
             } else {
                 assertEquals(JsonPrimitive("semantic"), ordinary["completeness"])
                 assertEquals(JsonArray(listOf(javaCall)), ordinary["references"])
+                assertEquals(JsonPrimitive(captureHash), ordinary.getValue("sourceAuthority").jsonObject["overlayHash"])
+                val pinned = query("legacy-pinned", javaCall, mixed, enabled = false, expectedHash = captureHash)
+                assertEquals(ordinary["references"], pinned["references"])
+                assertEquals(ordinary["sourceAuthority"], pinned["sourceAuthority"])
             }
             assertFalse("sameModuleJavaMethodReferencesAnalyzed" in ordinary)
             val string = "(Ljava/lang/String;)I"
             check(query("clean-anchor", javaCall, mixed, enabled = true), mixed, listOf(javaCall, alias), string, effectiveTexts)
+            check(query("clean-anchor-pinned", javaCall, mixed, enabled = true, expectedHash = captureHash), mixed,
+                listOf(javaCall, alias), string, effectiveTexts)
             check(query("declaration-limit", stringDecl, mixed, enabled = true, declaration = true, limit = 2), mixed,
                 listOf(javaCall, stringDecl, alias), string, effectiveTexts, limit = 2)
             val refused = query("stale-overlay", javaCall, mixed, enabled = true, expectedHash = "0".repeat(64))
             assertEquals(JsonPrimitive("refused"), refused["status"], refused.toString())
             assertEquals(JsonPrimitive("java.overlay.hashStale"), refused["error"]?.jsonObject?.get("code"))
             assertFalse("references" in refused)
+            for (enabled in listOf(false, true)) for (badVersion in listOf(false, true)) {
+                val stale = query("stale-selected-$enabled-$badVersion", javaCall, mixed, enabled,
+                    expectedHash = captureHash, staleVersion = badVersion, staleDigest = !badVersion)
+                assertEquals(JsonPrimitive("java.overlay.documentStale"), stale["error"]?.jsonObject?.get("code"), stale.toString())
+                assertFalse("references" in stale)
+            }
         }
     }
 
@@ -8593,6 +8611,15 @@ class KotlinDraftAssistSteps {
                 val baseline = listOf(javaAnchor, intPeer, cleanKotlin, cleanHelper)
                 val first = refs("int-baseline", baseline)
                 verify(first, listOf(main, secondary, intKotlin, editedUse), baseline, "(I)I")
+                val encoded = baseline.sortedBy { it.getValue("path").jsonPrimitive.content }.joinToString("") {
+                    it.getValue("path").jsonPrimitive.content + "\u0000" + it.getValue("version").jsonPrimitive.content +
+                        "\u0000" + it.getValue("content").jsonPrimitive.content + "\u0000"
+                }
+                val overlayHash = sha(encoded.toByteArray(Charsets.UTF_8))
+                assertEquals(JsonPrimitive(overlayHash), first.getValue("sourceAuthority").jsonObject["overlayHash"])
+                val pinned = refs("int-pinned", baseline, expectedOverlayHash = overlayHash)
+                verify(pinned, listOf(main, secondary, intKotlin, editedUse), baseline, "(I)I")
+                assertEquals(first["sourceAuthority"], pinned["sourceAuthority"])
                 val kotlinOnly = listOf(javaAnchor, intPeer, document(callers, 31, edited), cleanHelper)
                 verify(refs("kotlin-only", kotlinOnly), listOf(main, secondary, intKotlin), kotlinOnly, "(I)I")
                 val javaOnly = listOf(javaAnchor, stringPeer, document(callers, 32, savedKotlinCalls), cleanHelper)
@@ -8613,6 +8640,8 @@ class KotlinDraftAssistSteps {
                 assertEquals(JsonArray(listOf(location(java, javaSource, "int peer()"))), ordinary["references"])
                 val failures = listOf(
                     refs("stale", helperOnly, expectedOverlayHash = "0".repeat(64)) to "java.overlay.hashStale",
+                    refs("stale-document-version", listOf(document(java, 11, javaSource)) + helperOnly.drop(1)) to "java.overlay.documentStale",
+                    refs("stale-document-digest", listOf(document(java, 10, javaSource + "// changed\n")) + helperOnly.drop(1)) to "java.overlay.documentStale",
                     refs("outside", helperOnly + document(foreign, 50, foreignSource)) to "java.overlay.jvmStaticScopeUnavailable",
                     refs("declaration-draft", helperOnly + document(kotlin, 51, declarations + "\n")) to "kotlin.draftSavedKotlinDivergent",
                 )

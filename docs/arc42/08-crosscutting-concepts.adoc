@@ -1186,6 +1186,79 @@ Receipt, RED/GREEN reports and frames are under
 `.refactorkit/runs/strategic-realignment/integration/strict-reference-evidence/`.
 No native IDE GUI or release-wide qualification is claimed.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#ordinary-java-local-references-use-compiler-bindings`
+is an in-progress extension of Java references. The explicit
+`javaOrdinaryLocalVariableReferences` opt-in reuses the JDT local-binding proof
+from editor rename for an ordinary MAIN declaration directly in a method body.
+It does not change legacy queries or claim support for TEST locals, parameters, constructor
+locals, generated files or local declarations in control-flow headers. Linux
+runtime SHA-256 `92216a4238a877078c374dfbec3c029438254b922c4307e19ba8ec4920cacc88`
+passed six packaged Story examples with declaration/read/write, UTF-16,
+includeDeclaration, truncation, omitted opt-in, type/field/method controls,
+out-of-scope targets and stale authority. Offline Maven 3.9.16 and Gradle 9.6.1
+on JDK 21 passed Java source 17/21, cold and warm, with source/output preserved.
+All 200 runtime files were verified. The managed local rename and one mixed
+companion references regression passed on R001. Its consumer is restricted to
+retrying a partial, empty, warning-free Java-only response: R001 does not
+explicitly preserve a nonempty partial base result. A controlled duplicate-JDT
+evidence fixture demonstrated R001 replacing a partial/2 base result with a
+local complete/3 result; a separate real record fixture produced partial/1
+without warnings and was preserved by R001. R002 runtime SHA-256
+`663b2a4273a871183630e7d68ef79cda62473de8371eb2b8a75e8077675b8ef7`
+preserves a nonempty base result before attempting the local proof. The
+controlled Story is GREEN on the extracted R002 runtime, as are the real record
+checks on Maven/Gradle and eight source 17/21 cold/warm replays. R002 shares
+the original discovery flag with R001; R003 adds the separate discovery marker
+described below. In a two-source Maven fixture on Linux x86-64,
+Ryzen AI MAX+ 395 and GraalVM 21.0.11, five warm daemon requests after two
+warmups had medians of 1,890 ms legacy / 2,277 ms opt-in for R001 and
+1,905 ms / 2,248 ms for R002. Sessions were separate and external load was
+uncontrolled; these are not end-to-end IDE measurements or evidence of a general
+performance change. Native IDE qualification of R003 remains pending; JDT LS
+remains a qualified transition.
+
+For the bounded R001 retry consumer, the IDE agent reports final Linux X11
+AppImage `run-kwQGFK` and KWin Wayland `run-E26doE` with saved/draft references,
+Undo and cleanup, and X11 `run-tL3Yes` with the previous daemon and the JDT LS
+fallback. An earlier Wayland run `run-8ftiyt` passed references but refused a
+subsequent F12 saved-base check for an undetermined reason; the final replay did
+not reproduce that refusal. The IDE agent reports the retry consumer published
+on IDE `develop` at `489d808`. These runs do not qualify R003's single-query consumer.
+
+R003 Linux runtime SHA-256
+`742d4b1cf5631cd7968c491cb7db3892cbbfa589bca8e351f10b39d0184814f3`
+adds `javaOrdinaryLocalVariableReferencesPreservesNonemptyPartial` to discovery;
+R001 and R002 do not announce it. On the extracted R003 runtime, six Story
+examples passed, including the controlled nonempty partial, and eight
+Maven/Gradle source 17/21 cold/warm replays preserved source and output. A real
+record's partial/1 was unchanged with or without opt-in on Maven/Gradle, and
+the existing managed local rename Story passed four examples. Java 8 and
+incomplete captured sources remained partial; malformed or mixed-toolchain
+opt-in was refused. The existing mixed companion references Story passed four
+Maven/Gradle cold/warm examples. A real Java record with two reads returned a
+warning-free partial result of three locations, truncated to one, with matching
+semantic envelope and authority with and without the opt-in, saved and overlay,
+on Maven and Gradle. All 200 runtime files were verified. The controlled
+truncation Story also passed six packaged examples, including exact preservation
+of the nonempty partial at both full and truncated limits. With the measurement
+method above, R003 produced warm medians of 1,890 ms legacy and 2,395 ms opt-in.
+The small sample and uncontrolled external load do not establish a general
+performance change. Final IDE/native qualification of the R003 single-query
+consumer remains pending. Receipts, replay frames and timing samples are under
+`.refactorkit/runs/strategic-realignment/integration/java-local-references-evidence/`;
+the mixed-guard qualification is under the adjacent
+`mixed-overlay-pinned-evidence/` directory.
+
+Approved-change history, local references 001: the single-scenario slice has a
+nine-file budget instead of eight. Its four
+production files preserve the existing adapter and overlay boundaries, while
+the feature, step implementation and three existing contract/architecture
+documents are needed to keep executable behavior and both machine-readable and
+human-readable contracts consistent. This is a bounded change-history override,
+not an expansion of the six-case or four-new-step budgets. The longer Story
+glue keeps the real workspace, authority checks, and controlled overlapping-JDT
+evidence in one coherent scenario; it is not a new semantic implementation.
+
 `REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#lsp-symbol-code-actions-require-compiler-bindings`
 applies the same registry-selected compiler-position authority to LSP Java
 symbol code actions. A missing or ambiguous binding no longer proposes rename,
@@ -1276,6 +1349,18 @@ Story, complete/open TEST and unique open MAIN Signature Help regressions passed
 on the extracted runtime. The Java-cursor mixed Kotlin/Java draft references
 Story also passed four packaged Maven/Gradle cold/warm cases with the Kotlin
 2.0.21 toolchain and a hash-verified reconstructed offline Gradle repository.
+An additional isolated run of that Story passed four Maven/Gradle cold/warm
+cases with a Java anchor and two captured Java plus two Kotlin documents. It
+calculated the overlay hash independently from the sorted document data, pinned
+it alongside the selected Java version and digest, and verified the same four
+references and complete receipt. Stale document version, digest and overlay
+hash were refused. This evidence is limited to the Java-cursor mixed companion
+references route. A separate four-case Maven/Gradle cold/warm Story used three
+Java documents and one Kotlin draft: the same independently calculated hash
+and selected-document guards preserved the ordinary Java fallback and the
+`javaDraftLocalJavaOverlayReferences` result with its Kotlin alias. Stale
+version, digest and hash were refused. These tests do not qualify every mixed
+route or a native mixed-overlay GUI.
 On Linux x86-64, Ryzen AI MAX+ 395 and GraalVM 21.0.11, a two-source Maven
 fixture produced two warm medians of 1,945 and 1,882 ms for the previous
 runtime without guards, 1,870 and 1,866 ms for this runtime without guards,
@@ -1283,7 +1368,12 @@ and 1,871 and 1,870 ms with both guards. Each median covers ten sequential
 requests after two warmups; the small local sample does not establish a general
 performance change. Receipt, RED/GREEN reports and frames are under
 `.refactorkit/runs/strategic-realignment/integration/java-overlay-guard-evidence/`.
-No native IDE GUI or release-wide qualification is claimed.
+The IDE agent subsequently reported native AppImage qualification using this
+runtime: Java references on X11 `run-bb6MdH`, Signature Help on X11
+`run-g8KyZl`, and F2 Maven/Gradle on X11 `run-2gkK6C`. Java diagnostics with
+Maven source/target 8 and release 8 passed on X11 `run-YMhV7F` and KWin Wayland
+`run-7hD8OF`. These receipts cover the reported Java-only IDE workflows; they
+do not establish native mixed-overlay or release-wide qualification.
 
 `REQ-JAVA-ANNOTATED-NAVIGATION-001#packaged-navigation-preserves-annotated-declarations-and-distinguishes-unresolved-analysis`
 now exercises CLI definition through the registry's optional

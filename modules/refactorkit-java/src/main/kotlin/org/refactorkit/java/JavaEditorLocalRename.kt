@@ -13,11 +13,14 @@ import org.refactorkit.core.FileEdit
 import org.refactorkit.core.PatchPlan
 import org.refactorkit.core.PatchStatus
 import org.refactorkit.core.ProjectSnapshot
+import org.refactorkit.core.Reference
 import org.refactorkit.core.RefactoringEvidence
 import org.refactorkit.core.RiskLevel
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourcePosition
+import org.refactorkit.core.SourceSetKind
 import org.refactorkit.core.Symbol
+import org.refactorkit.core.SymbolId
 import org.refactorkit.core.TextEdit
 import org.refactorkit.core.TextEdits
 import org.refactorkit.core.WorkspaceEdit
@@ -109,6 +112,28 @@ internal object JavaEditorLocalRename {
             selected?.let { bindingAt(unit, names, it) }
         }
         return (result as? JdtBoundCompilationUnitResolution.Available)?.value
+    }
+
+    /** Reuses the same closed JDT binding proof as managed local rename, without producing edits. */
+    fun references(snapshot: ProjectSnapshot, location: SourceLocation, includeDeclaration: Boolean): List<Reference>? {
+        val file = snapshot.files.singleOrNull { it.path == location.path && it.languageId == "java" &&
+            JavaGeneratedSourcePolicy.reason(it) == null } ?: return null
+        if (!qualifiedReferenceOwner(snapshot, location.path)) return null
+        val offset = runCatching { TextEdits.offsetOf(file.content, location.range.start) }.getOrNull() ?: return null
+        val local = bindingAt(snapshot, location.path, offset) ?: return null
+        return local.occurrences.filter { includeDeclaration || it != local.declaration }.map { start ->
+            Reference(SymbolId(local.key), SourceLocation(location.path, TextEdits.rangeForOffset(file.content, start, local.name.length)))
+        }
+    }
+
+    private fun qualifiedReferenceOwner(snapshot: ProjectSnapshot, path: Path): Boolean {
+        val owner = snapshot.owningJavaBuildSourceRoots(path).singleOrNull() ?: return false
+        if (owner.sourceSet.kind != SourceSetKind.MAIN || owner.generated) return false
+        val attributes = owner.sourceSet.attributes
+        val release = JavaProjectSourceLevelPolicy.resolve(attributes["java.release"], attributes["java.sourceLevel"])
+            as? JavaProjectSourceLevelDecision.Supported ?: return false
+        val authority = snapshot.semanticAnalysisAuthority as? JavaContextAuthority ?: return false
+        return release.sourceLevel in setOf(17, 21) && authority.platforms[release.sourceLevel]?.platformRelease == 21
     }
 
     private fun namesIn(unit: CompilationUnit): List<SimpleName> {

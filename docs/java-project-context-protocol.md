@@ -1289,6 +1289,24 @@ overlay hash is invalid parameters (`-32602`). These checks run before the
 session accepts the overlay's document versions. Requests omitting the fields
 retain the existing behavior and must still check the returned authority receipt.
 
+When `intelligence.query.features.javaOrdinaryLocalVariableReferences` is true,
+a Java `references` request with an explicit `javaContext` may opt in using
+`javaOrdinaryLocalVariableReferences: true`, for either `saved-snapshot` or an
+immutable Java editor overlay. The ordinary references envelope, limits,
+`includeDeclaration` and source authority remain unchanged. The JDT proof covers
+an ordinary MAIN local at source level 17 or 21 on JDK 21, declared directly in the body of a non-constructor method, and
+the bound names in its source file. TEST locals, parameters, loop or catch declarations,
+constructor locals, generated sources and unproved or erroneous bindings remain
+partial. It does not infer a binding from text. The opt-in cannot be combined
+with `kotlinDefinitionToolchain`; mixed-language routes retain their own proof.
+Requests without the opt-in retain their previous behavior.
+When `intelligence.query.features.javaOrdinaryLocalVariableReferencesPreservesNonemptyPartial`
+is also true, an existing complete result, nonempty partial result, or
+result carrying warnings remains unchanged; the local proof is attempted only
+after a warning-free, empty partial result.
+This opt-in is an `intelligence.query` daemon contract; it does not advertise
+equivalent LSP, MCP or CLI routing.
+
 The application session tracks at most 5,000 document identities. Lower versions,
 or different content at the same version, refuse `java.overlay.versionStale`.
 Project reopen resets this session history. Existing core bounds apply: at most

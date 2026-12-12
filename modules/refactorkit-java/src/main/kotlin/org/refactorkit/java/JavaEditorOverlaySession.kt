@@ -3,7 +3,7 @@ package org.refactorkit.java
 import org.refactorkit.core.*
 import java.nio.file.Path
 
-enum class JavaEditorQueryKind { HOVER, DEFINITION, REFERENCES, DOCUMENT_SYMBOLS, WORKSPACE_SYMBOLS, MUTATION_SELECTION, DIAGNOSTICS, RENAME_TARGET_SELECTION, SIGNATURE_HELP, OPEN_CALL_SIGNATURE_HELP }
+enum class JavaEditorQueryKind { HOVER, DEFINITION, REFERENCES, DOCUMENT_SYMBOLS, WORKSPACE_SYMBOLS, MUTATION_SELECTION, DIAGNOSTICS, RENAME_TARGET_SELECTION, SIGNATURE_HELP, OPEN_CALL_SIGNATURE_HELP, ORDINARY_LOCAL_REFERENCES }
 data class JavaEditorQueryRequest(val kind: JavaEditorQueryKind, val path: Path, val position: SourcePosition,
                                  val limit: Int, val includeDeclaration: Boolean = true, val query: String = "",
                                  val selectLocalVariable: Boolean = false)
@@ -238,7 +238,10 @@ class JavaEditorOverlaySession {
                                 value.diagnostic.code ?: "java.overlay.unavailable", value.diagnostic.message)
                         }
                     }
-                    JavaEditorQueryKind.REFERENCES -> when (val value = adapter.semanticReferences(providerSnapshot, location, request.includeDeclaration, request.limit, cancellation)) {
+                    JavaEditorQueryKind.REFERENCES, JavaEditorQueryKind.ORDINARY_LOCAL_REFERENCES -> when (val value =
+                        if (request.kind == JavaEditorQueryKind.ORDINARY_LOCAL_REFERENCES)
+                            adapter.semanticOrdinaryLocalReferences(providerSnapshot, staged, location, request.includeDeclaration, request.limit, cancellation)
+                        else adapter.semanticReferences(providerSnapshot, location, request.includeDeclaration, request.limit, cancellation)) {
                         is JavaJdtReferencesProjection.Available -> {
                             attestReferences?.invoke(context, overlay, location)
                             JavaEditorQueryPayload.References(value)

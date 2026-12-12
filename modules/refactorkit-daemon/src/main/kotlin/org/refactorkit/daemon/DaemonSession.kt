@@ -777,6 +777,12 @@ class DaemonSession(
         val p = params ?: missing("params")
         validateParallelIndexRead(p)
         validateParallelJavaSignatureHelp(p)
+        if ("javaOrdinaryLocalVariableReferences" in p && boundJavaSnapshot == null) {
+            val option = (p["javaOrdinaryLocalVariableReferences"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.booleanOrNull
+            if (option == null || p.string("kind") != "references" || p.string("languageId") != "java" ||
+                "javaContext" !in p || "kotlinDefinitionToolchain" in p) throw JsonRpcException(
+                JsonRpcErrorCodes.INVALID_PARAMS, "Ordinary local references require a Java references query with javaContext and no mixed toolchain")
+        }
         if ("javaEditorRenameTargetSelection" in p) validateUnifiedJavaRenameSelection(p)
         if (frozenIndex == null && p.string("kind") == "entryPoints") return javaEntryPointQuery(p, cancellation)
         if (frozenIndex == null && p.string("kind") in setOf("implementations", "typeHierarchy", "callHierarchy") && p.string("languageId") == "kotlin") {
@@ -997,9 +1003,11 @@ class DaemonSession(
             val location = SourceLocation(
                 targetPath, SourceRange(SourcePosition(line, character), SourcePosition(line, character)),
             )
-            return when (val references = javaAdapter.semanticReferences(
-                (boundJavaSnapshot ?: requireSnapshot()), location, includeDeclaration, requestedLimit, cancellation,
-            )) {
+            val snapshot = boundJavaSnapshot ?: requireSnapshot()
+            val projection = if (p.string("javaOrdinaryLocalVariableReferences") == "true" && boundJavaSnapshot != null)
+                javaAdapter.semanticOrdinaryLocalReferences(snapshot, location, includeDeclaration, requestedLimit, cancellation)
+            else javaAdapter.semanticReferences(snapshot, location, includeDeclaration, requestedLimit, cancellation)
+            return when (val references = projection) {
                 is JavaJdtReferencesProjection.Available -> {
                     if (cancellation.isCancellationRequested()) return intelligenceRefusal(
                         requestId, kind, workspaceIndex.snapshot() ?: index,
@@ -1790,8 +1798,11 @@ class DaemonSession(
             (value as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.booleanOrNull
                 ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "javaLocalVariableSelection must be boolean")
         } ?: false
-        val selectionKind = if (params.string("javaEditorRenameTargetSelection") == "true")
-            org.refactorkit.java.JavaEditorQueryKind.RENAME_TARGET_SELECTION else queryKind
+        val selectionKind = when {
+            params.string("javaEditorRenameTargetSelection") == "true" -> org.refactorkit.java.JavaEditorQueryKind.RENAME_TARGET_SELECTION
+            params.string("javaOrdinaryLocalVariableReferences") == "true" -> org.refactorkit.java.JavaEditorQueryKind.ORDINARY_LOCAL_REFERENCES
+            else -> queryKind
+        }
         return when (val result = overlaySession.query(javaContextRequest(params),
             org.refactorkit.java.JavaEditorQueryRequest(selectionKind, path, position, limit, includeDeclaration, query, selectLocalVariable),
             scan, { saved ->
@@ -7932,6 +7943,8 @@ class DaemonSession(
                     "javaSavedSnapshotHover" to true,
                     "javaImmutableEditorOverlayDiagnostics" to true,
                     "javaImmutableEditorOverlayExpectedAuthority" to true,
+                    "javaOrdinaryLocalVariableReferences" to true,
+                    "javaOrdinaryLocalVariableReferencesPreservesNonemptyPartial" to true,
                     "javaUnifiedEditorRenameSelection" to true,
                     "javaImmutableEditorOverlaySignatureHelp" to true,
                     "javaImmutableEditorOverlayOpenCallSignatureHelp" to true,

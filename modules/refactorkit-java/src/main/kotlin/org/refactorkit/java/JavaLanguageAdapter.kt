@@ -895,6 +895,40 @@ class JavaLanguageAdapter(
 
     fun semanticCacheStatus(): JdtJavaAnalysisCacheStatus = jdtCache.status()
 
+    /** Adds the qualified single-file local proof only to explicitly requested references. */
+    fun semanticOrdinaryLocalReferences(
+        project: ProjectSnapshot, location: SourceLocation,
+        includeDeclaration: Boolean, limit: Int, cancellation: SemanticCancellationToken,
+    ): JavaJdtReferencesProjection {
+        val base = semanticReferences(project, location, includeDeclaration, limit, cancellation)
+        if (base !is JavaJdtReferencesProjection.Available || base.complete || base.total != 0 || base.warningCount != 0) return base
+        return withDiagnosticsOverlay(project) { staged ->
+            ordinaryLocalReferences(base, project, staged, location, includeDeclaration, limit, cancellation)
+        }
+    }
+
+    internal fun semanticOrdinaryLocalReferences(
+        project: ProjectSnapshot, staged: ProjectSnapshot, location: SourceLocation,
+        includeDeclaration: Boolean, limit: Int, cancellation: SemanticCancellationToken,
+    ): JavaJdtReferencesProjection {
+        val base = semanticReferences(project, location, includeDeclaration, limit, cancellation)
+        return ordinaryLocalReferences(base, project, staged, location, includeDeclaration, limit, cancellation)
+    }
+
+    private fun ordinaryLocalReferences(
+        base: JavaJdtReferencesProjection, project: ProjectSnapshot, staged: ProjectSnapshot, location: SourceLocation,
+        includeDeclaration: Boolean, limit: Int, cancellation: SemanticCancellationToken,
+    ): JavaJdtReferencesProjection {
+        if (base !is JavaJdtReferencesProjection.Available || base.complete || base.total != 0 || base.warningCount != 0 ||
+            project.files != staged.files || project.semanticAnalysisAuthority !== staged.semanticAnalysisAuthority) return base
+        val references = JavaEditorLocalRename.references(staged, location, includeDeclaration) ?: return base
+        if (cancellation.isCancellationRequested()) return JavaJdtReferencesProjection.Refused(Diagnostic(
+            "Java references query was cancelled", Diagnostic.Severity.WARNING, location, code = "java.referencesCancelled",
+        ))
+        return base.copy(references = references.take(limit), total = references.size,
+            truncated = references.size > limit, complete = true)
+    }
+
     fun clearSemanticCache() = jdtCache.clear()
 
     override fun findCompilerReferences(project: ProjectSnapshot, symbol: Symbol, includeDeclaration: Boolean): List<Reference>? {

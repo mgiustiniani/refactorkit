@@ -196,3 +196,18 @@ Feature: Saved snapshot symbol queries preserve language authority
       | exposed extensions        |
       | capability extensions     |
       | diagnostic snapshot modes |
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#ordinary-java-local-references-use-compiler-bindings
+  Scenario Outline: Ordinary Java local references use compiler bindings
+    Given an SDK-bound Java project with a local variable and same-named decoys
+    When the client requests ordinary local references from the "<cursor>" in the "<authority>" view
+    Then only the bound local occurrences are returned and inputs remain unchanged
+
+    Examples:
+      | cursor      | authority |
+      | declaration | saved     |
+      | read        | saved     |
+      | write       | saved     |
+      | declaration | overlay   |
+      | read        | overlay   |
+      | write       | overlay   |
