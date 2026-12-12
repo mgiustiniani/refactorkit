@@ -35,6 +35,7 @@ import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Callable
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.assertEquals
@@ -47,6 +48,8 @@ class ExternalLspBidirectionalSteps {
     private var blockedWriteOutcome: ExternalLspRequestOutcome? = null
     private var blockedWriteReturned = false
     private var blockedDocumentAccepted: Boolean? = null
+    private var stopRaceAlive = false
+    private var stopRaceLate = false
     private lateinit var root: Path
     private lateinit var snapshot: ProjectSnapshot
     private var adapter: ExternalLspAdapter? = null
@@ -857,6 +860,52 @@ class ExternalLspBidirectionalSteps {
         assertTrue(Files.exists(started), "provider did not stop reading")
     }
 
+    @When("stop invalidates a session while its public cancellation frame is blocked")
+    fun stopDuringPublicCancellation() {
+        val provider = requireNotNull(adapter)
+        blockProviderInput(provider)
+        val transportField = ExternalLspAdapter::class.java.getDeclaredField("publicCancellationTransport").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val transportRef = transportField.get(provider) as java.util.concurrent.atomic.AtomicReference<Any?>
+        val original = assertNotNull(transportRef.get())
+        fun member(name: String): Any = original.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(original)
+        val gate = GatedCancellationExecutor(member("executor") as ExecutorService)
+        val constructor = original.javaClass.declaredConstructors.single().apply { isAccessible = true }
+        transportRef.set(constructor.newInstance(member("process"), member("output"), gate))
+        val marker = emptyMarker()
+        val pool = Executors.newFixedThreadPool(2) { task -> Thread(task, "stop-cancel-race-test").apply { isDaemon = true } }
+        stalledPool = pool
+        val pending = pool.submit { provider.sendNotification("\$/cancelRequest", buildJsonObject {
+            put("id", "x".repeat(1_000_000)); put("testMarker", marker.toString())
+        }.toString()) }
+        var stopper: Future<*>? = null
+        try {
+            assertTrue(gate.entered.await(3, TimeUnit.SECONDS), "cancellation did not reach its write wait")
+            val writeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (!lspWriterInFrame() && System.nanoTime() < writeDeadline) Thread.sleep(5)
+            assertTrue(lspWriterInFrame(), "cancellation frame was not in flight")
+            stopper = pool.submit { provider.stop() }
+            val stopDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (transportRef.get() != null && System.nanoTime() < stopDeadline) Thread.sleep(5)
+            assertEquals(null, transportRef.get(), "stop did not invalidate the transport")
+            gate.resume.countDown()
+            pending.get(3, TimeUnit.SECONDS)
+            stopRaceAlive = ProcessHandle.of(requireNotNull(providerPid)).map(ProcessHandle::isAlive).orElse(false)
+        } finally {
+            gate.resume.countDown()
+            Files.writeString(requireNotNull(releaseMarker), "release")
+            stopper?.get(6, TimeUnit.SECONDS)
+        }
+        stopRaceLate = Files.exists(marker)
+    }
+
+    @Then("the old provider cannot receive that cancellation after its caller returns")
+    fun verifyStopDuringPublicCancellation() {
+        assertTrue(!stopRaceLate, "old provider received the canceled frame after its caller returned")
+        assertTrue(!stopRaceAlive, "old provider remained alive after cancellation returned")
+        assertTrue(!requireNotNull(adapter).isRunning)
+    }
+
     @When("a public cancellation notification is blocked with {string}")
     fun blockedPublicCancellation(state: String) {
         val provider = requireNotNull(adapter)
@@ -1423,6 +1472,7 @@ object ExternalLspServerRequestFixture {
                     send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", if (mode == "followup") "followup" else "verified") })
                 }
                 "\$/cancelRequest" -> {
+                    frame.getValue("params").jsonObject["testMarker"]?.jsonPrimitive?.content?.let { Files.writeString(Path.of(it), "late") }
                     val cancelledId = frame.getValue("params").jsonObject["id"]
                     if (cancelledId == publicCancellationId && cancelledId != null) {
                         send(buildJsonObject { put("jsonrpc", "2.0"); put("id", cancelledId); put("result", "cancelled") })
@@ -1474,6 +1524,22 @@ object ExternalLspServerRequestFixture {
             if (value < 0) return null
             if (value == '\n'.code) return bytes.toString(Charsets.US_ASCII).removeSuffix("\r")
             bytes.write(value)
+        }
+    }
+}
+
+private class GatedCancellationExecutor(private val delegate: ExecutorService) : ExecutorService by delegate {
+    val entered = CountDownLatch(1)
+    val resume = CountDownLatch(1)
+
+    override fun submit(task: Runnable): Future<*> = gate(delegate.submit(task))
+    override fun <T : Any?> submit(task: Callable<T>): Future<T> = gate(delegate.submit(task))
+
+    private fun <T> gate(future: Future<T>): Future<T> = object : Future<T> by future {
+        override fun get(timeout: Long, unit: TimeUnit): T {
+            entered.countDown()
+            check(resume.await(5, TimeUnit.SECONDS)) { "controlled write wait was not released" }
+            return future.get(timeout, unit)
         }
     }
 }

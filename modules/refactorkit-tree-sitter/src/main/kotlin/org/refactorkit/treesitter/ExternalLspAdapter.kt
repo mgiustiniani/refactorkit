@@ -1558,13 +1558,17 @@ class ExternalLspAdapter(
         }
         if (failure != null) {
             write.cancel(true)
-            retirePublicCancellation(transport, failure)
+            retirePublicCancellation(transport, failure, writeMayHaveStarted = true)
         }
     }
 
-    private fun retirePublicCancellation(transport: PublicCancellationTransport, failure: ExternalSemanticFailure) {
-        if (!publicCancellationTransport.compareAndSet(transport, null)) return
+    private fun retirePublicCancellation(
+        transport: PublicCancellationTransport, failure: ExternalSemanticFailure, writeMayHaveStarted: Boolean = false,
+    ) {
+        val wasCurrent = publicCancellationTransport.compareAndSet(transport, null)
+        if (!wasCurrent && !writeMayHaveStarted) return
         transport.process.cancel()
+        if (!wasCurrent) return
         sessionQueue.withLock {
             if (managedProcess === transport.process) failAndStop(failure.code, failure.message)
         }

@@ -418,3 +418,11 @@ Feature: External LSP client distinguishes server requests from responses
       | state          |
       | no request     |
       | active request |
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#stop-does-not-release-an-incomplete-cancellation
+  Scenario: Stop does not release an incomplete cancellation
+    Given a source-only external language server session with a bounded document notification
+    When stop invalidates a session while its public cancellation frame is blocked
+    Then the old provider cannot receive that cancellation after its caller returns
+    And a restarted session accepts a concurrent public cancellation
+    And the external session preserves saved source bytes

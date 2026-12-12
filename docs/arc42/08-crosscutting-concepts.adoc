@@ -2602,7 +2602,8 @@ when the captured session remains current. A normal cancellation can still be
 sent while a request owns the session queue. Validation, process termination,
 cleanup and waiting for the session lock can add time beyond the write budget;
 this is not a hard end-to-end deadline. Server-request replies remain
-synchronous and concurrent stop versus public cancellation is not qualified.
+synchronous; concurrent stop versus public cancellation was not qualified at
+that point.
 
 Two blocked-pipe examples failed against Linux archive
 `0eb6911ac0ff886db2ab7cbe5e2ce0a2bf7f5c765233f97adfc74bec18ff6836`
@@ -2629,6 +2630,37 @@ produced archive `f0a113acf828d56e32744b6a6216d51a44c7aeefea9445dcfbef82c23f65f7
 Its 200-file inventory matched the candidate and 199 files, including all
 project JARs, were byte-identical. The generated runtime `lib/modules` differed;
 its equivalence and byte-for-byte ZIP reproducibility are not established.
+
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#stop-does-not-release-an-incomplete-cancellation`
+qualifies one stop/cancellation interleaving. When a submitted public
+cancellation may already be writing and its transport has been invalidated,
+the client still requests termination of the captured process before returning;
+it changes adapter state only if that process remains the current session.
+An invalidated transport with no submitted write is not terminated by this
+path. Process termination and cleanup are not a hard end-to-end deadline; the
+case where a separate close is already in progress and an operating system
+has not yet terminated that process is not qualified by this test.
+
+A controlled executor gate pauses the cancellation wait while `stop` invalidates
+the transport and the provider does not read. After the caller returned, the
+provider in Linux archive
+`466242b1d76b3cc19332df9786b97c4cab51bbcfe09ad13e6c0d9ba00fd55f5d`
+received the released frame. The same Story passed from the extracted adapter
+JAR of archive
+`49440c8ec0d823796c38b6cf8da0ecc4e7df4b6ec3011d4242dbde59a3d33525`:
+the old provider exited, no late frame was observed, and a restarted session
+accepted a correlated public cancellation. Twelve lifecycle tests and the prior
+public-cancellation/generation, generic-notification, blocked-reply and server-ID
+Stories passed. A real TypeScript 5.9.3 / typescript-language-server 5.1.3
+managed rename and rollback passed; fourteen TypeScript/JavaScript overlay
+replies matched the previous runtime in the same workspace. All 200 extracted
+files and four capability documents were checked. On Linux x86-64, Ryzen AI
+MAX+ 395, GraalVM 21.0.11 and Node 22.23.0, two alternating 12-query hover
+runs measured first queries at 115.9/100.1 ms before and 101.5/101.0 ms after;
+subsequent queries were 78.0–82.5 ms and 78.2–83.5 ms. These small uncontrolled
+samples do not establish a general performance change. Receipts and logs are
+under `.refactorkit/runs/strategic-realignment/integration/external-lsp-stop-public-cancel-r001/`.
+Native GUI, other platforms and a real blocked provider remain unqualified.
 
 `REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#typescript-client-propagates-cancellation-to-saved-symbol-projection`
 qualifies the additive `TypeScriptSemanticAdapter.symbolProjection` overload
