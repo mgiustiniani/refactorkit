@@ -59,7 +59,7 @@ private class CGoldenNativeAuthorityFixture : AutoCloseable {
             "repository relocate component", "repository symbol rename", "repository formatting",
             "repository parameter rename", "repository parameter insertion", "repository parameter reorder",
             "repository inline local", "repository safe delete", "repository statement extraction",
-            "repository project formatting"))
+            "repository project formatting", "repository source move"))
         selectedCase = case
         val workspace = Files.createTempDirectory("refactorkit-native-golden-story-").also { root = it }
         tools = Path.of(requireNotNull(System.getProperty("refactorkit.c.qualificationToolchain")))
@@ -75,6 +75,7 @@ private class CGoldenNativeAuthorityFixture : AutoCloseable {
                 "repository symbol rename" -> "c-rename-symbol"
                 "repository formatting" -> "c-format-file"
                 "repository project formatting" -> "c-format-project-style"
+                "repository source move" -> "c-move-source"
                 "repository parameter rename" -> "c-change-signature-rename-parameter"
                 "repository parameter insertion" -> "c-change-signature-add-parameter"
                 "repository parameter reorder" -> "c-change-signature-reorder-parameters"

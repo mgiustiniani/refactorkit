@@ -334,3 +334,10 @@ Feature: Bind the v0.8 Linux asset to its actual source and captured native evid
     When the public golden command runs with its explicit fixture selectors
     Then the native golden command reports "native C pass"
     And golden qualification preserves source fixtures and selected compiler inputs
+
+  @REQ-C17-NATIVE-GOLDEN-001#repository-c-source-move-golden-updates-its-literal-cmake-target
+  Scenario: Repository C source move golden updates its literal CMake target
+    Given a native golden qualification request has "repository source move"
+    When the public golden command runs with its explicit fixture selectors
+    Then the native golden command reports "native C pass"
+    And golden qualification preserves source fixtures and selected compiler inputs

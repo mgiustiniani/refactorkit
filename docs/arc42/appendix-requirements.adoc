@@ -41,10 +41,18 @@ not a formatter defect or release promotion. The same Linux runtime passed all
 42 repository golden requests, including both context fixtures, with Clang
 22.1.8 in 270.1 seconds. All 246 fixture files, 200 extracted runtime files and
 selected toolchain executables were unchanged. This local corpus run is not
-hosted CI, a downloaded-asset review or complete C17. The CMake source-move fixture is
-also already tracked by `ad2959da`, but its separate Story integration remains
-open. The receipt and logs are under
-`.refactorkit/runs/strategic-realignment/integration/c17-context-format-r001/`.
+hosted CI, a downloaded-asset review or complete C17. The CMake source-move
+fixture was already tracked by `ad2959da`; its separate exact Story
+`REQ-C17-NATIVE-GOLDEN-001#repository-c-source-move-golden-updates-its-literal-cmake-target`
+is now connected to the same runner and normal selector. Its router initially
+refused the case, then the Story passed with native Apply and exact rollback;
+the project-style and existing component-move Stories also passed separately.
+With the same extracted runtime, an independent temporary-copy control passed
+the intended target and failed when the expected CMake target kept the old path,
+preserving all inputs. This test-admission change does not add a move capability.
+The receipts and logs are under
+`.refactorkit/runs/strategic-realignment/integration/c17-context-format-r001/`
+and `c17-context-move-r001/`.
 
 [[c17-linux-review-candidate-2026-11-20]]
 The *C17 Linux review candidate* captured on 2026-11-20 was built from
