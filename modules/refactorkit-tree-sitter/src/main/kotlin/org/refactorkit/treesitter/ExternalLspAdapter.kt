@@ -1533,7 +1533,7 @@ class ExternalLspAdapter(
         require(LSP_METHOD.matches(method)) { "LSP method name is invalid" }
         require(paramsJson == null || LspJson.isValidValue(paramsJson)) { "LSP notification params are invalid JSON" }
         if (method == "\$/cancelRequest") return writeNotification(method, paramsJson)
-        sessionQueue.withLock { writeNotification(method, paramsJson) }
+        sessionQueue.withLock { writeNotificationWithin(method, paramsJson) }
     }
 
     private fun writeNotification(method: String, paramsJson: String?) {
@@ -1547,10 +1547,14 @@ class ExternalLspAdapter(
     }
 
     private fun writeNotificationWithin(
-        method: String, paramsJson: String, deadline: Long? = null,
+        method: String, paramsJson: String?, deadline: Long? = null,
         cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
     ): Boolean {
-        sessionAdmissionFailure(cancellation)?.let { lastFailure = it; return false }
+        if (!shutdownInProgress) sessionAdmissionFailure(cancellation)?.let { lastFailure = it; return false }
+        else if (cancellation.isCancellationRequested()) {
+            lastFailure = ExternalSemanticFailure("semantic.requestCancelled", "LSP request was cancelled")
+            return false
+        }
         val now = System.nanoTime()
         val writeDeadline = minOf(deadline ?: Long.MAX_VALUE, now + TimeUnit.MILLISECONDS.toNanos(requestTimeoutMillis))
         if (writeDeadline <= now) {

@@ -391,3 +391,16 @@ Feature: External LSP client distinguishes server requests from responses
     Then the request reports "semantic.requestCancelled" and the provider exits without publishing a response
     And the external session can restart after the interrupted write
     And the external session preserves saved source bytes
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#blocked-generic-notification-retires-session
+  Scenario Outline: Blocked generic notification retires session
+    Given a source-only external language server session with a bounded document notification
+    When a generic notification is blocked and the session is "<action>"
+    Then the generic notification ends with "<failure>" and the provider exits
+    And a restarted session completes the graceful shutdown request
+    And the external session preserves saved source bytes
+
+    Examples:
+      | action    | failure                 |
+      | timed out | semantic.requestTimeout |
+      | stopped   | semantic.sessionClosed  |

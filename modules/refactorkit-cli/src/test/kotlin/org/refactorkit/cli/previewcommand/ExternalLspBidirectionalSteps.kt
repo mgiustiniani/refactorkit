@@ -856,6 +856,52 @@ class ExternalLspBidirectionalSteps {
         assertTrue(Files.exists(started), "provider did not stop reading")
     }
 
+    @When("a generic notification is blocked and the session is {string}")
+    fun blockedGenericNotification(action: String) {
+        val provider = requireNotNull(adapter)
+        blockProviderInput(provider)
+        val pool = Executors.newFixedThreadPool(2) { task -> Thread(task, "blocked-lsp-generic-test").apply { isDaemon = true } }
+        stalledPool = pool
+        val pending = pool.submit { provider.sendNotification("test/payload", buildJsonObject { put("text", "x".repeat(1_000_000)) }.toString()) }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (!genericWriterInFrame() && !pending.isDone && System.nanoTime() < deadline) Thread.sleep(5)
+        assertTrue(genericWriterInFrame(), "generic notification was not in flight")
+        val stopper = if (action == "stopped") pool.submit { provider.stop() } else null
+        try {
+            stopper?.get(6, TimeUnit.SECONDS)
+            pending.get(6, TimeUnit.SECONDS)
+            blockedWriteReturned = true
+        } catch (_: TimeoutException) {
+            Files.writeString(requireNotNull(releaseMarker), "release")
+            try { pending.get(10, TimeUnit.SECONDS); stopper?.get(10, TimeUnit.SECONDS) } catch (_: Exception) {
+                ProcessHandle.of(requireNotNull(providerPid)).ifPresent { it.destroyForcibly() }
+            }
+        }
+    }
+
+    @Then("the generic notification ends with {string} and the provider exits")
+    fun verifyBlockedGenericNotification(failure: String) {
+        assertTrue(blockedWriteReturned, "generic notification ignored its deadline or stop")
+        assertEquals(failure, requireNotNull(adapter).lastFailure?.code)
+        assertTrue(!requireNotNull(adapter).isRunning)
+        assertTrue(!ProcessHandle.of(requireNotNull(providerPid)).map(ProcessHandle::isAlive).orElse(false))
+    }
+
+    @And("a restarted session completes the graceful shutdown request")
+    fun restartAndVerifyShutdownRequest() {
+        val provider = requireNotNull(adapter)
+        provider.start(snapshot)
+        val restartedPid = assertNotNull(provider.sessionProvenance).process.pid
+        assertTrue(restartedPid != providerPid)
+        val shutdownMarker = emptyMarker()
+        provider.sendNotification("test/shutdownMarker", buildJsonObject { put("path", shutdownMarker.toString()) }.toString())
+        val response = provider.sendRequestOutcome("workspace/symbol", "{\"query\":\"followup\"}", 2_000)
+        assertTrue("followup" in assertIs<ExternalLspRequestOutcome.Received>(response).response)
+        provider.stop()
+        assertTrue(Files.exists(shutdownMarker), "provider did not receive shutdown request")
+        assertTrue(!ProcessHandle.of(restartedPid).map(ProcessHandle::isAlive).orElse(false))
+    }
+
     @When("cancellation arrives while a server reply blocks the output pipe")
     fun cancelDuringBlockedServerReply() {
         val provider = requireNotNull(adapter)
@@ -1006,6 +1052,11 @@ class ExternalLspBidirectionalSteps {
         thread.isAlive && thread.name == "refactorkit-lsp-read-typescript" && trace.any { it.methodName == "writeFrame" }
     }
 
+    private fun genericWriterInFrame(): Boolean = Thread.getAllStackTraces().any { (thread, trace) ->
+        thread.isAlive && thread.name in setOf("blocked-lsp-generic-test", "refactorkit-lsp-write-typescript") &&
+            trace.any { it.methodName == "writeFrame" }
+    }
+
     @And("the external session preserves saved source bytes")
     fun verifySource() = assertEquals(source, Files.readString(root.resolve("sample.ts")))
 
@@ -1073,6 +1124,7 @@ object ExternalLspServerRequestFixture {
         var referenceCount = 0
         var symbolCount = 0
         var openCount = 0
+        var shutdownMarker: Path? = null
         while (true) {
             val frame = readFrame(input) ?: return
             val method = frame["method"]?.jsonPrimitive?.content ?: continue
@@ -1089,6 +1141,7 @@ object ExternalLspServerRequestFixture {
                     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
                     while (!Files.exists(release) && System.nanoTime() < deadline) Thread.sleep(10)
                 }
+                "test/shutdownMarker" -> shutdownMarker = Path.of(frame.getValue("params").jsonObject.getValue("path").jsonPrimitive.content)
                 "textDocument/didOpen" -> {
                     openCount++
                     currentText = frame.getValue("params").jsonObject.getValue("textDocument").jsonObject.getValue("text").jsonPrimitive.content
@@ -1249,7 +1302,10 @@ object ExternalLspServerRequestFixture {
                     }
                     send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", if (mode == "followup") "followup" else "verified") })
                 }
-                "shutdown" -> send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", JsonNull) })
+                "shutdown" -> {
+                    shutdownMarker?.let { Files.writeString(it, "shutdown") }
+                    send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", JsonNull) })
+                }
                 "exit" -> return
             }
         }
