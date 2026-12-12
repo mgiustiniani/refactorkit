@@ -2475,6 +2475,9 @@ after; subsequent queries were 79.0–100.4 ms and 79.9–91.4 ms. These small,
 uncontrolled samples establish no general performance change. Receipts and
 logs are under `.refactorkit/runs/strategic-realignment/integration/external-lsp-notification-timeout-r001/`.
 Other providers, platforms and native GUI remain unqualified for this slice.
+An offline build from clean source commit `79a2b81f8ac65fd93566dae2ef5547dabf821071`
+produced the exact same archive SHA-256 and all 200 runtime files matched byte
+for byte. This single rebuild does not establish general reproducible builds.
 
 `REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#typescript-client-propagates-cancellation-to-saved-symbol-projection`
 qualifies the additive `TypeScriptSemanticAdapter.symbolProjection` overload
