@@ -327,3 +327,10 @@ Feature: Bind the v0.8 Linux asset to its actual source and captured native evid
       | example coverage missing location | NATIVE_SCENARIO_LOCATION_INVALID      |
       | example coverage undeclared row   | NATIVE_SCENARIO_COVERAGE_AMBIGUOUS    |
       | example coverage mismatched title | NATIVE_SCENARIO_COVERAGE_MISMATCH     |
+
+  @REQ-C17-NATIVE-GOLDEN-001#repository-c-project-style-golden-uses-its-captured-formatting-configuration
+  Scenario: Repository C project style golden uses its captured formatting configuration
+    Given a native golden qualification request has "repository project formatting"
+    When the public golden command runs with its explicit fixture selectors
+    Then the native golden command reports "native C pass"
+    And golden qualification preserves source fixtures and selected compiler inputs

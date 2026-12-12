@@ -13,6 +13,39 @@ integrated status; the long-range link:../releases/v1.0.0-plan.md[roadmap] retai
 all target languages and their relative order, with later version numbers
 explicitly unassigned rather than silently renumbered.
 
+*Current bounded qualification (2026-12-12):* clean revision
+`04e92bb35d535b49a9e678259c4c58cc6c1a3919` passed the 14 focused K1/K2
+and shared JVM suites with 208 executed tests and no skips or failures, and
+the packaged Kotlin Apply/rollback smoke, using Temurin 21.0.11+10 on Linux
+x86-64. The finalizer's first invocation correctly refused unrelated existing
+reports; their originals were preserved and the 14 freshly generated reports
+were copied and hash-checked into a focused report root. The passing bounded
+receipt SHA-256 is
+`2b121594b925873d2c49e2643b2769c086bb611835b686e1378dd617359987e5`;
+logs, report-copy manifest and both finalizer outcomes are under
+`.refactorkit/runs/strategic-realignment/integration/c17-temurin-current-r001/`.
+This is not hosted CI, complete C17, a final SBOM or release acceptance.
+
+The project-style C golden's eight authored files were already tracked by
+`63a77292`; the older pending-fixture statement below is historical. The
+separate exact Story
+`REQ-C17-NATIVE-GOLDEN-001#repository-c-project-style-golden-uses-its-captured-formatting-configuration`
+is now connected to the existing shared fixture and normal CI selector. Before
+the connection its case was refused by the fixture router; the selected Story
+then passed with Clang 22.1.8 and exact rollback. A separate temporary-copy
+control using Linux runtime
+`ed6094f8cbe252bb279d2e87e628d1b44709d765d50d59eeded7cfea5101ca34`
+passed with the captured four-space style and failed on the changed two-space
+style, preserving the inputs in both cases. This is a test-admission correction,
+not a formatter defect or release promotion. The same Linux runtime passed all
+42 repository golden requests, including both context fixtures, with Clang
+22.1.8 in 270.1 seconds. All 246 fixture files, 200 extracted runtime files and
+selected toolchain executables were unchanged. This local corpus run is not
+hosted CI, a downloaded-asset review or complete C17. The CMake source-move fixture is
+also already tracked by `ad2959da`, but its separate Story integration remains
+open. The receipt and logs are under
+`.refactorkit/runs/strategic-realignment/integration/c17-context-format-r001/`.
+
 [[c17-linux-review-candidate-2026-11-20]]
 The *C17 Linux review candidate* captured on 2026-11-20 was built from
 source revision `cb6e188231c1bbbbe83ff6f96fb7747df71dce65` for Linux
@@ -24,8 +57,9 @@ packaged results cover the toolchain, processes and compilation model.
 The link:../releases/v0.8.0-progress.md#linux-candidate-verification--2026-11-20[completion register]
 links the results and identifies the archive.
 
-The two permanent context goldens await separate numeric overrides under
-AGENTS §18.6. Full final-source regression, same-platform hosted CI,
+At that candidate date, the two permanent context goldens awaited separate
+numeric overrides under AGENTS §18.6; see the current qualification above.
+Full final-source regression, same-platform hosted CI,
 independent review of distribution, and draft and public download
 verification remain open. Other hosts remain *NOT VERIFIED* for 0.8.0.
 
