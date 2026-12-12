@@ -33,6 +33,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -68,6 +69,7 @@ class ExternalLspBidirectionalSteps {
     private var restoredIndexedSymbol: Symbol? = null
     private var referenceState: String? = null
     private var mismatchedIndexMode: String? = null
+    private var temporaryFiles: TemporarySourceList? = null
 
     @Given("a source-only external language server session with a saved document")
     fun start() = startSession(directRoot = false)
@@ -330,6 +332,29 @@ class ExternalLspBidirectionalSteps {
         ).failure.code)
         val count = assertNotNull(provider.sendRequest("workspace/symbol", "{\"query\":\"symbol-count\"}"))
         assertEquals(if (outcome == "available") 1 else 0, Json.parseToJsonElement(count).jsonObject.getValue("result").jsonPrimitive.int)
+        temporaryFiles?.let { assertTrue(it.triggered, "the temporary mutation did not occur") }
+    }
+
+    @When("the snapshot source list changes temporarily during indexing using {string}")
+    fun temporaryIndexMutation(mode: String) {
+        installTemporarySourceList(1)
+        assertNotNull(requireNotNull(adapter).sendRequest("workspace/symbol", "{\"query\":\"index:one exact symbol\"}"))
+        mismatchedIndexMode = mode
+    }
+
+    @When("the session is stopped and the snapshot source list changes temporarily during startup")
+    fun temporaryStartupMutation() {
+        requireNotNull(adapter).stop()
+        installTemporarySourceList(2)
+    }
+
+    private fun installTemporarySourceList(triggerPass: Int) {
+        val original = snapshot.files.toList()
+        val changed = original.map { if (it.path == Path.of("sample.ts")) it.copy(content = source.replace("value", "other")) else it }
+        val racing = TemporarySourceList(original, changed, triggerPass)
+        snapshot = snapshot.copy(files = racing)
+        temporaryFiles = racing
+        racing.arm()
     }
 
     @When("the session is stopped and the snapshot source list changes")
@@ -348,6 +373,7 @@ class ExternalLspBidirectionalSteps {
             provider.start(snapshot)
         }.refusalCode)
         assertTrue(!provider.isRunning)
+        temporaryFiles?.let { assertTrue(it.triggered, "the temporary mutation did not occur") }
     }
 
     @When("the server indexes a saved snapshot after its document was changed using {string}")
@@ -796,6 +822,47 @@ class ExternalLspBidirectionalSteps {
         marker?.let { Files.deleteIfExists(it) }
         queueMarkers.forEach { Files.deleteIfExists(it) }
         if (::root.isInitialized) root.toFile().deleteRecursively()
+    }
+}
+
+private class TemporarySourceList(
+    private val original: List<SourceFile>,
+    private val changed: List<SourceFile>,
+    private val triggerPass: Int,
+) : AbstractList<SourceFile>() {
+    private val backing = CopyOnWriteArrayList(original)
+    private var armed = false
+    private var passes = 0
+    var triggered = false
+        private set
+    override val size: Int get() = backing.size
+    override fun get(index: Int): SourceFile = backing[index]
+    fun arm() { armed = true }
+    override fun iterator(): Iterator<SourceFile> {
+        if (armed && ++passes == triggerPass) {
+            val changedSignal = CountDownLatch(1)
+            val capturedSignal = CountDownLatch(1)
+            val restoredSignal = CountDownLatch(1)
+            val worker = Thread {
+                try {
+                    backing[0] = changed[0]
+                    changedSignal.countDown()
+                    check(capturedSignal.await(5, TimeUnit.SECONDS))
+                } finally {
+                    backing[0] = original[0]
+                    restoredSignal.countDown()
+                }
+            }.apply { isDaemon = true; start() }
+            check(changedSignal.await(5, TimeUnit.SECONDS))
+            val observed = backing.iterator()
+            capturedSignal.countDown()
+            check(restoredSignal.await(5, TimeUnit.SECONDS))
+            worker.join(5_000)
+            check(!worker.isAlive && backing == original)
+            triggered = true
+            return observed
+        }
+        return backing.iterator()
     }
 }
 

@@ -203,6 +203,25 @@ Feature: External LSP client distinguishes server requests from responses
     When the saved TypeScript snapshot sources change without renewing their hash
     Then the TypeScript symbol projection refuses the stale session snapshot
 
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#symbol-index-rejects-a-temporarily-mutated-source-list
+  Scenario Outline: Symbol index rejects a temporarily mutated source list
+    Given a source-only external language server session with a second unopened source
+    When the snapshot source list changes temporarily during indexing using "<mode>"
+    Then the session snapshot result is "refused"
+    And the external server session is closed without changing the saved document
+
+    Examples:
+      | mode               |
+      | legacy index       |
+      | bounded projection |
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#session-start-rejects-a-temporarily-mutated-source-list
+  Scenario: Session start rejects a temporarily mutated source list
+    Given a source-only external language server session with a second unopened source
+    When the session is stopped and the snapshot source list changes temporarily during startup
+    Then a new source-only session refuses stale snapshot identity
+    And the external server session is closed without changing the saved document
+
   Scenario Outline: Server requests cannot impersonate a pending client response
     Given a source-only external language server session with a saved document
     When the server sends an unsupported request with "<id>" before its response

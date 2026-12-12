@@ -184,11 +184,11 @@ class ExternalLspAdapter(
     /** Starts against a source-only overlay so the real workspace is never the LSP root. */
     fun start(snapshot: ProjectSnapshot) = sessionQueue.withLock {
         require(workspaceOverlay == null) { "external LSP overlay is already active" }
-        val expected = freshSnapshotHash(snapshot)
-        if (expected == null || expected != snapshot.hash) throw SnapshotQueryAuthorityException(
+        val captured = captureSymbolSnapshot(snapshot) ?: throw SnapshotQueryAuthorityException(
             "semantic.sessionSnapshotStale", "The source snapshot identity is inconsistent",
         )
-        val overlay = SemanticWorkspaceOverlay.create(snapshot)
+        val expected = captured.hash
+        val overlay = SemanticWorkspaceOverlay.create(captured)
         if (freshSnapshotHash(snapshot) != expected) {
             overlay.close()
             throw SnapshotQueryAuthorityException("semantic.sessionSnapshotStale", "The source snapshot changed while preparing the session")
@@ -319,9 +319,13 @@ class ExternalLspAdapter(
     override fun parse(file: SourceFile): ParseResult = ParseResult(file)
 
     override fun buildSymbols(project: ProjectSnapshot): SymbolIndex = sessionQueue.withLock {
-        val files = project.files.filter { it.languageId == languageId }.sortedBy { it.path.toString() }
-        val items = if (isRunning && supportsServerCapability("documentSymbolProvider")) {
-            symbolSnapshotFailure(project)?.let { throw SnapshotQueryAuthorityException(it.code, it.message) }
+        val serverBacked = isRunning && supportsServerCapability("documentSymbolProvider")
+        val view = if (serverBacked) captureSymbolSnapshot(project) ?: throw SnapshotQueryAuthorityException(
+            "semantic.sessionSnapshotStale", "The source snapshot identity is inconsistent",
+        ) else project
+        val files = view.files.filter { it.languageId == languageId }.sortedBy { it.path.toString() }
+        val items = if (serverBacked) {
+            symbolSnapshotFailure(view)?.let { throw SnapshotQueryAuthorityException(it.code, it.message) }
             if (files.size > MAX_DOCUMENT_SYMBOL_FILES) {
                 lastFailure = ExternalSemanticFailure(
                     "semantic.documentSymbolFileLimit",
@@ -396,7 +400,12 @@ class ExternalLspAdapter(
                 "External semantic document symbols are unavailable",
             ))
         }
-        val files = project.files.filter { it.languageId == languageId }.sortedBy { it.path.toString() }
+        val view = captureSymbolSnapshot(project) ?: run {
+            val failure = ExternalSemanticFailure("semantic.sessionSnapshotStale", "The source snapshot identity is inconsistent")
+            lastFailure = failure
+            return ExternalSymbolProjection.Unavailable(failure)
+        }
+        val files = view.files.filter { it.languageId == languageId }.sortedBy { it.path.toString() }
         if (files.size > MAX_DOCUMENT_SYMBOL_FILES) {
             val failure = ExternalSemanticFailure(
                 "semantic.documentSymbolFileLimit",
@@ -405,7 +414,7 @@ class ExternalLspAdapter(
             lastFailure = failure
             return ExternalSymbolProjection.Unavailable(failure)
         }
-        symbolSnapshotFailure(project)?.let { failure ->
+        symbolSnapshotFailure(view)?.let { failure ->
             lastFailure = failure
             return ExternalSymbolProjection.Unavailable(failure)
         }
@@ -989,6 +998,13 @@ class ExternalLspAdapter(
             project.modules, project.files, project.sourceExtensions, project.ignoredDirectories,
             project.classpathEvidence, project.buildModels, project.auxiliaryFiles,
         )
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    private fun captureSymbolSnapshot(project: ProjectSnapshot): ProjectSnapshot? = try {
+        val captured = project.copy(files = project.files.toList(), auxiliaryFiles = project.auxiliaryFiles.toList())
+        captured.takeIf { it.hash == project.hash }
     } catch (_: RuntimeException) {
         null
     }

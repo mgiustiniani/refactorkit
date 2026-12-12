@@ -281,9 +281,15 @@ different snapshot. Session preparation checks the identity before and after
 materializing the overlay and after starting the provider. The TypeScript client
 uses the same model-evidence projection for startup and saved indexing. This
 session-hash condition does not apply to the legacy direct-root start.
+Before creating a source overlay or issuing a server-backed symbol index, the
+adapter copies the snapshot's source and auxiliary-file lists and verifies the
+captured hash against the caller's stored hash. It uses those copied lists for
+the operation, so a temporary change observed during capture cannot be accepted
+under the original identity. This is not a deep copy of nested module or build
+model collections.
 These checks do not attest unopened disk files, build inputs, symlink identity,
 server completeness, saved-disk freshness, or safety under concurrent mutation
-of caller-owned snapshot collections. `ProjectSnapshot` hashing also does not
+of other caller-owned snapshot collections. `ProjectSnapshot` hashing also does not
 include `semanticAnalysisAuthority`.
 Standard `changes` and `documentChanges` responses pass strict schema and unsafe
 resource-option refusal, overlay-to-workspace URI remapping, and

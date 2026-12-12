@@ -1556,12 +1556,37 @@ alternating framed-peer runs indexed 64 synthetic files with eight warmups and
 byte-identical to this archive's; this is not an IDE latency measurement.
 
 The existing snapshot hash excludes `semanticAnalysisAuthority`; this check
-does not validate external classpath bytes or current saved-disk state. The
-snapshot's caller-owned collections are not frozen here, so safety against
-concurrent mutation, including an ABA change between checks, remains open. Other
-providers, platforms and native GUI remain unqualified. Receipts, RED/GREEN
+does not validate external classpath bytes or current saved-disk state. At that
+increment, the snapshot's caller-owned collections were not frozen, leaving
+concurrent mutation and ABA changes open. Other providers, platforms and native
+GUI remain unqualified. Receipts, RED/GREEN
 reports and measurements are under
 `.refactorkit/runs/strategic-realignment/integration/external-index-session-evidence/`.
+
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#symbol-index-rejects-a-temporarily-mutated-source-list`
+and `#session-start-rejects-a-temporarily-mutated-source-list` address the
+source-list part of that gap. The source and auxiliary-file lists are copied
+before session materialization and before server-backed indexing. The copied
+snapshot's recomputed hash must match the caller's stored hash, and the copied
+lists are used for that operation. In three RED cases, two coordinated threads
+briefly changed then restored a source entry between traversals; the previous
+runtime accepted it during startup or indexing. All three cases pass on Linux
+archive SHA-256
+`5b06438e14999895cf954c8e7e53ec2909e49a872e65d2d395d6853671ba5d65`.
+The archive's 200 files were checked, and the session, workspace and real
+TypeScript/JavaScript saved-query regressions and packaged TypeScript smoke with
+managed rename/rollback pass. Unselected examples skipped by scenario filters
+are not counted as passes. The controlled peer and test-owned mutation schedule
+prove this interleaving, not arbitrary concurrent behavior. Nested module and
+build-model collections are not detached, and snapshot authority, unopened disk,
+other providers and native GUI remain outside this qualification.
+
+On the same Linux/JDK host, two alternating framed-peer runs indexed 64 synthetic
+files with eight warmups and 30 measurements: median/p95 2.569–3.011 /
+3.977–4.009 ms before and 3.045–3.264 / 4.282–4.463 ms after. This is a small
+synthetic measurement, not an IDE latency claim. Receipts, reports, replay and
+measurements are under
+`.refactorkit/runs/strategic-realignment/integration/external-snapshot-race-evidence/`.
 
 An independent concurrent packaged replay exposed an actionable stdio boundary
 gap: in this sandbox, two JVMs sharing `/tmp` emitted a HotSpot `perf,memops`
