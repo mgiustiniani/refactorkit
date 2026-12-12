@@ -64,6 +64,7 @@ class ExternalLspBidirectionalSteps {
     private var budgetQuery: Future<Any>? = null
     private var queuedRequest: Future<Any?>? = null
     private var queuedAction: String? = null
+    private var publicCancellationState: String? = null
     private var queuedSymbols: Future<ExternalSymbolProjection>? = null
     private var symbolCancellationPhase: String? = null
     private var queuedFailureCode: String? = null
@@ -856,6 +857,104 @@ class ExternalLspBidirectionalSteps {
         assertTrue(Files.exists(started), "provider did not stop reading")
     }
 
+    @When("a public cancellation notification is blocked with {string}")
+    fun blockedPublicCancellation(state: String) {
+        val provider = requireNotNull(adapter)
+        publicCancellationState = state
+        val pool = Executors.newFixedThreadPool(2) { task -> Thread(task, "blocked-lsp-public-cancel-test").apply { isDaemon = true } }
+        stalledPool = pool
+        if (state == "active request") {
+            val started = emptyMarker()
+            val release = emptyMarker().also { releaseMarker = it }
+            queuedRequest = pool.submit<Any?> { provider.sendRequestOutcome("workspace/symbol", buildJsonObject {
+                put("query", "public-cancel-blocked"); put("started", started.toString()); put("release", release.toString())
+            }.toString(), 3_000) }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!Files.exists(started) && System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue(Files.exists(started), "active request did not reach provider")
+        } else blockProviderInput(provider)
+        val pending = pool.submit { provider.sendNotification("\$/cancelRequest", buildJsonObject { put("id", "x".repeat(1_000_000)) }.toString()) }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (!publicCancellationInFrame() && !pending.isDone && System.nanoTime() < deadline) Thread.sleep(5)
+        assertTrue(publicCancellationInFrame(), "public cancellation frame was not in flight")
+        try {
+            pending.get(1_500, TimeUnit.MILLISECONDS)
+            blockedWriteReturned = true
+        } catch (_: TimeoutException) {
+            Files.writeString(requireNotNull(releaseMarker), "release")
+            try { pending.get(10, TimeUnit.SECONDS) } catch (_: Exception) {
+                ProcessHandle.of(requireNotNull(providerPid)).ifPresent { it.destroyForcibly() }
+            }
+        }
+    }
+
+    @Then("the blocked public cancellation retires its provider without a result")
+    fun verifyBlockedPublicCancellation() {
+        assertTrue(blockedWriteReturned, "public cancellation ignored its write deadline")
+        assertTrue(!requireNotNull(adapter).isRunning)
+        assertTrue(!ProcessHandle.of(requireNotNull(providerPid)).map(ProcessHandle::isAlive).orElse(false))
+        queuedRequest?.let { assertIs<ExternalLspRequestOutcome.Refused>(it.get(3, TimeUnit.SECONDS)) }
+        val failure = assertNotNull(requireNotNull(adapter).lastFailure)
+        if (publicCancellationState == "no request") assertEquals("semantic.requestTimeout", failure.code)
+        else assertTrue(failure.code in setOf("semantic.requestTimeout", "semantic.protocolFailure", "semantic.sessionClosed"))
+    }
+
+    @And("a restarted session accepts a concurrent public cancellation")
+    fun restartAndVerifyConcurrentCancellation() {
+        val provider = requireNotNull(adapter)
+        provider.start(snapshot)
+        val restartedPid = assertNotNull(provider.sessionProvenance).process.pid
+        assertTrue(restartedPid != providerPid)
+        val started = emptyMarker()
+        val pool = requireNotNull(stalledPool)
+        val pending = pool.submit<ExternalLspRequestOutcome> { provider.sendRequestOutcome("workspace/symbol", buildJsonObject {
+            put("query", "public-cancel-ack"); put("started", started.toString())
+        }.toString(), 3_000) }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (!Files.exists(started) && System.nanoTime() < deadline) Thread.sleep(5)
+        assertTrue(Files.exists(started), "provider did not receive the active request")
+        provider.sendNotification("\$/cancelRequest", "{\"id\":${Files.readString(started)}}")
+        assertTrue("cancelled" in assertIs<ExternalLspRequestOutcome.Received>(pending.get(3, TimeUnit.SECONDS)).response)
+        assertTrue(provider.isRunning)
+        provider.stop()
+        assertTrue(!ProcessHandle.of(restartedPid).map(ProcessHandle::isAlive).orElse(false))
+    }
+
+    @And("a delayed old cancellation cannot retire a restarted session")
+    fun delayedCancellationCannotRetireRestart() {
+        val provider = requireNotNull(adapter)
+        provider.start(snapshot)
+        val oldPid = assertNotNull(provider.sessionProvenance).process.pid
+        blockProviderInput(provider)
+        val field = ExternalLspAdapter::class.java.getDeclaredField("sessionQueue").apply { isAccessible = true }
+        val lock = field.get(provider) as java.util.concurrent.locks.ReentrantLock
+        val pool = requireNotNull(stalledPool)
+        lock.lock()
+        val pending: Future<*>
+        val newPid: Long
+        try {
+            pending = pool.submit { provider.sendNotification("\$/cancelRequest", buildJsonObject { put("id", "x".repeat(1_000_000)) }.toString()) }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (ProcessHandle.of(oldPid).map(ProcessHandle::isAlive).orElse(false) && System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue(!ProcessHandle.of(oldPid).map(ProcessHandle::isAlive).orElse(false), "old provider was not retired")
+            assertTrue(!pending.isDone, "old cancellation did not wait for session authority")
+            provider.stop()
+            provider.start(snapshot)
+            newPid = assertNotNull(provider.sessionProvenance).process.pid
+            assertTrue(newPid != oldPid)
+        } finally {
+            lock.unlock()
+        }
+        pending.get(3, TimeUnit.SECONDS)
+        assertTrue(provider.isRunning)
+        assertEquals(newPid, assertNotNull(provider.sessionProvenance).process.pid)
+        assertEquals(null, provider.lastFailure)
+        val response = provider.sendRequestOutcome("workspace/symbol", "{\"query\":\"followup\"}", 2_000)
+        assertTrue("followup" in assertIs<ExternalLspRequestOutcome.Received>(response).response)
+        provider.stop()
+        assertTrue(!ProcessHandle.of(newPid).map(ProcessHandle::isAlive).orElse(false))
+    }
+
     @When("a generic notification is blocked and the session is {string}")
     fun blockedGenericNotification(action: String) {
         val provider = requireNotNull(adapter)
@@ -1057,6 +1156,11 @@ class ExternalLspBidirectionalSteps {
             trace.any { it.methodName == "writeFrame" }
     }
 
+    private fun publicCancellationInFrame(): Boolean = Thread.getAllStackTraces().any { (thread, trace) ->
+        thread.isAlive && thread.name in setOf("blocked-lsp-public-cancel-test", "refactorkit-lsp-write-typescript") &&
+            trace.any { it.methodName == "writeFrame" }
+    }
+
     @And("the external session preserves saved source bytes")
     fun verifySource() = assertEquals(source, Files.readString(root.resolve("sample.ts")))
 
@@ -1125,6 +1229,7 @@ object ExternalLspServerRequestFixture {
         var symbolCount = 0
         var openCount = 0
         var shutdownMarker: Path? = null
+        var publicCancellationId: JsonElement? = null
         while (true) {
             val frame = readFrame(input) ?: return
             val method = frame["method"]?.jsonPrimitive?.content ?: continue
@@ -1229,6 +1334,21 @@ object ExternalLspServerRequestFixture {
                 }
                 "workspace/symbol" -> {
                     val mode = frame.getValue("params").jsonObject.getValue("query").jsonPrimitive.content
+                    if (mode == "public-cancel-blocked" || mode == "public-cancel-ack") {
+                        val params = frame.getValue("params").jsonObject
+                        publicCancellationId = id!!
+                        Files.writeString(Path.of(params.getValue("started").jsonPrimitive.content), id.toString())
+                        if (mode == "public-cancel-blocked") {
+                            val release = Path.of(params.getValue("release").jsonPrimitive.content)
+                            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+                            while (!Files.exists(release) && System.nanoTime() < deadline) Thread.sleep(10)
+                            if (Files.exists(release)) {
+                                readFrame(input)
+                                send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id); put("result", "released") })
+                            }
+                        }
+                        continue
+                    }
                     if (mode == "blocked-server-reply") {
                         val params = frame.getValue("params").jsonObject
                         val started = Path.of(params.getValue("started").jsonPrimitive.content)
@@ -1301,6 +1421,13 @@ object ExternalLspServerRequestFixture {
                         check(reply["id"] == serverId && reply["error"]?.jsonObject?.get("code")?.jsonPrimitive?.int == -32601)
                     }
                     send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", if (mode == "followup") "followup" else "verified") })
+                }
+                "\$/cancelRequest" -> {
+                    val cancelledId = frame.getValue("params").jsonObject["id"]
+                    if (cancelledId == publicCancellationId && cancelledId != null) {
+                        send(buildJsonObject { put("jsonrpc", "2.0"); put("id", cancelledId); put("result", "cancelled") })
+                        publicCancellationId = null
+                    }
                 }
                 "shutdown" -> {
                     shutdownMarker?.let { Files.writeString(it, "shutdown") }

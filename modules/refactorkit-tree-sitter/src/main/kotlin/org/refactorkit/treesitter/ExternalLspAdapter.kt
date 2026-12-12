@@ -55,6 +55,7 @@ import java.security.MessageDigest
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
@@ -85,7 +86,7 @@ import kotlin.concurrent.withLock
  * [readMatchingFrame] skips up to [MAX_SKIP_FRAMES] frames before giving up,
  * so spurious notifications do not corrupt the request/response pairing.
  *
- * Thread safety: single-threaded use only (one request at a time).
+ * Requests are serialized; public cancellation notifications may run concurrently.
  */
 data class ExternalSemanticSessionProvenance(
     val process: SemanticProcessProvenance,
@@ -162,6 +163,7 @@ class ExternalLspAdapter(
     private var reader: InputStream? = null
     private var requestExecutor: ExecutorService? = null
     private var writeExecutor: ExecutorService? = null
+    private val publicCancellationTransport = AtomicReference<PublicCancellationTransport?>(null)
     private var workspaceOverlay: SemanticWorkspaceOverlay? = null
     private var sessionSnapshotHash: String? = null
 
@@ -239,6 +241,7 @@ class ExternalLspAdapter(
         writeExecutor = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "refactorkit-lsp-write-$languageId").apply { isDaemon = true }
         }
+        publicCancellationTransport.set(PublicCancellationTransport(process, process.input, requireNotNull(writeExecutor)))
 
         val initializeParams = buildString {
             append("{\"processId\":").append(ProcessHandle.current().pid())
@@ -287,6 +290,7 @@ class ExternalLspAdapter(
     }
 
     private fun stopLocked() {
+        publicCancellationTransport.set(null)
         if (isRunning) {
             runCatching { sendRequest("shutdown", null) }
             runCatching { sendNotification("exit", null) }
@@ -1532,12 +1536,38 @@ class ExternalLspAdapter(
     fun sendNotification(method: String, paramsJson: String?) {
         require(LSP_METHOD.matches(method)) { "LSP method name is invalid" }
         require(paramsJson == null || LspJson.isValidValue(paramsJson)) { "LSP notification params are invalid JSON" }
-        if (method == "\$/cancelRequest") return writeNotification(method, paramsJson)
+        if (method == "\$/cancelRequest") return writePublicCancellation(paramsJson)
         sessionQueue.withLock { writeNotificationWithin(method, paramsJson) }
     }
 
-    private fun writeNotification(method: String, paramsJson: String?) {
-        writeFramed(notificationBody(method, paramsJson))
+    private fun writePublicCancellation(paramsJson: String?) {
+        val transport = publicCancellationTransport.get() ?: return
+        val bytes = notificationBody("\$/cancelRequest", paramsJson).toByteArray(Charsets.UTF_8)
+        if (bytes.size > MAX_FRAME_BYTES) {
+            retirePublicCancellation(transport, ExternalSemanticFailure("semantic.frameTooLarge", "outbound LSP frame exceeds $MAX_FRAME_BYTES bytes"))
+            return
+        }
+        val write = try { transport.executor.submit { writeFrame(transport.output, bytes) } } catch (_: RejectedExecutionException) {
+            retirePublicCancellation(transport, ExternalSemanticFailure("semantic.protocolFailure", "External LSP writer is unavailable"))
+            return
+        }
+        val budget = minOf(requestTimeoutMillis, 250L)
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budget)
+        val failure = ExternalLspWriteDeadline.await(write, deadline, "\$/cancelRequest", budget, SemanticCancellationToken.NONE) {
+            publicCancellationTransport.get() !== transport || pendingStops.get() > 0
+        }
+        if (failure != null) {
+            write.cancel(true)
+            retirePublicCancellation(transport, failure)
+        }
+    }
+
+    private fun retirePublicCancellation(transport: PublicCancellationTransport, failure: ExternalSemanticFailure) {
+        if (!publicCancellationTransport.compareAndSet(transport, null)) return
+        transport.process.cancel()
+        sessionQueue.withLock {
+            if (managedProcess === transport.process) failAndStop(failure.code, failure.message)
+        }
     }
 
     private fun notificationBody(method: String, paramsJson: String?) = buildString {
@@ -1691,6 +1721,9 @@ class ExternalLspAdapter(
     }
 
     private data class OpenDocumentState(val version: Long, val contentSha256: String)
+    private data class PublicCancellationTransport(
+        val process: ManagedSemanticProcess, val output: OutputStream, val executor: ExecutorService,
+    )
 
     private fun validPosition(content: String, position: SourcePosition): Boolean {
         if (position.line < 0 || position.character < 0) return false
@@ -1736,6 +1769,7 @@ class ExternalLspAdapter(
     )
 
     private fun failAndStop(code: String, message: String) = sessionQueue.withLock {
+        publicCancellationTransport.set(null)
         lastFailure = ExternalSemanticFailure(code, message)
         managedProcess?.cancel()
         requestExecutor?.shutdownNow()

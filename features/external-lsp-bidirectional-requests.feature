@@ -404,3 +404,17 @@ Feature: External LSP client distinguishes server requests from responses
       | action    | failure                 |
       | timed out | semantic.requestTimeout |
       | stopped   | semantic.sessionClosed  |
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#blocked-public-cancellation-retires-its-session
+  Scenario Outline: Blocked public cancellation retires its session
+    Given a source-only external language server session with a bounded document notification
+    When a public cancellation notification is blocked with "<state>"
+    Then the blocked public cancellation retires its provider without a result
+    And a restarted session accepts a concurrent public cancellation
+    And a delayed old cancellation cannot retire a restarted session
+    And the external session preserves saved source bytes
+
+    Examples:
+      | state          |
+      | no request     |
+      | active request |
