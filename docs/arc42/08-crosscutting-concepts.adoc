@@ -1069,6 +1069,13 @@ after; subsequent queries were 78.2–88.7 ms and 78.5–89.9 ms. These small,
 uncontrolled samples establish no general performance change. Evidence is under
 `.refactorkit/runs/strategic-realignment/integration/semantic-query-cancel-r001/`.
 Independent IDE replay and other platforms remain unqualified for this slice.
+A separate offline build from clean source commit `d1b7bcdfe9fee3827c70e8fb94c1c3724edff314`
+produced archive `635c9217277e9ddd4ed11d242e84dfad395fced34f18231cbba29b34aa732a2d`.
+Its 200-file inventory matched the candidate and 187 files were byte-identical;
+the 12 differing JARs had identical uncompressed entries. The generated runtime
+`lib/modules` also differed in bytes and was not proven equivalent by this
+comparison. This is not a reproducible ZIP or independent qualification of the
+clean-built runtime.
 
 The TypeScript/JavaScript daemon overlay path now obtains this view from the
 registry instead of constructing its provider in the handler. Linux archive
