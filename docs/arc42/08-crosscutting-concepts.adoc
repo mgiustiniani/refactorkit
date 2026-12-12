@@ -1389,7 +1389,14 @@ writing the receipt. The validation helper now returns the verified map to the
 receipt, and the contract test was RED before this correction and GREEN after.
 The selected existing Story also passed. Logs and receipts are under
 `.refactorkit/runs/strategic-realignment/integration/c17-temurin-jdk/`.
-An actual clean-source finalizer receipt remains to be verified separately.
+A subsequent clean-source Linux replay on
+`756fccbb4f3d13f75899515e83ec9a3b5d93abf8` passed the 24 exact K5 tests
+with Temurin 21.0.11+10 and both packaged K5 and Kotlin compatibility smokes.
+The actual finalizer wrote a `PASSED` receipt with SHA-256
+`2ea9f833c9f618b8e4751a6487f8f1bff45bbea7779fa134391f1433f8469bb8`,
+including the verified 0.8 requirement digest. Its five selected XML reports
+were isolated from unrelated workspace reports. This local result does not
+qualify GitHub CI, other native hosts or the overall 0.8 release.
 
 Approved-change history, local references 001: the single-scenario slice has a
 nine-file budget instead of eight. Its four
