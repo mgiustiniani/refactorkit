@@ -2511,6 +2511,11 @@ and Node 22.23.0, two alternating 12-query hover runs measured first queries at
 a general performance change. Evidence is under
 `.refactorkit/runs/strategic-realignment/integration/external-lsp-overlay-sync-r001/`.
 Other providers, platforms and native GUI remain unqualified for this slice.
+An offline build from clean source commit `1e1b775923192a97c7db049ccdf45f07a1ec02b8`
+produced archive `1bdb0089756a9f80c8795d8f39509d73696bd607816ba9e62cc55a5e8455be7a`.
+Its 200-file inventory matched the candidate and 199 files, including all
+project JARs, were byte-identical. The generated runtime `lib/modules` differed;
+its equivalence and byte-for-byte ZIP reproducibility are not established.
 
 `REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#typescript-client-propagates-cancellation-to-saved-symbol-projection`
 qualifies the additive `TypeScriptSemanticAdapter.symbolProjection` overload
