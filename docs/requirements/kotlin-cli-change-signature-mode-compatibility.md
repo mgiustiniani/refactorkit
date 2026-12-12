@@ -51,3 +51,8 @@ Receipts, exact commands and outputs are under
 `.refactorkit/runs/strategic-realignment/integration/kotlin-shared-signature-compat-evidence/`.
 These are local Linux tests on GraalVM 21.0.11, not a clean-source CI run or a
 multi-platform release qualification. No new capability or wire field is added.
+
+The focused Story also verifies its admission to the default CLI regression
+filter. That assertion was RED before the filter change and GREEN without a
+tag override; the CI partition Story remained GREEN. Its fresh receipt and
+reports are under the evidence directory's `default-admission/` subdirectory.

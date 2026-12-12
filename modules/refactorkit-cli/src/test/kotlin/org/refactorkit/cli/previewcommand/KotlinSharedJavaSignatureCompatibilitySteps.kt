@@ -4,6 +4,7 @@ import io.cucumber.java.After
 import io.cucumber.java.en.Given
 import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
+import io.cucumber.tagexpressions.TagExpressionParser
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -15,6 +16,7 @@ import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class KotlinSharedJavaSignatureCompatibilitySteps {
     private lateinit var root: Path
@@ -72,6 +74,16 @@ class KotlinSharedJavaSignatureCompatibilitySteps {
         assertEquals("Missing required field: kotlinChangeSignaturePosition", refusals[3])
         original.forEach { (path, bytes) -> kotlin.test.assertContentEquals(bytes, Files.readAllBytes(path)) }
         assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+    }
+
+    @Then("the default CLI regression selects this shared JVM compatibility scenario")
+    fun selectedByDefault() {
+        val repository = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
+            .first { Files.isRegularFile(it.resolve("settings.gradle.kts")) }
+        val filter = Files.readString(repository.resolve("modules/refactorkit-cli/src/test/resources/cucumber-filter-tags.txt"))
+        val tags = listOf("@REQ-KOTLIN-JVM-JAVA-SIGNATURE-COMPAT-001",
+            "@REQ-KOTLIN-JVM-JAVA-SIGNATURE-COMPAT-001#legacy-java-symbol-add-parameter-requires-current-kotlin-authority")
+        assertTrue(TagExpressionParser.parse(filter.trim()).evaluate(tags), "Default regression excludes shared JVM compatibility")
     }
 
     @After

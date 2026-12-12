@@ -1312,6 +1312,9 @@ missing consent and Apply after source drift. The IDE agent has the candidate.
 No additional capability, scope or wire field is claimed. Evidence and limits
 are in link:../requirements/kotlin-cli-change-signature-mode-compatibility.md[the
 existing compatibility requirement]; other hosts and exact-source CI remain open.
+The focused compatibility Story now also checks its own inclusion in the
+default CLI regression filter; the filter change and existing CI partition
+Story were verified separately.
 That older CI run also reported launcher hashes differing from a historical
 packaged-qualification
 oracle. A local replay reproduced the three mismatches on the packaged CLI,
