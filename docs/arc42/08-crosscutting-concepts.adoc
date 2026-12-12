@@ -3166,9 +3166,9 @@ was checked against all 200 extracted files. Evidence and separate Story
 receipts are retained under
 `.refactorkit/runs/strategic-realignment/integration/semantic-manager-arguments-r001/`
 and `semantic-manager-argument-capture-r001/`. The captured-list interleavings
-are controlled; exceptional failures after OS process creation and before
-registration require separate investigation. Other operating systems,
-unkillable processes and native GUI remain outside this qualification.
+are controlled; post-start admission failure is addressed separately below.
+Other operating systems, unkillable processes and native GUI remain outside
+this qualification.
 
 On Linux x86-64, AMD Ryzen AI MAX+ 395 and GraalVM 21.0.11, alternating
 baseline/candidate runs each launched `/usr/bin/true` with 128 arguments, ten
@@ -3176,6 +3176,51 @@ warmups and 40 measured samples. Baseline median/p95 were 8.059/11.411 and
 7.791/10.620 ms; candidate runs were 7.660/8.677 and 7.648/11.603 ms. The
 fixture and logs are retained with the evidence. These small local samples do
 not establish IDE latency or a general performance improvement.
+
+The four `REQ-EXTERNAL-SEMANTIC-PROCESS-001` Stories for failed post-start
+admission cover failure before and after the managed wrapper exists, and a
+process-handle failure in each phase. Once the starter returns a process, an
+admission failure now triggers cleanup and rethrows the original exception;
+an exception escaping cleanup is suppressed, with a direct root-termination fallback. The
+fallback does not prove descendant cleanup when process-handle access fails.
+Controlled JVM providers reproduced surviving unregistered children on the
+previous package and the candidate terminated them. The missing-executable
+fixture uses a private starter seam to launch the real JVM while independently
+removing a verified temporary executable; it does not claim that the JVM itself
+was launched from that temporary copy.
+
+Linux ZIP SHA-256
+`ab6f163ad7256d32a16720d6dd65a3b83f9b98091a6f037e42ab43bc21d509fc`
+passed all 12 lifecycle Story cases using its extracted JAR, six core process
+tests, 12 LSP lifecycle tests, real clangd 22.1.8 definition and packaged
+TypeScript rename/WAL/rollback. All 200 extracted files matched the ZIP.
+Public JVM signatures, including the managed-process companion, matched the
+previous package; an existing compiled Java client also passed. Evidence and
+the four separate Story receipts are retained in integration run directories
+`semantic-manager-failed-start-r001`, `semantic-manager-missing-executable-r001`,
+`semantic-manager-failed-handle-r001` and `semantic-manager-managed-handle-r001`.
+Unkillable processes,
+escaped descendants, failures inside the OS starter before it returns a process,
+other operating systems and native GUI remain unqualified.
+
+An initial Linux test fixture linked temporary paths to the local GraalVM 21
+installation; its recursive cleanup followed those links and emptied the JDK's
+`lib` and `conf` directories. They were restored from the official 21.0.11+9.1
+archive after checksum verification; surviving `java`, `javac` and `release`
+files matched that archive. The 17 configuration/security files common to a
+pre-incident packaged runtime also matched. Compilation, execution, `jlink` and
+`native-image --version` passed after restoration. Custom contents absent from
+that copy cannot be determined or recovered. The replacement fixture has no
+external symlinks and its cleanup does not follow links. The incident and
+recovery evidence are retained in the integration run directory
+`semantic-manager-jdk-recovery`.
+
+On Linux x86-64, AMD Ryzen AI MAX+ 395 and GraalVM 21.0.11, alternating
+baseline/candidate runs each launched `/usr/bin/true` with 128 arguments, ten
+warmups and 40 measured samples. Baseline median/p95 were 12.744/18.666 and
+8.279/11.277 ms; candidate runs were 8.868/12.217 and 10.636/14.420 ms. Host
+load was uncontrolled; these samples do not establish IDE latency or a general
+performance change.
 
 == Security and Trust Boundaries
 

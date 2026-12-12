@@ -44,3 +44,31 @@ Feature: Managed semantic process lifecycle
     When an argument exceeds the limit during capture
     Then the captured argument vector is refused before the provider starts
     And the argument fixture leaves no managed process
+
+  @REQ-EXTERNAL-SEMANTIC-PROCESS-001#failed-post-start-admission-reaps-child
+  Scenario: Failed post-start admission reaps child
+    Given a real semantic provider with a failing post-start identity read
+    When process admission encounters that post-start failure
+    Then the original failure is preserved and the child is terminated
+    And the failed admission leaves no active process and preserves its input
+
+  @REQ-EXTERNAL-SEMANTIC-PROCESS-001#missing-executable-after-start-reaps-child
+  Scenario: Missing executable after start reaps child
+    Given a provider whose verified executable disappears after launch
+    When process admission checks the missing executable
+    Then the missing executable failure is preserved and the child is terminated
+    And the failed admission leaves no active process and preserves its input
+
+  @REQ-EXTERNAL-SEMANTIC-PROCESS-001#failed-process-handle-cleanup-falls-back
+  Scenario: Failed process handle cleanup falls back
+    Given a real semantic provider with failing identity and process-handle reads
+    When process admission encounters that post-start failure
+    Then the original failure is preserved and the child is terminated
+    And the failed admission leaves no active process and preserves its input
+
+  @REQ-EXTERNAL-SEMANTIC-PROCESS-001#failed-managed-handle-cleanup-falls-back
+  Scenario: Failed managed handle cleanup falls back
+    Given a provider whose verified executable and process handle fail after launch
+    When process admission checks the missing executable
+    Then the missing executable failure is preserved and the child is terminated
+    And the failed admission leaves no active process and preserves its input

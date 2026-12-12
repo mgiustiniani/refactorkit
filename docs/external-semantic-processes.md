@@ -65,6 +65,12 @@ process-tree death across the native CI matrix. Termination remains subject to
 OS behavior; this is not a hard end-to-end deadline or a guarantee for escaped
 descendants or unkillable processes.
 
+If admission fails after a process has been returned by the starter, the manager
+attempts to terminate it and preserves the original failure. An exception that
+escapes cleanup is attached as a suppressed exception; if process-handle access fails,
+the fallback attempts to terminate the root directly. That fallback cannot
+establish cleanup of descendants when their handles are unavailable.
+
 ## Security boundary
 
 This lifecycle manager is not a filesystem, syscall, or network sandbox. A caller

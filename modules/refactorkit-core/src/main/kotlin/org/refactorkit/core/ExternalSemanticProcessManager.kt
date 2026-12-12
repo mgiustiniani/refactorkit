@@ -157,15 +157,41 @@ class ManagedSemanticProcess internal constructor(
     }
 
     companion object {
-        private fun terminateTree(process: Process, gracefulMillis: Long) {
-            val handle = process.toHandle()
-            val descendants = runCatching { handle.descendants().toList().asReversed() }.getOrDefault(emptyList())
-            descendants.forEach { runCatching { it.destroy() } }
-            runCatching { handle.destroy() }
-            runCatching { process.waitFor(gracefulMillis, TimeUnit.MILLISECONDS) }
-            descendants.filter(ProcessHandle::isAlive).forEach { runCatching { it.destroyForcibly() } }
-            if (handle.isAlive) runCatching { handle.destroyForcibly() }
-            runCatching { process.waitFor(gracefulMillis, TimeUnit.MILLISECONDS) }
+        // Retain the existing companion ABI while sharing termination with failed admission.
+        private fun terminateTree(process: Process, gracefulMillis: Long) = terminateSemanticProcessTree(process, gracefulMillis)
+    }
+}
+
+private fun terminateSemanticProcessTree(process: Process, gracefulMillis: Long) {
+    val handle = process.toHandle()
+    val descendants = runCatching { handle.descendants().toList().asReversed() }.getOrDefault(emptyList())
+    descendants.forEach { runCatching { it.destroy() } }
+    runCatching { handle.destroy() }
+    runCatching { process.waitFor(gracefulMillis, TimeUnit.MILLISECONDS) }
+    descendants.filter(ProcessHandle::isAlive).forEach { runCatching { it.destroyForcibly() } }
+    if (handle.isAlive) runCatching { handle.destroyForcibly() }
+    runCatching { process.waitFor(gracefulMillis, TimeUnit.MILLISECONDS) }
+}
+
+private fun cleanupFailedLaunch(
+    process: Process,
+    managed: ManagedSemanticProcess?,
+    gracefulMillis: Long,
+    failure: Throwable,
+) {
+    try {
+        if (managed == null) terminateSemanticProcessTree(process, gracefulMillis) else managed.cancel()
+    } catch (cleanup: Throwable) {
+        if (cleanup !== failure) failure.addSuppressed(cleanup)
+        runCatching {
+            if (process.isAlive) process.destroyForcibly()
+            process.waitFor(gracefulMillis, TimeUnit.MILLISECONDS)
+        }.onFailure { if (it !== failure) failure.addSuppressed(it) }
+    } finally {
+        if (managed == null) {
+            runCatching { process.outputStream.close() }
+            runCatching { process.inputStream.close() }
+            runCatching { process.errorStream.close() }
         }
     }
 }
@@ -206,36 +232,37 @@ class ExternalSemanticProcessManager private constructor(
         builder.environment().clear()
         builder.environment().putAll(environment)
         val process = startProcess(builder)
-        val provenance = SemanticProcessProvenance(
-            id = spec.id,
-            executable = executableReal,
-            executableSha256 = executableHash,
-            argumentsSha256 = hashArguments(arguments),
-            workingDirectory = workingReal,
-            pid = process.pid(),
-            startedAt = Instant.now(),
-        )
-        lateinit var managed: ManagedSemanticProcess
-        managed = ManagedSemanticProcess(process, provenance, spec.limits) {
-            processes.remove(spec.id, managed)
+        var acquired: ManagedSemanticProcess? = null
+        try {
+            val provenance = SemanticProcessProvenance(
+                id = spec.id,
+                executable = executableReal,
+                executableSha256 = executableHash,
+                argumentsSha256 = hashArguments(arguments),
+                workingDirectory = workingReal,
+                pid = process.pid(),
+                startedAt = Instant.now(),
+            )
+            lateinit var managed: ManagedSemanticProcess
+            managed = ManagedSemanticProcess(process, provenance, spec.limits) {
+                processes.remove(spec.id, managed)
+            }
+            acquired = managed
+            if (hashFile(executableReal) != executableHash) error("semantic executable changed during launch")
+            val previous = processes.putIfAbsent(spec.id, managed)
+            if (previous != null) error("semantic process ID was concurrently registered: ${spec.id}")
+            Thread({
+                runCatching { process.waitFor() }
+                processes.remove(spec.id, managed)
+            }, "refactorkit-semantic-exit-${spec.id}").apply {
+                isDaemon = true
+                start()
+            }
+            return managed
+        } catch (failure: Throwable) {
+            cleanupFailedLaunch(process, acquired, spec.limits.gracefulShutdownMillis, failure)
+            throw failure
         }
-        if (hashFile(executableReal) != executableHash) {
-            managed.close()
-            error("semantic executable changed during launch")
-        }
-        val previous = processes.putIfAbsent(spec.id, managed)
-        if (previous != null) {
-            managed.close()
-            error("semantic process ID was concurrently registered: ${spec.id}")
-        }
-        Thread({
-            runCatching { process.waitFor() }
-            processes.remove(spec.id, managed)
-        }, "refactorkit-semantic-exit-${spec.id}").apply {
-            isDaemon = true
-            start()
-        }
-        return managed
     }
 
     fun activeProvenance(): List<SemanticProcessProvenance> = processes.values
