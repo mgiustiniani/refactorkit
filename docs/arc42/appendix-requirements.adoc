@@ -9460,6 +9460,23 @@ TEST calls, other hosts and native IDE/GUI remain unqualified. Offline cache
 overrides, receipt, reports and replay inputs are under
 `.refactorkit/runs/strategic-realignment/integration/java-open-test-compat-evidence/`.
 
+IDE assessment `REQ-IDE-JAVA-SDK-REFACTORING-NATIVE-001` reproduced the
+open-call refusal with this archive in an isolated copy of the IDE's Maven
+reactor. After an offline build, the complete call was ready, but the open
+call was refused while the MAIN set contained the generated
+`GeneratedGreeting.java`. Removing only that file in a diagnostic copy made
+the open call ready; removing or simplifying `Runner.java` did not. Before the
+build, removing only `Runner.java` made the open call ready; an independent
+`javac -proc:none` probe reported its missing generated type. These are
+distinct cold and warm boundaries, not qualification of generated sources.
+Changing a generated file after opening the warm copy produced
+`java.context.snapshotStale`, but this alone does not establish generation
+completeness or correspondence with compiled outputs. The generated root's
+model evidence was partial. Generated-source support remains an actionable,
+unqualified extension; the existing fail-closed behavior is retained. The
+isolated inputs and observations are under
+`.refactorkit/runs/strategic-realignment/integration/c17-workflow-fixture-evidence/`.
+
 Linux R002 runtime SHA-256
 `fc85e9fdee176312527a4706db561c3684f0d236786391cdaf950ad8c395ef5b`
 passed the packaged Maven and evaluated Gradle 8.10.2 MAIN fixtures with
@@ -22066,11 +22083,16 @@ On the current workflow the compiled fixture's workflow assertions pass; the
 same assertions refused five independently altered workflow copies (missing
 build dependency, wrong digest, missing extraction verification, wrong artifact
 and wrong smoke scope). The initial compiled fixture reproduced the original
-`NoSuchElementException`. These are local workflow-model probes, not a replay of
-the four native-input Story examples or a CI pass. The hash-bound Story receipt,
-pre/post glue inventories and probe logs are retained under
+`NoSuchElementException`. With actual Temurin JDK 8u514, 11.0.33.1,
+17.0.21.1, 26.0.2.1 and 27.0.1.0.2, GraalVM 21.0.11 and 25, Gradle 9.8.1,
+Node 22.18.0 and AJV 6.15.0, all four selected native-input Story examples
+passed locally; the extended JDKs were checked against the exact release and
+`ct.sym` identities required by the fixture. The hash-bound Story receipt,
+pre/post glue inventories, selected XML and probe logs are retained under
 `.refactorkit/runs/strategic-realignment/integration/c17-workflow-fixture-evidence/`.
-Actual LTS/extended inputs and the full CI run still need qualification.
+This validates the selected Story, not a CI or release pass. CI run
+`48915502745` for commit `0d39c853` was queued at the last observation;
+the full CI and C17 acceptance remain open.
 
 A subsequent local replay downloaded the runtime artifact from that run and
 verified SHA-256 `1e8b88c7a5b0ccf9fb59ac60e6bae619dbacbdb4da2e00a2efaf9e0b9e25558e`
