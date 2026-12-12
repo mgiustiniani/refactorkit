@@ -264,6 +264,20 @@ class InterimLinuxQualificationSteps {
         release = yaml(Files.readString(repository.resolve(".github/workflows/release.yml")))
     }
 
+    @Then("the native K5 finalizer accepts current requirement bytes and rejects drift")
+    fun verifyK5RequirementBinding() {
+        val log = Files.createTempFile("rk-k5-requirement-", ".log")
+        try {
+            val process = ProcessBuilder("python3", "-B", "scripts/test-finalize-native-k5-completion.py")
+                .directory(repository.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start()
+            if (!process.waitFor(60, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                error("K5 finalizer contract timed out")
+            }
+            assertEquals(0, process.exitValue(), Files.readString(log))
+        } finally { Files.deleteIfExists(log) }
+    }
+
     @When("the repository workflow selects its qualification jobs")
     fun select() {
         val jobs = mapping(if (event == "release") release["jobs"] else ci["jobs"])

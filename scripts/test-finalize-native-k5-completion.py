@@ -51,6 +51,25 @@ class K5CompletionFinalizerContractTest(unittest.TestCase):
         for path, digest in FINALIZER.BOUND_REQUIREMENTS.items():
             self.assertEqual(digest, FINALIZER.sha256(ROOT / path), path.as_posix())
 
+    def test_current_requirement_binding_rejects_drift_and_retains_historical_identity(self) -> None:
+        advanced = Path("docs/requirements/kotlin-advanced-shapes-and-platform-matrices.md")
+        self.assertEqual("5d5960b1e0f90a1f2502b48114179a1a289cc7c09ee144fa4e1933970c5b0238",
+                         FINALIZER.HISTORICAL_BOUND_REQUIREMENTS[advanced])
+        with tempfile.TemporaryDirectory() as temporary:
+            repository = Path(temporary)
+            for path in FINALIZER.BOUND_REQUIREMENTS:
+                target = repository / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((ROOT / path).read_bytes())
+            FINALIZER.validate_bound_requirements(repository, "0.8.0")
+            target = repository / advanced
+            target.write_bytes(target.read_bytes() + b"\n# drift\n")
+            with self.assertRaisesRegex(ValueError, "bound K5 completion requirement is missing or drifted"):
+                FINALIZER.validate_bound_requirements(repository, "0.8.0")
+            target.unlink()
+            with self.assertRaisesRegex(ValueError, "bound K5 completion requirement is missing or drifted"):
+                FINALIZER.validate_bound_requirements(repository, "0.8.0")
+
     def test_checksum_sidecar_is_exact(self) -> None:
         sidecar = ROOT / FINALIZER.REQUIREMENT.with_suffix(FINALIZER.REQUIREMENT.suffix + ".sha256")
         self.assertTrue(FINALIZER.valid_checksum_record(sidecar.read_text().strip().split()))

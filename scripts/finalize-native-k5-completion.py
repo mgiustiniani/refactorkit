@@ -32,7 +32,7 @@ HISTORICAL_BOUND_REQUIREMENTS = {
 BOUND_REQUIREMENTS = {
     **HISTORICAL_BOUND_REQUIREMENTS,
     Path("docs/requirements/kotlin-advanced-shapes-and-platform-matrices.md"):
-        "ad1effbc01a3e98f375fb3e00d6e87273e669e4c960d53c12e042cf144a973d3",
+        "f1bcfc0caae53fe130e954fadc2b64eb10ba0ae0f5068bfe192b9784a1e59633",
 }
 SMOKE_MARKER = (
     "Packaged K5 completion acceptance passed: callable imports, parameter rename, "
@@ -166,6 +166,14 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def validate_bound_requirements(repository: Path, version: str) -> None:
+    bound = BOUND_REQUIREMENTS if version == "0.8.0" else HISTORICAL_BOUND_REQUIREMENTS
+    for relative, expected in bound.items():
+        path = repository / relative
+        if not path.is_file() or sha256(path) != expected:
+            raise ValueError(f"bound K5 completion requirement is missing or drifted: {relative}")
+
+
 def detected_platform() -> str:
     system = {"linux": "linux", "windows": "windows", "darwin": "macos"}.get(
         host_platform.system().lower()
@@ -259,11 +267,7 @@ def main() -> int:
     if not checksum.is_file() or not valid_checksum_record(checksum.read_text(encoding="utf-8").strip().split()):
         raise ValueError("sealed K5 completion checksum record is invalid")
     version = package_version(repository, options.package_version_from_source)
-    bound = BOUND_REQUIREMENTS if version == "0.8.0" else HISTORICAL_BOUND_REQUIREMENTS
-    for relative, expected in bound.items():
-        path = repository / relative
-        if not path.is_file() or sha256(path) != expected:
-            raise ValueError(f"bound K5 completion requirement is missing or drifted: {relative}")
+    validate_bound_requirements(repository, version)
 
     validate_smoke(options.smoke_log, SMOKE_MARKER, "packaged K5 completion smoke")
     validate_smoke(

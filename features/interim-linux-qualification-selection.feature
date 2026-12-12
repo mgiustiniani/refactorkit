@@ -25,6 +25,13 @@ Feature: Select only the admitted host during interim qualification
       | release           | v1.0.0       | stable matrix    |
 
   @REQ-C-INTERIM-HOST-001
+  @REQ-C-INTERIM-HOST-001#native-k5-finalizer-binds-current-and-historical-requirements
+  Scenario: Native K5 finalizer binds current and historical requirements
+    Given an interim qualification request uses "push" and "main"
+    When the repository workflow selects its qualification jobs
+    Then the native K5 finalizer accepts current requirement bytes and rejects drift
+
+  @REQ-C-INTERIM-HOST-001
   @REQ-C-INTERIM-HOST-001#native-kotlin-qualification-binds-the-checked-out-package-version
   Scenario Outline: Native Kotlin qualification binds the checked out package version
     Given an interim qualification request uses "push" and "main"

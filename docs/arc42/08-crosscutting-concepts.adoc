@@ -1214,8 +1214,7 @@ Ryzen AI MAX+ 395 and GraalVM 21.0.11, five warm daemon requests after two
 warmups had medians of 1,890 ms legacy / 2,277 ms opt-in for R001 and
 1,905 ms / 2,248 ms for R002. Sessions were separate and external load was
 uncontrolled; these are not end-to-end IDE measurements or evidence of a general
-performance change. Native IDE qualification of R003 remains pending; JDT LS
-remains a qualified transition.
+performance change. JDT LS remains a qualified transition.
 
 For the bounded R001 retry consumer, the IDE agent reports final Linux X11
 AppImage `run-kwQGFK` and KWin Wayland `run-E26doE` with saved/draft references,
@@ -1243,8 +1242,17 @@ truncation Story also passed six packaged examples, including exact preservation
 of the nonempty partial at both full and truncated limits. With the measurement
 method above, R003 produced warm medians of 1,890 ms legacy and 2,395 ms opt-in.
 The small sample and uncontrolled external load do not establish a general
-performance change. Final IDE/native qualification of the R003 single-query
-consumer remains pending. Receipts, replay frames and timing samples are under
+performance change. The IDE agent reports its single-query consumer on `develop`
+at `bdbac7b`: Linux X11 `run-IOoUCp` and KWin Wayland `run-1MJ1fJ` each
+passed 33 steps with one query per saved/draft local, two then three usages,
+Undo and clean shutdown. X11 `run-KolJjU` on R001 preserved the two-request
+retry. A real record's nonempty truncated partial remained unchanged with and
+without opt-in for saved and overlay on both runtimes. Earlier Wayland
+`run-UMUB3o` stopped before the query at explorer expansion. The pre-capability
+fallback displayed the expected JDT LS references, but the complete replay
+remains unqualified because a subsequent draft F12 refused the saved-base
+check; the IDE agent is investigating that intermittent refusal. Receipts,
+replay frames and timing samples are under
 `.refactorkit/runs/strategic-realignment/integration/java-local-references-evidence/`;
 the mixed-guard qualification is under the adjacent
 `mixed-overlay-pinned-evidence/` directory.
@@ -1264,6 +1272,21 @@ This test-only correction is not a CI or release pass. That older CI run also
 reported launcher hashes differing from a historical packaged-qualification
 oracle; the immutable historical oracle remains unchanged and that issue is
 still under investigation.
+
+The older CI run also failed the native K5 finalizer contract. Locally, the
+0.8 requirement digest still named the earlier bytes `ad1effbc…`, although
+the current document includes previously integrated, bounded extension and
+standalone-script qualifications. The 0.8 binding now records its actual SHA-256
+`f1bcfc0caae53fe130e954fadc2b64eb10ba0ae0f5068bfe192b9784a1e59633`.
+The historical 0.7 binding remains
+`5d5960b1e0f90a1f2502b48114179a1a289cc7c09ee144fa4e1933970c5b0238`;
+no historical requirement or release record was changed. The selected K5
+finalizer Story was RED before this correction and GREEN afterward; its
+Python contract suite passed 11 tests, including refusal of changed and missing
+requirements, and the existing host-selection Story passed six cases. Evidence
+is under `.refactorkit/runs/strategic-realignment/integration/c17-k5-requirement-evidence/`.
+These local checks do not qualify K5 on other platforms or complete C17 or the
+0.8 release; exact-source CI and the separate launcher-oracle issue remain open.
 
 Approved-change history, local references 001: the single-scenario slice has a
 nine-file budget instead of eight. Its four
