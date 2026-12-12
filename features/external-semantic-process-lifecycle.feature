@@ -18,8 +18,10 @@ Feature: Managed semantic process lifecycle
 
     Examples:
       | lease  |
-      | Kotlin |
-      | Java   |
+      | Kotlin static     |
+      | Java static       |
+      | Kotlin concurrent |
+      | Java concurrent   |
 
   @REQ-EXTERNAL-SEMANTIC-PROCESS-001#mutated-environment-is-revalidated-before-launch
   Scenario Outline: Mutated environment is revalidated before launch

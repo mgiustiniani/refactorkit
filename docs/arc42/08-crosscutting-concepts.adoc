@@ -3279,6 +3279,35 @@ systems, failed deletion, or arbitrary externally controlled directory trees.
 Evidence, including the two-case RED and GREEN, is retained under the
 integration run directory `scratch-cleanup-r001`.
 
+A follow-up controlled directory-swap probe reproduced that remaining race: the
+static-link candidate could observe a directory before it was replaced by a
+link and then follow the replacement during traversal. The current cleanup
+opens the owned parent and child directories through `SecureDirectoryStream`,
+uses no-follow attribute reads, and checks directory file keys before removing
+entries. It refuses cleanup when the filesystem provider lacks secure
+directory streams or when ownership cannot be re-established; callers retain
+the temporary tree for later/manual cleanup rather than falling back to path
+traversal. The same Kotlin/Java lease Story now covers static links and a
+controlled concurrent directory-to-link replacement. All four cases passed
+against the extracted Linux package with SHA-256
+`1f2dddc56396125edc420d232db9855434483fd24d38aa288fbac17bb58c19b7`; all 200
+files matched the ZIP. A direct packaged JVM probe also passed root, nested,
+dangling and already-removed path cases. The swap is injected by a test-only
+deprecated `SecurityManager` hook on Linux; it is not a production mechanism
+or evidence about IDE reachability. This qualification covers the Linux
+provider used by the package, not providers without `SecureDirectoryStream`,
+all filesystem race patterns, mount changes, other operating systems, or
+cleanup failure recovery. The returned failure remains best-effort and
+existing callers currently ignore it. The initial static-only package remains
+historical evidence for R001; this controlled replacement case is the R002
+follow-up, with broader platform qualification still open. Source regression
+tests passed the two focused ephemeral Java compiler cases; the testkit golden
+and agent-simulation suites passed 26 and 7 cases. A wider JVM test-class run
+was interrupted after five minutes while executing a separate Kotlin
+move-declaration analysis and is not counted as passing. This library cleanup
+has no native GUI surface, so GUI qualification is not applicable; no
+performance improvement is claimed.
+
 On Linux x86-64, AMD Ryzen AI MAX+ 395 and GraalVM 21.0.11, alternating
 baseline/candidate runs each launched `/usr/bin/true` with 128 arguments, ten
 warmups and 40 measured samples. Baseline median/p95 were 12.744/18.666 and
