@@ -1275,9 +1275,22 @@ daemon and MCP cases. Independently comparing the published 0.7 Linux archive
 with the current 0.8 candidate confirms that the oracle matches the former;
 the latter adds JVM logging options to all three launchers and a daemon
 temporary-directory option. The immutable historical oracle remains unchanged.
-A version-specific qualification identity and a complete packaged replay remain
-actionable; these mismatches do not establish that later qualification checks
-will pass.
+The qualification now selects explicit, version-bound launcher identities,
+rejects unknown versions and retains the historical 0.7 oracle unchanged. Its
+case reports also record the selected oracle version and canonical digest
+`326f2615288a858246d7d17d9e19942c92cda4b53f2cf02d4bd9edb1954a1ea3`.
+The new selected Story was RED with the old hashes and GREEN with the 0.8
+identities; all three original packaged CLI, daemon and MCP examples then
+passed locally, including preview, Apply, diagnostics and rollback. The
+finalizer recorded `PASSED` on Linux x86-64, GraalVM 21.0.11, with the
+200-file runtime SHA-256
+`742d4b1cf5631cd7968c491cb7db3892cbbfa589bca8e351f10b39d0184814f3`.
+The worktree was dirty and clean exact-candidate enforcement was disabled for
+this local run; this is not CI, a clean-source run or four-host release
+qualification. The original feature, requirement, approved change and 0.7
+oracle bytes are unchanged. Receipts and reports are under
+`.refactorkit/runs/strategic-realignment/integration/c17-launcher-oracle-evidence/`.
+Exact-source CI, other native hosts, C17 and 0.8 release acceptance remain open.
 
 The older CI run also failed the native K5 finalizer contract. Locally, the
 0.8 requirement digest still named the earlier bytes `ad1effbc…`, although

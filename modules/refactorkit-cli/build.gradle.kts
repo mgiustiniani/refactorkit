@@ -67,6 +67,7 @@ dependencies {
 apply(from = rootProject.file("scripts/runtime-component-manifest.gradle"))
 
 sourceSets.test {
+    kotlin.srcDir("src/packagedMavenModuleRenameShared/kotlin")
     resources.srcDir(rootProject.file("features"))
 }
 
@@ -86,6 +87,7 @@ val packagedMavenModuleRenameQualificationTestSourceSet = sourceSets.create(
     "packagedMavenModuleRenameQualificationTest",
 ) {
     kotlin.srcDir("src/packagedMavenModuleRenameQualificationTest/kotlin")
+    kotlin.srcDir("src/packagedMavenModuleRenameShared/kotlin")
     resources.srcDir(rootProject.file("features"))
 }
 

@@ -61,6 +61,7 @@ import kotlin.test.assertTrue
 @SelectClasspathResource("c-safe-delete-cli.feature")
 @SelectClasspathResource("c-safe-delete-managed-surfaces.feature")
 @SelectClasspathResource("interim-linux-qualification-selection.feature")
+@SelectClasspathResource("packaged-maven-rename-launcher-oracle.feature")
 @SelectClasspathResource("c-build-model-compilation-units.feature")
 @SelectClasspathResource("c-caller-diagnostics-gate-authority.feature")
 @SelectClasspathResource("c-clang-resource-directory-capture.feature")

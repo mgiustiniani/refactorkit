@@ -1599,6 +1599,8 @@ class PackagedJavaMavenModuleRenameQualificationSteps {
             )
             put("featureSha256", QualificationOracle.featureSha256)
             put("oracleResourceSha256", QualificationOracle.resourceSha256)
+            put("launcherOracleVersion", QualificationOracle.releaseVersion)
+            put("launcherOracleSha256", QualificationOracle.launcherEntriesSha256)
             put("forwardEditOracleSha256", canonicalJsonSha256(normalizedForwardEditOracle()))
             put("M0", if (::fixtureM0.isInitialized) fixtureM0.sha256 else "UNAVAILABLE")
             put("copyIdentity", if (::copyIdentity.isInitialized) copyIdentity else "UNAVAILABLE")
@@ -1695,6 +1697,8 @@ class PackagedJavaMavenModuleRenameQualificationSteps {
             put("requirement", buildJsonObject {
                 put("featureSha256", QualificationOracle.featureSha256)
                 put("oracleResourceSha256", QualificationOracle.resourceSha256)
+                put("launcherOracleVersion", QualificationOracle.releaseVersion)
+                put("launcherOracleSha256", QualificationOracle.launcherEntriesSha256)
                 put("expandedExample", surface.displayName)
                 put("canonicalOperation", QualificationOracle.operation)
                 put("request", buildJsonObject {

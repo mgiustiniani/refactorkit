@@ -91,12 +91,23 @@ internal object QualificationOracle {
         )
     }
 
-    val launcherEntries: Map<String, LauncherOracle> = document.getValue("launcherEntries").jsonObject
+    val historicalLauncherEntries: Map<String, LauncherOracle> = document.getValue("launcherEntries").jsonObject
         .mapValues { (_, value) ->
             value.jsonObject.let { entry ->
                 LauncherOracle(entry.string("posixMode"), entry.string("sha256"))
             }
         }
+
+    val launcherEntries: Map<String, LauncherOracle> =
+        QualifiedLauncherOracles.select(releaseVersion, historicalLauncherEntries)
+    val launcherEntriesSha256: String = canonicalJsonSha256(buildJsonObject {
+        launcherEntries.forEach { (name, entry) ->
+            put(name, buildJsonObject {
+                put("posixMode", entry.posixMode)
+                put("sha256", entry.sha256)
+            })
+        }
+    })
 
     val images: List<ImageOracle> = document.getValue("images").jsonArray.map { value ->
         value.jsonObject.let { image ->
@@ -180,11 +191,6 @@ internal data class RenameRequestOracle(
     val oldModuleDir: String,
     val newModuleDir: String,
     val newArtifactId: String,
-)
-
-internal data class LauncherOracle(
-    val posixMode: String,
-    val sha256: String,
 )
 
 internal data class ImageOracle(
