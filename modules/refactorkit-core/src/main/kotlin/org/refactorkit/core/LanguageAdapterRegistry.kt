@@ -255,6 +255,27 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
     fun withAdapters(additional: Collection<RegisteredLanguageAdapter>): LanguageAdapterRegistry =
         LanguageAdapterRegistry(byLanguage.values + additional)
 
+    /** Returns a borrowed, operation-scoped typed provider only when declarations agree. */
+    fun scopedSemanticQueryProvider(languageId: String, kind: SemanticQueryKind): ProvenancedSemanticQueryProvider? {
+        val registration = byLanguage[languageId] ?: return null
+        val operation = when (kind) {
+            SemanticQueryKind.WORKSPACE_SYMBOLS, SemanticQueryKind.DOCUMENT_SYMBOLS -> "workspaceSymbols"
+            SemanticQueryKind.COMPLETION -> "completion"
+            SemanticQueryKind.HOVER -> "hover"
+            SemanticQueryKind.SIGNATURE_HELP -> "signatureHelp"
+            SemanticQueryKind.DEFINITION -> "definition"
+            SemanticQueryKind.REFERENCES -> "references"
+        }
+        val declaration = registration.descriptor.capabilities.singleOrNull { it.operation == operation } ?: return null
+        if (declaration.stability in setOf(CapabilityStability.REFUSED, CapabilityStability.NOT_APPLICABLE) ||
+            declaration.evidence == SemanticEvidenceKind.NONE) return null
+        val provider = registration.adapter as? SemanticQueryProvider ?: return null
+        if (provider.languageId != languageId || provider.providerId.isBlank()) return null
+        val capability = provider.capabilities().singleOrNull { it.kind == kind } ?: return null
+        if (capability.evidence != declaration.evidence) return null
+        return ScopedSemanticQueryProvider(provider, capability, declaration.backend ?: registration.descriptor.backend)
+    }
+
     fun symbolQueries(languageId: String): SnapshotSymbolQueries? =
         byLanguage[languageId]?.adapter as? SnapshotSymbolQueries
 

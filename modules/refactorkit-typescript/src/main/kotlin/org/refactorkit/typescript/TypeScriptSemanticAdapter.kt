@@ -25,6 +25,7 @@ import org.refactorkit.core.ParseResult
 import org.refactorkit.core.PatchPlan
 import org.refactorkit.core.PatchStatus
 import org.refactorkit.core.ProjectSnapshot
+import org.refactorkit.core.ProvenancedSemanticQueryProvider
 import org.refactorkit.core.Reference
 import org.refactorkit.core.RefactoringDescriptor
 import org.refactorkit.core.RefactoringEvidence
@@ -33,6 +34,10 @@ import org.refactorkit.core.RiskLevel
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SemanticCompletionItem
 import org.refactorkit.core.SemanticEvidenceKind
+import org.refactorkit.core.SemanticProviderCapability
+import org.refactorkit.core.SemanticQueryEnvelope
+import org.refactorkit.core.SemanticQueryExecution
+import org.refactorkit.core.SemanticQueryResponse
 import org.refactorkit.core.SemanticSignature
 import org.refactorkit.core.SourceFile
 import org.refactorkit.core.SourceLocation
@@ -44,6 +49,7 @@ import org.refactorkit.core.SymbolResolution
 import org.refactorkit.core.TextEdit
 import org.refactorkit.core.WorkspaceEdit
 import org.refactorkit.core.WorkspaceEditSimulator
+import org.refactorkit.core.WorkspaceIndex
 import org.refactorkit.treesitter.BonedeTreeSitterBinding
 import org.refactorkit.treesitter.ExternalCompletionProjection
 import org.refactorkit.treesitter.ExternalLspAdapter
@@ -428,12 +434,12 @@ class ExternalTypeScriptSemanticClient(
 
 /** Experimental compiler/LSP-backed adapter. It returns proposals, never direct writes. */
 class TypeScriptSemanticAdapter(
-    private val languageId: String,
+    override val languageId: String,
     private val toolchain: TypeScriptSemanticToolchain,
     private val projectModel: TypeScriptProjectModel,
     private val client: TypeScriptSemanticClient = ExternalTypeScriptSemanticClient(languageId, toolchain, projectModel),
     private val currentTimeMillis: () -> Long = System::currentTimeMillis,
-) : LanguageAdapter, SnapshotSymbolQueries, AutoCloseable {
+) : LanguageAdapter, SnapshotSymbolQueries, ProvenancedSemanticQueryProvider, AutoCloseable {
     private var activeSnapshot: ProjectSnapshot? = null
     private var semanticGeneration = 0L
     private var acceptedServerProvenance: ServerProvenanceSignature? = null
@@ -582,6 +588,21 @@ class TypeScriptSemanticAdapter(
     }
 
     override fun languageId(): String = languageId
+    override val providerId: String get() = "$languageId-lsp-symbols-v1"
+    override fun capabilities(): Set<SemanticProviderCapability> = TypeScriptOverlayQueryProvider(this).capabilities()
+    override fun query(
+        snapshot: ProjectSnapshot, index: WorkspaceIndex, envelope: SemanticQueryEnvelope,
+        cancellation: SemanticCancellationToken,
+    ): SemanticQueryResponse = executeWithProvenance(snapshot, index, envelope, cancellation).response
+
+    override fun executeWithProvenance(
+        snapshot: ProjectSnapshot, index: WorkspaceIndex, envelope: SemanticQueryEnvelope,
+        cancellation: SemanticCancellationToken,
+    ): SemanticQueryExecution {
+        val result = TypeScriptOverlayQueryProvider(this).queryWithProvenance(snapshot, index, envelope, cancellation)
+        return SemanticQueryExecution(result.response, result.provenanceHash)
+    }
+
     override fun parse(file: SourceFile): ParseResult = ParseResult(file)
 
     override fun buildSymbols(project: ProjectSnapshot): SymbolIndex =

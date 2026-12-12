@@ -212,3 +212,10 @@ Feature: Saved snapshot symbol queries preserve language authority
       | declaration | overlay   |
       | read        | overlay   |
       | write       | overlay   |
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#registry-scopes-typed-semantic-queries-to-declared-capabilities
+  Scenario: Registry scopes typed semantic queries to declared capabilities
+    Given a registry contains typed query providers with distinct declarations
+    When a caller selects a semantic query route and attempts an unrelated operation
+    Then the registry admits only declared evidence and preserves provider authority and workspace bytes

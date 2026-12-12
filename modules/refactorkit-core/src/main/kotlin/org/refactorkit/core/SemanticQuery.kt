@@ -293,3 +293,16 @@ interface SemanticQueryProvider : AutoCloseable {
     ): SemanticQueryResponse
     override fun close() = Unit
 }
+
+/** A response and the provenance captured with that exact provider execution. */
+data class SemanticQueryExecution(val response: SemanticQueryResponse, val provenanceHash: String? = null)
+
+/** Optional extension for providers whose transport must project execution provenance. */
+interface ProvenancedSemanticQueryProvider : SemanticQueryProvider {
+    fun executeWithProvenance(
+        snapshot: ProjectSnapshot,
+        index: WorkspaceIndex,
+        envelope: SemanticQueryEnvelope,
+        cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
+    ): SemanticQueryExecution
+}

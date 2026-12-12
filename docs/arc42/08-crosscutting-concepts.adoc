@@ -1023,6 +1023,45 @@ The daemon's TypeScript and JavaScript immutable-overlay reads now resolve the r
 
 Linux package `d3342d572b10bf84e3532583da5e66d1a4fcabca1c4e1dd2cc2dca031f074458` passed 35 focused registry, TypeScript adapter and daemon regressions. Real Node 22.23.0, TypeScript 5.9.3 and TypeScript Language Server 5.1.3 returned identical JSON values for 14 before/after daemon checks spanning both languages: four ready overlay operations and three refusals per language. The replays preserve UTF-16 position, overlay hashes, exact version and source digests, stale index and overlay behavior, and invalid trigger errors. A JVM library replay called the same provider through `SemanticQueryProvider` and verified document symbols from the captured text, stale generation and cancellation in each language. All 200 runtime files were verified and the packaged CLI, daemon, LSP and MCP capability discovery checks passed. Native GUI and independent cross-repository replay are not part of this wire-preserving slice. The local reports are retained under `.refactorkit/runs/strategic-realignment/typed-ts-overlay-evidence/`.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#registry-scopes-typed-semantic-queries-to-declared-capabilities`
+extends that composition through the existing registry. A borrowed typed
+provider view admits one kind only when the adapter declaration and the
+provider's own kind and evidence agree; `documentSymbols` additionally requires
+the provider's explicit document-symbol capability under the existing
+`workspaceSymbols` declaration. Refused, absent, foreign or mismatched
+providers are not admitted. The view passes cancellation through, preserves
+the provenance captured with the response, checks provider identity and
+capability before and after the call, and refuses a different operation or an
+outer attestation that disagrees with the request, index or declaration.
+Closing the view does not close the session-owned adapter. The provider still
+owns item-level range/content validation, leases and its lifecycle; a capability
+withdrawn and restored entirely between the two observations has no generation
+proof here. Mutation dispatch and protocol discovery are unchanged.
+
+The TypeScript/JavaScript daemon overlay path now obtains this view from the
+registry instead of constructing its provider in the handler. Linux archive
+`428a65251e15ca2bfc74660f805f2e43244eb613ffdf412c94d580b7a9929c1c`
+passed the selected Story from its extracted core JAR, including cancellation,
+wrong-operation, forged-authority and withdrawn-capability controls. The
+previous candidate returned a value after withdrawal and failed that control.
+Eighty-six focused core, TypeScript and daemon tests and three separately
+selected prior Stories passed. Real TypeScript 5.9.3 and language server 5.1.3
+returned the same 14 daemon results as the earlier runtime, including overlay
+versions, digests and refusals; both library providers also passed scoped,
+stale-generation, cancellation and provenance checks. All 200 extracted files
+were compared with the ZIP, managed TypeScript rename/rollback passed, and
+complete CLI, daemon, LSP and MCP capability documents matched the baseline.
+`javap` found no removed public member in four selected public classes/interfaces;
+this is not a full binary-compatibility audit. On Linux x86-64, Ryzen AI MAX+
+395, GraalVM 21.0.11 and Node 22.23.0, two alternating 12-query daemon hover
+runs over one captured TypeScript file measured first queries at 101.4/103.4 ms
+before and 100.2/101.1 ms after; subsequent queries were 77.3–86.6 ms and
+76.9–89.0 ms respectively. The small, uncontrolled samples do not establish a
+general performance change. Receipts and logs are under
+`.refactorkit/runs/strategic-realignment/integration/semantic-registry-query-r001/`.
+Java/Kotlin query migration, other providers, native GUI and independent IDE
+replay remain outside this qualification.
+
 `REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#daemon-and-mcp-preserve-snapshot-symbol-query-authority`
 routes saved-snapshot symbol search, definition by ID and references by ID
 through `LanguageAdapterRegistry`. The registry selects the session's Java

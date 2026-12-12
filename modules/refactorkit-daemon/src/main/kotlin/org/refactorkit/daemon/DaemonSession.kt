@@ -186,7 +186,6 @@ import org.refactorkit.java.recipe.ManagedRecipeContext
 import org.refactorkit.java.recipe.ManagedRecipePreview
 import org.refactorkit.typescript.TypeScriptRefactoringProtocol
 import org.refactorkit.typescript.TypeScriptSemanticAdapter
-import org.refactorkit.typescript.TypeScriptOverlayQueryProvider
 import org.refactorkit.typescript.TypeScriptSemanticStart
 import org.refactorkit.typescript.TypeScriptSemanticToolchain
 import org.refactorkit.typescript.TypeScriptSymbolProjection
@@ -879,7 +878,8 @@ class DaemonSession(
             if (overlay.document(path) == null) throw JsonRpcException(
                 JsonRpcErrorCodes.INVALID_PARAMS, "$kind path must be present in the editor overlay",
             )
-            val semantic = activeTypeScriptRegistry().route(overlayLanguage)
+            val registry = activeTypeScriptRegistry()
+            val semantic = registry.route(overlayLanguage)
                 .let { (it as? LanguageRoute.Resolved)?.registration?.adapter as? TypeScriptSemanticAdapter }
                 ?: return intelligenceRefusal(
                     requestId, kind, index, "intelligence.semanticSessionNotReady",
@@ -889,8 +889,10 @@ class DaemonSession(
             val envelope = SemanticQueryEnvelope(
                 requestId, expected, expectedGeneration, overlay.authority(path), overlay, request,
             )
-            val result = TypeScriptOverlayQueryProvider(semantic)
-                .queryWithProvenance(boundJavaSnapshot ?: requireSnapshot(), index, envelope, cancellation)
+            val provider = registry.scopedSemanticQueryProvider(overlayLanguage, request.kind)
+                ?: return intelligenceRefusal(requestId, kind, index, "intelligence.overlayProviderUnsupported",
+                    "Editor overlay semantic query is not admitted by the provider")
+            val result = provider.executeWithProvenance(boundJavaSnapshot ?: requireSnapshot(), index, envelope, cancellation)
             invalidateStoppedTypeScriptProvider(overlayLanguage, semantic)
             return when (val response = result.response) {
                 is SemanticQueryResponse.Symbols -> overlayDocumentSymbolsResponse(index, overlayLanguage, overlay, response, requireNotNull(result.provenanceHash))
