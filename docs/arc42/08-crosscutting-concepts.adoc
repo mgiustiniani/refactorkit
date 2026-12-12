@@ -1279,8 +1279,27 @@ legacy test and one selected Story passed locally on JDK 21. The first Story
 attempt incorrectly compared the daemon with the semantic-only descriptor and
 was corrected to use the actual composition. Receipts and reports are under
 `.refactorkit/runs/strategic-realignment/integration/c17-ci-audit-c35/`.
-This test-only correction is not a CI or release pass. That older CI run also
-reported launcher hashes differing from a historical packaged-qualification
+That test-only correction is not a CI or release pass.
+
+`REQ-KOTLIN-JVM-JAVA-SIGNATURE-COMPAT-001` restores the previously qualified
+symbol-based shared JVM add-parameter path when Kotlin dispatch selects an
+explicit Java target and `includeKotlinCallers`. The newer Kotlin cursor guard
+had intercepted that path before the existing mixed JVM planner. The restored
+path checks the Kotlin lease, snapshot and generation; other Kotlin requests
+still require their cursor selection, and the existing planner retains its
+consent and semantic boundaries. The selected Story passed after reproducing
+the refusal, the existing Kotlin cursor Story passed six Maven/Gradle cases,
+and 45 daemon session regressions passed. The full packaged Kotlin smoke passed
+on the extracted Linux runtime SHA-256
+`2a1e99d9ef67e0d4639681e035423182ecd36c3bdb188235493d6e60c5bc3855`
+through CLI, daemon and MCP, with Apply/rollback; all 200 extracted files were
+checked. Separate daemon probes refused stale lease, snapshot, generation,
+missing consent and Apply after source drift. The IDE agent has the candidate.
+No additional capability, scope or wire field is claimed. Evidence and limits
+are in link:../requirements/kotlin-cli-change-signature-mode-compatibility.md[the
+existing compatibility requirement]; other hosts and exact-source CI remain open.
+That older CI run also reported launcher hashes differing from a historical
+packaged-qualification
 oracle. A local replay reproduced the three mismatches on the packaged CLI,
 daemon and MCP cases. Independently comparing the published 0.7 Linux archive
 with the current 0.8 candidate confirms that the oracle matches the former;

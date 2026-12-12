@@ -4984,12 +4984,16 @@ class DaemonSession(
             }
             return kotlinSavedSelection(p, operation, selected.key, cancellation)
         }
+        val sharedJavaAddParameter = operation in setOf(KotlinSavedReorderParameters.ADD_OPERATION, "addParameter") &&
+            !symbol.isNullOrBlank() &&
+            ((p["arguments"] as? JsonObject)?.get("includeKotlinCallers") as? JsonPrimitive)?.content == "true"
         if (requestedLanguage == "kotlin") {
             when (operation) {
                 "extractVariable" -> missing("kotlinExtractVariableRange")
                 "inlineVariable" -> missing("kotlinInlineVariablePosition")
+                KotlinSavedReorderParameters.ADD_OPERATION, "addParameter" ->
+                    if (!sharedJavaAddParameter) missing("kotlinChangeSignaturePosition")
                 KotlinSavedReorderParameters.OPERATION, "reorderParameters",
-                KotlinSavedReorderParameters.ADD_OPERATION, "addParameter",
                 KotlinSavedReorderParameters.REMOVE_OPERATION, "removeParameter",
                 KotlinSavedReorderParameters.WIDEN_OPERATION, "changeParameterType",
                 KotlinSavedReorderParameters.RETURN_OPERATION, "changeReturnType" -> missing("kotlinChangeSignaturePosition")
@@ -5436,6 +5440,7 @@ class DaemonSession(
                 val name = args["name"] ?: args["parameterName"] ?: missing("arguments.name")
                 val defaultExpression = args["default"] ?: args["defaultExpression"] ?: missing("arguments.default")
                 if (args["includeKotlinCallers"]?.toBooleanStrictOrNull() == true) {
+                    if (requestedLanguage == "kotlin") requireKotlinMutationAuthority(p, snap, "changeSignature")
                     JavaKotlinPublicTypeRenamePlanner(kotlinAdapter).previewAddParameter(
                         snap, org.refactorkit.core.SymbolId(symbol ?: missing("symbol")), type, name, defaultExpression,
                         acceptExternalConsumerRisk = args["acceptExternalConsumerRisk"]?.toBooleanStrictOrNull() ?: false,
