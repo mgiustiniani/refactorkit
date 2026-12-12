@@ -16,6 +16,22 @@ Feature: SDK-bound immutable Java editor queries
       | hover           | older version       | java.overlay.versionStale |
       | hover           | same version changed| java.overlay.versionStale |
 
+  @REQ-JAVA-EDITOR-OVERLAY-001#ordinary-java-overlay-queries-enforce-optional-authority-guards
+  Scenario Outline: Ordinary Java overlay queries enforce optional authority guards
+    Given saved Java sources and an explicit SDK context with two unsaved editor documents
+    When ordinary Java "<queries>" queries use optional editor authority guards
+    Then matching authority preserves legacy behavior and stale guards refuse without advancing history
+    And Java overlay analysis leaves saved sources and transaction state unchanged
+
+    Examples:
+      | queries                            |
+      | references                         |
+      | definition,hover                   |
+      | documentSymbols,workspaceSymbols   |
+      | diagnostics,mutationSelection      |
+      | typeDefinition,typeHierarchy       |
+      | callHierarchy,implementations,signatureHelp |
+
   @REQ-JAVA-EDITOR-OVERLAY-001#signature-help-selects-the-compiler-proven-java-call
   Scenario Outline: Signature help selects the compiler proven Java call
     Given saved Java sources and an explicit SDK context with two unsaved editor documents

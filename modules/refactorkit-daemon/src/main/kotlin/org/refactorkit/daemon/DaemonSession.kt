@@ -1773,7 +1773,8 @@ class DaemonSession(
         val includeTestNavigation = kind in setOf("definition", "references") &&
             javaKotlinToolchainOptIn(params, "includeSameModuleKotlinTestNavigation")
         val includeNamedFunction = kind in setOf("definition", "references") && javaKotlinToolchainOptIn(params, "includeSameModuleKotlinNamedFunction")
-        val expectedOverlayHash = if (kotlinToolchain != null || kind == "signatureHelp") expectedKotlinOverlayHash(params) else null
+        val expectedOverlayHash = expectedKotlinOverlayHash(params)
+        val expectedDocument = "expectedDocumentVersion" in params || "expectedDocumentSha256" in params
         val includeDownstreamMethodReferences = javaKotlinToolchainOptIn(params, "includeDraftDownstreamJavaMethodReferences")
         val includeMixedDownstreamMethodReferences = javaKotlinToolchainOptIn(params, "includeMixedDraftDownstreamJavaMethodReferences")
         var downstreamMethodReferences: KotlinSavedJavaRenameDefinitionService.References? = null
@@ -1801,14 +1802,14 @@ class DaemonSession(
                 createIntelligenceOverlay(saved, captured, if (mixedCapture) null else "java")
             },
             cancellation,
-            checkOverlay = if (kotlinToolchain == null && kind != "signatureHelp") null else {
+            checkOverlay = if (kotlinToolchain == null && kind != "signatureHelp" && !expectedDocument && expectedOverlayHash == null) null else {
                 { overlay ->
                     when {
                         mixedCapture && overlay.providerSnapshot.files.none { it.path == path && it.languageId == "java" } ->
                             org.refactorkit.java.JavaEditorQueryResult.Refused(
                                 "java.overlay.jvmStaticScopeUnavailable", "Mixed queries require a Java anchor in the owning MAIN",
                             )
-                        (kotlinToolchain != null || "expectedDocumentVersion" in params || "expectedDocumentSha256" in params) &&
+                        (kotlinToolchain != null || expectedDocument) &&
                             !matchesDraftDocument(params, overlay, path) -> org.refactorkit.java.JavaEditorQueryResult.Refused(
                             "java.overlay.documentStale", "Selected Java document differs from the requested version or digest",
                         )
@@ -7930,6 +7931,7 @@ class DaemonSession(
                     "immutableEditorOverlayHover" to true,
                     "javaSavedSnapshotHover" to true,
                     "javaImmutableEditorOverlayDiagnostics" to true,
+                    "javaImmutableEditorOverlayExpectedAuthority" to true,
                     "javaUnifiedEditorRenameSelection" to true,
                     "javaImmutableEditorOverlaySignatureHelp" to true,
                     "javaImmutableEditorOverlayOpenCallSignatureHelp" to true,

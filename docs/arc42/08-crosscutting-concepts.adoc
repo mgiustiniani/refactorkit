@@ -1247,14 +1247,43 @@ establish a general performance change. Receipt, RED/GREEN reports and frames ar
 That regression is not packaged or native IDE GUI acceptance; release-wide
 qualification remains open.
 
-An additional packaged Maven probe found an actionable overlay authority gap:
-ordinary Java references without a Kotlin toolchain accept but ignore supplied
-`expectedDocumentVersion` and `expectedDocumentSha256` fields. These optional
-guards are currently documented for Signature Help and mixed-JVM routes, not
-ordinary references. The returned overlay receipt still carries every captured
-version and digest; the IDE reports that it checks that receipt. The probe did
-not establish stale-field protection for ordinary references, and a distinct
-provider correction and qualification remain open.
+An earlier packaged Maven probe found an overlay authority gap:
+ordinary Java references without a Kotlin toolchain accepted but ignored supplied
+`expectedDocumentVersion` and `expectedDocumentSha256` fields. At that point
+these optional guards were documented for Signature Help and mixed-JVM routes,
+not ordinary references. The returned overlay receipt still carries every captured
+version and digest; the IDE reports that it checks that receipt. The distinct
+provider correction below qualifies these preconditions for Java overlays.
+
+`REQ-JAVA-EDITOR-OVERLAY-001#ordinary-java-overlay-queries-enforce-optional-authority-guards`
+adds `intelligence.query.features.javaImmutableEditorOverlayExpectedAuthority`.
+The optional selected-document version and SHA-256 must be supplied together;
+the optional overlay hash pins the complete capture independently. A mismatch
+returns `java.overlay.documentStale` or `java.overlay.hashStale`, respectively;
+malformed or incomplete inputs return `-32602`. Guards run before session
+version history is advanced. Existing requests without these fields retain
+their behavior, and consumers still verify the returned authority receipt.
+
+Linux runtime SHA-256
+`bf084c12ad0e31a0dc9a36980e5bf40b2821f4c66190fdca05845f0371f9a1f9`
+passed six packaged Story examples covering twelve Java query kinds, matching
+guards, mismatched selected version/digest, a changed peer, invalid inputs and
+the unchanged-history retry. Some legacy queries in that fixture remain refused;
+the guard test does not qualify their semantic scope. Offline Maven 3.9.16 and explicitly synchronized
+Gradle 9.6.1 on JDK 21 verified two-document authority and preserved source and
+compiled output. All 200 runtime files were verified. The existing overlay
+Story, complete/open TEST and unique open MAIN Signature Help regressions passed
+on the extracted runtime. The Java-cursor mixed Kotlin/Java draft references
+Story also passed four packaged Maven/Gradle cold/warm cases with the Kotlin
+2.0.21 toolchain and a hash-verified reconstructed offline Gradle repository.
+On Linux x86-64, Ryzen AI MAX+ 395 and GraalVM 21.0.11, a two-source Maven
+fixture produced two warm medians of 1,945 and 1,882 ms for the previous
+runtime without guards, 1,870 and 1,866 ms for this runtime without guards,
+and 1,871 and 1,870 ms with both guards. Each median covers ten sequential
+requests after two warmups; the small local sample does not establish a general
+performance change. Receipt, RED/GREEN reports and frames are under
+`.refactorkit/runs/strategic-realignment/integration/java-overlay-guard-evidence/`.
+No native IDE GUI or release-wide qualification is claimed.
 
 `REQ-JAVA-ANNOTATED-NAVIGATION-001#packaged-navigation-preserves-annotated-declarations-and-distinguishes-unresolved-analysis`
 now exercises CLI definition through the registry's optional

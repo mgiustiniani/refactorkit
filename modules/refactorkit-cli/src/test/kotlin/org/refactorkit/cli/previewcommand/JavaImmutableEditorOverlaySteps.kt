@@ -38,6 +38,13 @@ class JavaImmutableEditorOverlaySteps {
         }
     """.trimIndent() + "\n"
     private lateinit var navigationFixtures: Map<String, Pair<JsonObject, JsonObject>>
+    private data class GuardObservation(
+        val kind: String, val legacy: JsonObject, val matching: JsonObject, val documentOnly: JsonObject, val overlayOnly: JsonObject,
+        val staleVersion: JsonObject, val staleDigest: JsonObject, val staleOverlay: JsonObject,
+        val replay: JsonObject, val incomplete: Throwable?, val invalidHash: Throwable?,
+    )
+    private val guardObservations = mutableListOf<GuardObservation>()
+    private var guardSequence = 0
     @Given("saved Java sources and an explicit SDK context with two unsaved editor documents")
     fun fixture() = createFixture(includeTest = false)
 
@@ -111,6 +118,67 @@ class JavaImmutableEditorOverlaySteps {
         queryKind = kind
         if (event != "current") query("hover", 30, dirtyRunner)
         response = query(kind, if (event == "older version") 29 else 30, dirtyRunner + if (event == "same version changed") "// changed without new version\n" else "")
+    }
+
+    @When("ordinary Java {string} queries use optional editor authority guards")
+    fun queryWithAuthorityGuards(queries: String) {
+        guardObservations.clear()
+        val reference = query("references", 30, dirtyRunner)
+        val captured = reference.getValue("sourceAuthority").jsonObject
+        val overlayHash = captured.getValue("overlayHash").jsonPrimitive.content
+        val digest = captured.getValue("documents").jsonArray.map { it.jsonObject }
+            .single { it.getValue("path").jsonPrimitive.content == consumerPath }.getValue("contentSha256").jsonPrimitive.content
+        for (kind in queries.split(',')) {
+            val legacy = guardQuery(kind)
+            val exact = buildJsonObject { put("expectedDocumentVersion", 30); put("expectedDocumentSha256", digest); put("expectedOverlayHash", overlayHash) }
+            val version = buildJsonObject { put("expectedDocumentVersion", 29); put("expectedDocumentSha256", digest) }
+            val staleDigest = buildJsonObject { put("expectedDocumentVersion", 30); put("expectedDocumentSha256", "0".repeat(64)) }
+            val staleOverlay = buildJsonObject { put("expectedOverlayHash", overlayHash) }
+            val documentOnly = buildJsonObject { put("expectedDocumentVersion", 30); put("expectedDocumentSha256", digest) }
+            guardObservations += GuardObservation(kind, legacy, guardQuery(kind, exact), guardQuery(kind, documentOnly), guardQuery(kind, staleOverlay),
+                guardQuery(kind, version), guardQuery(kind, staleDigest), guardQuery(kind, staleOverlay, peerChanged = true),
+                guardQuery(kind), runCatching { guardQuery(kind, buildJsonObject { put("expectedDocumentVersion", 30) }) }.exceptionOrNull(),
+                runCatching { guardQuery(kind, buildJsonObject { put("expectedOverlayHash", "bad") }) }.exceptionOrNull())
+        }
+    }
+
+    @Then("matching authority preserves legacy behavior and stale guards refuse without advancing history")
+    fun verifyAuthorityGuards() {
+        val methods = session!!.dispatch("server.capabilities", buildJsonObject {}).jsonObject.getValue("methods").jsonArray
+        val features = methods.map { it.jsonObject }.single { it.getValue("name").jsonPrimitive.content == "intelligence.query" }.getValue("features").jsonObject
+        for (item in guardObservations) {
+            assertEquals(JsonObject(item.legacy - setOf("requestId", "cache")), JsonObject(item.matching - setOf("requestId", "cache")), item.kind)
+            assertEquals(JsonObject(item.legacy - setOf("requestId", "cache")), JsonObject(item.documentOnly - setOf("requestId", "cache")), item.kind)
+            assertEquals(JsonObject(item.legacy - setOf("requestId", "cache")), JsonObject(item.overlayOnly - setOf("requestId", "cache")), item.kind)
+            assertEquals(item.legacy.getValue("status"), item.matching.getValue("status"), item.kind)
+            assertEquals(item.legacy["sourceAuthority"], item.matching["sourceAuthority"], item.kind)
+            assertEquals(item.legacy["error"], item.matching["error"], item.kind)
+            for ((response, code) in listOf(item.staleVersion to "java.overlay.documentStale", item.staleDigest to "java.overlay.documentStale", item.staleOverlay to "java.overlay.hashStale")) {
+                assertEquals("refused", response.getValue("status").jsonPrimitive.content, item.kind)
+                assertEquals(code, response.getValue("error").jsonObject.getValue("code").jsonPrimitive.content, item.kind)
+            }
+            assertEquals(JsonObject(item.legacy - setOf("requestId", "cache")), JsonObject(item.replay - setOf("requestId", "cache")), item.kind)
+            assertEquals(item.legacy.getValue("status"), item.replay.getValue("status"), item.kind)
+            assertEquals(item.legacy["sourceAuthority"], item.replay["sourceAuthority"], item.kind)
+            assertEquals(-32602, assertIs<org.refactorkit.core.JsonRpcException>(item.incomplete).code)
+            assertEquals(-32602, assertIs<org.refactorkit.core.JsonRpcException>(item.invalidHash).code)
+        }
+        assertEquals(JsonPrimitive(true), features["javaImmutableEditorOverlayExpectedAuthority"])
+    }
+
+    private fun guardQuery(kind: String, extras: JsonObject = buildJsonObject {}, peerChanged: Boolean = false): JsonObject {
+        val request = buildJsonObject {
+            put("requestId", "guard-${guardSequence++}"); put("kind", kind); put("languageId", "java")
+            put("expectedSnapshotHash", hash); put("javaContext", authority); put("path", consumerPath)
+            put("position", buildJsonObject { put("line", 1); put("character", dirtyConsumer.lines()[1].indexOf("pending") + 1) })
+            if (kind == "typeHierarchy") put("direction", "both")
+            if (kind == "callHierarchy") put("direction", "incoming")
+            put("sourceAuthority", buildJsonObject { put("kind", "immutable-editor-overlay"); put("documents", buildJsonArray {
+                add(buildJsonObject { put("path", runnerPath); put("version", if (peerChanged) 31 else 30); put("content", dirtyRunner + if (peerChanged) "// changed peer\n" else "") })
+                add(buildJsonObject { put("path", consumerPath); put("version", 30); put("content", dirtyConsumer) })
+            }) })
+        }
+        return session!!.dispatch("intelligence.query", JsonObject(request + extras)).jsonObject
     }
     @Then("the Java overlay query reports {string} with exact document authority")
     fun outcome(expected: String) {

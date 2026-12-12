@@ -1279,19 +1279,31 @@ navigation queries use the same closed SDK-bound overlay and preserve the base
 the overlay provider snapshot and provenance receipt. They do not save editor content
 or mutate transaction state.
 
+When `intelligence.query.features.javaImmutableEditorOverlayExpectedAuthority` is
+true, any Java immutable-overlay query may optionally pin the selected document
+with the pair `expectedDocumentVersion` and `expectedDocumentSha256`, and may
+independently pin the whole capture with `expectedOverlayHash`. A mismatched
+selected document returns `java.overlay.documentStale`; a mismatched capture
+returns `java.overlay.hashStale`. An incomplete or malformed pair or malformed
+overlay hash is invalid parameters (`-32602`). These checks run before the
+session accepts the overlay's document versions. Requests omitting the fields
+retain the existing behavior and must still check the returned authority receipt.
+
 The application session tracks at most 5,000 document identities. Lower versions,
 or different content at the same version, refuse `java.overlay.versionStale`.
 Project reopen resets this session history. Existing core bounds apply: at most
 128 documents, per-source and aggregate UTF-8 limits. SDK/workspace currency is
 checked after the query. Without explicit SDK authority, no Java dirty-query
-fallback is offered. Java completion/signature help remain unsupported.
+fallback is offered. Java completion remains unsupported in this overlay path;
+Signature Help is qualified separately below.
 
 `project.context.features.immutableJavaEditorOverlays` is now true. Mutation
-metadata explicitly keeps `dirtyEditorMutationAuthority: false`; dirty preview
-requests refuse `java.context.dirtyMutationUnsupported`. No implicit save occurs.
-An editor-mediated versioned edit/apply/undo/recovery contract remains actionable;
-saved cursor selection is the next gate. Full M2 is still open. This satellite owns
-the wire contract and links to the central [ARC42 appendix](arc42/appendix-requirements.adoc).
+metadata for ordinary `refactor.preview` keeps `dirtyEditorMutationAuthority: false`;
+its dirty preview requests refuse `java.context.dirtyMutationUnsupported`. The
+separate, bounded editor-owned mutation route is described under
+[qualified editor mutation admission](#qualified-editor-mutation-admission-current-contract).
+No implicit save occurs. Full M2 remains open; this satellite links to the
+central [ARC42 appendix](arc42/appendix-requirements.adoc).
 
 
 ## Exact saved Java cursor mutation selection
@@ -1434,14 +1446,14 @@ of an editor operation still depends on its SDK/source and semantic authority.
 The bounded SDK26 Maven/Gradle v2/v3/v7 qualification and limits are recorded in
 [ARC42](arc42/appendix-requirements.adoc#java26-editor-context-schema-2026-11-12).
 
-This delivery is preview-only: `editOwnership: "editor"`, `applyAvailable: false` and
+The original preview-only delivery reports `editOwnership: "editor"`, `applyAvailable: false` and
 `dirtyEditorMutationAuthority: false`. Ordinary `refactor.apply` cannot find or write
 these separately retained editor plans. No source save or rename occurs during
 preview. The application session retains at most 16 plans and 64 MiB of conservatively
 counted source content; eviction/reopen invalidates the plan. Only saved file paths
-already present in the base are accepted. Dirty cursor selection and editor-mediated
-prepare/confirm/undo/recovery remain actionable before apply admission. Full M2 remains
-open; this bounded wire satellite links to central ARC42 for integrated qualification.
+already present in the base are accepted. Subsequent bounded editor-owned admission
+is described under [qualified editor mutation admission](#qualified-editor-mutation-admission-current-contract).
+Full M2 remains open; this bounded wire satellite links to central ARC42 for integrated qualification.
 
 
 ## Exact closed-overlay Java cursor mutation selection
