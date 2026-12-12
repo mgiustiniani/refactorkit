@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -489,8 +490,13 @@ class LspSession {
         if (file.languageId != "java") return JsonArray(emptyList())
         val queries = checkNotNull(languageAdapters.compilerPositionQueries("java", "references"))
         val symbol = queries.resolveCompilerPosition(snap, pointLocation(file.path, line, char))?.symbol ?: return JsonNull
-        val symbolQueries = checkNotNull(languageAdapters.scopedSymbolQueries("java", "references"))
-        val refs = symbolQueries.findReferences(snap, symbol.id)
+        val symbolQueries = checkNotNull(languageAdapters.compilerReferencesQueries("java"))
+        val includeDeclaration = params?.obj("context")?.get("includeDeclaration")?.jsonPrimitive?.booleanOrNull == true
+        val refs = symbolQueries.findCompilerReferences(snap, symbol, includeDeclaration)
+            ?: throw JsonRpcException(JsonRpcErrorCodes.INTERNAL_ERROR, "Java compiler reference evidence is unavailable")
+        if (refs.size > ProtocolLimits.MAX_REFERENCE_RESULTS) throw JsonRpcException(
+            JsonRpcErrorCodes.INTERNAL_ERROR, "Java compiler references exceed the result limit",
+        )
         return buildJsonArray {
             refs.forEach { ref ->
                 val absPath = snap.workspace.root.resolve(ref.location.path).toAbsolutePath()

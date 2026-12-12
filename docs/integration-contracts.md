@@ -716,7 +716,7 @@ formatting are suppressed for script documents.
 
 | Capability or command | Status | Notes |
 |-----------------------|--------|-------|
-| `textDocument/definition`, `references`, `documentSymbol`, `diagnostic` | `beta-contract` | Java cursor definition/references require an unambiguous, unrecovered JDT binding; an unproven cursor returns null. A matching type/constructor pair on one token is accepted when the relationship is proven. TypeScript/JavaScript are not routed to Java; C retains its separate configured compiler route. |
+| `textDocument/definition`, `references`, `documentSymbol`, `diagnostic` | `beta-contract` | Java cursor definition/references require an unambiguous, unrecovered JDT binding; an unproven cursor returns null. Java references use JDT-bound occurrences and honor `includeDeclaration`; unavailable evidence or too many results returns an error. A matching type/constructor pair on one token is accepted when the relationship is proven. TypeScript/JavaScript are not routed to Java; C retains its separate configured compiler route. |
 | `textDocument/prepareRename`, `textDocument/rename` | `beta-contract` | Java cursor selection requires a proven JDT binding. An unproven cursor returns null for prepare and `-32602` for rename; prepare's range belongs to the selected document. Rename returns a client-managed preview, not a RefactorKit transaction. |
 | `textDocument/codeAction`, `workspace/executeCommand` envelope | `beta-contract` | Command transport and refusal categories are baseline. |
 | `textDocument/formatting` | `beta-contract` | Returns client-managed Java formatting edits with no RefactorKit transaction; managed rollback requires `refactorkit.formatFile` plus `refactorkit.applyPlan`. |

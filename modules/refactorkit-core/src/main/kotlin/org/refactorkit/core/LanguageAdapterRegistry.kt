@@ -219,6 +219,11 @@ interface SnapshotCompilerPositionQueries {
     fun resolveCompilerPosition(project: ProjectSnapshot, location: SourceLocation): CompilerBoundPosition?
 }
 
+/** References to an already selected compiler-bound symbol; null means evidence is unavailable. */
+interface SnapshotCompilerReferencesQueries {
+    fun findCompilerReferences(project: ProjectSnapshot, symbol: Symbol, includeDeclaration: Boolean): List<Reference>?
+}
+
 sealed interface LanguageRoute {
     data class Resolved(val registration: RegisteredLanguageAdapter) : LanguageRoute
     data class Refused(val diagnostic: Diagnostic) : LanguageRoute
@@ -284,6 +289,13 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
         val capability = registration.descriptor.capabilities.single { it.operation == operation }
         return if (capability.evidence == SemanticEvidenceKind.COMPILER)
             registration.adapter as? SnapshotCompilerPositionQueries else null
+    }
+
+    fun compilerReferencesQueries(languageId: String): SnapshotCompilerReferencesQueries? {
+        val registration = admittedRead(languageId, "references") ?: return null
+        val capability = registration.descriptor.capabilities.single { it.operation == "references" }
+        return if (capability.evidence == SemanticEvidenceKind.COMPILER)
+            registration.adapter as? SnapshotCompilerReferencesQueries else null
     }
 
     private fun admittedRead(languageId: String, operation: String): RegisteredLanguageAdapter? {

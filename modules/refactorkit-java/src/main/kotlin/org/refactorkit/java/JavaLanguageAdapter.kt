@@ -28,6 +28,7 @@ import org.refactorkit.core.SnapshotDefinitionLookup
 import org.refactorkit.core.SnapshotDefinitionResult
 import org.refactorkit.core.SnapshotPositionQueries
 import org.refactorkit.core.SnapshotCompilerPositionQueries
+import org.refactorkit.core.SnapshotCompilerReferencesQueries
 import org.refactorkit.core.SnapshotSymbolQueries
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolId
@@ -162,7 +163,8 @@ sealed interface JavaSymbolLookupResult {
 
 class JavaLanguageAdapter(
     private val jdtCache: JdtJavaAnalysisCache = JdtJavaAnalysisCache(),
-) : LanguageAdapter, SnapshotDefinitionLookup, SnapshotPositionQueries, SnapshotCompilerPositionQueries, SnapshotSymbolQueries {
+) : LanguageAdapter, SnapshotDefinitionLookup, SnapshotPositionQueries, SnapshotCompilerPositionQueries,
+    SnapshotCompilerReferencesQueries, SnapshotSymbolQueries {
     @Volatile private var lastSnapshot: ProjectSnapshot? = null
 
     override fun languageId(): String = "java"
@@ -859,17 +861,7 @@ class JavaLanguageAdapter(
             val cached = jdtCache.get(project, cancellation)
             val boundSymbols = cached.analysis.symbols.filter { !it.bindingKey.isNullOrBlank() }
             val target = boundTarget(cached.analysis, boundSymbols, location)
-            val all = if (target == null) emptyList() else buildList {
-                val symbolId = SymbolId(target.qualifiedName)
-                if (includeDeclaration) add(Reference(symbolId, SourceLocation(target.path, target.sourceRange)))
-                cached.analysis.references.filter { it.bindingKey == target.bindingKey }.forEach { use ->
-                    add(Reference(symbolId, SourceLocation(use.path, use.sourceRange)))
-                }
-            }.distinctBy { it.location }.sortedWith(compareBy(
-                { it.location.path.toString() }, { it.location.range.start.line },
-                { it.location.range.start.character }, { it.location.range.end.line },
-                { it.location.range.end.character },
-            ))
+            val all = if (target == null) emptyList() else referencesForTarget(cached.analysis, target, includeDeclaration)
             val symbols = boundSymbols.map { it.toCoreSymbol() }
                 .distinctBy { it.id to it.location }
                 .sortedWith(compareBy({ it.id.value }, { it.location.path.toString() },
@@ -900,6 +892,31 @@ class JavaLanguageAdapter(
     fun semanticCacheStatus(): JdtJavaAnalysisCacheStatus = jdtCache.status()
 
     fun clearSemanticCache() = jdtCache.clear()
+
+    override fun findCompilerReferences(project: ProjectSnapshot, symbol: Symbol, includeDeclaration: Boolean): List<Reference>? {
+        val analysis = jdtCache.get(project).analysis
+        if (analysis.warnings.isNotEmpty()) return null
+        val target = analysis.symbols.singleOrNull { it.toCoreSymbol() == symbol } ?: return null
+        if (target.bindingKey.isNullOrBlank() || target.recovered || target.evidence != JdtJavaSemanticEvidence.JDT_BINDING) return null
+        if (analysis.symbols.count { it.bindingKey == target.bindingKey } != 1) return null
+        if (analysis.references.any { it.bindingKey == target.bindingKey && (it.recovered || it.evidence != JdtJavaSemanticEvidence.JDT_BINDING) }) return null
+        return referencesForTarget(analysis, target, includeDeclaration)
+    }
+
+    private fun referencesForTarget(
+        analysis: JdtJavaSemanticAnalysisResult,
+        target: JdtJavaSemanticSymbol,
+        includeDeclaration: Boolean,
+    ): List<Reference> = buildList {
+        val symbolId = SymbolId(target.qualifiedName)
+        if (includeDeclaration) add(Reference(symbolId, SourceLocation(target.path, target.sourceRange)))
+        analysis.references.filter { it.bindingKey == target.bindingKey }.forEach { use ->
+            add(Reference(symbolId, SourceLocation(use.path, use.sourceRange)))
+        }
+    }.distinctBy { it.location }.sortedWith(compareBy(
+        { it.location.path.toString() }, { it.location.range.start.line },
+        { it.location.range.start.character }, { it.location.range.end.line }, { it.location.range.end.character },
+    ))
 
     private fun boundTarget(
         analysis: JdtJavaSemanticAnalysisResult,

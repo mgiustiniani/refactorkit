@@ -1156,6 +1156,36 @@ were 6.905 and 6.558 ms before, and 6.377 and 6.414 ms after. These sequential
 small-sample measurements do not establish a general performance change.
 Native IDE GUI qualification is not claimed for this provider-only correction.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#lsp-java-references-follow-the-selected-compiler-binding`
+closes a separate LSP reference-routing defect. A previously selected JDT type
+was passed to the generic lexical reference query, which could include unrelated
+local variables and overlapping import ranges or miss a real usage. LSP now
+uses the registry's optional compiler-reference query and the same JDT reference
+projection used by Java semantic queries. The target and matching uses must have
+unrecovered binding evidence; unavailable evidence and results exceeding the
+protocol limit fail rather than fall back to lexical matches. The LSP
+`includeDeclaration` option is honored. The generic legacy symbol query and
+the daemon wire are unchanged; this does not assert complete coverage beyond
+the JDT workspace analysis.
+
+Linux runtime SHA-256
+`796a59253a9cb4ad8cb7d872bfec5e874a2e4f86b3f5eab56ea86dfa95c295a8`
+passed two Story examples against the extracted JARs, covering an unsaved
+CRLF/UTF-16 caller, same-spelled locals and another type, with and without the
+declaration. Real offline Maven 3.9.16 and Gradle 9.6.1 projects on JDK 21
+returned exactly the bound import and use; saved sources and compiled classes
+were preserved. Controlled recovered/duplicate evidence refused, all 23 LSP
+session tests, the prior Java snapshot navigation Story and the existing daemon
+JDT references/cache regression passed; packaged Java/TypeScript/JavaScript/C
+routing was replayed. All 200 runtime files were
+verified. On Linux x86-64, Ryzen AI MAX+ 395 and GraalVM 21.0.11, two warm
+medians for a TypeScript change followed by Java references on a three-file
+fixture were 6.643 and 6.178 ms before, and 6.717 and 6.624 ms after. These
+small sequential samples do not establish a general performance change.
+Receipt, RED/GREEN reports and frames are under
+`.refactorkit/runs/strategic-realignment/integration/strict-reference-evidence/`.
+No native IDE GUI or release-wide qualification is claimed.
+
 `REQ-JAVA-ANNOTATED-NAVIGATION-001#packaged-navigation-preserves-annotated-declarations-and-distinguishes-unresolved-analysis`
 now exercises CLI definition through the registry's optional
 `SnapshotDefinitionLookup` capability. The Java provider returns a found

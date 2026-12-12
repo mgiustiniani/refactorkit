@@ -11,6 +11,17 @@ Feature: Saved snapshot symbol queries preserve language authority
     When CLI references and LSP navigation select the same signed Java method
     Then CLI reports saved references and LSP reports exact editor ranges without writing sources
 
+  @partial @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#lsp-java-references-follow-the-selected-compiler-binding
+  Scenario Outline: LSP Java references follow the selected compiler binding
+    Given a Java editor type use shares its spelling with local variables and another type
+    When LSP requests Java references with declaration "<declaration>"
+    Then only the bound import and current editor type use are returned with the requested declaration
+
+    Examples:
+      | declaration |
+      | excluded    |
+      | included    |
+
   @partial @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#lsp-does-not-route-non-java-cursors-to-java-symbols
   Scenario Outline: LSP does not route non Java cursors to Java symbols
     Given a dirty "<language>" editor identifier and a Java class share the same spelling

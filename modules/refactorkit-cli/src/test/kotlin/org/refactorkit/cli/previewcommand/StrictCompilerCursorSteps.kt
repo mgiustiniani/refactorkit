@@ -72,8 +72,13 @@ class StrictCompilerCursorSteps {
             assertEquals("demo.Account#<init>()", assertNotNull(registry.compilerPositionQueries("java", "definition"))
                 .resolveCompilerPosition(snapshot, constructor)?.symbol?.id?.value)
         } else assertNull(selected, condition)
-        assertEquals("demo.Account", assertNotNull(registry.positionQueries("java", "definition"))
-            .resolveSymbol(snapshot, location).symbol?.id?.value)
+        val legacy = assertNotNull(assertNotNull(registry.positionQueries("java", "definition"))
+            .resolveSymbol(snapshot, location).symbol)
+        assertEquals("demo.Account", legacy.id.value)
+        if (condition in setOf("recovered declaration", "recovered target", "recovered reference", "duplicate target")) {
+            assertNull(assertNotNull(registry.compilerReferencesQueries("java"))
+                .findCompilerReferences(snapshot, legacy, false), condition)
+        }
     }
 
     private fun write(root: Path, path: String, text: String) {
