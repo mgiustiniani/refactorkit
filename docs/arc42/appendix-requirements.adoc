@@ -26,6 +26,31 @@ logs, report-copy manifest and both finalizer outcomes are under
 `.refactorkit/runs/strategic-realignment/integration/c17-temurin-current-r001/`.
 This is not hosted CI, complete C17, a final SBOM or release acceptance.
 
+On clean revision `80de4bfef19c085dd7c3d8054a10ee2fdd679887`, the full C
+module test task was rerun offline on Linux x86-64 with Temurin 21.0.11+10 and
+the pinned Clang/clangd/clang-format 22.1.8 toolchain: 741 tests in 88 reports,
+zero skipped, failed or errored. The three executable hashes matched the
+qualification pins before and after the run. The report manifest and log are
+under `.refactorkit/runs/strategic-realignment/integration/c17-current-c-module-r001/`;
+its verification record SHA-256 is
+`1470bff15d32731beeecb1722270741f2deeafaaf6f215d1b8e8e8359eeb85f3`.
+Separate roadmap policy and K1/K2 finalizer controls passed 17 and 11 tests.
+The module suite includes controlled fixtures as well as native-toolchain
+tests; it does not qualify every C scope, the packaged surface matrix, hosted
+CI, an independent download or release publication.
+
+The separately selected Story
+`REQ-C-SEMANTIC-RENAME-001#managed-header-field-rename-retains-cli-daemon-and-mcp-authority`
+passed six examples and 24 steps with the same toolchain: source-built,
+in-process CLI, daemon and MCP each applied and rolled back the captured
+header-field rename; changed compilation databases and a target collision
+were refused in the three negative cases. The source and test inputs were at
+`80de4bfe`; only this ARC42 evidence update was uncommitted during the run.
+The selected XML SHA-256 is
+`005865104ad4a7a3e9a5c47a715e147e2f15c30118272a21b9b81bc34bb62ab1`, and the
+log and XML are retained in the same `c17-current-c-module-r001` directory.
+This is not packaged transport or full C16 qualification.
+
 The project-style C golden's eight authored files were already tracked by
 `63a77292`; the older pending-fixture statement below is historical. The
 separate exact Story
