@@ -1130,6 +1130,35 @@ journal. Reports and replay inputs are retained under
 `.refactorkit/runs/strategic-realignment/snapshot-symbol-evidence/`.
 The slice changes internal dispatch, with no wire, GUI, or IDE routing change.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#mcp-context-and-symbol-resource-use-saved-snapshot`
+extends that dispatch to Java references in MCP `generate_context_bundle` and
+to definition and references for `symbol://` resources. Both use the existing
+JVM registry and operation-scoped providers for the session snapshot. They
+retain the existing Java adapter's evidence and limitations, including lexical
+type indexing; this change does not establish complete compiler-proven usages
+or add other languages to those MCP outputs. Diagnostics and output rendering
+remain with their existing owners.
+
+Linux archive `a19d12382ebabb4154d679d637cc439ee5cff8bc52a463705828914c43825cff`
+passed the saved-snapshot Story through its extracted MCP JAR; 25 existing MCP
+tests passed and all 200 runtime files matched the ZIP. A separate stdio replay
+compared five responses from the previous and candidate MCP processes: symbol
+resource, context bundle, missing symbol, definition and references were
+identical after a saved caller was changed following `project_scan`. Both source
+files were preserved and the processes exited. The Story's first selection had
+been skipped by a mismatched tag; the corrected unique tag executed one case.
+Receipt and replay evidence are under
+`.refactorkit/runs/strategic-realignment/integration/mcp-context-registry-r001/`
+and `mcp-context-registry-r002/`. Native GUI is N/A for this unchanged MCP wire;
+broader consumers and languages remain unqualified by this slice.
+
+On Linux x86-64, AMD Ryzen AI MAX+ 395 and GraalVM 21.0.11, alternating stdio
+replays of `symbol://` over two Java files used ten warmups and 40 measured
+requests per process. Baseline median/p95 were 0.415/0.572 and 0.398/0.567 ms;
+candidate median/p95 were 0.485/0.644 and 0.579/0.775 ms. These uncontrolled
+small-fixture samples show the observed overhead only and do not establish a
+general latency budget or IDE performance.
+
 `REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#cli-and-lsp-navigate-their-own-java-snapshot-authority`
 extends registry dispatch to Java CLI references by signed ID and LSP definition
 and references by cursor. The registry selects the same Java adapter for the

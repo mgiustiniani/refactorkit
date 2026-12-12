@@ -1515,7 +1515,8 @@ class McpSession(
         val query = args.string("query") ?: ""
         val maxSymbols = args.string("maxSymbols")?.toIntOrNull() ?: 50
         val includeSnippets = args.string("includeSnippets")?.toBooleanStrictOrNull() ?: true
-        val index = checkNotNull(JvmLanguageAdapters.registry(adapter, kotlinAdapter).snapshotIndex("java", snap))
+        val registry = JvmLanguageAdapters.registry(adapter, kotlinAdapter)
+        val index = checkNotNull(registry.snapshotIndex("java", snap))
         val symbols = if (query.isBlank()) index.symbols.take(maxSymbols) else index.search(query).take(maxSymbols)
         val platformHome = System.getProperty("refactorkit.java.platform.home")
             ?: System.getenv("REFACTORKIT_JAVA_PLATFORM_HOME")
@@ -1537,7 +1538,8 @@ class McpSession(
                 }
             }
             if (symbols.size == 1) {
-                val refs = adapter.findReferences(snap, symbols.first().id).take(25)
+                val refs = checkNotNull(registry.scopedSymbolQueries("java", "references"))
+                    .findReferences(snap, symbols.first().id).take(25)
                 appendLine()
                 appendLine("## References (${refs.size}${if (refs.size == 25) "+" else ""})")
                 refs.forEach { appendLine("${it.location.path}:${it.location.range.start.line + 1}") }
@@ -1611,9 +1613,11 @@ class McpSession(
     private fun readSymbolResource(uri: String): String {
         val snap = requireSnapshot()
         val symbolId = URLDecoder.decode(uri.removePrefix("symbol://"), "UTF-8")
-        val sym = adapter.findSymbol(snap, org.refactorkit.core.SymbolId(symbolId))
+        val registry = JvmLanguageAdapters.registry(adapter, kotlinAdapter)
+        val sym = checkNotNull(registry.scopedSymbolQueries("java", "definition"))
+            .findSymbol(snap, org.refactorkit.core.SymbolId(symbolId))
             ?: return "Symbol not found: $symbolId"
-        val refs = adapter.findReferences(snap, sym.id)
+        val refs = checkNotNull(registry.scopedSymbolQueries("java", "references")).findReferences(snap, sym.id)
         return buildString {
             appendLine("${sym.kind} ${sym.id.value}")
             appendLine("Definition: ${sym.location.path}:${sym.location.range.start.line + 1}:${sym.location.range.start.character + 1}")

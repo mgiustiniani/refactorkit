@@ -232,3 +232,11 @@ Feature: Saved snapshot symbol queries preserve language authority
       | before dispatch           |
       | after provider result     |
       | after provider refusal    |
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#mcp-context-and-symbol-resource-use-saved-snapshot
+  Scenario: MCP context and symbol resource use saved snapshot
+    Given an MCP snapshot with a Java class and a saved caller
+    When the saved caller changes after that snapshot
+    Then the symbol resource and context bundle retain the captured definition and reference
+    And MCP reports an unknown symbol while preserving the changed source
