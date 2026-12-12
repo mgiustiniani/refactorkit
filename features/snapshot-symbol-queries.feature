@@ -103,6 +103,7 @@ Feature: Saved snapshot symbol queries preserve language authority
     Then the index replaces its declaration and rejects the previous snapshot
 
   @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#snapshot-symbol-search-respects-provider-capability-and-evidence
   Scenario: Snapshot symbol search respects provider capability and evidence
     Given Java and TypeScript declare their snapshot symbol search capabilities
     When the registry selects the saved symbol search provider

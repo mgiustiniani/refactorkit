@@ -198,7 +198,7 @@ class DaemonSessionTest {
         assertEquals(
             listOf(
                 "completion", "definition", "diagnostics", "hover", "identifierSearch", "localRename", "outline", "references",
-                "renameSymbol", "signatureHelp", "workspaceSymbols",
+                "renameSymbol", "signatureHelp", "snapshotSymbolSearch", "workspaceSymbols",
             ),
             capabilities.map { it["operation"]!!.jsonPrimitive.content },
         )

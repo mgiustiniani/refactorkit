@@ -1249,6 +1249,22 @@ consumer remains pending. Receipts, replay frames and timing samples are under
 the mixed-guard qualification is under the adjacent
 `mixed-overlay-pinned-evidence/` directory.
 
+CI run `48915502745` on older commit `0d39c853` reported a stale daemon
+capability expectation: TypeScript `snapshotSymbolSearch` was already present
+in the composed descriptor but absent from the legacy test's exact list. The
+same failure was reproduced on `c35e3df6`; its expected list now includes that
+operation. The existing snapshot-search Story also checks the daemon's
+TypeScript/JavaScript discovery against the composed structural and semantic
+descriptors and checks the search capability's evidence and backend. The focused
+legacy test and one selected Story passed locally on JDK 21. The first Story
+attempt incorrectly compared the daemon with the semantic-only descriptor and
+was corrected to use the actual composition. Receipts and reports are under
+`.refactorkit/runs/strategic-realignment/integration/c17-ci-audit-c35/`.
+This test-only correction is not a CI or release pass. That older CI run also
+reported launcher hashes differing from a historical packaged-qualification
+oracle; the immutable historical oracle remains unchanged and that issue is
+still under investigation.
+
 Approved-change history, local references 001: the single-scenario slice has a
 nine-file budget instead of eight. Its four
 production files preserve the existing adapter and overlay boundaries, while
