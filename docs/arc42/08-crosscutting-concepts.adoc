@@ -3257,8 +3257,12 @@ passed. The two lease cases passed against the JAR extracted from Linux ZIP
 SHA-256 `340bfcb7eab2dee98e9fb42b8d5ab1f174a08f8f526fb9042a1503ab575daa96`;
 all 200 extracted files matched the archive. A separate direct packaged probe
 ran the real KtLint 1.5.0 and Kotlin parser and checked formatter scratch was
-removed. This private-method probe does not qualify formatter end-to-end
-integration. These checks do
+removed. In addition, the existing formatter Story passed its two Maven and
+Gradle cases against the extracted package, including preview, apply and
+rollback. The Story fixture's teardown was changed to the same no-follow
+cleanup for this replay; this does not qualify every existing test fixture.
+The first attempt selected unrelated scenarios and was interrupted; its log is
+retained separately. These checks do
 not establish that an IDE request can place a link in scratch, or prove safety
 against concurrent path replacement, mount manipulation, other operating
 systems, failed deletion, or arbitrary externally controlled directory trees.

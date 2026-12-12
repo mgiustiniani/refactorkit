@@ -10702,6 +10702,6 @@ class KotlinDraftAssistSteps {
 
     @After
     fun cleanup() {
-        if (::temp.isInitialized) temp.toFile().deleteRecursively()
+        if (::temp.isInitialized) org.refactorkit.core.OwnedTemporaryTree.delete(temp)
     }
 }
