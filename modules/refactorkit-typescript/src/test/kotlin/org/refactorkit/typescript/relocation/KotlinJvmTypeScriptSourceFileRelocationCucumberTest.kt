@@ -20,8 +20,15 @@ import org.junit.platform.suite.api.Suite
 @IncludeEngines("cucumber")
 @SelectClasspathResource("typescript-source-file-relocation.feature")
 @SelectClasspathResource("typescript-advanced-operations.feature")
-@ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "org.refactorkit.typescript.relocation")
-@ConfigurationParameter(key = FILTER_TAGS_PROPERTY_NAME, value = "@REQ-TS-SOURCE-FILE-RELOCATION-001 or @typescript-advanced")
+@SelectClasspathResource("language-adapter-query-capability.feature")
+@ConfigurationParameter(
+    key = GLUE_PROPERTY_NAME,
+    value = "org.refactorkit.typescript.relocation,org.refactorkit.typescript.capability"
+)
+@ConfigurationParameter(
+    key = FILTER_TAGS_PROPERTY_NAME,
+    value = "@REQ-TS-SOURCE-FILE-RELOCATION-001 or @typescript-advanced or @REQ-LANGUAGE-QUERY-CAPABILITY-001#document-symbol-routing-requires-its-distinct-operation-declaration",
+)
 @ConfigurationParameter(
     key = PLUGIN_PROPERTY_NAME,
     value = "pretty, json:build/reports/cucumber/typescript-source-file-relocation.json",

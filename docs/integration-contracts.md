@@ -228,6 +228,14 @@ additively expose `diagnosticSnapshotModes` and `diagnosticRangeCapability`.
 TypeScript/JavaScript diagnostics identify `typescript-compiler-exact-v1`; they
 do not inherit LSP backend or runtime limits.
 
+Typed semantic query admission maps each `SemanticQueryKind` to its exact
+descriptor operation. `DOCUMENT_SYMBOLS` requires `documentSymbols`, while
+`WORKSPACE_SYMBOLS` requires `workspaceSymbols`; the provider must independently
+declare the requested query kind with matching evidence. One declaration cannot
+authorize the other query. The TypeScript descriptor now declares its existing
+document-symbol provider explicitly. See
+[REQ-LANGUAGE-QUERY-CAPABILITY-001](requirements/language-adapter-query-capability.md).
+
 The packaged `0.7.0-SNAPSHOT` kernel includes the `kotlin` descriptor for `.kt`
 and `.kts`. Its default backend remains `kotlin-analysis-unavailable-v1`, while
 `diagnostics` overrides it with `kotlin-compiler-diagnostics-k2-v1`; bounded

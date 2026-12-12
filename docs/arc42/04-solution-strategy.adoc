@@ -30,11 +30,13 @@ Schema-aware query analysis belongs in RefactorKit, including SQL/JPQL and futur
 
 [cols="1,1,3",options="header"]
 |===
-|Finding |Classification |Evidence at the development baseline `d969d472c521`
+|Finding |Classification |Audit baseline `d969d472c521` and current development evidence
 
 |Registry absent from production composition
-|Confirmed architectural debt; capability composition addressed by the first slice
+|Already adopted in production composition; dispatch adoption remains architectural debt
 |`LanguageAdapterRegistry` was used in core tests. CLI, daemon, LSP and MCP built capability lists directly and own concrete instances. Their operation-specific handlers still require progressive migration.
+
+The audit-baseline observation above is retained as history. At the current development revision, shared JVM composition supplies the registry to CLI, LSP and MCP, and daemon routes use it for selected typed queries and TypeScript overlays. This is progressive adoption, not a claim that every semantic handler has moved behind registry dispatch. The exact `DOCUMENT_SYMBOLS`/`documentSymbols` admission is now distinct from `WORKSPACE_SYMBOLS`/`workspaceSymbols`; see link:../requirements/language-adapter-query-capability.md[REQ-LANGUAGE-QUERY-CAPABILITY-001].
 
 |Java overlay completion and signature help
 |Confirmed baseline gaps; complete-call signature help implemented

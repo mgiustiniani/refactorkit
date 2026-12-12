@@ -13,6 +13,16 @@ enum class SemanticQueryKind {
     REFERENCES,
 }
 
+internal fun SemanticQueryKind.adapterOperation(): String = when (this) {
+    SemanticQueryKind.WORKSPACE_SYMBOLS -> "workspaceSymbols"
+    SemanticQueryKind.DOCUMENT_SYMBOLS -> "documentSymbols"
+    SemanticQueryKind.COMPLETION -> "completion"
+    SemanticQueryKind.HOVER -> "hover"
+    SemanticQueryKind.SIGNATURE_HELP -> "signatureHelp"
+    SemanticQueryKind.DEFINITION -> "definition"
+    SemanticQueryKind.REFERENCES -> "references"
+}
+
 enum class SemanticDocumentMode {
     SAVED_SNAPSHOT,
     IMMUTABLE_EDITOR_OVERLAY,

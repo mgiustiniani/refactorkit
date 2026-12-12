@@ -17,7 +17,7 @@ class TypeScriptAdapterDescriptorsTest {
         assertEquals(setOf("ts", "tsx"), descriptor.extensions)
         assertEquals(
             listOf(
-                "completion", "definition", "diagnostics", "hover", "identifierSearch", "localRename", "outline", "references",
+                "completion", "definition", "diagnostics", "documentSymbols", "hover", "identifierSearch", "localRename", "outline", "references",
                 "renameSymbol", "signatureHelp", "snapshotSymbolSearch", "workspaceSymbols",
             ),
             descriptor.capabilities.map { it.operation },
