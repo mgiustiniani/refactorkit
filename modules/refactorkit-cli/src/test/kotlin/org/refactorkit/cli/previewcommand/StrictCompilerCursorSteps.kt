@@ -18,6 +18,7 @@ class StrictCompilerCursorSteps {
     private lateinit var snapshot: ProjectSnapshot
     private lateinit var location: SourceLocation
     private lateinit var registry: LanguageAdapterRegistry
+    private lateinit var adapter: JavaLanguageAdapter
     private lateinit var condition: String
     private var selected: CompilerBoundPosition? = null
 
@@ -52,7 +53,7 @@ class StrictCompilerCursorSteps {
             else -> real.references
         }
         val injected = JdtJavaSemanticAnalysisResult(symbols, references, real.warnings, snapshotHash = snapshot.hash)
-        val adapter = JavaLanguageAdapter(JdtJavaAnalysisCache(analyze = { _, _ -> injected }))
+        adapter = JavaLanguageAdapter(JdtJavaAnalysisCache(analyze = { _, _ -> injected }))
         registry = LanguageAdapterRegistry(listOf(JavaAdapterRegistration.create(adapter)))
     }
 
@@ -79,6 +80,8 @@ class StrictCompilerCursorSteps {
             assertNull(assertNotNull(registry.compilerReferencesQueries("java"))
                 .findCompilerReferences(snapshot, legacy, false), condition)
         }
+        val projection = adapter.semanticReferences(snapshot, location, false, 1000) as JavaJdtReferencesProjection.Available
+        assertEquals(condition == "clean reference", projection.complete, condition)
     }
 
     private fun write(root: Path, path: String, text: String) {

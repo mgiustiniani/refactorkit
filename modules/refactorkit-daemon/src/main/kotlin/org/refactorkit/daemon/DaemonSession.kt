@@ -3574,7 +3574,7 @@ class DaemonSession(
         put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", "references")
         put("snapshotHash", index.snapshotHash); put("indexGeneration", index.generation)
         put("providerId", JdtJavaAnalysisCache.PROVIDER_ID); put("backend", JdtJavaAnalysisCache.BACKEND)
-        put("evidence", "compiler"); put("completeness", "semantic"); put("provenanceHash", references.provenanceHash)
+        put("evidence", "compiler"); put("completeness", if (references.complete) "semantic" else "partial"); put("provenanceHash", references.provenanceHash)
         put("total", references.total); put("returned", references.references.size); put("truncated", references.truncated)
         put("complete", references.complete); put("warningCount", references.warningCount)
         put("references", buildJsonArray { references.references.forEach { reference ->

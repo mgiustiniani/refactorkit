@@ -862,13 +862,17 @@ class JavaLanguageAdapter(
             val boundSymbols = cached.analysis.symbols.filter { !it.bindingKey.isNullOrBlank() }
             val target = boundTarget(cached.analysis, boundSymbols, location)
             val all = if (target == null) emptyList() else referencesForTarget(cached.analysis, target, includeDeclaration)
+            val selected = resolveCompilerPosition(cached.analysis, location)
+            val complete = target != null && selected?.symbol == target.toCoreSymbol() &&
+                cached.analysis.references.none { it.bindingKey == target.bindingKey &&
+                    (it.recovered || it.evidence != JdtJavaSemanticEvidence.JDT_BINDING) }
             val symbols = boundSymbols.map { it.toCoreSymbol() }
                 .distinctBy { it.id to it.location }
                 .sortedWith(compareBy({ it.id.value }, { it.location.path.toString() },
                     { it.location.range.start.line }, { it.location.range.start.character }))
             JavaJdtReferencesProjection.Available(
                 all.take(limit), all.size, all.size > limit,
-                cached.analysis.warnings.isEmpty(), cached.analysis.warnings.size,
+                complete, cached.analysis.warnings.size,
                 symbols, cached.provenanceHash,
             )
         } catch (_: JdtJavaAnalysisCancelledException) {
@@ -958,8 +962,10 @@ class JavaLanguageAdapter(
         return target.toCoreSymbol()
     }
 
-    override fun resolveCompilerPosition(project: ProjectSnapshot, location: SourceLocation): CompilerBoundPosition? {
-        val analysis = jdtCache.get(project).analysis
+    override fun resolveCompilerPosition(project: ProjectSnapshot, location: SourceLocation): CompilerBoundPosition? =
+        resolveCompilerPosition(jdtCache.get(project).analysis, location)
+
+    private fun resolveCompilerPosition(analysis: JdtJavaSemanticAnalysisResult, location: SourceLocation): CompilerBoundPosition? {
         if (analysis.warnings.isNotEmpty()) return null
         val declarations = analysis.symbols.filter { symbol ->
             symbol.path == location.path &&

@@ -5,6 +5,20 @@ Feature: Saved snapshot symbol queries preserve language authority
     When daemon and MCP search and navigate symbols by ID in their saved snapshots
     Then each protocol preserves its Java results and refuses the unstarted provider
 
+  @partial @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#java-references-do-not-claim-completeness-without-a-source-target
+  Scenario Outline: Java references do not claim completeness without a source target
+    Given a saved Java file contains a local, an external method, and workspace methods
+    When the daemon requests references at the "<selection>" Java cursor
+    Then reference completeness is "<completeness>" and the bound workspace control remains exact
+
+    Examples:
+      | selection         | completeness |
+      | local declaration | partial      |
+      | local read        | partial      |
+      | external method   | partial      |
+      | whitespace        | partial      |
+      | unused method     | semantic     |
+
   @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
   Scenario: CLI and LSP navigate their own Java snapshot authority
     Given a Java method has one saved caller and one unsaved editor caller

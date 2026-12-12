@@ -1212,6 +1212,50 @@ Receipt, RED/GREEN reports and frames are under
 `.refactorkit/runs/strategic-realignment/integration/strict-codeaction-evidence/`.
 Native IDE GUI and release-wide qualification are not claimed.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#java-references-do-not-claim-completeness-without-a-source-target`
+corrects Java reference completeness across the shared saved and immutable
+overlay projection. The previous daemon could return `ready`, zero references
+and `complete=true` for a local variable with usages or an external JDK method
+because no workspace declaration was selected. A complete result now requires
+the same unambiguous, unrecovered compiler-selected source target and no
+recovered matching references. Otherwise the existing ready shape is preserved
+with `complete=false` and `completeness=partial`; an empty partial result is not
+proof of zero usages. This preserves existing mixed-JVM fallback opportunities
+and does not qualify Java local or external-JDK reference search. Partial
+results retain the prior projection and must not be interpreted as a complete
+or independently verified reference closure.
+
+Linux runtime SHA-256
+`21bbba1f2c6d60ff99668326911c161a3da3018342f01c4e9a56944ead3ee716`
+passed five packaged Story examples using saved and dirty Java authority for
+local declaration/read, external method, whitespace and a genuinely unused
+workspace method. Offline Maven 3.9.16 and explicitly synchronized Gradle
+9.6.1 on JDK 21 preserved source and compiled output and exercised saved and
+overlay requests; a bound workspace method retained its exact reference.
+Separately, controlled recovered/ambiguous JDT evidence is not asserted
+complete. All 200 runtime files were verified and packaged LSP routing was
+replayed. The existing Java-cursor mixed Kotlin/Java draft references Story
+also passed its four source-built Maven and evaluated Gradle cold/warm cases
+with the Kotlin 2.0.21 toolchain; its temporary offline Gradle repository was
+reconstructed from hash-verified local cache artifacts. The existing 23 LSP
+session tests and one daemon JDT cache/reference regression passed. On Linux
+x86-64, Ryzen AI MAX+ 395 and GraalVM 21.0.11, a synthetic 51-file workspace
+with 51 bound usages produced two warm daemon medians of 0.987 and 1.258 ms
+before, and 1.064 and 0.962 ms after. These sequential small samples do not
+establish a general performance change. Receipt, RED/GREEN reports and frames are under
+`.refactorkit/runs/strategic-realignment/integration/daemon-reference-evidence/`.
+That regression is not packaged or native IDE GUI acceptance; release-wide
+qualification remains open.
+
+An additional packaged Maven probe found an actionable overlay authority gap:
+ordinary Java references without a Kotlin toolchain accept but ignore supplied
+`expectedDocumentVersion` and `expectedDocumentSha256` fields. These optional
+guards are currently documented for Signature Help and mixed-JVM routes, not
+ordinary references. The returned overlay receipt still carries every captured
+version and digest; the IDE reports that it checks that receipt. The probe did
+not establish stale-field protection for ordinary references, and a distinct
+provider correction and qualification remain open.
+
 `REQ-JAVA-ANNOTATED-NAVIGATION-001#packaged-navigation-preserves-annotated-declarations-and-distinguishes-unresolved-analysis`
 now exercises CLI definition through the registry's optional
 `SnapshotDefinitionLookup` capability. The Java provider returns a found
