@@ -2701,6 +2701,11 @@ before and 100.9/101.0 ms after; subsequent queries were 76.8–83.6 ms and
 performance change. Receipts and logs are under
 `.refactorkit/runs/strategic-realignment/integration/external-lsp-close-public-cancel-r001/`.
 Native GUI, other platforms and a real blocked language server remain unqualified.
+An offline build from clean source commit `11225c842f4fad2c58d29237b8e2c4773cf1d6f2`
+produced archive `a38c6b1b31981e79428693fb1d01bf7c4cf4c191bd6eb1297750bd62f8c9bb7d`.
+Its 200-file inventory matched the candidate and 199 files, including all
+project JARs, were byte-identical. The generated runtime `lib/modules` differed;
+its equivalence and byte-for-byte ZIP reproducibility are not established.
 
 `REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#typescript-client-propagates-cancellation-to-saved-symbol-projection`
 qualifies the additive `TypeScriptSemanticAdapter.symbolProjection` overload
