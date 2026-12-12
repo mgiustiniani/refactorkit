@@ -1588,6 +1588,41 @@ synthetic measurement, not an IDE latency claim. Receipts, reports, replay and
 measurements are under
 `.refactorkit/runs/strategic-realignment/integration/external-snapshot-race-evidence/`.
 
+The corrective extension of `REQ-AUTHORITATIVE-DIAGNOSTICS-EVALUATION-001`
+retains `BuildSourceSet.compilationUnits` in an authoritative diagnostics
+evaluation. Each unit's captured source, working directory, ordered arguments,
+output, language facets and configuration fingerprint are preserved; the unit,
+argument and facet collections are detached. The existing language-facet copier
+is shared with source-set facets. Provider authority is not added to the
+evaluation, and the managed mutation, journal and rollback paths are unchanged.
+
+Two approved Kotest specifications reproduced the prior empty-unit result and
+pass against the extracted core JAR. The Story
+`#evaluation-retains-c-compilation-units-from-captured-build-model` reproduces
+two units becoming zero on the previous archive, then passes with the real C
+compilation-database provider and core JAR from Linux archive SHA-256
+`7612f34c77f66336e8a1c9912a4a410b7765905c9db5f121c7888f70cfd7dabe`;
+all 200 archive files were verified and the fixture confirms no compilation
+commands ran or project inputs changed. The existing single authoritative
+managed-apply Story passes with the packaged `PatchEngine` and evaluator. An
+initial source regression accidentally ran all 16 cases because the Gradle test
+worker did not receive the intended filter; that process deviation is retained
+in the log and is not represented as the selected packaged replay. The final
+packaged run forwarded the unique scenario filter and executed one Story.
+
+Offline test execution used a temporary JUnit 5.11.2 / Platform 1.11.2 and Kotlin
+reflection 2.0.21 cache override because the declared transitive versions were
+not cached; project dependencies were not changed. On the same Linux/JDK host,
+two alternating in-process runs with 128 synthetic units, 20 warmups and 80
+measurements gave median/p95 0.068–0.069 / 0.140–0.153 ms before and
+0.918–0.980 / 1.123–1.542 ms after. The earlier implementation discarded those
+units, so this measures additional work rather than an equivalent comparison or
+an IDE budget. `ProjectSnapshot.hash` does not bind compilation-unit fields;
+separate C context identity and managed evaluation binding remain as stated in
+the requirements appendix. Native GUI, other platforms, full C17 and release
+qualification remain open. Receipts, reports, identity probe and timings are
+under `.refactorkit/runs/strategic-realignment/integration/authoritative-compilation-unit-evidence/`.
+
 An independent concurrent packaged replay exposed an actionable stdio boundary
 gap: in this sandbox, two JVMs sharing `/tmp` emitted a HotSpot `perf,memops`
 lock warning on stdout before an NDJSON daemon response, so the client could

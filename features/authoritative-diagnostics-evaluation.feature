@@ -6,6 +6,7 @@ Feature: Evaluate authoritative snapshots and diagnostics for model-changing edi
   Eventual Cucumber glue uses the real public PatchEngine, DiagnosticsGate, and TransactionLog boundaries in bounded temporary workspaces with immutable synthetic ProjectSnapshots and build models; no direct JUnit behavior path substitutes for these scenarios.
 
   @REQ-AUTHORITATIVE-DIAGNOSTICS-EVALUATION-001
+  @REQ-AUTHORITATIVE-DIAGNOSTICS-EVALUATION-001#an-authoritative-post-image-is-journaled-and-committed-with-one-exact-identity
   Scenario: An authoritative post-image is journaled and committed with one exact identity
     Given a bounded temporary workspace has exact immutable baseline ProjectSnapshot "S0", diagnostic multiset "D0", synthetic build evidence, and no transaction record
     And an explicitly approved model-changing PatchPlan is bound to "S0" and normalizes without writing to exact staged file candidate "C1"

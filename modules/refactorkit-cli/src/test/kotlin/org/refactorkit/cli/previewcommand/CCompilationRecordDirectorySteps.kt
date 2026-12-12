@@ -21,6 +21,9 @@ import org.refactorkit.core.BuildModelRequest
 import org.refactorkit.core.BuildModelStatus
 import org.refactorkit.core.BuildCompilationUnit
 import org.refactorkit.core.BuildLanguageEvidence
+import org.refactorkit.core.AuthoritativeDiagnosticsEvaluation
+import org.refactorkit.core.ProjectSnapshot
+import org.refactorkit.core.Workspace
 import org.refactorkit.core.ExternalSemanticProcessManager
 import java.nio.file.Files
 import java.nio.file.Path
@@ -101,6 +104,14 @@ class CCompilationRecordDirectorySteps {
     fun projectCompilationDatabase() {
         val workspace = requireNotNull(root)
         model = CCompilationDatabaseProvider().discover(BuildModelRequest(workspace))
+    }
+
+    @When("an authoritative diagnostics evaluation captures the projected C build model")
+    fun captureAuthoritativeModel() {
+        println("AuthoritativeDiagnosticsEvaluation code source=${AuthoritativeDiagnosticsEvaluation::class.java.protectionDomain.codeSource.location}")
+        println("CCompilationDatabaseProvider code source=${CCompilationDatabaseProvider::class.java.protectionDomain.codeSource.location}")
+        val snapshot = ProjectSnapshot(Workspace(requireNotNull(root)), emptyList(), emptyList(), buildModels = listOf(model))
+        model = AuthoritativeDiagnosticsEvaluation(snapshot, emptyList()).snapshot.buildModels.single()
     }
 
     @Then("each Build Model compilation unit retains its exact file directory arguments and language configuration")

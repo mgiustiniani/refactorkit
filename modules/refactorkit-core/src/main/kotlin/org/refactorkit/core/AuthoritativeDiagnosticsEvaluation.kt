@@ -116,18 +116,7 @@ private fun deeplyDetachedBuildSourceSet(source: BuildSourceSet): BuildSourceSet
         BuildDependency(it.targetModuleId, it.scope)
     }),
     attributes = immutableMap(source.attributes),
-    languageFacets = immutableList(source.languageFacets.map { facet ->
-        BuildLanguageFacet(
-            languageId = facet.languageId,
-            platformId = facet.platformId,
-            compilerId = facet.compilerId,
-            sourceVersion = facet.sourceVersion,
-            targetVersion = facet.targetVersion,
-            targetRuntimeVersion = facet.targetRuntimeVersion,
-            compilerPluginIds = immutableList(facet.compilerPluginIds),
-            evidence = facet.evidence,
-        )
-    }),
+    languageFacets = immutableList(source.languageFacets.map(::deeplyDetachedLanguageFacet)),
     sourceRootEvidence = immutableList(source.sourceRootEvidence.map { evidence ->
         BuildSourceRootEvidence(
             path = evidence.path,
@@ -161,6 +150,7 @@ private fun deeplyDetachedBuildSourceSet(source: BuildSourceSet): BuildSourceSet
             refusalCode = processors.refusalCode,
         )
     },
+    compilationUnits = immutableList(source.compilationUnits.map(::deeplyDetachedCompilationUnit)),
     jpmsModulePath = source.jpmsModulePath?.let { fact ->
         BuildJpmsModulePathFact(
             availability = fact.availability,
@@ -169,6 +159,27 @@ private fun deeplyDetachedBuildSourceSet(source: BuildSourceSet): BuildSourceSet
             origin = fact.origin,
         )
     },
+)
+
+private fun deeplyDetachedCompilationUnit(source: BuildCompilationUnit): BuildCompilationUnit = BuildCompilationUnit(
+    id = source.id,
+    sourceFile = source.sourceFile,
+    workingDirectory = source.workingDirectory,
+    arguments = immutableList(source.arguments),
+    output = source.output,
+    languageFacets = immutableList(source.languageFacets.map(::deeplyDetachedLanguageFacet)),
+    configurationFingerprint = source.configurationFingerprint,
+)
+
+private fun deeplyDetachedLanguageFacet(facet: BuildLanguageFacet): BuildLanguageFacet = BuildLanguageFacet(
+    languageId = facet.languageId,
+    platformId = facet.platformId,
+    compilerId = facet.compilerId,
+    sourceVersion = facet.sourceVersion,
+    targetVersion = facet.targetVersion,
+    targetRuntimeVersion = facet.targetRuntimeVersion,
+    compilerPluginIds = immutableList(facet.compilerPluginIds),
+    evidence = facet.evidence,
 )
 
 private fun deeplyDetachedResolvedArtifact(source: BuildResolvedArtifact): BuildResolvedArtifact = BuildResolvedArtifact(

@@ -2347,6 +2347,26 @@ REQ-JAVA-MAVEN-MOVE-AUTH-001 through `013` occur in the feature with repository-
 
 == Authoritative Snapshot Diagnostics Evaluation
 
+Corrective scope for `REQ-AUTHORITATIVE-DIAGNOSTICS-EVALUATION-001`: a detached
+evaluation must preserve each build source set's captured compilation units,
+including argument order, output, language facets and configuration fingerprint,
+and detach their mutable collections. The earlier evaluation evidence predates
+those build facts and does not qualify them. Two Kotest specifications and the
+captured C build-model Story now pass against the extracted Linux core/C JARs;
+the existing authoritative managed-apply Story also passes against the extracted
+core/Java JARs. This correction does not change the public `ProjectSnapshot`
+hash contract or equate it with C compilation-context identity. The native GUI,
+other platforms and full C17 release remain unqualified.
+
+An independent packaged probe changed only a compilation unit's `-DVALUE`
+argument: the two unit configuration fingerprints differed while the two
+`ProjectSnapshot.hash` values were equal. `compilationUnits` are not currently
+included in that hash. Consequently an unchanged snapshot hash alone is not
+evidence of unchanged C invocation facts; the existing C compilation-context
+identity remains distinct. Whether managed authoritative evaluation must bind
+those facts through a separately versioned identity is actionable and is not
+resolved by preserving the values in the detached evaluation.
+
 Status: implementation-informed and `@implemented-and-validated`. `features/authoritative-diagnostics-evaluation.feature` contains two ordinary scenarios and two `Scenario Outline` declarations, no `Background`, four repository-unique functional requirement IDs, 16 expanded cases, 43 declared scenario steps, and 128 expanded case steps. Classification and status are inherited from feature-level `@functional-requirement @implemented-and-validated`. Independent OpenJDK 21.0.11 execution passed 16/16 scenarios and 128/128 steps (log/JSON SHA-256 `bba1414c3f21f05a7487364af135631574a4eb0dca1668a2285f7436e205fcd2`/`c56c28cec512a57c01e1e9aced0ea6f903b88339e661ffdc80f106044b3eb2a6`).
 
 [cols="2,3,2,2,2",options="header"]

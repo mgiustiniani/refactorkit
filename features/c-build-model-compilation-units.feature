@@ -14,6 +14,14 @@ Feature: The C Build Model preserves per-translation-unit compiler context
     Then each Build Model compilation unit retains its exact file directory arguments and language configuration
     And the partial aggregate reports the conflict without executing commands or changing project inputs
 
+  @REQ-AUTHORITATIVE-DIAGNOSTICS-EVALUATION-001#evaluation-retains-c-compilation-units-from-captured-build-model
+  Scenario: Evaluation retains C compilation units from captured build model
+    Given a captured C compilation database has two differently configured translation units
+    When the C Build Model provider projects the compilation database
+    And an authoritative diagnostics evaluation captures the projected C build model
+    Then each Build Model compilation unit retains its exact file directory arguments and language configuration
+    And the partial aggregate reports the conflict without executing commands or changing project inputs
+
   @REQ-C-COMPILE-UNIT-MODEL-001#raw-compilation-records-preserve-encoding-and-argument-types
   Scenario Outline: Raw compilation records preserve encoding and argument types
     Given a raw compilation record fixture "<record>"
