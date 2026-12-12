@@ -127,6 +127,7 @@ internal class NativeFixtureBootstrapFixture private constructor(
         for ((file, jobs) in listOf("ci.yml" to listOf("build", "cross-platform-runtime"),
             "release.yml" to listOf("build-runtime"))) {
             val document = yaml(Files.readString(repository.resolve(".github/workflows/$file")))
+            if (file == "ci.yml") verifyCiPackagedFollowUp(document)
             for (job in jobs) {
                 val steps = (mapping(mapping(document["jobs"])[job])["steps"] as List<*>).map(::mapping)
                 fun named(name: String): Map<*, *> = steps.single { it["name"] == name }
@@ -168,12 +169,13 @@ internal class NativeFixtureBootstrapFixture private constructor(
                     assertTrue(command.contains("\"\$REFACTORKIT_CI_JDK${major}_HOME\""))
                 }
                 assertTrue(command.contains("\"\$GITHUB_WORKSPACE/qualification/protocol-schema-toolchain/node_modules/ajv\""))
-                val javaSmoke = named(if (job == "build") "Run packaged authoritative Java diagnostics qualification"
-                    else "Native packaged authoritative Java diagnostics qualification")
-                assertTrue(steps.indexOf(bootstrap) < steps.indexOf(javaSmoke))
-                assertTrue(javaSmoke["run"].toString().contains("--java-scope"), "$file/$job must select a Java smoke scope")
-                val smokeScope = if (release) "\${{ startsWith(github.ref_name, 'v0.8.') && 'lts' || 'full' }}" else "lts"
-                assertEquals(smokeScope, mapping(javaSmoke["env"])["REFACTORKIT_JAVA_SMOKE_SCOPE"])
+                if (job != "build") {
+                    val javaSmoke = named("Native packaged authoritative Java diagnostics qualification")
+                    assertTrue(steps.indexOf(bootstrap) < steps.indexOf(javaSmoke))
+                    assertTrue(javaSmoke["run"].toString().contains("--java-scope"), "$file/$job must select a Java smoke scope")
+                    val smokeScope = if (release) "\${{ startsWith(github.ref_name, 'v0.8.') && 'lts' || 'full' }}" else "lts"
+                    assertEquals(smokeScope, mapping(javaSmoke["env"])["REFACTORKIT_JAVA_SMOKE_SCOPE"])
+                }
                 val clang = named("Prepare the pinned Clang 22.1.8 C qualification toolchain")
                 assertEquals("bash scripts/prepare-clang-qualification-toolchain.sh", clang["run"])
                 assertTrue(steps.indexOf(clang) < steps.indexOf(build))
@@ -205,6 +207,54 @@ internal class NativeFixtureBootstrapFixture private constructor(
         assertEquals("6.15.0", ajv.text("version"))
         assertEquals("https://registry.npmjs.org/ajv/-/ajv-6.15.0.tgz", ajv.text("resolved"))
         assertEquals("sha512-fgFx7Hfoq60ytK2c7DhnF8jIvzYgOMxfugjLOSMHjLIPgenqa7S7oaagATUq99mV6IYvN2tRmC0wnTYX6iPbMw==", ajv.text("integrity"))
+    }
+
+    private fun verifyCiPackagedFollowUp(document: Map<*, *>) {
+        val jobs = mapping(document["jobs"])
+        val build = mapping(jobs["build"])
+        val outputs = mapping(build["outputs"])
+        assertEquals("\${{ steps.candidate.outputs.sha256 }}", outputs["candidate_sha256"])
+        assertEquals("\${{ steps.candidate.outputs.artifact_name }}", outputs["candidate_artifact"])
+        val buildSteps = (build["steps"] as List<*>).map(::mapping)
+        val bind = buildSteps.single { it["name"] == "Bind CI candidate SHA-256" }
+        val upload = buildSteps.single { it["name"] == "Upload intermediate CI candidate" }
+        assertEquals("candidate", bind["id"])
+        assertTrue(buildSteps.indexOf(bind) < buildSteps.indexOf(upload))
+        assertTrue(bind["run"].toString().contains("sha256sum -c"))
+        assertEquals("\${{ steps.candidate.outputs.artifact_name }}", mapping(upload["with"])["name"])
+        assertEquals("error", mapping(upload["with"])["if-no-files-found"])
+        val followUp = mapping(jobs["packaged-follow-up"])
+        assertEquals(setOf("qualification-scope", "build"), (followUp["needs"] as List<*>).toSet())
+        val steps = (followUp["steps"] as List<*>).map(::mapping)
+        fun named(name: String): Map<*, *> = steps.single { it["name"] == name }
+        val bootstrap = named("Verify and export native fixture profile")
+        val download = named("Download intermediate CI candidate")
+        val extract = named("Verify and extract the CI candidate")
+        val smoke = named("Run packaged authoritative Java diagnostics qualification")
+        val verifyAfter = named("Verify candidate after qualification")
+        assertTrue(listOf(bootstrap, download, extract, smoke, verifyAfter).zipWithNext().all { (first, second) ->
+            steps.indexOf(first) < steps.indexOf(second)
+        }, "Packaged smoke must use the verified candidate and profile")
+        assertEquals("actions/download-artifact@v4", download["uses"])
+        assertEquals("\${{ needs.build.outputs.candidate_artifact }}", mapping(download["with"])["name"])
+        listOf(extract, verifyAfter).forEach { step ->
+            assertEquals("\${{ needs.build.outputs.candidate_sha256 }}", mapping(step["env"])["CI_CANDIDATE_SHA256"])
+            val command = step["run"].toString()
+            assertTrue(command.contains("scripts/prepare-ci-runtime-candidate.py"))
+            assertTrue(command.contains("--expected-sha256 \"\$CI_CANDIDATE_SHA256\""))
+            assertTrue(command.contains("--checksum modules/refactorkit-cli/build/distributions/refactorkit-runtime.zip.sha256"))
+        }
+        assertTrue(verifyAfter["run"].toString().contains("--verify-only"))
+        val setup = listOf("Set up exact JDK 21 build runtime", "Set up pinned TypeScript qualification runtime",
+            "Install pinned protocol schema qualification packages without scripts", "Set up exact Gradle 9.8.1 fixture input") +
+            listOf(8, 11, 17).flatMap { listOf("Set up JDK $it LTS qualification input", "Record JDK $it LTS qualification home") }
+        assertTrue(setup.map(::named).all { steps.indexOf(it) < steps.indexOf(bootstrap) })
+        val bootstrapCommand = bootstrap["run"].toString()
+        assertTrue(bootstrapCommand.contains("--java-scope lts"))
+        listOf("jdk8", "jdk11", "jdk17", "jdk21", "jdk25", "gradle98", "node", "ajv-module", "candidate-root")
+            .forEach { assertTrue(bootstrapCommand.contains("--$it "), "Missing follow-up input: $it") }
+        assertTrue(smoke["run"].toString().contains("--java-scope"))
+        assertEquals("lts", mapping(smoke["env"])["REFACTORKIT_JAVA_SMOKE_SCOPE"])
     }
 
     private val candidate: Path get() = directory.resolve("not-yet-built-runtime")

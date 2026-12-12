@@ -22058,6 +22058,20 @@ uploaded XML are retained under
 This observation concerns `ff689cdb`, not the later source tree; no failed or
 skipped step qualifies the release. C17 and release acceptance remain open.
 
+The source fixture now follows the split workflow: the `build` job exports the
+candidate identity, and `packaged-follow-up` must depend on `build`, select its
+artifact and digest, verify the extracted package before the LTS Java smoke and
+verify it again afterward. The existing source and release job checks remain.
+On the current workflow the compiled fixture's workflow assertions pass; the
+same assertions refused five independently altered workflow copies (missing
+build dependency, wrong digest, missing extraction verification, wrong artifact
+and wrong smoke scope). The initial compiled fixture reproduced the original
+`NoSuchElementException`. These are local workflow-model probes, not a replay of
+the four native-input Story examples or a CI pass. The hash-bound Story receipt,
+pre/post glue inventories and probe logs are retained under
+`.refactorkit/runs/strategic-realignment/integration/c17-workflow-fixture-evidence/`.
+Actual LTS/extended inputs and the full CI run still need qualification.
+
 A subsequent local replay downloaded the runtime artifact from that run and
 verified SHA-256 `1e8b88c7a5b0ccf9fb59ac60e6bae619dbacbdb4da2e00a2efaf9e0b9e25558e`
 against the separately uploaded build and native-runtime candidate checksums.
