@@ -9497,6 +9497,14 @@ the IDE's real annotation-processor replay above supplies the separate native
 integration evidence. The receipt and pre/post glue inventories are under
 `.refactorkit/runs/strategic-realignment/integration/java-open-generated-refusal-evidence/`.
 
+The IDE subsequently repeated the same bounded Maven GUI qualification on its
+final AppImage SHA-256
+`0910f9eebd3b63504f399618c16f6abde38eef288cefdba4e11c1e4376903954`:
+X11 `run-99Z5B2` and KWin Wayland `run-6Q9T13` each passed two scenarios and
+16 steps, with the same `b15b5d79` daemon, preserved inputs and no process
+survivors. Cancellation before and during the retry is covered by a controlled
+transport test, not a GUI race. Generated-source analysis remains unqualified.
+
 For the bounded non-generated MAIN cell, the IDE reported native Linux
 AppImage SHA-256
 `5f5f7ad5b8e07504693abf68293a9c54f924116cc4794eb9c98edafc27be1092`:

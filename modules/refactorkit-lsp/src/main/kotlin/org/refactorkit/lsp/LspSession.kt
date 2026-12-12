@@ -428,6 +428,7 @@ class LspSession {
         val snap = snapshot ?: return JsonNull
         val file = snap.files.find { snap.workspace.root.resolve(it.path).toUri().toString() == fileUri }
             ?: return JsonNull
+        if (file.languageId != "java") return JsonNull
         val queries = checkNotNull(languageAdapters.positionQueries("java"))
         val symbol = queries.resolveSymbol(snap, pointLocation(file.path, line, char)).symbol ?: return JsonNull
         val absPath = snap.workspace.root.resolve(symbol.location.path).toAbsolutePath()
@@ -485,6 +486,7 @@ class LspSession {
         val snap = snapshot ?: return JsonNull
         val file = snap.files.find { snap.workspace.root.resolve(it.path).toUri().toString() == fileUri }
             ?: return JsonNull
+        if (file.languageId != "java") return JsonArray(emptyList())
         val queries = checkNotNull(languageAdapters.positionQueries("java", "references"))
         val symbol = queries.resolveSymbol(snap, pointLocation(file.path, line, char)).symbol ?: return JsonNull
         val symbolQueries = checkNotNull(languageAdapters.scopedSymbolQueries("java", "references"))
@@ -510,7 +512,7 @@ class LspSession {
         val snap = snapshot ?: return JsonNull
         val file = snap.files.find { snap.workspace.root.resolve(it.path).toUri().toString() == fileUri }
             ?: return JsonNull
-        if (file.languageId == "c") return JsonNull // editor-managed C rename is not offered; use managed commands
+        if (file.languageId != "java") return JsonNull
         val symbol = adapter.resolveSymbol(snap, pointLocation(file.path, line, char)).symbol ?: return JsonNull
         return buildJsonObject {
             put("range", rangeJson(
@@ -530,6 +532,10 @@ class LspSession {
         if (file.languageId == "c") throw JsonRpcException(
             JsonRpcErrorCodes.INVALID_PARAMS,
             "C mutations are managed RefactorKit commands (cli/daemon/mcp); the LSP does not offer editor-applied C rename",
+        )
+        if (file.languageId != "java") throw JsonRpcException(
+            JsonRpcErrorCodes.INVALID_PARAMS,
+            "LSP editor rename is not available for language '${file.languageId}'",
         )
         val symbol = adapter.resolveSymbol(snap, pointLocation(file.path, line, char)).symbol ?: return JsonNull
         val plan = when (symbol.kind) {
@@ -1999,7 +2005,11 @@ class LspSession {
             }
             files[document.path] = SourceFile(document.path, document.content, languageId)
         }
-        return diskSnapshot.copy(files = files.values.sortedBy { it.path.toString() })
+        val openPaths = openDocuments.values.map { it.path }.toSet()
+        return diskSnapshot.copy(
+            files = files.values.sortedBy { it.path.toString() },
+            auxiliaryFiles = diskSnapshot.auxiliaryFiles.filterNot { it.path in openPaths },
+        )
     }
 
     private fun snapshotRoot(): Path = snapshot?.workspace?.root

@@ -1066,6 +1066,35 @@ under `.refactorkit/runs/strategic-realignment/position-symbol-evidence/`.
 The integration effect is internal dispatch across the existing read contracts.
 Native GUI and IDE migration do not apply to this slice.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#lsp-does-not-route-non-java-cursors-to-java-symbols`
+qualifies a language-ownership correction for LSP cursor operations. Previously,
+the Java adapter's lexical fallback could resolve a TypeScript or JavaScript
+identifier to a same-named Java class and return an unrelated client-managed
+rename edit. Definition, references and prepareRename now return no Java result
+for a snapshot file whose language is not Java; rename returns JSON-RPC `-32602`.
+The separate C query and mutation refusals remain in place. Opening a saved
+JavaScript document also replaces its auxiliary snapshot entry with the captured
+source entry, preventing a duplicate-path refresh failure; closing the document
+continues to rescan saved inputs. This cell does not add TypeScript or JavaScript
+semantic LSP support or change the editor's ownership of returned Java edits.
+
+The real packaged LSP baseline reproduced the wrong Java definition and rename
+preview without applying it. Linux archive
+`c13562cc979d560e999abdfd122fbd24694f641a14562db98395e6c4c93ff556`
+passed the two-case/six-step Story using its extracted LSP JAR, a framed LSP
+replay for both script languages, Java definition/references/rename preview,
+and the existing C rename refusal. All 200 runtime files and unchanged saved
+bytes were verified; no transaction was created. The existing LSP suite passed
+23/23, and the separate CLI/LSP Java navigation Story passed. On Linux x86-64,
+AMD Ryzen AI MAX+ 395 and GraalVM 21.0.11, two baseline warm medians for a
+TypeScript didChange followed by Java definition were 7.175 and 5.828 ms;
+two candidate medians were 6.771 and 7.322 ms. These small-fixture samples do
+not establish a general performance change. Receipt, RED/GREEN reports,
+packaged frames and timing are under
+`.refactorkit/runs/strategic-realignment/integration/lsp-nonjava-routing-evidence/`.
+The IDE confirmed it does not route these non-Java commands through this LSP;
+native GUI qualification is therefore not claimed.
+
 `REQ-JAVA-ANNOTATED-NAVIGATION-001#packaged-navigation-preserves-annotated-declarations-and-distinguishes-unresolved-analysis`
 now exercises CLI definition through the registry's optional
 `SnapshotDefinitionLookup` capability. The Java provider returns a found

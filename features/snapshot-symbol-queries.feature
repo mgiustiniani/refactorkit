@@ -11,6 +11,17 @@ Feature: Saved snapshot symbol queries preserve language authority
     When CLI references and LSP navigation select the same signed Java method
     Then CLI reports saved references and LSP reports exact editor ranges without writing sources
 
+  @partial @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#lsp-does-not-route-non-java-cursors-to-java-symbols
+  Scenario Outline: LSP does not route non Java cursors to Java symbols
+    Given a dirty "<language>" editor identifier and a Java class share the same spelling
+    When LSP resolves and renames the editor identifier
+    Then LSP refuses Java routing and preserves Java navigation and source bytes
+
+    Examples:
+      | language   |
+      | typescript |
+      | javascript |
+
   @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
   Scenario: Registry admits reads only when the adapter advertises the operation
     Given a registered Java adapter with independently declared read capabilities
