@@ -286,9 +286,9 @@ The Java Refactoring Preview Command boundary is now implementation-informed in 
 |implementation-informed
 
 |C-PROC-002
-|Features are done only with tests, preview support, rollback when writing files, diagnostics, and documentation.
-|`AGENTS.md` Definition of Done.
-|planned, needs-review for enforcement coverage
+|Every production change, roadmap item, upstream request, milestone, delegated task, and goal must satisfy the mandatory Definition of Done. Inapplicable criteria require an explicit N/A justification; incomplete, blocked, unverified, or partial scope remains open. Preserve stronger operation-specific acceptance and Story/Spec BDD admission rules.
+|`AGENTS.md` section 25; `docs/arc42/10-quality-requirements.adoc#definition-of-done`; `docs/arc42/08-crosscutting-concepts.adoc#done-enforcement`.
+|implementation-informed as mandatory process policy; automated enforcement coverage remains under review
 
 |C-PROC-003
 |Semantic Java refactoring must not be implemented as global search-and-replace.
