@@ -18,6 +18,7 @@ import org.junit.platform.suite.api.Suite
 @ConfigurationParameter(
     key = FILTER_TAGS_PROPERTY_NAME,
     value = "@REQ-JAVA-EDITOR-OVERLAY-001#signature-help-revalidates-saved-authority-across-editor-reads or " +
+        "@REQ-JAVA-EDITOR-OVERLAY-001#open-signature-refuses-an-unattested-generated-source or " +
         "@REQ-JAVA-EDITOR-OVERLAY-001#open-signature-opt-in-preserves-complete-test-calls or " +
         "@REQ-JAVA-EDITOR-OVERLAY-001#signature-help-preserves-refusal-on-a-malformed-legacy-caller or " +
         "@REQ-JAVA-EDITOR-OVERLAY-001#open-signature-refuses-incomplete-peer-evidence or " +

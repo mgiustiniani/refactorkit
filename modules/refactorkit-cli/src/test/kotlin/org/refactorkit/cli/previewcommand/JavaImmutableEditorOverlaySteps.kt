@@ -44,13 +44,27 @@ class JavaImmutableEditorOverlaySteps {
     @Given("a saved Java TEST source and an explicit SDK context")
     fun testFixture() = createFixture(includeTest = true)
 
-    private fun createFixture(includeTest: Boolean) {
+    @Given("saved Java sources with a generated source and an explicit SDK context")
+    fun generatedFixture() {
+        createFixture(includeTest = false, includeGenerated = true)
+        val context = session!!.dispatch("project.context", buildJsonObject {
+            put("expectedSnapshotHash", hash); put("sdkHome", System.getProperty("java.home"))
+        }).jsonObject
+        val sourceSets = context.getValue("modules").jsonArray.flatMap { it.jsonObject.getValue("sourceSets").jsonArray }
+        assertTrue(sourceSets.any { set -> set.jsonObject.getValue("generatedSourceRoots").jsonArray.any {
+            it.jsonPrimitive.content == "target/generated-sources/annotations"
+        } }, context.toString())
+    }
+
+    private fun createFixture(includeTest: Boolean, includeGenerated: Boolean = false) {
         root = Files.createTempDirectory("rk-java-editor-overlay-")
         write("pom.xml", "<project><modelVersion>4.0.0</modelVersion><groupId>pkg</groupId><artifactId>app</artifactId><version>1</version><properties><maven.compiler.release>8</maven.compiler.release></properties></project>")
         write(runnerPath, "package pkg;\npublic class Runner { public static int existing() { return 1; } }\n")
         write(consumerPath, "package pkg;\npublic class Consumer { int result = Runner.existing(); }\n")
         write(childPath, "package pkg;\npublic class Child extends Runner {}\n")
         if (includeTest) write(testPath, "package pkg;\nclass TestConsumer {}\n")
+        if (includeGenerated) write("target/generated-sources/annotations/generated/GeneratedGreeting.java",
+            "package generated; public final class GeneratedGreeting {}\n")
         baseline = contents();session = DaemonSession();hash = session!!.dispatch("project.open", buildJsonObject { put("root", root.toString()) }).jsonObject.getValue("snapshotHash").jsonPrimitive.content
         val sdkHome = System.getProperty("java.home")
         val c = session!!.dispatch("project.context", buildJsonObject { put("expectedSnapshotHash", hash);put("sdkHome", sdkHome) }).jsonObject

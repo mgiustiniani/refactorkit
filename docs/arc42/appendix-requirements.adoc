@@ -9487,6 +9487,16 @@ counterexample shows that snapshot freshness and processor configuration do not
 by themselves attest generation freshness. No processor was executed by the
 semantic query and the provider retains its refusal.
 
+Story `#open-signature-refuses-an-unattested-generated-source` now checks that
+the Maven context actually identifies the generated root, the open call is
+refused, and saved sources including the generated file and transaction state
+remain unchanged. With the extracted `b15b5d79` runtime on JDK 21 it passed
+one scenario/four steps; the separate existing unique-open Story passed six
+cases/24 steps on the same runtime. This is a structural generated-root fixture;
+the IDE's real annotation-processor replay above supplies the separate native
+integration evidence. The receipt and pre/post glue inventories are under
+`.refactorkit/runs/strategic-realignment/integration/java-open-generated-refusal-evidence/`.
+
 For the bounded non-generated MAIN cell, the IDE reported native Linux
 AppImage SHA-256
 `5f5f7ad5b8e07504693abf68293a9c54f924116cc4794eb9c98edafc27be1092`:

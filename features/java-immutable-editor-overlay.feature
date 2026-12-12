@@ -68,6 +68,13 @@ Feature: SDK-bound immutable Java editor queries
     Then Java signature help reports "java.signatureHelp.bindingUnavailable" for argument "none"
     And Java overlay analysis leaves saved sources and transaction state unchanged
 
+  @partial @REQ-JAVA-EDITOR-OVERLAY-001#open-signature-refuses-an-unattested-generated-source
+  Scenario: Open signature refuses an unattested generated source
+    Given saved Java sources with a generated source and an explicit SDK context
+    When Java signature help reads the "unique open" in the immutable overlay
+    Then Java signature help reports "java.signatureHelp.bindingUnavailable" for argument "none"
+    And Java overlay analysis leaves saved sources and transaction state unchanged
+
   @partial @REQ-JAVA-EDITOR-OVERLAY-001#signature-help-preserves-refusal-on-a-malformed-legacy-caller
   Scenario: Signature help preserves refusal on a malformed legacy caller
     Given saved Java sources and an explicit SDK context with two unsaved editor documents
