@@ -1588,6 +1588,32 @@ and does not qualify Java local or external-JDK reference search. Partial
 results retain the prior projection and must not be interpreted as a complete
 or independently verified reference closure.
 
+`server.capabilities.methods[name=intelligence.query].features.javaReferenceCompletenessRequiresSelectedSourceTarget`
+announces this invariant for Java JDT references from both the saved snapshot
+and immutable Java overlays. Consumers can use the marker to distinguish the
+qualified partial-zero behavior from older daemons that could incorrectly
+report `semantic/complete` with no selected source target. The feature does not
+qualify local-variable or external-JDK usages and does not change mixed-JVM
+reference routes or their authority.
+
+Qualification R001 on 2026-12-12 built Linux runtime ZIP
+`13f15c2c52e4a5cfa57317aac71a8c1aae13e013ffec95c69d54b29b8302e6bd` with
+JDK 21 and Gradle 9.6.1 offline. The selected Java reference Story passed all
+five examples, including `semantic/complete` with zero returned usages for a
+uniquely selected unused method in both saved and overlay authority; local,
+external-JDK and whitespace selections remained `partial/0`. A real packaged
+NDJSON daemon returned the same authority-specific result and advertised the
+feature. Existing mixed Java/Kotlin `@JvmStatic` references passed Maven cold
+and warm regressions (2/2); this change does not alter that route. IDE develop
+`229678f` verifies the saved/overlay boundary in its Rust consumer and the
+X11 AppImage navigation flow for nonempty references (33/33); the empty-result
+GUI flow, Gradle mixed-JVM candidate regression and release qualification are
+still open. The pre/post BDD analyzer inventories map all three selected steps
+to exact reuse and add no glue; its whole-project baseline still reports 104
+duplicated step expressions and 200 runner ambiguities, unchanged by this
+slice. Receipt and reports are in
+`docs/requirements/evidence/java-reference-completeness-discovery-r001-receipt.json`.
+
 Linux runtime SHA-256
 `21bbba1f2c6d60ff99668326911c161a3da3018342f01c4e9a56944ead3ee716`
 passed five packaged Story examples using saved and dirty Java authority for

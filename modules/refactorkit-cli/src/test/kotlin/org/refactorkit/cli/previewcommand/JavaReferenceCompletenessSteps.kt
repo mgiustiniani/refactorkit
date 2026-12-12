@@ -65,6 +65,7 @@ class JavaReferenceCompletenessSteps {
 
     @Then("reference completeness is {string} and the bound workspace control remains exact")
     fun verify(completeness: String) {
+        assertCompletenessDiscovery()
         for (response in listOf(result, overlayResult)) {
             assertEquals("ready", response.getValue("status").jsonPrimitive.content, response.toString())
             assertEquals(completeness, response.getValue("completeness").jsonPrimitive.content)
@@ -92,6 +93,15 @@ class JavaReferenceCompletenessSteps {
         assertEquals(1, unused.getValue("references").jsonArray.size)
         assertEquals(text, Files.readString(source))
         assertFalse(Files.exists(requireNotNull(workspace).resolve(".refactorkit/transactions")))
+    }
+
+    private fun assertCompletenessDiscovery() {
+        val capabilities = session.dispatch("server.capabilities", buildJsonObject {}).jsonObject
+        val query = capabilities.getValue("methods").jsonArray.single {
+            it.jsonObject.getValue("name").jsonPrimitive.content == "intelligence.query"
+        }.jsonObject
+        val features = query.getValue("features").jsonObject
+        assertEquals(true, features.getValue("javaReferenceCompletenessRequiresSelectedSourceTarget").jsonPrimitive.boolean)
     }
 
     private fun references(id: String, line: Int, character: Int, include: Boolean, overlay: Boolean = false) = session.dispatch("intelligence.query", buildJsonObject {

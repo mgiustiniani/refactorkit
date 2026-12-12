@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "runtimeZipSha256": "13f15c2c52e4a5cfa57317aac71a8c1aae13e013ffec95c69d54b29b8302e6bd",
+  "executedFrom": "modules/refactorkit-cli/build/package/refactorkit/bin/refactorkit-daemon",
+  "transport": "JSON-RPC over stdio",
+  "feature": true,
+  "contextStatus": "available",
+  "saved": {
+    "status": "ready",
+    "complete": true,
+    "completeness": "semantic",
+    "total": 0,
+    "returned": 0
+  },
+  "overlay": {
+    "status": "ready",
+    "complete": true,
+    "completeness": "semantic",
+    "total": 0,
+    "returned": 0
+  },
+  "savedAuthority": "saved-snapshot",
+  "overlayAuthority": "immutable-editor-overlay",
+  "diskSha256After": "9e9632de9de40be7b138a1c31b6cf5cbb9b111b6e669a68062a1bd8ccbf06978",
+  "workspaceFilesAfter": [
+    "pom.xml",
+    "src/main/java/example/Example.java"
+  ]
+}

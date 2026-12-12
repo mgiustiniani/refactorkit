@@ -7950,6 +7950,7 @@ class DaemonSession(
                     "javaSavedSnapshotHover" to true,
                     "javaImmutableEditorOverlayDiagnostics" to true,
                     "javaImmutableEditorOverlayExpectedAuthority" to true,
+                    "javaReferenceCompletenessRequiresSelectedSourceTarget" to true,
                     "javaOrdinaryLocalVariableReferences" to true,
                     "javaOrdinaryLocalVariableReferencesPreservesNonemptyPartial" to true,
                     "javaUnifiedEditorRenameSelection" to true,

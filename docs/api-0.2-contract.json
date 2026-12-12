@@ -423,6 +423,7 @@
           "javaSavedSnapshotHover": true,
           "javaImmutableEditorOverlayDiagnostics": true,
           "javaImmutableEditorOverlayExpectedAuthority": true,
+          "javaReferenceCompletenessRequiresSelectedSourceTarget": true,
           "javaOrdinaryLocalVariableReferences": true,
           "javaOrdinaryLocalVariableReferencesPreservesNonemptyPartial": true,
           "javaUnifiedEditorRenameSelection": true,

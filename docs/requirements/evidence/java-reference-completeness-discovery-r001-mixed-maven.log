@@ -1,0 +1,18 @@
+
+@functional-requirement @partial @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-companion-references-include-kotlin-and-java-drafts
+Scenario Outline: Java companion references include Kotlin and Java drafts                      [90m# features/kotlin-jvm-draft-assist.feature:898[0m
+  [32mGiven [0m[32ma Kotlin draft assistance fixture on evaluated [0m[32m[1m"Maven"[0m                                  [90m# void org.refactorkit.cli.previewcommand.KotlinDraftAssistSteps.fixture(java.lang.String)[0m
+  [32mWhen [0m[32mthe daemon qualifies saved Kotlin TEST reads with [0m[32m[1m"java-kotlin-mixed-refs-cold"[0m[32m evidence[0m [90m# void org.refactorkit.cli.previewcommand.KotlinDraftAssistSteps.savedKotlinTestReads(java.lang.String)[0m
+  [32mThen [0m[32mthe extended assistance uses exact compiler evidence and preserves the workspace[0m         [90m# void org.refactorkit.cli.previewcommand.KotlinDraftAssistSteps.verifyExtension()[0m
+
+@functional-requirement @partial @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#java-companion-references-include-kotlin-and-java-drafts
+Scenario Outline: Java companion references include Kotlin and Java drafts                      [90m# features/kotlin-jvm-draft-assist.feature:899[0m
+  [32mGiven [0m[32ma Kotlin draft assistance fixture on evaluated [0m[32m[1m"Maven"[0m                                  [90m# void org.refactorkit.cli.previewcommand.KotlinDraftAssistSteps.fixture(java.lang.String)[0m
+  [32mWhen [0m[32mthe daemon qualifies saved Kotlin TEST reads with [0m[32m[1m"java-kotlin-mixed-refs-warm"[0m[32m evidence[0m [90m# void org.refactorkit.cli.previewcommand.KotlinDraftAssistSteps.savedKotlinTestReads(java.lang.String)[0m
+  [32mThen [0m[32mthe extended assistance uses exact compiler evidence and preserves the workspace[0m         [90m# void org.refactorkit.cli.previewcommand.KotlinDraftAssistSteps.verifyExtension()[0m
+
+2 Scenarios ([32m2 passed[0m)
+6 Steps ([32m6 passed[0m)
+2m27.690s
+
+

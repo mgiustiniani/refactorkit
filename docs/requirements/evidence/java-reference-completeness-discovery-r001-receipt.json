@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "evidenceKind": "local-requirement-story-acceptance",
+  "requirement": "REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001",
+  "scenarioId": "REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#java-references-do-not-claim-completeness-without-a-source-target",
+  "featurePath": "features/snapshot-symbol-queries.feature",
+  "featureSha256": "a7d754568450b0faa5acab2f46dfad89080de3f277e3560b0881e13a9001da70",
+  "analyzer": {
+    "source": "/home/paperboy/workspace/projects/multi-agent/pi-java-multiagent/validators/analyze-bdd-project.py",
+    "sourceSha256": "35c848b9be5561453ee5eabff0cb9e031e3a330fd39fe1927381169480e1fccb"
+  },
+  "preEditInventorySha256": "f2218093c69ab32f7f3d7321df963742b704e1a4e279c3b2a8732e7f68d4a467",
+  "postEditInventorySha256": "a23bd2e6297840b0a27f794e17dd44b0ad055a1305f400479ff62104f91801c2",
+  "preEditSelectedScenarioCounts": {
+    "ambiguous": 0,
+    "exactReuse": 3,
+    "newRequired": 0,
+    "sharedReuseCandidates": 0
+  },
+  "postEditSelectedScenarioCounts": {
+    "ambiguous": 0,
+    "exactReuse": 3,
+    "newRequired": 0,
+    "sharedReuseCandidates": 0
+  },
+  "preEditProjectSummary": {
+    "duplicateOccurrenceCount": 318,
+    "duplicatedExpressionCount": 104,
+    "glueRootCount": 45,
+    "javaStepDefinitionCount": 0,
+    "kotlinStepDefinitionCount": 3107,
+    "runnerAmbiguityCount": 200,
+    "runnerCount": 58,
+    "stepDefinitionCount": 3107,
+    "uniqueExpressionCount": 2893
+  },
+  "postEditProjectSummary": {
+    "duplicateOccurrenceCount": 318,
+    "duplicatedExpressionCount": 104,
+    "glueRootCount": 45,
+    "javaStepDefinitionCount": 0,
+    "kotlinStepDefinitionCount": 3107,
+    "runnerAmbiguityCount": 200,
+    "runnerCount": 58,
+    "stepDefinitionCount": 3107,
+    "uniqueExpressionCount": 2893
+  },
+  "analyzerGate": {
+    "failOnAmbiguityExitCode": 3,
+    "reason": "The pre-existing whole-project glue inventory reports duplicated expressions and runner ambiguities; this selected scenario itself is exact reuse in all three steps. No duplicate expression or runner was added by this change."
+  },
+  "cucumberJsonSha256": "c233ed398f53121e1af78f08e253080491d25d4cc2dcb5bd29261feb554be39e",
+  "junitXmlSha256": "0dae59b5d495bcbefc0141b2c502954d6d3ee753c443401aa25df045ed014715",
+  "testResult": {
+    "status": "passed",
+    "expandedCaseCount": 5,
+    "junitTests": 5,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "mixedJvmRegression": {
+    "status": "passed",
+    "build": "Maven",
+    "cases": [
+      "cold",
+      "warm"
+    ],
+    "caseCount": 2,
+    "cucumberJsonSha256": "46ec1261ef1cc70b2eb1584da2e02ae0f3c063a9c4650d94c858cd089549014a",
+    "logSha256": "8aa8c1d4b7ec4d5350fbaac6c5f96218a45f9f8b0cd7b7405a61595fcae4c41c"
+  },
+  "packagedDaemon": {
+    "status": "passed",
+    "report": "java-reference-completeness-discovery-r001-packaged-stdio.json",
+    "reportSha256": "109009a759ff092c2c2974aae87df16043140b75fce5c46dcd161331f4037021",
+    "runtimeZipSha256": "13f15c2c52e4a5cfa57317aac71a8c1aae13e013ffec95c69d54b29b8302e6bd",
+    "runtimeEntriesComparedWithStage": 200,
+    "runtimeContentMismatches": 0
+  },
+  "execution": {
+    "gradle": "9.6.1",
+    "jdk": "21",
+    "offline": true,
+    "focusedStory": "JavaPreviewCommandSurfaceCucumberTest",
+    "activeScenarioCount": 1
+  },
+  "sourceSha256": {
+    "modules/refactorkit-daemon/src/main/kotlin/org/refactorkit/daemon/DaemonSession.kt": "8513226ade157d84c7844f0229bc53e74cde51d64c479e3db4609a58f911827c",
+    "modules/refactorkit-cli/src/test/kotlin/org/refactorkit/cli/previewcommand/JavaReferenceCompletenessSteps.kt": "d429cc7f23e7eadd7c198ef3f413a97854e8b5343fed1c13397be2fa0bd38d52",
+    "docs/api-0.2-contract.json": "c301d621f9cc6e02a3b677b8373af383b933eadda758bf34839907453a26c75f",
+    "docs/integration-contracts.md": "845380d25a13a3479a02ab1fd00dd91a4b1243d40feb6bb5afed561603ed65ef",
+    "docs/arc42/08-crosscutting-concepts.adoc": "dd87a0d8cf80d360998ece848c7aaec146036a70dd46ff4efef38f7fa0a94ecd"
+  },
+  "limitations": [
+    "IDE Rust boundary verification passed on runtime candidate; X11 navigation with nonempty references passed 33/33, but AppImage GUI coverage of the empty verified result remains pending.",
+    "Mixed-JVM route regression was run on Maven cold/warm; no Gradle mixed-JVM candidate regression was run in this slice.",
+    "The first direct mixed test invocation used an expired Kotlin compiler path and failed setup; rerun with the reconstructed hash-verified toolchain passed.",
+    "Attempted full runtime ZIP extraction exceeded available /tmp space; 200/200 ZIP entries matched the built package staging tree and the staged daemon was exercised over JSON-RPC.",
+    "Whole-project BDD duplicate-expression and runner-ambiguity debt predates this slice and keeps the global --fail-on-ambiguity gate nonzero."
+  ]
+}
