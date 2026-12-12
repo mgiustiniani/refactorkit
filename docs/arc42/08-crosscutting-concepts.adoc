@@ -1152,6 +1152,14 @@ Receipt and replay evidence are under
 and `mcp-context-registry-r002/`. Native GUI is N/A for this unchanged MCP wire;
 broader consumers and languages remain unqualified by this slice.
 
+On source commit `9aafffa60105a107054b7897786b37872fb29312`, the local
+`ci-c-search` partition passed all 158 selected compiler-backed C search and
+navigation cases with Clang 22.1.8 and GraalVM 21.0.11; 1,400 unrelated cases
+were excluded by the filter. Execution took 56m24s. The Cucumber, JUnit and
+toolchain evidence is retained in `integration/c17-local-search-r001/`. This
+is not a run on later cleanup commits, the full C release matrix or a completed
+public CI run; the latter was still queued at the last observation.
+
 On Linux x86-64, AMD Ryzen AI MAX+ 395 and GraalVM 21.0.11, alternating stdio
 replays of `symbol://` over two Java files used ten warmups and 40 measured
 requests per process. Baseline median/p95 were 0.415/0.572 and 0.398/0.567 ms;
@@ -3262,7 +3270,9 @@ Gradle cases against the extracted package, including preview, apply and
 rollback. The Story fixture's teardown was changed to the same no-follow
 cleanup for this replay; this does not qualify every existing test fixture.
 The first attempt selected unrelated scenarios and was interrupted; its log is
-retained separately. These checks do
+retained separately. The repository C17 prefix golden also passed with real
+Clang 22.1.8 on that package, including apply, rollback and fixture preservation;
+this single case does not qualify the C release. These checks do
 not establish that an IDE request can place a link in scratch, or prove safety
 against concurrent path replacement, mount manipulation, other operating
 systems, failed deletion, or arbitrary externally controlled directory trees.
