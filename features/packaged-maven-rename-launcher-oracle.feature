@@ -7,3 +7,4 @@ Feature: Select packaged Maven module rename launcher identities by release
     Given the published 0.7 Maven rename launcher identities remain frozen
     When the Maven rename qualification selects launcher identities for version "0.8.0"
     Then it expects the independently recorded 0.8 launchers and refuses an unknown version
+    And the default CLI regression selects this launcher oracle scenario

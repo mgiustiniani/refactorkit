@@ -3,6 +3,7 @@ package org.refactorkit.cli.previewcommand
 import io.cucumber.java.en.Given
 import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
+import io.cucumber.tagexpressions.TagExpressionParser
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -12,6 +13,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class PackagedLauncherOracleSteps {
     private lateinit var historical: Map<String, LauncherOracle>
@@ -59,5 +61,15 @@ class PackagedLauncherOracleSteps {
         assertEquals(setOf("0755"), selected.values.map { it.posixMode }.toSet())
         assertFailsWith<IllegalArgumentException> { QualifiedLauncherOracles.select("0.9.0", historical) }
         assertFailsWith<IllegalArgumentException> { QualifiedLauncherOracles.select("0.8.0-SNAPSHOT", historical) }
+    }
+
+    @Then("the default CLI regression selects this launcher oracle scenario")
+    fun selectedByDefault() {
+        val root = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
+            .first { Files.isRegularFile(it.resolve("settings.gradle.kts")) }
+        val filter = Files.readString(root.resolve("modules/refactorkit-cli/src/test/resources/cucumber-filter-tags.txt"))
+        val tags = listOf("@REQ-C17-PACKAGED-LAUNCHER-ORACLE-001",
+            "@REQ-C17-PACKAGED-LAUNCHER-ORACLE-001#select-versioned-packaged-launcher-identities")
+        assertTrue(TagExpressionParser.parse(filter.trim()).evaluate(tags), "Default regression excludes the launcher oracle")
     }
 }

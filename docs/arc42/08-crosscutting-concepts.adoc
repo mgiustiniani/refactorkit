@@ -1341,6 +1341,11 @@ The version-selection Story is separately identified as
 the frozen Maven rename requirement remains the single source for its three
 packaged operation examples. The retagged Story reused all three existing steps
 without ambiguous glue and passed again with the project's declared dependencies.
+It also verifies that the standard CLI regression filter admits its exact
+scenario: that check was RED before the filter was updated and GREEN when run
+without an explicit tag override. The existing CI partition Story remained
+GREEN. The hash-bound receipt and reports are in the adjacent
+`c17-launcher-oracle-evidence/default-admission/` directory.
 
 A subsequent local replay on clean commit
 `f11bd6c155abafc0f5c03e38502c95f17f3f2c70` passed the same three packaged
