@@ -1281,6 +1281,20 @@ was corrected to use the actual composition. Receipts and reports are under
 `.refactorkit/runs/strategic-realignment/integration/c17-ci-audit-c35/`.
 That test-only correction is not a CI or release pass.
 
+A later clean-source local replay on commit
+`547adc5fad526a7ad2aac1ced90eed547314f315` used the official Linux Temurin
+21.0.11+10 JDK, whose downloaded archive SHA-256 is
+`4b2220e232a97997b436ca6ab15cbf70171ecff52958a46159dfa5a8c44ca4de`.
+All 208 tests in the 14 required classes passed without skips, the complete
+packaged Kotlin smoke passed, and the K1/K2 native finalizer produced a
+`PASSED` Linux receipt with SHA-256
+`4d9b2d01f356b3707e58b4d4c56f1cab13e7723d347de3e3190746d3c71cdd03`.
+The focused reports were copied into an isolated report root to exclude unrelated
+workspace reports. Evidence and the verified toolchain are under
+`.refactorkit/runs/strategic-realignment/integration/c17-temurin-jdk/`.
+This verifies that local revision and host only; GitHub CI, other hosts and
+the overall release remain open.
+
 `REQ-KOTLIN-JVM-JAVA-SIGNATURE-COMPAT-001` restores the previously qualified
 symbol-based shared JVM add-parameter path when Kotlin dispatch selects an
 explicit Java target and `includeKotlinCallers`. The newer Kotlin cursor guard
