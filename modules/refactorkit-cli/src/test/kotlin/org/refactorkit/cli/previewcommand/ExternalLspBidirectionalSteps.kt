@@ -856,6 +856,57 @@ class ExternalLspBidirectionalSteps {
         assertTrue(Files.exists(started), "provider did not stop reading")
     }
 
+    @When("the {string} overlay is {string} while document synchronization is blocked")
+    fun blockedOverlaySynchronization(kind: String, action: String) {
+        val provider = requireNotNull(adapter)
+        blockProviderInput(provider)
+        val path = Path.of("sample.ts")
+        val overlay = ImmutableEditorOverlay.create(snapshot, listOf(
+            ImmutableEditorOverlayDocument(path, 8, "// " + "x".repeat(500_000)),
+        ), "typescript")
+        val cancelled = AtomicBoolean(false)
+        val token = SemanticCancellationToken(cancelled::get)
+        val pool = Executors.newSingleThreadExecutor { task -> Thread(task, "blocked-overlay-sync-test").apply { isDaemon = true } }
+        stalledPool = pool
+        val pending = pool.submit<Any> {
+            when (kind) {
+                "hover" -> provider.buildOverlayHover(snapshot, overlay, path, SourcePosition(0, 3), token, 1_400)
+                "completion" -> provider.buildOverlayCompletion(snapshot, overlay, path, SourcePosition(0, 3), CompletionTrigger.INVOKED, null, 10, token, 10_000)
+                "signature help" -> provider.buildOverlaySignatureHelp(snapshot, overlay, path, SourcePosition(0, 3), null, false, token, 1_400)
+                "document symbols" -> provider.buildOverlayDocumentSymbolProjection(snapshot, overlay, path, 10, token, 10_000)
+                else -> error("unknown query: $kind")
+            }
+        }
+        val started = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(900)
+        while (!lspWriterInFrame() && !pending.isDone && System.nanoTime() < started) Thread.sleep(5)
+        assertTrue(lspWriterInFrame(), "overlay document frame was not in flight")
+        if (action == "cancelled") cancelled.set(true)
+        try {
+            budgetQuery = java.util.concurrent.CompletableFuture.completedFuture(pending.get(4, TimeUnit.SECONDS))
+            blockedWriteReturned = true
+        } catch (_: TimeoutException) {
+            Files.writeString(requireNotNull(releaseMarker), "release")
+            try { pending.get(10, TimeUnit.SECONDS) } catch (_: Exception) {
+                ProcessHandle.of(requireNotNull(providerPid)).ifPresent { it.destroyForcibly() }
+            }
+        }
+    }
+
+    @Then("the overlay promptly refuses with {string} and retires the provider")
+    fun verifyBlockedOverlaySynchronization(refusal: String) {
+        assertTrue(blockedWriteReturned, "overlay synchronization ignored the query budget or cancellation")
+        val failure = when (val result = requireNotNull(budgetQuery).get()) {
+            is ExternalHoverProjection.Unavailable -> result.failure
+            is ExternalCompletionProjection.Unavailable -> result.failure
+            is ExternalSignatureHelpProjection.Unavailable -> result.failure
+            is ExternalSymbolProjection.Unavailable -> result.failure
+            else -> error("expected a refused query, got $result")
+        }
+        assertEquals(refusal, failure.code)
+        assertTrue(!requireNotNull(adapter).isRunning)
+        assertTrue(!ProcessHandle.of(requireNotNull(providerPid)).map(ProcessHandle::isAlive).orElse(false))
+    }
+
     @When("the server stops reading during a large document {string}")
     fun blockedDocumentWrite(operation: String) {
         val provider = requireNotNull(adapter)
@@ -917,6 +968,10 @@ class ExternalLspBidirectionalSteps {
 
     private fun lspWriterAlive(): Boolean = Thread.getAllStackTraces().keys.any {
         it.isAlive && it.name == "refactorkit-lsp-write-typescript"
+    }
+
+    private fun lspWriterInFrame(): Boolean = Thread.getAllStackTraces().any { (thread, trace) ->
+        thread.isAlive && thread.name == "refactorkit-lsp-write-typescript" && trace.any { it.methodName == "writeFrame" }
     }
 
     @And("the external session preserves saved source bytes")

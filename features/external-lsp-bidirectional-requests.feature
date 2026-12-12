@@ -368,3 +368,18 @@ Feature: External LSP client distinguishes server requests from responses
       | operation |
       | open      |
       | change    |
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#overlay-synchronization-observes-query-budget-and-cancellation
+  Scenario Outline: Overlay synchronization observes query budget and cancellation
+    Given a source-only external language server session with a saved document
+    When the "<query>" overlay is "<action>" while document synchronization is blocked
+    Then the overlay promptly refuses with "<refusal>" and retires the provider
+    And the external session can restart after the interrupted write
+    And the external session preserves saved source bytes
+
+    Examples:
+      | query            | action    | refusal                   |
+      | hover            | timed out | semantic.requestTimeout   |
+      | completion       | cancelled | semantic.requestCancelled |
+      | signature help   | timed out | semantic.requestTimeout   |
+      | document symbols | cancelled | semantic.requestCancelled |

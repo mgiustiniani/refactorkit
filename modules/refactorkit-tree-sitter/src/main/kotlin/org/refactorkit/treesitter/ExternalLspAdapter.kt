@@ -535,14 +535,8 @@ class ExternalLspAdapter(
         var result: ExternalSymbolProjection? = null
         try {
             for (document in overlay.documents) {
-                if (remainingOverlayMillis(deadline) == null) {
-                    result = ExternalSymbolProjection.Unavailable(requireNotNull(lastFailure))
-                    break
-                }
                 val path = document.path.normalize()
-                closeDocument(path)
-                val source = provider.getValue(path)
-                if (!openDocument(source, document.version)) {
+                if (!synchronizeOverlayDocument(provider.getValue(path), document.version, deadline, cancellation)) {
                     result = ExternalSymbolProjection.Unavailable(lastFailure ?: ExternalSemanticFailure(
                         "semantic.overlaySynchronizationFailed", "Editor overlay document synchronization failed",
                     ))
@@ -562,12 +556,7 @@ class ExternalLspAdapter(
                 }
             }
         } finally {
-            var restored = true
-            changed.forEach { path ->
-                closeDocument(path)
-                restored = openDocument(saved.getValue(path), 1) && restored
-            }
-            if (!restored) {
+            if (!restoreOverlayDocuments(changed, saved, deadline, cancellation)) {
                 failOverlayRestore("Saved document state could not be restored after overlay query")
                 result = ExternalSymbolProjection.Unavailable(requireNotNull(lastFailure))
             }
@@ -611,13 +600,8 @@ class ExternalLspAdapter(
         var result: ExternalCompletionProjection? = null
         try {
             for (document in overlay.documents) {
-                if (remainingOverlayMillis(deadline) == null) {
-                    result = ExternalCompletionProjection.Unavailable(requireNotNull(lastFailure))
-                    break
-                }
                 val path = document.path.normalize()
-                closeDocument(path)
-                if (!openDocument(provider.getValue(path), document.version)) {
+                if (!synchronizeOverlayDocument(provider.getValue(path), document.version, deadline, cancellation)) {
                     result = ExternalCompletionProjection.Unavailable(lastFailure ?: ExternalSemanticFailure(
                         "semantic.overlaySynchronizationFailed", "Editor overlay document synchronization failed",
                     ))
@@ -654,12 +638,7 @@ class ExternalLspAdapter(
                 }
             }
         } finally {
-            var restored = true
-            changed.forEach { path ->
-                closeDocument(path)
-                restored = openDocument(saved.getValue(path), 1) && restored
-            }
-            if (!restored) {
+            if (!restoreOverlayDocuments(changed, saved, deadline, cancellation)) {
                 failOverlayRestore("Saved document state could not be restored after completion query")
                 result = ExternalCompletionProjection.Unavailable(requireNotNull(lastFailure))
             }
@@ -700,13 +679,8 @@ class ExternalLspAdapter(
         var result: ExternalSignatureHelpProjection? = null
         try {
             for (document in overlay.documents) {
-                if (remainingOverlayMillis(deadline) == null) {
-                    result = ExternalSignatureHelpProjection.Unavailable(requireNotNull(lastFailure))
-                    break
-                }
                 val path = document.path.normalize()
-                closeDocument(path)
-                if (!openDocument(provider.getValue(path), document.version)) {
+                if (!synchronizeOverlayDocument(provider.getValue(path), document.version, deadline, cancellation)) {
                     result = ExternalSignatureHelpProjection.Unavailable(lastFailure ?: ExternalSemanticFailure(
                         "semantic.overlaySynchronizationFailed", "Editor overlay document synchronization failed",
                     ))
@@ -742,12 +716,7 @@ class ExternalLspAdapter(
                 }
             }
         } finally {
-            var restored = true
-            changed.forEach { path ->
-                closeDocument(path)
-                restored = openDocument(saved.getValue(path), 1) && restored
-            }
-            if (!restored) {
+            if (!restoreOverlayDocuments(changed, saved, deadline, cancellation)) {
                 failOverlayRestore("Saved document state could not be restored after signature-help query")
                 result = ExternalSignatureHelpProjection.Unavailable(requireNotNull(lastFailure))
             }
@@ -786,13 +755,8 @@ class ExternalLspAdapter(
         var result: ExternalHoverProjection? = null
         try {
             for (document in overlay.documents) {
-                if (remainingOverlayMillis(deadline) == null) {
-                    result = ExternalHoverProjection.Unavailable(requireNotNull(lastFailure))
-                    break
-                }
                 val path = document.path.normalize()
-                closeDocument(path)
-                if (!openDocument(provider.getValue(path), document.version)) {
+                if (!synchronizeOverlayDocument(provider.getValue(path), document.version, deadline, cancellation)) {
                     result = ExternalHoverProjection.Unavailable(lastFailure ?: ExternalSemanticFailure(
                         "semantic.overlaySynchronizationFailed", "Editor overlay document synchronization failed",
                     ))
@@ -818,12 +782,7 @@ class ExternalLspAdapter(
                 }
             }
         } finally {
-            var restored = true
-            changed.forEach { path ->
-                closeDocument(path)
-                restored = openDocument(saved.getValue(path), 1) && restored
-            }
-            if (!restored) {
+            if (!restoreOverlayDocuments(changed, saved, deadline, cancellation)) {
                 failOverlayRestore("Saved document state could not be restored after hover query")
                 result = ExternalHoverProjection.Unavailable(requireNotNull(lastFailure))
             }
@@ -833,9 +792,28 @@ class ExternalLspAdapter(
         )
     }
 
+    private fun synchronizeOverlayDocument(
+        file: SourceFile, version: Long, deadline: Long, cancellation: SemanticCancellationToken,
+    ): Boolean {
+        if (!isRunning) return false
+        sessionAdmissionFailure(cancellation)?.let { lastFailure = it; return false }
+        if (remainingOverlayMillis(deadline) == null) return false
+        val path = file.path.normalize()
+        if (path in openDocuments && !closeDocumentLocked(path, deadline, cancellation)) return false
+        return openDocumentLocked(file, version, deadline, cancellation)
+    }
+
+    private fun restoreOverlayDocuments(
+        changed: List<Path>, saved: Map<Path, SourceFile>, deadline: Long, cancellation: SemanticCancellationToken,
+    ): Boolean {
+        val cleanupCancellation = if (isRunning && lastFailure?.code == "semantic.requestCancelled")
+            SemanticCancellationToken.NONE else cancellation
+        return changed.all { path -> synchronizeOverlayDocument(saved.getValue(path), 1, deadline, cleanupCancellation) }
+    }
+
     private fun failOverlayRestore(message: String) {
         val terminal = lastFailure?.takeIf {
-            it.code == "semantic.sessionClosed" || (!isRunning && it.code == "semantic.requestTimeout")
+            it.code in setOf("semantic.sessionClosed", "semantic.requestTimeout", "semantic.requestCancelled")
         }
         failAndStop(terminal?.code ?: "semantic.overlayRestoreFailed", terminal?.message ?: message)
     }
@@ -1194,38 +1172,62 @@ class ExternalLspAdapter(
         sessionProvenance?.advertisedCapabilities?.get(name) == true
 
     fun openDocument(file: SourceFile, version: Long = 1): Boolean = sessionQueue.withLock {
+        openDocumentLocked(file, version)
+    }
+
+    private fun openDocumentLocked(
+        file: SourceFile, version: Long, deadline: Long? = null,
+        cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
+    ): Boolean {
         if (!isRunning || version < 0 || openDocuments.size >= MAX_OPEN_DOCUMENTS && file.path.normalize() !in openDocuments) return false
         if (file.content.toByteArray(Charsets.UTF_8).size > MAX_DOCUMENT_BYTES) return false
         val path = file.path.normalize()
-        if (path in openDocuments) return changeDocument(file, version)
+        if (path in openDocuments) return changeDocumentLocked(file, version, deadline, cancellation)
         val semantic = semanticPath(path) ?: return false
-        if (!writeDocumentNotification("textDocument/didOpen", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))},"languageId":${LspJson.quote(file.languageId)},"version":$version,"text":${LspJson.quote(file.content)}}}""")) return false
+        if (!writeDocumentNotification("textDocument/didOpen", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))},"languageId":${LspJson.quote(file.languageId)},"version":$version,"text":${LspJson.quote(file.content)}}}""", deadline, cancellation)) return false
         openDocuments[path] = OpenDocumentState(version, sha256(file.content))
         return true
     }
 
     fun changeDocument(file: SourceFile, version: Long): Boolean = sessionQueue.withLock {
-        val current = openDocuments[file.path.normalize()] ?: return false
-        if (current.contentSha256 == sha256(file.content)) return false
-        return forceChangeDocument(file, version)
+        changeDocumentLocked(file, version)
     }
 
-    private fun forceChangeDocument(file: SourceFile, version: Long): Boolean {
+    private fun changeDocumentLocked(
+        file: SourceFile, version: Long, deadline: Long? = null,
+        cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
+    ): Boolean {
+        val current = openDocuments[file.path.normalize()] ?: return false
+        if (current.contentSha256 == sha256(file.content)) return false
+        return forceChangeDocument(file, version, deadline, cancellation)
+    }
+
+    private fun forceChangeDocument(
+        file: SourceFile, version: Long, deadline: Long? = null,
+        cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
+    ): Boolean {
         if (!isRunning || file.content.toByteArray(Charsets.UTF_8).size > MAX_DOCUMENT_BYTES) return false
         val path = file.path.normalize()
         val current = openDocuments[path] ?: return false
         if (version <= current.version) return false
         val semantic = semanticPath(path) ?: return false
-        if (!writeDocumentNotification("textDocument/didChange", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))},"version":$version},"contentChanges":[{"text":${LspJson.quote(file.content)}}]}""")) return false
+        if (!writeDocumentNotification("textDocument/didChange", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))},"version":$version},"contentChanges":[{"text":${LspJson.quote(file.content)}}]}""", deadline, cancellation)) return false
         openDocuments[path] = OpenDocumentState(version, sha256(file.content))
         return true
     }
 
     fun closeDocument(path: Path): Boolean = sessionQueue.withLock {
+        closeDocumentLocked(path)
+    }
+
+    private fun closeDocumentLocked(
+        path: Path, deadline: Long? = null,
+        cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
+    ): Boolean {
         val normalized = path.normalize()
         if (normalized !in openDocuments) return false
         val semantic = semanticPath(normalized) ?: return false
-        if (!writeDocumentNotification("textDocument/didClose", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))}}}""")) return false
+        if (!writeDocumentNotification("textDocument/didClose", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))}}}""", deadline, cancellation)) return false
         openDocuments.remove(normalized)
         return true
     }
@@ -1537,7 +1539,17 @@ class ExternalLspAdapter(
         append('}')
     }
 
-    private fun writeDocumentNotification(method: String, paramsJson: String): Boolean {
+    private fun writeDocumentNotification(
+        method: String, paramsJson: String, deadline: Long? = null,
+        cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
+    ): Boolean {
+        sessionAdmissionFailure(cancellation)?.let { lastFailure = it; return false }
+        val now = System.nanoTime()
+        val writeDeadline = minOf(deadline ?: Long.MAX_VALUE, now + TimeUnit.MILLISECONDS.toNanos(requestTimeoutMillis))
+        if (writeDeadline <= now) {
+            lastFailure = ExternalSemanticFailure("semantic.requestTimeout", "LSP overlay analysis budget expired")
+            return false
+        }
         val bytes = notificationBody(method, paramsJson).toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_FRAME_BYTES) {
             failAndStop("semantic.frameTooLarge", "outbound LSP frame exceeds $MAX_FRAME_BYTES bytes")
@@ -1545,8 +1557,8 @@ class ExternalLspAdapter(
         }
         val output = writer ?: return false
         val write = writeExecutor?.submit { writeFrame(output, bytes) } ?: return false
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(requestTimeoutMillis)
-        val failure = ExternalLspWriteDeadline.await(write, deadline, method, requestTimeoutMillis, SemanticCancellationToken.NONE) {
+        val budgetMillis = TimeUnit.NANOSECONDS.toMillis(writeDeadline - now).coerceAtLeast(1)
+        val failure = ExternalLspWriteDeadline.await(write, writeDeadline, method, budgetMillis, cancellation) {
             pendingStops.get() > 0 && !shutdownInProgress
         }
         if (failure != null) {
