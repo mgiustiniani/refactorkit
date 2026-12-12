@@ -1254,8 +1254,10 @@ remains unqualified because a subsequent draft F12 refused the saved-base
 check. The IDE agent subsequently limited concurrent saved-base reads and
 reported a controlled saturation RED/GREEN plus X11 `run-jUW4gP` with the
 previous daemon and KWin `run-UZW7Mt` with R003, each 33/33. Those later runs
-support a plausible cause, but the failed historical reads were not traced;
-native Kotlin regression of the shared helper remains open. Receipts,
+support a plausible cause, but the failed historical reads were not traced.
+The IDE agent additionally reports X11 `run-K7V1FI`, 20/20 steps on real
+Maven/Gradle Kotlin mixed-draft diagnostics with a Java companion, published
+in IDE `ef207d0`; this does not qualify every Kotlin workflow. Receipts,
 replay frames and timing samples are under
 `.refactorkit/runs/strategic-realignment/integration/java-local-references-evidence/`;
 the mixed-guard qualification is under the adjacent
@@ -1306,6 +1308,18 @@ host manifest SHA-256 is
 the log, manifests and JUnit report are in the same evidence directory. This
 separate clean-source replay does not qualify subsequent documentation changes
 or the other native hosts and does not close CI or release acceptance.
+
+The older CI run's K1/K2 job also failed, but its public annotation contains
+only an exit code and its test-report download requires authentication. A local
+replay of the 14 specified test classes passed 208 tests with no skips on
+GraalVM 21.0.11, using the project's declared Gradle dependencies. The first
+offline attempt had substituted Kotlin Reflect 2.0.21 for the 1.6.10 compiler
+fixture; a second offline attempt lacked cached Reflect 1.9.23. Both failed
+environment preparations are retained separately. The successful replay used
+ordinary Gradle dependency resolution without either substitution, so it is
+local regression evidence, not proof of the cause or outcome of the GitHub job
+on Temurin. Logs and all 14 XML reports are retained under
+`.refactorkit/runs/strategic-realignment/integration/c17-ci-audit-c35/`.
 
 The older CI run also failed the native K5 finalizer contract. Locally, the
 0.8 requirement digest still named the earlier bytes `ad1effbc…`, although
