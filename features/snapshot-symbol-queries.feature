@@ -33,6 +33,21 @@ Feature: Saved snapshot symbol queries preserve language authority
       | missing import    |
       | ambiguous imports |
 
+  @partial @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#strict-compiler-cursor-selection-rejects-recovered-or-ambiguous-bindings
+  Scenario Outline: Strict compiler cursor selection rejects recovered or ambiguous bindings
+    Given real JDT cursor evidence with the controlled "<case>" condition
+    When the registry selects the strict compiler cursor provider
+    Then strict selection admits only clean unique evidence and preserves the legacy query
+
+    Examples:
+      | case                  |
+      | clean reference       |
+      | recovered declaration |
+      | recovered target      |
+      | recovered reference   |
+      | duplicate target      |
+      | duplicate cursor      |
+
   @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
   Scenario: Registry admits reads only when the adapter advertises the operation
     Given a registered Java adapter with independently declared read capabilities

@@ -1127,6 +1127,35 @@ performance change. Receipt, RED/GREEN reports, frames and timings are under
 `.refactorkit/runs/strategic-realignment/integration/lsp-java-binding-evidence/`.
 The IDE uses its separate managed F2 path; no IDE GUI qualification is claimed.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#strict-compiler-cursor-selection-rejects-recovered-or-ambiguous-bindings`
+strengthens that compiler-position interface: it refuses recovered declarations,
+references and targets, missing compiler evidence, and conflicting cursor or
+target bindings. Identical reference evidence is coalesced. JDT can emit a type
+and its constructor for the same token; that pair is accepted only when their
+exact range, source owner and unrecovered binding evidence establish the same
+constructor relationship. The generic legacy Java position query is unchanged.
+Analysis errors still cause conservative refusal, and this selection does not
+qualify reference completeness or change client-managed mutation authority.
+
+Linux runtime SHA-256
+`5c3b272161d9943e63bfaf6f7e43c82f3b8e246a1def27131160332a5c2d721d`
+passed six packaged Story examples using real JDT analysis with controlled
+recovered and conflicting evidence injected into the analysis cache. These
+injections do not establish that JDT naturally emitted those combinations.
+The extracted runtime preserved real type, constructor, method and field
+navigation relative to the preceding runtime. Offline Maven 3.9.16 and Gradle
+9.6.1 replays on JDK 21 preserved source and compiled output, refused unresolved
+and ambiguous cursors and produced a bound Java rename preview. TypeScript,
+JavaScript and C routing were replayed on the same package. Receipt, reports,
+packaged frames and runtime identity are recorded under
+`.refactorkit/runs/strategic-realignment/integration/strict-cursor-evidence/`.
+The existing dirty-buffer navigation Story and all 23 LSP session tests also
+passed. In a three-file Linux x86-64 fixture on Ryzen AI MAX+ 395 and GraalVM
+21.0.11, two warm medians for TypeScript change followed by Java definition
+were 6.905 and 6.558 ms before, and 6.377 and 6.414 ms after. These sequential
+small-sample measurements do not establish a general performance change.
+Native IDE GUI qualification is not claimed for this provider-only correction.
+
 `REQ-JAVA-ANNOTATED-NAVIGATION-001#packaged-navigation-preserves-annotated-declarations-and-distinguishes-unresolved-analysis`
 now exercises CLI definition through the registry's optional
 `SnapshotDefinitionLookup` capability. The Java provider returns a found

@@ -925,26 +925,65 @@ class JavaLanguageAdapter(
         return position.line in lines.indices && position.character <= lines[position.line].length
     }
 
-    private fun findJdtSymbolAtLocation(project: ProjectSnapshot, location: SourceLocation): Symbol? =
-        resolveCompilerPosition(project, location)?.symbol
-
-    override fun resolveCompilerPosition(project: ProjectSnapshot, location: SourceLocation): CompilerBoundPosition? {
+    private fun findJdtSymbolAtLocation(project: ProjectSnapshot, location: SourceLocation): Symbol? {
         val analysis = jdtCache.get(project).analysis
         if (analysis.warnings.isNotEmpty()) return null
         analysis.symbols.firstOrNull { symbol ->
-            symbol.path == location.path &&
-                !symbol.bindingKey.isNullOrBlank() &&
+            symbol.path == location.path && !symbol.bindingKey.isNullOrBlank() &&
                 symbol.sourceRange.contains(location.range.start)
-        }?.let { return CompilerBoundPosition(it.toCoreSymbol(), SourceLocation(it.path, it.sourceRange)) }
-
+        }?.let { return it.toCoreSymbol() }
         val reference = analysis.references.firstOrNull { reference ->
-            reference.path == location.path &&
-                !reference.bindingKey.isNullOrBlank() &&
+            reference.path == location.path && !reference.bindingKey.isNullOrBlank() &&
                 reference.sourceRange.contains(location.range.start)
         } ?: return null
         val target = analysis.symbols.singleOrNull { it.bindingKey == reference.bindingKey } ?: return null
         if (target.bindingKey.isNullOrBlank()) return null
+        return target.toCoreSymbol()
+    }
+
+    override fun resolveCompilerPosition(project: ProjectSnapshot, location: SourceLocation): CompilerBoundPosition? {
+        val analysis = jdtCache.get(project).analysis
+        if (analysis.warnings.isNotEmpty()) return null
+        val declarations = analysis.symbols.filter { symbol ->
+            symbol.path == location.path &&
+                symbol.sourceRange.contains(location.range.start)
+        }
+        if (declarations.isNotEmpty()) {
+            val declaration = declarations.singleOrNull()?.takeIf {
+                !it.bindingKey.isNullOrBlank() && !it.recovered && it.evidence == JdtJavaSemanticEvidence.JDT_BINDING
+            } ?: return null
+            return CompilerBoundPosition(declaration.toCoreSymbol(), SourceLocation(declaration.path, declaration.sourceRange))
+        }
+
+        val references = analysis.references.filter { reference ->
+            reference.path == location.path &&
+                reference.sourceRange.contains(location.range.start)
+        }.distinctBy { Triple(it.bindingKey, it.sourceRange, it.recovered) to it.evidence }
+        if (references.any { it.bindingKey.isNullOrBlank() || it.recovered || it.evidence != JdtJavaSemanticEvidence.JDT_BINDING }) return null
+        val reference = references.singleOrNull() ?: provenConstructorReference(analysis, references) ?: return null
+        val target = analysis.symbols.singleOrNull { it.bindingKey == reference.bindingKey } ?: return null
+        if (target.bindingKey.isNullOrBlank() || target.recovered || target.evidence != JdtJavaSemanticEvidence.JDT_BINDING) return null
         return CompilerBoundPosition(target.toCoreSymbol(), SourceLocation(reference.path, reference.sourceRange))
+    }
+
+    private fun provenConstructorReference(
+        analysis: JdtJavaSemanticAnalysisResult,
+        references: List<JdtJavaSemanticReference>,
+    ): JdtJavaSemanticReference? {
+        if (references.size != 2 || references[0].sourceRange != references[1].sourceRange) return null
+        val constructor = references.singleOrNull { it.symbolKind == JdtJavaSemanticSymbolKind.CONSTRUCTOR } ?: return null
+        val type = references.singleOrNull { it.symbolKind in setOf(
+            JdtJavaSemanticSymbolKind.CLASS, JdtJavaSemanticSymbolKind.ENUM, JdtJavaSemanticSymbolKind.RECORD,
+        ) } ?: return null
+        val constructorTarget = analysis.symbols.singleOrNull { it.bindingKey == constructor.bindingKey } ?: return null
+        val typeTarget = analysis.symbols.singleOrNull { it.bindingKey == type.bindingKey } ?: return null
+        if (constructorTarget.recovered || typeTarget.recovered ||
+            constructorTarget.evidence != JdtJavaSemanticEvidence.JDT_BINDING ||
+            typeTarget.evidence != JdtJavaSemanticEvidence.JDT_BINDING ||
+            constructorTarget.kind != JdtJavaSemanticSymbolKind.CONSTRUCTOR ||
+            typeTarget.kind != type.symbolKind ||
+            constructorTarget.ownerQualifiedName != typeTarget.qualifiedName || constructorTarget.path != typeTarget.path) return null
+        return constructor
     }
 
     private fun signedJdtMemberSymbols(project: ProjectSnapshot): List<Symbol> {
