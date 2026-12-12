@@ -856,6 +856,34 @@ class ExternalLspBidirectionalSteps {
         assertTrue(Files.exists(started), "provider did not stop reading")
     }
 
+    @When("cancellation arrives while a server reply blocks the output pipe")
+    fun cancelDuringBlockedServerReply() {
+        val provider = requireNotNull(adapter)
+        val started = emptyMarker()
+        val release = emptyMarker().also { releaseMarker = it }
+        val cancelled = AtomicBoolean(false)
+        val pool = Executors.newSingleThreadExecutor { task -> Thread(task, "blocked-reply-cancel-test").apply { isDaemon = true } }
+        stalledPool = pool
+        val pending = pool.submit<ExternalLspRequestOutcome> {
+            provider.sendRequestOutcome("workspace/symbol", buildJsonObject {
+                put("query", "blocked-server-reply"); put("started", started.toString()); put("release", release.toString())
+            }.toString(), 10_000, SemanticCancellationToken(cancelled::get))
+        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+        while ((!Files.exists(started) || !lspReaderInFrame()) && !pending.isDone && System.nanoTime() < deadline) Thread.sleep(5)
+        assertTrue(Files.exists(started) && lspReaderInFrame(), "server reply was not blocked in the reader")
+        cancelled.set(true)
+        try {
+            blockedWriteOutcome = pending.get(4, TimeUnit.SECONDS)
+            blockedWriteReturned = true
+        } catch (_: TimeoutException) {
+            Files.writeString(release, "release")
+            try { pending.get(10, TimeUnit.SECONDS) } catch (_: Exception) {
+                ProcessHandle.of(requireNotNull(providerPid)).ifPresent { it.destroyForcibly() }
+            }
+        }
+    }
+
     @When("the {string} overlay is {string} while document synchronization is blocked")
     fun blockedOverlaySynchronization(kind: String, action: String) {
         val provider = requireNotNull(adapter)
@@ -972,6 +1000,10 @@ class ExternalLspBidirectionalSteps {
 
     private fun lspWriterInFrame(): Boolean = Thread.getAllStackTraces().any { (thread, trace) ->
         thread.isAlive && thread.name == "refactorkit-lsp-write-typescript" && trace.any { it.methodName == "writeFrame" }
+    }
+
+    private fun lspReaderInFrame(): Boolean = Thread.getAllStackTraces().any { (thread, trace) ->
+        thread.isAlive && thread.name == "refactorkit-lsp-read-typescript" && trace.any { it.methodName == "writeFrame" }
     }
 
     @And("the external session preserves saved source bytes")
@@ -1144,6 +1176,20 @@ object ExternalLspServerRequestFixture {
                 }
                 "workspace/symbol" -> {
                     val mode = frame.getValue("params").jsonObject.getValue("query").jsonPrimitive.content
+                    if (mode == "blocked-server-reply") {
+                        val params = frame.getValue("params").jsonObject
+                        val started = Path.of(params.getValue("started").jsonPrimitive.content)
+                        val release = Path.of(params.getValue("release").jsonPrimitive.content)
+                        send(buildJsonObject { put("jsonrpc", "2.0"); put("id", "x".repeat(500_000)); put("method", "workspace/configuration") })
+                        Files.writeString(started, "sent")
+                        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+                        while (!Files.exists(release) && System.nanoTime() < deadline) Thread.sleep(10)
+                        if (Files.exists(release)) {
+                            readFrame(input)
+                            send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", "released") })
+                        }
+                        continue
+                    }
                     if (mode == "open-count") {
                         send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", openCount) })
                         continue

@@ -2517,6 +2517,36 @@ Its 200-file inventory matched the candidate and 199 files, including all
 project JARs, were byte-identical. The generated runtime `lib/modules` differed;
 its equivalence and byte-for-byte ZIP reproducibility are not established.
 
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#cancellation-does-not-wait-for-a-blocked-server-reply`
+qualifies the cancellation notification sent by an active LSP request. Its
+frame is submitted to the existing writer and monitored for at most 250 ms or
+the remaining request budget. If the frame cannot be sent in that interval,
+the client retires the provider and reports the existing
+`semantic.requestCancelled` refusal. Successful sends retain the existing
+acknowledgement wait. Other write failures follow the existing failure handling.
+The public generic notification entry point and server-reply writes themselves
+remain synchronous; this change does not establish a hard cleanup deadline or
+bound arbitrary notification calls.
+
+A controlled provider sent a large valid server-request ID and stopped reading;
+the test observed the reader writing its reply before triggering cancellation.
+The previous Linux archive
+`31c4f6324ee9349c4c62bc9b8537c274ed30e311c6413a81f57c615654c55ee1`
+failed to return within the test bound. Archive
+`6983d28e2528dce6c4ec16a16a1e0e2c48140938d634f676e561eb08ad2c952c`
+passed from its extracted adapter JAR, including provider termination, restart
+and unchanged source bytes. Twelve lifecycle tests, the correlated server-ID,
+blocked-request and overlay-budget Stories, and a real TypeScript 5.9.3 /
+typescript-language-server 5.1.3 managed rename and rollback passed. Fourteen
+TypeScript/JavaScript overlay replies matched the prior runtime in the same
+workspace; the 200 extracted files and four capability documents were checked.
+On Linux x86-64, Ryzen AI MAX+ 395, GraalVM 21.0.11 and Node 22.23.0, two
+alternating 12-query hover runs measured first queries at 99.4/100.2 ms before
+and 100.8/100.1 ms after; subsequent queries were 77.6–84.5 ms and 77.5–81.9 ms.
+These small uncontrolled samples do not establish a general performance change.
+Receipts and logs are under `.refactorkit/runs/strategic-realignment/integration/external-lsp-cancel-reply-r001/`.
+Native GUI, other platforms and real in-flight cancellation remain unqualified.
+
 `REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#typescript-client-propagates-cancellation-to-saved-symbol-projection`
 qualifies the additive `TypeScriptSemanticAdapter.symbolProjection` overload
 with a cancellation token. It verifies the saved snapshot and toolchain

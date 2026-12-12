@@ -383,3 +383,11 @@ Feature: External LSP client distinguishes server requests from responses
       | completion       | cancelled | semantic.requestCancelled |
       | signature help   | timed out | semantic.requestTimeout   |
       | document symbols | cancelled | semantic.requestCancelled |
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#cancellation-does-not-wait-for-a-blocked-server-reply
+  Scenario: Cancellation does not wait for a blocked server reply
+    Given a source-only external language server session with a saved document
+    When cancellation arrives while a server reply blocks the output pipe
+    Then the request reports "semantic.requestCancelled" and the provider exits without publishing a response
+    And the external session can restart after the interrupted write
+    And the external session preserves saved source bytes

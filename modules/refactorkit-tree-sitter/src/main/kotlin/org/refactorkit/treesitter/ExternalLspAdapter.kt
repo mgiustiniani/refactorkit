@@ -1184,7 +1184,7 @@ class ExternalLspAdapter(
         val path = file.path.normalize()
         if (path in openDocuments) return changeDocumentLocked(file, version, deadline, cancellation)
         val semantic = semanticPath(path) ?: return false
-        if (!writeDocumentNotification("textDocument/didOpen", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))},"languageId":${LspJson.quote(file.languageId)},"version":$version,"text":${LspJson.quote(file.content)}}}""", deadline, cancellation)) return false
+        if (!writeNotificationWithin("textDocument/didOpen", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))},"languageId":${LspJson.quote(file.languageId)},"version":$version,"text":${LspJson.quote(file.content)}}}""", deadline, cancellation)) return false
         openDocuments[path] = OpenDocumentState(version, sha256(file.content))
         return true
     }
@@ -1211,7 +1211,7 @@ class ExternalLspAdapter(
         val current = openDocuments[path] ?: return false
         if (version <= current.version) return false
         val semantic = semanticPath(path) ?: return false
-        if (!writeDocumentNotification("textDocument/didChange", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))},"version":$version},"contentChanges":[{"text":${LspJson.quote(file.content)}}]}""", deadline, cancellation)) return false
+        if (!writeNotificationWithin("textDocument/didChange", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))},"version":$version},"contentChanges":[{"text":${LspJson.quote(file.content)}}]}""", deadline, cancellation)) return false
         openDocuments[path] = OpenDocumentState(version, sha256(file.content))
         return true
     }
@@ -1227,7 +1227,7 @@ class ExternalLspAdapter(
         val normalized = path.normalize()
         if (normalized !in openDocuments) return false
         val semantic = semanticPath(normalized) ?: return false
-        if (!writeDocumentNotification("textDocument/didClose", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))}}}""", deadline, cancellation)) return false
+        if (!writeNotificationWithin("textDocument/didClose", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))}}}""", deadline, cancellation)) return false
         openDocuments.remove(normalized)
         return true
     }
@@ -1415,7 +1415,14 @@ class ExternalLspAdapter(
                     return null
                 }
                 if (cancellation.isCancellationRequested() && cancellationSentAt == null) {
-                    sendNotification("$/cancelRequest", """{"id":$id}""")
+                    val cancellationDeadline = minOf(deadline, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(250))
+                    if (!writeNotificationWithin("\$/cancelRequest", """{"id":$id}""", cancellationDeadline)) {
+                        pending.cancel(true)
+                        if (lastFailure?.code == "semantic.requestTimeout") {
+                            lastFailure = ExternalSemanticFailure("semantic.requestCancelled", "LSP request '$method' was cancelled")
+                        }
+                        return null
+                    }
                     cancellationSentAt = System.nanoTime()
                 }
                 val remaining = deadline - System.nanoTime()
@@ -1539,7 +1546,7 @@ class ExternalLspAdapter(
         append('}')
     }
 
-    private fun writeDocumentNotification(
+    private fun writeNotificationWithin(
         method: String, paramsJson: String, deadline: Long? = null,
         cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
     ): Boolean {
