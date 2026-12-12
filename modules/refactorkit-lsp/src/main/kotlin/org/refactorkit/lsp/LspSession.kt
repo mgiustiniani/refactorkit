@@ -429,8 +429,8 @@ class LspSession {
         val file = snap.files.find { snap.workspace.root.resolve(it.path).toUri().toString() == fileUri }
             ?: return JsonNull
         if (file.languageId != "java") return JsonNull
-        val queries = checkNotNull(languageAdapters.positionQueries("java"))
-        val symbol = queries.resolveSymbol(snap, pointLocation(file.path, line, char)).symbol ?: return JsonNull
+        val queries = checkNotNull(languageAdapters.compilerPositionQueries("java", "definition"))
+        val symbol = queries.resolveCompilerPosition(snap, pointLocation(file.path, line, char))?.symbol ?: return JsonNull
         val absPath = snap.workspace.root.resolve(symbol.location.path).toAbsolutePath()
         return buildJsonObject {
             put("uri", absPath.toUri().toString())
@@ -487,8 +487,8 @@ class LspSession {
         val file = snap.files.find { snap.workspace.root.resolve(it.path).toUri().toString() == fileUri }
             ?: return JsonNull
         if (file.languageId != "java") return JsonArray(emptyList())
-        val queries = checkNotNull(languageAdapters.positionQueries("java", "references"))
-        val symbol = queries.resolveSymbol(snap, pointLocation(file.path, line, char)).symbol ?: return JsonNull
+        val queries = checkNotNull(languageAdapters.compilerPositionQueries("java", "references"))
+        val symbol = queries.resolveCompilerPosition(snap, pointLocation(file.path, line, char))?.symbol ?: return JsonNull
         val symbolQueries = checkNotNull(languageAdapters.scopedSymbolQueries("java", "references"))
         val refs = symbolQueries.findReferences(snap, symbol.id)
         return buildJsonArray {
@@ -513,13 +513,14 @@ class LspSession {
         val file = snap.files.find { snap.workspace.root.resolve(it.path).toUri().toString() == fileUri }
             ?: return JsonNull
         if (file.languageId != "java") return JsonNull
-        val symbol = adapter.resolveSymbol(snap, pointLocation(file.path, line, char)).symbol ?: return JsonNull
+        val queries = checkNotNull(languageAdapters.compilerPositionQueries("java", "definition"))
+        val selected = queries.resolveCompilerPosition(snap, pointLocation(file.path, line, char)) ?: return JsonNull
         return buildJsonObject {
             put("range", rangeJson(
-                symbol.location.range.start.line, symbol.location.range.start.character,
-                symbol.location.range.end.line, symbol.location.range.end.character,
+                selected.selected.range.start.line, selected.selected.range.start.character,
+                selected.selected.range.end.line, selected.selected.range.end.character,
             ))
-            put("placeholder", symbol.name)
+            put("placeholder", selected.symbol.name)
         }
     }
 
@@ -537,7 +538,9 @@ class LspSession {
             JsonRpcErrorCodes.INVALID_PARAMS,
             "LSP editor rename is not available for language '${file.languageId}'",
         )
-        val symbol = adapter.resolveSymbol(snap, pointLocation(file.path, line, char)).symbol ?: return JsonNull
+        val queries = checkNotNull(languageAdapters.compilerPositionQueries("java", "definition"))
+        val symbol = queries.resolveCompilerPosition(snap, pointLocation(file.path, line, char))?.symbol
+            ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Java rename requires a compiler-proven cursor binding")
         val plan = when (symbol.kind) {
             org.refactorkit.core.Symbol.Kind.METHOD,
             org.refactorkit.core.Symbol.Kind.FIELD,

@@ -1095,6 +1095,38 @@ packaged frames and timing are under
 The IDE confirmed it does not route these non-Java commands through this LSP;
 native GUI qualification is therefore not claimed.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#lsp-refuses-java-cursors-without-a-proven-binding`
+qualifies the adjacent Java cursor boundary. The registry exposes an optional
+compiler-position interface only when the requested definition or references
+capability declares compiler evidence; the Java implementation returns the
+JDT-bound symbol and the selected name range. LSP definition, references,
+prepareRename and rename use that strict view. Unresolved or ambiguous cursors
+produce no navigation/prepare result and rename refuses with `-32602`.
+`prepareRename` now reports the selected range in the querying document rather
+than the declaration's range in another file. The legacy Java adapter's
+lexical position query and existing planners retain their contracts; the strict
+cursor proof alone does not establish complete reference closure or change
+client-managed edit ownership. Incomplete JDT analysis can now conservatively
+refuse a cursor that the former lexical fallback would have accepted.
+
+The previous packaged LSP produced an unrelated Java rename preview for an
+unresolved identifier, without applying it. Linux archive
+`8d7fcc3bdc81b66bc33723b4b7ba1a39da1d5475af023b5343ec7c547c69a9cf`
+passed the two-case/six-step Story with its extracted LSP and Java JARs,
+including same-session refusal, corrected binding and renewed refusal. Real
+framed LSP replays used Maven 3.9.16 and Gradle 9.6.1 projects compiled offline:
+missing and ambiguous imports refused, a bound call navigated and produced a
+JDT rename preview, and saved sources and three compiled classes per project
+were unchanged. All 200 runtime files were verified. The Java dirty-buffer
+navigation Story, TS/JS routing Story and 23 existing LSP tests passed;
+C rename refusal also passed in the packaged replay. Two baseline warm medians
+for a TypeScript change followed by Java definition were 7.530 and 5.946 ms;
+two candidate medians were 6.439 and 6.806 ms on Linux x86-64, Ryzen AI MAX+
+395 and GraalVM 21.0.11. These small-fixture samples do not establish a general
+performance change. Receipt, RED/GREEN reports, frames and timings are under
+`.refactorkit/runs/strategic-realignment/integration/lsp-java-binding-evidence/`.
+The IDE uses its separate managed F2 path; no IDE GUI qualification is claimed.
+
 `REQ-JAVA-ANNOTATED-NAVIGATION-001#packaged-navigation-preserves-annotated-declarations-and-distinguishes-unresolved-analysis`
 now exercises CLI definition through the registry's optional
 `SnapshotDefinitionLookup` capability. The Java provider returns a found

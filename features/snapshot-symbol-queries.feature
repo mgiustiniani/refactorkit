@@ -22,6 +22,17 @@ Feature: Saved snapshot symbol queries preserve language authority
       | typescript |
       | javascript |
 
+  @partial @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#lsp-refuses-java-cursors-without-a-proven-binding
+  Scenario Outline: LSP refuses Java cursors without a proven binding
+    Given a Java cursor has an "<problem>" and a same-named class exists
+    When LSP requests navigation and rename at the unproven Java cursor
+    Then LSP refuses that cursor and preserves a separately bound Java control
+
+    Examples:
+      | problem           |
+      | missing import    |
+      | ambiguous imports |
+
   @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
   Scenario: Registry admits reads only when the adapter advertises the operation
     Given a registered Java adapter with independently declared read capabilities

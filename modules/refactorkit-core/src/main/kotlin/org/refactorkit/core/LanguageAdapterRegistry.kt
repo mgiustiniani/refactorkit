@@ -211,6 +211,14 @@ interface SnapshotPositionQueries {
     fun resolveSymbol(project: ProjectSnapshot, location: SourceLocation): SymbolResolution
 }
 
+/** A compiler-bound symbol and the selected name range in the querying document. */
+data class CompilerBoundPosition(val symbol: Symbol, val selected: SourceLocation)
+
+/** Optional strict cursor selection; unlike the legacy position query, it has no lexical fallback. */
+interface SnapshotCompilerPositionQueries {
+    fun resolveCompilerPosition(project: ProjectSnapshot, location: SourceLocation): CompilerBoundPosition?
+}
+
 sealed interface LanguageRoute {
     data class Resolved(val registration: RegisteredLanguageAdapter) : LanguageRoute
     data class Refused(val diagnostic: Diagnostic) : LanguageRoute
@@ -269,6 +277,14 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
         if (operation in setOf("definition", "references"))
             admittedRead(languageId, operation)?.adapter as? SnapshotPositionQueries
         else null
+
+    fun compilerPositionQueries(languageId: String, operation: String): SnapshotCompilerPositionQueries? {
+        if (operation !in setOf("definition", "references")) return null
+        val registration = admittedRead(languageId, operation) ?: return null
+        val capability = registration.descriptor.capabilities.single { it.operation == operation }
+        return if (capability.evidence == SemanticEvidenceKind.COMPILER)
+            registration.adapter as? SnapshotCompilerPositionQueries else null
+    }
 
     private fun admittedRead(languageId: String, operation: String): RegisteredLanguageAdapter? {
         if (operation !in setOf("definition", "references", "snapshotSymbols", "snapshotSymbolSearch")) return null

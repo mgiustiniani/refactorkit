@@ -1,6 +1,7 @@
 package org.refactorkit.java
 
 import org.refactorkit.core.CodeSelection
+import org.refactorkit.core.CompilerBoundPosition
 import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.DiagnosticCategory
 import org.refactorkit.core.DiagnosticEvidence
@@ -26,6 +27,7 @@ import org.refactorkit.core.SourceRange
 import org.refactorkit.core.SnapshotDefinitionLookup
 import org.refactorkit.core.SnapshotDefinitionResult
 import org.refactorkit.core.SnapshotPositionQueries
+import org.refactorkit.core.SnapshotCompilerPositionQueries
 import org.refactorkit.core.SnapshotSymbolQueries
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolId
@@ -160,7 +162,7 @@ sealed interface JavaSymbolLookupResult {
 
 class JavaLanguageAdapter(
     private val jdtCache: JdtJavaAnalysisCache = JdtJavaAnalysisCache(),
-) : LanguageAdapter, SnapshotDefinitionLookup, SnapshotPositionQueries, SnapshotSymbolQueries {
+) : LanguageAdapter, SnapshotDefinitionLookup, SnapshotPositionQueries, SnapshotCompilerPositionQueries, SnapshotSymbolQueries {
     @Volatile private var lastSnapshot: ProjectSnapshot? = null
 
     override fun languageId(): String = "java"
@@ -923,14 +925,17 @@ class JavaLanguageAdapter(
         return position.line in lines.indices && position.character <= lines[position.line].length
     }
 
-    private fun findJdtSymbolAtLocation(project: ProjectSnapshot, location: SourceLocation): Symbol? {
+    private fun findJdtSymbolAtLocation(project: ProjectSnapshot, location: SourceLocation): Symbol? =
+        resolveCompilerPosition(project, location)?.symbol
+
+    override fun resolveCompilerPosition(project: ProjectSnapshot, location: SourceLocation): CompilerBoundPosition? {
         val analysis = jdtCache.get(project).analysis
         if (analysis.warnings.isNotEmpty()) return null
         analysis.symbols.firstOrNull { symbol ->
             symbol.path == location.path &&
                 !symbol.bindingKey.isNullOrBlank() &&
                 symbol.sourceRange.contains(location.range.start)
-        }?.let { return it.toCoreSymbol() }
+        }?.let { return CompilerBoundPosition(it.toCoreSymbol(), SourceLocation(it.path, it.sourceRange)) }
 
         val reference = analysis.references.firstOrNull { reference ->
             reference.path == location.path &&
@@ -939,7 +944,7 @@ class JavaLanguageAdapter(
         } ?: return null
         val target = analysis.symbols.singleOrNull { it.bindingKey == reference.bindingKey } ?: return null
         if (target.bindingKey.isNullOrBlank()) return null
-        return target.toCoreSymbol()
+        return CompilerBoundPosition(target.toCoreSymbol(), SourceLocation(reference.path, reference.sourceRange))
     }
 
     private fun signedJdtMemberSymbols(project: ProjectSnapshot): List<Symbol> {
