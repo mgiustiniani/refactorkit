@@ -3096,6 +3096,31 @@ Current evidence includes structured diagnostics and command outputs. No dedicat
 
 Status: confirmed stable requirement; planned implementation/evidence.
 
+=== External semantic process manager closure
+
+`REQ-EXTERNAL-SEMANTIC-PROCESS-001#close-waits-for-admitted-launch` closes a
+shared lifecycle race: `close` is serialized with launch admission and a closed
+manager refuses later launches. Registered processes are cancelled on closure,
+including when another close is already terminating a process. This changes the
+previously undocumented library behavior that allowed a manager to be reused
+after `close`; it changes no daemon or LSP wire contract. The manager does not
+acquire mutation authority, and callers needing a new lifecycle create a new
+manager. No C4 or ADR boundary changes.
+
+On Linux with JDK 21, a controlled launch paused after starting a real JVM
+child reproduced the former early return, surviving child and later accepted
+launch; the corrected source and extracted package passed the same Story.
+Linux ZIP SHA-256 `f094bdddd1976141408c63690d0cb144b462f4511b9e8a72b6cc084d06249c54`
+was checked against all 200 extracted files. Six existing core process tests,
+12 LSP lifecycle tests, a real clangd 22.1.8 definition and a packaged real
+TypeScript managed rename/WAL/rollback replay passed. Evidence and the
+hash-bound Story receipt are retained under
+`.refactorkit/runs/strategic-realignment/integration/semantic-manager-close-r001/`.
+The gated scheduling is controlled, not an OS-level blocked-provider test;
+cross-platform behavior, unkillable processes, escaped descendants, native GUI
+and a hard end-to-end termination deadline remain unqualified. Existing release
+qualification is unchanged.
+
 == Security and Trust Boundaries
 
 RefactorKit operates locally on user workspaces. Main trust boundaries are:

@@ -30,6 +30,15 @@ The manager defaults to eight concurrent processes and supports at most 64.
 Duplicate IDs and capacity overflow fail before launch. Naturally exited
 processes release their registry slot.
 
+Manager closure is terminal: a launch admitted before `close()` is registered
+before closure proceeds, and a launch after closure acquires the admission lock
+is refused with `IllegalStateException`. Racing calls have no FIFO guarantee.
+Closing the manager retires its registered processes;
+callers that need to launch again must create a new manager. Previously a
+closed manager could be reused; callers relying on that undocumented behavior
+must migrate. This does not change daemon or LSP protocol contracts. See the
+bounded lifecycle evidence in [ARC42](arc42/08-crosscutting-concepts.adoc).
+
 ## Runtime limits and cancellation
 
 Stdout is exposed through a counting stream. Crossing the configured total byte
@@ -41,7 +50,9 @@ from deadlocking the parent.
 Cancellation and close are idempotent. Shutdown first requests normal process and
 descendant termination, waits for the bounded grace period, then forcibly kills
 remaining descendants and the root. Tests launch a JVM child process and prove
-process-tree death across the native CI matrix.
+process-tree death across the native CI matrix. Termination remains subject to
+OS behavior; this is not a hard end-to-end deadline or a guarantee for escaped
+descendants or unkillable processes.
 
 ## Security boundary
 

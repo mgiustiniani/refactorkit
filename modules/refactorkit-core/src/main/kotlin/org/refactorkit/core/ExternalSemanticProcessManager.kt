@@ -175,6 +175,7 @@ class ExternalSemanticProcessManager(
     private val maxProcesses: Int = ProtocolLimits.MAX_SEMANTIC_PROCESSES,
 ) : AutoCloseable {
     private val processes = ConcurrentHashMap<String, ManagedSemanticProcess>()
+    private var closed = false
 
     init {
         require(maxProcesses in 1..64) { "semantic process count limit is outside the safe range" }
@@ -182,6 +183,7 @@ class ExternalSemanticProcessManager(
 
     @Synchronized
     fun launch(spec: SemanticProcessSpec): ManagedSemanticProcess {
+        check(!closed) { "semantic process manager is closed" }
         require(processes.size < maxProcesses) { "semantic process manager is at capacity" }
         require(!processes.containsKey(spec.id)) { "semantic process ID is already active: ${spec.id}" }
         val executable = spec.executable.toAbsolutePath().normalize()
@@ -233,9 +235,12 @@ class ExternalSemanticProcessManager(
 
     fun cancel(id: String): Boolean = processes[id]?.let { it.cancel(); true } ?: false
 
+    @Synchronized
     override fun close() {
+        if (closed) return
+        closed = true
         // Collection.toList() has a size-one fast path that races with the exit observer removing the last entry.
-        processes.values.iterator().asSequence().toList().forEach(ManagedSemanticProcess::close)
+        processes.values.iterator().asSequence().toList().forEach(ManagedSemanticProcess::cancel)
         processes.clear()
     }
 
