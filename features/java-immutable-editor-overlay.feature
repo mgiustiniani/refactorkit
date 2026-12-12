@@ -32,6 +32,19 @@ Feature: SDK-bound immutable Java editor queries
       | ambiguous   | java.signatureHelp.bindingUnavailable  | none   |
       | stale       | java.overlay.versionStale              | none   |
 
+  @partial @REQ-JAVA-EDITOR-OVERLAY-001#signature-help-refuses-an-open-call-with-distinct-overload-completions
+  Scenario Outline: Signature help refuses an open call with distinct overload completions
+    Given saved Java sources and an explicit SDK context with two unsaved editor documents
+    When Java signature help reads the "<call>" in the immutable overlay
+    Then Java signature help reports "<outcome>" for argument "<active>"
+    And Java overlay analysis leaves saved sources and transaction state unchanged
+
+    Examples:
+      | call             | outcome                                | active |
+      | ambiguous open   | java.signatureHelp.bindingUnavailable | none   |
+      | string complete  | int score(int count, String text)       | 1      |
+      | integer complete | int score(int count, Integer value)      | 1      |
+
   @REQ-JAVA-EDITOR-OVERLAY-001#signature-help-revalidates-saved-authority-across-editor-reads
   Scenario Outline: Signature help revalidates saved authority across editor reads
     Given saved Java sources and an explicit SDK context with two unsaved editor documents

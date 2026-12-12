@@ -9366,6 +9366,23 @@ non-recovered candidate for an open or inapplicable invocation. This cell
 requires a complete invocation and checks JDT errors at the call before
 using the binding. Oversized signatures return a typed refusal.
 
+`#signature-help-refuses-an-open-call-with-distinct-overload-completions`
+adds an explicit ambiguity regression. In the same captured Maven MAIN overlay,
+`score(7, )` is refused while completing the second argument as `String` or
+`Integer` selects the corresponding distinct overload. All three examples and
+the six existing signature examples passed on JDK 21 with the daemon and JDT
+adapter loaded from the extracted Linux archive SHA-256
+`92c01b5d65e82d61527c3a50ce78007b35372f2a8bd8dfd2f6d7dd7618293399`.
+The provider fixture preserved saved files and produced no build output. A
+separate direct JDT probe showed a non-recovered String binding for the incomplete
+call even though completing it with Integer resolves the other overload. The
+probe is evidence for retaining the refusal, not an open-call implementation or
+a new semantic capability. The first runner selection executed zero scenarios;
+the corrected runner was verified to execute exactly three. Gradle, native GUI
+and arbitrary incomplete forms are not qualified by this new regression.
+Probe, receipt and reports are under
+`.refactorkit/runs/strategic-realignment/integration/java-open-signature-probe/`.
+
 Linux R002 runtime SHA-256
 `fc85e9fdee176312527a4706db561c3684f0d236786391cdaf950ad8c395ef5b`
 passed the packaged Maven and evaluated Gradle 8.10.2 MAIN fixtures with

@@ -77,7 +77,14 @@ class JavaImmutableEditorOverlaySteps {
     }
 
     private fun signatureQuery(call: String, version: Long): JsonObject {
-        val runner = """
+        val competingOverloads = call in setOf("ambiguous open", "string complete", "integer complete")
+        val runner = (if (competingOverloads) """
+            package pkg;
+            public class Runner {
+                public static int score(int count, String text) { return count; }
+                public static int score(int count, Integer value) { return count; }
+            }
+        """ else """
             package pkg;
             public class Runner {
                 public static int score(int count, String text) { return count; }
@@ -85,11 +92,14 @@ class JavaImmutableEditorOverlaySteps {
                 public static int score(String text, Integer count) { return count; }
                 public static int score(Integer count, String text) { return count; }
             }
-        """.trimIndent().replace("\n", "\r\n")
+        """).trimIndent().replace("\n", "\r\n")
         val arguments = when (call) {
             "first", "second", "stale" -> """7, /* comma , */ "x" """
             "overload" -> """"x", 7"""
             "incomplete" -> "7, "
+            "ambiguous open" -> "7, "
+            "string complete" -> "7, \"x\""
+            "integer complete" -> "7, Integer.valueOf(2)"
             "ambiguous" -> "null, null"
             else -> error(call)
         }
