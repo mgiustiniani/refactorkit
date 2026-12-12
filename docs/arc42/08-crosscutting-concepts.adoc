@@ -1251,7 +1251,11 @@ without opt-in for saved and overlay on both runtimes. Earlier Wayland
 `run-UMUB3o` stopped before the query at explorer expansion. The pre-capability
 fallback displayed the expected JDT LS references, but the complete replay
 remains unqualified because a subsequent draft F12 refused the saved-base
-check; the IDE agent is investigating that intermittent refusal. Receipts,
+check. The IDE agent subsequently limited concurrent saved-base reads and
+reported a controlled saturation RED/GREEN plus X11 `run-jUW4gP` with the
+previous daemon and KWin `run-UZW7Mt` with R003, each 33/33. Those later runs
+support a plausible cause, but the failed historical reads were not traced;
+native Kotlin regression of the shared helper remains open. Receipts,
 replay frames and timing samples are under
 `.refactorkit/runs/strategic-realignment/integration/java-local-references-evidence/`;
 the mixed-guard qualification is under the adjacent
@@ -1291,6 +1295,17 @@ qualification. The original feature, requirement, approved change and 0.7
 oracle bytes are unchanged. Receipts and reports are under
 `.refactorkit/runs/strategic-realignment/integration/c17-launcher-oracle-evidence/`.
 Exact-source CI, other native hosts, C17 and 0.8 release acceptance remain open.
+
+A subsequent local replay on clean commit
+`f11bd6c155abafc0f5c03e38502c95f17f3f2c70` passed the same three packaged
+examples and finalizer with exact-candidate enforcement enabled. The harness
+requires `GITHUB_SHA` in that mode, so the exact commit was supplied locally;
+its `NATIVE_CI` label does not mean this was a GitHub Actions execution. The
+host manifest SHA-256 is
+`58c91872997cafe9e72f75c23e07363dfa4dd358c222387a9dca4a2b1742fc74`;
+the log, manifests and JUnit report are in the same evidence directory. This
+separate clean-source replay does not qualify subsequent documentation changes
+or the other native hosts and does not close CI or release acceptance.
 
 The older CI run also failed the native K5 finalizer contract. Locally, the
 0.8 requirement digest still named the earlier bytes `ad1effbc…`, although
