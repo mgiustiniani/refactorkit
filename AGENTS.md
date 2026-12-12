@@ -3,12 +3,18 @@
 > Operational instructions for local LLMs, coding agents, and IDE-integrated assistants working on **RefactorKit**.
 
 This file is intentionally scoped to the **RefactorKit library/executable**.
+ARC42 is the architectural source of truth; accepted ADRs and release plans
+govern decisions and qualification order. This file keeps operational rules,
+compatibility constraints, and test policy. Historical MVP examples below do
+not define the current module map, supported capability set, or release roadmap.
 
 ## 1. Project Mission
 
 RefactorKit is the independent multilingual Code Intelligence and deterministic refactoring engine of the Paranoid developer tools suite. Semantic analysis and navigation are product responsibilities alongside previewable, rollbackable transformations. Keep the engine independently usable by editors, AI harnesses, CLI clients, CI and third-party applications. See [arc42](docs/arc42/README.adoc) for the architecture.
 
-The first supported language is **Java**.
+Java was RefactorKit's initial language adapter. Current language availability,
+evidence, and release order are governed by ARC42, ADR 0009, and the linked
+release plans. Module presence or protocol models do not imply qualification.
 
 The Java adapter must be compatible with Java 8 projects while supporting Java
 language/source constructs and type forms through Java 25. The existing
@@ -19,7 +25,8 @@ it does not advertise source-language support until the parser/JDT and platform
 APIs are independently qualified. Keep unsupported source levels as typed
 refusals; never infer support from the installed JDK alone.
 
-The architecture must allow future support for other languages through adapters.
+Continue supporting languages through independently composable adapters and
+qualified capabilities; do not infer language parity from shared protocols.
 
 RefactorKit must be usable as:
 
@@ -39,7 +46,8 @@ The following are in scope for this repository:
 
 ```text
 RefactorKit core engine
-Java language adapter
+Language adapters for Java, C, Kotlin, and TypeScript/JavaScript, each within
+its explicitly qualified operation scope
 Patch preview/apply/rollback engine
 Symbol index
 Diagnostics model
@@ -122,7 +130,7 @@ Kotlin JVM targeting Java 8-compatible bytecode where possible
 
 Reason:
 
-- the first target is Java;
+- the initial engine centered on Java, and its JVM tooling remains an important adapter;
 - RefactorKit must work with Java 8-era projects while understanding Java syntax and type constructs up to Java 25;
 - the strongest Java analysis/refactoring libraries are JVM-native;
 - Kotlin interoperates directly with Java libraries;
@@ -171,50 +179,20 @@ Do not use Kotlin/Native for the core Java refactoring engine because it would l
 
 ## 6. Repository Layout
 
-Use this structure unless there is a strong reason to change it.
+The original Java-era layout sketch drifted from the current repository and is
+not a repository template. Use `settings.gradle.kts` and the ARC42 building-block
+view for current modules and dependency boundaries. Do not create a module
+merely because it appears in an old sketch in project history.
 
-```text
-refactorkit/
-AGENTS.md
-README.md
-settings.gradle.kts
-build.gradle.kts
-docs/
-architecture.md
-refactoring-engine.md
-patch-engine.md
-java-adapter.md
-ai-workflow.md
-safety-model.md
-external-class-importer.md
-packaging.md
-integration-contracts.md
-modules/
-refactorkit-core/
-refactorkit-java/
-refactorkit-cli/
-refactorkit-daemon/
-refactorkit-lsp/
-refactorkit-mcp/
-refactorkit-web-importer/
-refactorkit-tree-sitter/
-refactorkit-typescript/
-refactorkit-testkit/
-samples/
-java-maven-simple/
-java-gradle-simple/
-java-spring-simple/
-java-jpa-simple/
-java-multimodule/
-recipes/
-java/
-testdata/
-golden/
-```
+Current architecture and runtime responsibilities: [ARC42 building-block
+view](docs/arc42/05-building-block-view.adoc) and [C4 model](docs/c4/workspace.dsl).
 
 ---
 
 ## 7. Module Responsibilities
+
+The descriptions below retain useful Java-era boundaries; they are not a
+complete module inventory. ARC42 owns the current building-block model.
 
 ### 7.1 refactorkit-core
 
@@ -503,7 +481,13 @@ apply only after confirmation
 
 ## 8. Language Adapter Contract
 
-Every language must eventually implement this conceptual contract.
+`LanguageAdapter` remains a compatibility boundary, not a promise that every
+adapter provides every semantic operation. Use `LanguageAdapterRegistry` and
+focused capability contracts for production dispatch. An adapter may refuse
+unsupported operations; empty or stub methods do not qualify a capability.
+Do not add language-specific branches to every protocol surface for a new
+adapter. See ARC42's semantic-engine adoption sequence before changing this
+boundary.
 
 ```kotlin
 interface LanguageAdapter {
@@ -666,6 +650,10 @@ Agents must obey these rules:
 ---
 
 ## 11. Java Refactoring MVP
+
+This section records Java operation contracts from the original MVP. It is not
+an exhaustive statement of current product scope; use ARC42 and the active
+release plan for capability status and qualification.
 
 ### 11.1 Rename Class
 
@@ -1484,7 +1472,8 @@ Recipes must fail safely on unresolved symbols.
 
 ## 22. Framework Awareness
 
-After the Java MVP, add framework-aware analysis.
+Framework-aware analysis is a planned capability family, not a claim that the
+examples below are implemented. ARC42 owns prioritization and qualification.
 
 ### 22.1 Spring
 
@@ -1558,72 +1547,24 @@ external API contracts
 
 ## 23. Multi-Language Expansion
 
-### 23.1 Level 1: Structural
+### 23.1 Adapter and capability rules
 
-Use Tree-sitter for:
+Follow ARC42 and ADR 0009 for adapter architecture and language order. The
+approved next release is C in `0.8.0` before Python; preserve later relative
+order and do not assign unapproved release numbers. Parsing, a protocol method,
+or a descriptor does not establish semantic support. Each operation must state
+its evidence, scope, refusal conditions, and mutation authority. Reuse suitable
+compiler and language-server providers; do not make a new adapter implement
+unrelated capabilities.
 
-```text
-outline
-syntax tree
-structural search
-fold ranges
-basic local rename
-selection expansion
-```
-
-### 23.2 Level 2: LSP-backed
-
-Use existing language servers for:
-
-```text
-TypeScript: tsserver / typescript-language-server
-Python: Pyright
-Rust: rust-analyzer
-Go: gopls
-C#: Roslyn
-Kotlin: Kotlin language server or compiler-based tooling
-C: clangd, with Clang tooling for deep semantic analysis and rewrites
-```
-
-RefactorKit acts as orchestrator:
-
-```text
-RefactorKit Core
--> Language Adapter
--> External LSP
-```
-
-### 23.3 Level 3: Native Adapter
-
-Implement native semantic adapters only for languages where deeper refactoring is required.
-
-Roadmap order after the shared kernel:
-
-```text
-1. TypeScript / JavaScript
-2. Kotlin
-3. C in 0.8.0, establishing reusable Clang infrastructure
-4. Python
-5. Go
-6. Scala
-7. C++ / Objective-C, completing the shared Clang family
-8. Swift with SwiftPM/Xcode and Objective-C interoperability
-9. Groovy
-10. C#
-11. Rust
-12. Clojure, followed by global 1.0 stabilization
-```
-
-The approved 0.8.0 focus is C before Python, not all Clang-family languages at
-once. Later release numbers remain unassigned; preserve the relative language
-order and mandatory pre-1.0 targets. See `docs/releases/v0.8.0-plan.md`,
-`docs/releases/v1.0.0-plan.md` and ADR 0009's 2026-09-10 amendment.
+See `docs/releases/v0.8.0-plan.md`, `docs/releases/v1.0.0-plan.md`, and ADR
+0009's 2026-09-10 amendment for the authoritative schedule.
 
 Objective-C and Objective-C++ retain capability matrices distinct from C/C++.
 Swift uses compiler/SourceKit-LSP/SwiftSyntax evidence and must model bridging
 boundaries explicitly. No language is promoted from parsing or LSP rename alone.
 
-### 23.4 Approved Multi-Host Schedule
+### 23.2 Approved Multi-Host Schedule
 
 Multi-host qualification is deferred to **1.0.0** by explicit product decision.
 It is not a release gate for 0.8.0 or intervening 0.x releases. Qualify the actual
