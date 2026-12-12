@@ -1281,6 +1281,16 @@ was corrected to use the actual composition. Receipts and reports are under
 `.refactorkit/runs/strategic-realignment/integration/c17-ci-audit-c35/`.
 That test-only correction is not a CI or release pass.
 
+A later module-level TypeScript descriptor test had the same stale exact list:
+it omitted `snapshotSymbolSearch` even though the pre-change packaged adapter
+already declared it. The retained failure and an independent read of Linux
+archive `ed6094f8cbe252bb279d2e87e628d1b44709d765d50d59eeded7cfea5101ca34`
+confirm the mismatch. Updating the existing expectation, without changing
+discovery, passed that test and the 24 adapter regressions in the subsequent
+working-tree run. Evidence is under
+`.refactorkit/runs/strategic-realignment/integration/semantic-registry-query-r001/`.
+This focused correction is not hosted CI or release qualification.
+
 A later clean-source local replay on commit
 `547adc5fad526a7ad2aac1ced90eed547314f315` used the official Linux Temurin
 21.0.11+10 JDK, whose downloaded archive SHA-256 is
