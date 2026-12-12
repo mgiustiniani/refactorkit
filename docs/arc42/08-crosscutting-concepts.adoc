@@ -2585,6 +2585,11 @@ samples do not establish a general performance change. Receipts and logs are
 under `.refactorkit/runs/strategic-realignment/integration/external-lsp-generic-notify-r001/`.
 Native GUI, other platforms and blocked writes from a real provider remain
 unqualified.
+An offline build from clean source commit `b4cd7d7c5d3b62ab0444f95c2b682de9a3359c11`
+produced archive `5e489ad5637b2fcab3caa6a44ddd69ba3d14768f4097ce7ea9b17ef76ab0ecfe`.
+Its 200-file inventory matched the candidate and 199 files, including all
+project JARs, were byte-identical. The generated runtime `lib/modules` differed;
+its equivalence and byte-for-byte ZIP reproducibility are not established.
 
 `REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#typescript-client-propagates-cancellation-to-saved-symbol-projection`
 qualifies the additive `TypeScriptSemanticAdapter.symbolProjection` overload
