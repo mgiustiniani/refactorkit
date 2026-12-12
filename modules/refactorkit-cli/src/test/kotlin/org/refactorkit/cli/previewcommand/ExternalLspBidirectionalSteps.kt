@@ -46,6 +46,7 @@ import kotlin.test.assertTrue
 class ExternalLspBidirectionalSteps {
     private var blockedWriteOutcome: ExternalLspRequestOutcome? = null
     private var blockedWriteReturned = false
+    private var blockedDocumentAccepted: Boolean? = null
     private lateinit var root: Path
     private lateinit var snapshot: ProjectSnapshot
     private var adapter: ExternalLspAdapter? = null
@@ -78,13 +79,16 @@ class ExternalLspBidirectionalSteps {
     @Given("a source-only external language server session with a saved document")
     fun start() = startSession(directRoot = false)
 
+    @Given("a source-only external language server session with a bounded document notification")
+    fun startWithBoundedNotification() = startSession(directRoot = false, timeoutMillis = 3_000)
+
     @Given("a direct-root external language server session with a saved document")
     fun startDirectRoot() = startSession(directRoot = true)
 
     @Given("a source-only external language server session with a second unopened source")
     fun startWithUnopenedPeer() = startSession(directRoot = false, includePeer = true)
 
-    private fun startSession(directRoot: Boolean, includePeer: Boolean = false) {
+    private fun startSession(directRoot: Boolean, includePeer: Boolean = false, timeoutMillis: Long = 15_000) {
         println("ExternalLspAdapter code source=${ExternalLspAdapter::class.java.protectionDomain.codeSource.location}")
         root = Files.createTempDirectory("rk-lsp-server-request-")
         Files.writeString(root.resolve("sample.ts"), source)
@@ -95,7 +99,7 @@ class ExternalLspBidirectionalSteps {
         val executable = if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java"
         val java = Path.of(System.getProperty("java.home"), "bin", executable).toAbsolutePath().toString()
         val provider = ExternalLspAdapter("typescript", listOf(java, "@$arguments", ExternalLspServerRequestFixture::class.java.name),
-            requestTimeoutMillis = 15_000).also { adapter = it }
+            requestTimeoutMillis = timeoutMillis).also { adapter = it }
         val sources = mutableListOf(SourceFile(Path.of("sample.ts"), source, "typescript"))
         if (includePeer) {
             Files.writeString(root.resolve("peer.js"), "export const peer = 1;\n")
@@ -817,14 +821,8 @@ class ExternalLspBidirectionalSteps {
     @When("the server stops reading during a large request that is {string}")
     fun blockedRequestWrite(action: String) {
         val provider = requireNotNull(adapter)
-        val started = emptyMarker()
-        val release = emptyMarker().also { releaseMarker = it }
-        provider.sendNotification("test/blockInput", buildJsonObject {
-            put("started", started.toString()); put("release", release.toString())
-        }.toString())
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (!Files.exists(started) && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(Files.exists(started), "provider did not stop reading")
+        blockProviderInput(provider)
+        val release = requireNotNull(releaseMarker)
         val pool = Executors.newSingleThreadExecutor { task -> Thread(task, "blocked-lsp-write-test").apply { isDaemon = true } }
         stalledPool = pool
         val cancelled = AtomicBoolean(false)
@@ -847,6 +845,53 @@ class ExternalLspBidirectionalSteps {
         }
     }
 
+    private fun blockProviderInput(provider: ExternalLspAdapter) {
+        val started = emptyMarker()
+        val release = emptyMarker().also { releaseMarker = it }
+        provider.sendNotification("test/blockInput", buildJsonObject {
+            put("started", started.toString()); put("release", release.toString())
+        }.toString())
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!Files.exists(started) && System.nanoTime() < deadline) Thread.sleep(10)
+        assertTrue(Files.exists(started), "provider did not stop reading")
+    }
+
+    @When("the server stops reading during a large document {string}")
+    fun blockedDocumentWrite(operation: String) {
+        val provider = requireNotNull(adapter)
+        val original = SourceFile(Path.of("sample.ts"), source, "typescript")
+        if (operation == "change") assertTrue(provider.openDocument(original, 1))
+        blockProviderInput(provider)
+        val pool = Executors.newSingleThreadExecutor { task -> Thread(task, "blocked-lsp-document-test").apply { isDaemon = true } }
+        stalledPool = pool
+        val large = original.copy(content = "// " + "x".repeat(1_000_000))
+        val pending = pool.submit<Boolean> {
+            when (operation) {
+                "open" -> provider.openDocument(large, 1)
+                "change" -> provider.changeDocument(large, 2)
+                else -> error("unknown document operation")
+            }
+        }
+        try {
+            blockedDocumentAccepted = pending.get(6, TimeUnit.SECONDS)
+            blockedWriteReturned = true
+        } catch (_: TimeoutException) {
+            Files.writeString(requireNotNull(releaseMarker), "release")
+            try { pending.get(10, TimeUnit.SECONDS) } catch (_: Exception) {
+                ProcessHandle.of(requireNotNull(providerPid)).ifPresent { it.destroyForcibly() }
+            }
+        }
+    }
+
+    @Then("the document notification is refused and the provider exits")
+    fun verifyBlockedDocumentWrite() {
+        assertTrue(blockedWriteReturned, "blocked document write ignored its deadline")
+        assertEquals(false, blockedDocumentAccepted)
+        assertEquals("semantic.requestTimeout", requireNotNull(adapter).lastFailure?.code)
+        assertTrue(!requireNotNull(adapter).isRunning)
+        assertTrue(!ProcessHandle.of(requireNotNull(providerPid)).map(ProcessHandle::isAlive).orElse(false))
+    }
+
     @Then("the request reports {string} and the provider exits without publishing a response")
     fun verifyBlockedRequestWrite(refusal: String) {
         assertTrue(blockedWriteReturned, "blocked transport write ignored timeout or cancellation")
@@ -861,7 +906,7 @@ class ExternalLspBidirectionalSteps {
         provider.start(snapshot)
         val restartedPid = assertNotNull(provider.sessionProvenance).process.pid
         assertTrue(restartedPid != providerPid)
-        val response = provider.sendRequestOutcome("workspace/symbol", "{\"query\":\"followup\"}", 5_000)
+        val response = provider.sendRequestOutcome("workspace/symbol", "{\"query\":\"followup\"}", 2_000)
         assertTrue("followup" in assertIs<ExternalLspRequestOutcome.Received>(response).response)
         provider.stop()
         assertTrue(!ProcessHandle.of(restartedPid).map(ProcessHandle::isAlive).orElse(false))

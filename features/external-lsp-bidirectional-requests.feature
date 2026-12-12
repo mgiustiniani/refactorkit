@@ -355,3 +355,16 @@ Feature: External LSP client distinguishes server requests from responses
       | action    | refusal                   |
       | timed out | semantic.requestTimeout   |
       | cancelled | semantic.requestCancelled |
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#blocked-document-notification-retires-session
+  Scenario Outline: Blocked document notification retires session
+    Given a source-only external language server session with a bounded document notification
+    When the server stops reading during a large document "<operation>"
+    Then the document notification is refused and the provider exits
+    And the external session can restart after the interrupted write
+    And the external session preserves saved source bytes
+
+    Examples:
+      | operation |
+      | open      |
+      | change    |

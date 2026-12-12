@@ -1199,8 +1199,7 @@ class ExternalLspAdapter(
         val path = file.path.normalize()
         if (path in openDocuments) return changeDocument(file, version)
         val semantic = semanticPath(path) ?: return false
-        sendNotification("textDocument/didOpen", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))},"languageId":${LspJson.quote(file.languageId)},"version":$version,"text":${LspJson.quote(file.content)}}}""")
-        if (!isRunning) return false
+        if (!writeDocumentNotification("textDocument/didOpen", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))},"languageId":${LspJson.quote(file.languageId)},"version":$version,"text":${LspJson.quote(file.content)}}}""")) return false
         openDocuments[path] = OpenDocumentState(version, sha256(file.content))
         return true
     }
@@ -1217,8 +1216,7 @@ class ExternalLspAdapter(
         val current = openDocuments[path] ?: return false
         if (version <= current.version) return false
         val semantic = semanticPath(path) ?: return false
-        sendNotification("textDocument/didChange", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))},"version":$version},"contentChanges":[{"text":${LspJson.quote(file.content)}}]}""")
-        if (!isRunning) return false
+        if (!writeDocumentNotification("textDocument/didChange", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))},"version":$version},"contentChanges":[{"text":${LspJson.quote(file.content)}}]}""")) return false
         openDocuments[path] = OpenDocumentState(version, sha256(file.content))
         return true
     }
@@ -1227,7 +1225,7 @@ class ExternalLspAdapter(
         val normalized = path.normalize()
         if (normalized !in openDocuments) return false
         val semantic = semanticPath(normalized) ?: return false
-        sendNotification("textDocument/didClose", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))}}}""")
+        if (!writeDocumentNotification("textDocument/didClose", """{"textDocument":{"uri":${LspJson.quote(LspJson.pathToUri(semantic))}}}""")) return false
         openDocuments.remove(normalized)
         return true
     }
@@ -1530,12 +1528,33 @@ class ExternalLspAdapter(
     }
 
     private fun writeNotification(method: String, paramsJson: String?) {
-        val body = buildString {
-            append("""{"jsonrpc":"2.0","method":${LspJson.quote(method)}""")
-            if (paramsJson != null) append(""","params":$paramsJson""")
-            append('}')
+        writeFramed(notificationBody(method, paramsJson))
+    }
+
+    private fun notificationBody(method: String, paramsJson: String?) = buildString {
+        append("""{"jsonrpc":"2.0","method":${LspJson.quote(method)}""")
+        if (paramsJson != null) append(""","params":$paramsJson""")
+        append('}')
+    }
+
+    private fun writeDocumentNotification(method: String, paramsJson: String): Boolean {
+        val bytes = notificationBody(method, paramsJson).toByteArray(Charsets.UTF_8)
+        if (bytes.size > MAX_FRAME_BYTES) {
+            failAndStop("semantic.frameTooLarge", "outbound LSP frame exceeds $MAX_FRAME_BYTES bytes")
+            return false
         }
-        writeFramed(body)
+        val output = writer ?: return false
+        val write = writeExecutor?.submit { writeFrame(output, bytes) } ?: return false
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(requestTimeoutMillis)
+        val failure = ExternalLspWriteDeadline.await(write, deadline, method, requestTimeoutMillis, SemanticCancellationToken.NONE) {
+            pendingStops.get() > 0 && !shutdownInProgress
+        }
+        if (failure != null) {
+            write.cancel(true)
+            failAndStop(failure.code, failure.message)
+            return false
+        }
+        return isRunning
     }
 
     // ── internals ─────────────────────────────────────────────────────────────
