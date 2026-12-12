@@ -1270,8 +1270,14 @@ was corrected to use the actual composition. Receipts and reports are under
 `.refactorkit/runs/strategic-realignment/integration/c17-ci-audit-c35/`.
 This test-only correction is not a CI or release pass. That older CI run also
 reported launcher hashes differing from a historical packaged-qualification
-oracle; the immutable historical oracle remains unchanged and that issue is
-still under investigation.
+oracle. A local replay reproduced the three mismatches on the packaged CLI,
+daemon and MCP cases. Independently comparing the published 0.7 Linux archive
+with the current 0.8 candidate confirms that the oracle matches the former;
+the latter adds JVM logging options to all three launchers and a daemon
+temporary-directory option. The immutable historical oracle remains unchanged.
+A version-specific qualification identity and a complete packaged replay remain
+actionable; these mismatches do not establish that later qualification checks
+will pass.
 
 The older CI run also failed the native K5 finalizer contract. Locally, the
 0.8 requirement digest still named the earlier bytes `ad1effbc…`, although
