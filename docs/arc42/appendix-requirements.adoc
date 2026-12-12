@@ -9477,6 +9477,27 @@ unqualified extension; the existing fail-closed behavior is retained. The
 isolated inputs and observations are under
 `.refactorkit/runs/strategic-realignment/integration/c17-workflow-fixture-evidence/`.
 
+A further isolated Maven probe changed only the annotation processor's source
+after a build. A fresh `project.open`/`project.context` remained available and
+reported complete processor configuration, while the generated-root evidence
+remained partial and the old processor and generated outputs were unchanged.
+An actual offline rebuild of the same changed source produced different
+processor bytecode and different generated Java and class bytes. This
+counterexample shows that snapshot freshness and processor configuration do not
+by themselves attest generation freshness. No processor was executed by the
+semantic query and the provider retains its refusal.
+
+For the bounded non-generated MAIN cell, the IDE reported native Linux
+AppImage SHA-256
+`5f5f7ad5b8e07504693abf68293a9c54f924116cc4794eb9c98edafc27be1092`:
+X11 `run-svQOch` and KWin Wayland `run-1KUfmf` each passed two scenarios and
+16 steps, including the generated-source refusal; X11 `run-mV0S3y` passed one
+complete-call regression. The IDE runtime's 200 files were independently
+matched to archive `b15b5d79`, and the reported cleanup lists no survivors.
+These are Maven/JDK 21 GUI observations, not generated-source support or a
+broader Gradle/TEST GUI claim. Evidence remains in the IDE's native story run
+artifacts; automatic assistance continues to use JDT LS.
+
 Linux R002 runtime SHA-256
 `fc85e9fdee176312527a4706db561c3684f0d236786391cdaf950ad8c395ef5b`
 passed the packaged Maven and evaluated Gradle 8.10.2 MAIN fixtures with
