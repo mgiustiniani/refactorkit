@@ -61,7 +61,8 @@ class K5CompletionFinalizerContractTest(unittest.TestCase):
                 target = repository / path
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes((ROOT / path).read_bytes())
-            FINALIZER.validate_bound_requirements(repository, "0.8.0")
+            self.assertEqual(FINALIZER.BOUND_REQUIREMENTS,
+                             FINALIZER.validate_bound_requirements(repository, "0.8.0"))
             target = repository / advanced
             target.write_bytes(target.read_bytes() + b"\n# drift\n")
             with self.assertRaisesRegex(ValueError, "bound K5 completion requirement is missing or drifted"):

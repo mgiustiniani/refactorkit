@@ -1380,6 +1380,17 @@ is under `.refactorkit/runs/strategic-realignment/integration/c17-k5-requirement
 These local checks do not qualify K5 on other platforms or complete C17 or the
 0.8 release; exact-source CI and the separate launcher-oracle issue remain open.
 
+A later complete K5 smoke on Temurin reproduced a stale CLI refusal-message
+expectation for `kotlin.extractCallBindingChanged`; the actual planner still
+refused the binding change and produced no edits. The smoke now expects the
+planner's current message and its full replay passed. Review also found that
+the earlier finalizer extraction had discarded the bound map needed when
+writing the receipt. The validation helper now returns the verified map to the
+receipt, and the contract test was RED before this correction and GREEN after.
+The selected existing Story also passed. Logs and receipts are under
+`.refactorkit/runs/strategic-realignment/integration/c17-temurin-jdk/`.
+An actual clean-source finalizer receipt remains to be verified separately.
+
 Approved-change history, local references 001: the single-scenario slice has a
 nine-file budget instead of eight. Its four
 production files preserve the existing adapter and overlay boundaries, while

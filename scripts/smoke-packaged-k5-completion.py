@@ -98,7 +98,7 @@ def main() -> int:
             "kotlin.changeSignatureParameterConflict":
                 "New Kotlin parameter name already occurs in an affected source and could capture a binding",
             "kotlin.extractCallBindingChanged":
-                "The inserted extraction call does not resolve exactly once to the new private helper",
+                "The new call does not bind the helper and its arguments in the verified order",
             "kotlin.extractSourceOwnershipUnavailable":
                 "Kotlin extract requires one authoritative non-generated source root",
             "kotlin.inlineSourceOwnershipUnavailable":

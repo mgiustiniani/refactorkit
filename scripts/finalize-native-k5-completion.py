@@ -166,12 +166,13 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def validate_bound_requirements(repository: Path, version: str) -> None:
+def validate_bound_requirements(repository: Path, version: str) -> dict[Path, str]:
     bound = BOUND_REQUIREMENTS if version == "0.8.0" else HISTORICAL_BOUND_REQUIREMENTS
     for relative, expected in bound.items():
         path = repository / relative
         if not path.is_file() or sha256(path) != expected:
             raise ValueError(f"bound K5 completion requirement is missing or drifted: {relative}")
+    return bound
 
 
 def detected_platform() -> str:
@@ -267,7 +268,7 @@ def main() -> int:
     if not checksum.is_file() or not valid_checksum_record(checksum.read_text(encoding="utf-8").strip().split()):
         raise ValueError("sealed K5 completion checksum record is invalid")
     version = package_version(repository, options.package_version_from_source)
-    validate_bound_requirements(repository, version)
+    bound = validate_bound_requirements(repository, version)
 
     validate_smoke(options.smoke_log, SMOKE_MARKER, "packaged K5 completion smoke")
     validate_smoke(
