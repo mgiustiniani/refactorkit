@@ -1606,12 +1606,25 @@ NDJSON daemon returned the same authority-specific result and advertised the
 feature. Existing mixed Java/Kotlin `@JvmStatic` references passed Maven cold
 and warm regressions (2/2); this change does not alter that route. IDE develop
 `229678f` verifies the saved/overlay boundary in its Rust consumer and the
-X11 AppImage navigation flow for nonempty references (33/33); the empty-result
-GUI flow, Gradle mixed-JVM candidate regression and release qualification are
-still open. The pre/post BDD analyzer inventories map all three selected steps
-to exact reuse and add no glue; its whole-project baseline still reports 104
-duplicated step expressions and 200 runner ambiguities, unchanged by this
-slice. Receipt and reports are in
+X11 AppImage navigation flow for nonempty references (33/33). A later IDE
+AppImage candidate, SHA-256
+`3a6a005f5ac1fbd2712ddf810bebf967ebe5f8f196718d3fed81ded1aa193387`, passed
+the empty-result GUI scenario on X11 and KWin Wayland (35/35 steps per
+backend; X11 `run-n2rMNk`, Wayland `run-Eev5Ku`): the panel distinguished JDK
+`partial/0` from an unused workspace method `semantic/complete/0`, preserved
+source bytes, and exited cleanly with no sandbox processes. The artifact reused
+an existing AppDir with an updated binary; this qualifies the reported GUI
+scenario, not a clean release build. An earlier X11 replay `run-mhHTXD`
+displayed the partial result but failed its assertion selector and is retained
+as a failed test run, not counted as qualification. A release/no-bundle attempt
+`run-DEzCiT` did not launch because the WebKit helper process was missing.
+The IDE panel correction and this evidence were published on IDE develop
+`59b68f2`. Gradle mixed-JVM candidate regression and clean release qualification
+remain open.
+The pre/post BDD analyzer inventories map all three selected steps to exact
+reuse and add no glue; its whole-project baseline still reports 104 duplicated
+step expressions and 200 runner ambiguities, unchanged by this slice. Receipt
+and reports are in
 `docs/requirements/evidence/java-reference-completeness-discovery-r001-receipt.json`.
 
 Linux runtime SHA-256

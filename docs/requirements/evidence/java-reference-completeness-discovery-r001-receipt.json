@@ -85,15 +85,33 @@
     "focusedStory": "JavaPreviewCommandSurfaceCucumberTest",
     "activeScenarioCount": 1
   },
+  "ideAppImageQualification": {
+    "status": "passed",
+    "ideDevelopCommit": "59b68f2",
+    "appImageSha256": "3a6a005f5ac1fbd2712ddf810bebf967ebe5f8f196718d3fed81ded1aa193387",
+    "packaging": "Existing AppDir with updated binary",
+    "backends": [
+      { "name": "X11", "runId": "run-n2rMNk", "scenarios": 1, "steps": 35, "status": "passed" },
+      { "name": "KWin Wayland", "runId": "run-Eev5Ku", "scenarios": 1, "steps": 35, "status": "passed" }
+    ],
+    "assertions": [
+      "JDK target reports partial/0",
+      "Uniquely selected unused workspace method reports semantic/complete/0",
+      "Saved source bytes preserved",
+      "Clean exit with zero sandbox processes"
+    ],
+    "initialFailedReplay": "X11 run-mhHTXD displayed partial/0 but failed on an incorrect assertion selector; it is retained and excluded from the passing count.",
+    "releaseNoBundleAttempt": "run-DEzCiT did not launch because the WebKit helper process was missing."
+  },
   "sourceSha256": {
     "modules/refactorkit-daemon/src/main/kotlin/org/refactorkit/daemon/DaemonSession.kt": "8513226ade157d84c7844f0229bc53e74cde51d64c479e3db4609a58f911827c",
     "modules/refactorkit-cli/src/test/kotlin/org/refactorkit/cli/previewcommand/JavaReferenceCompletenessSteps.kt": "d429cc7f23e7eadd7c198ef3f413a97854e8b5343fed1c13397be2fa0bd38d52",
     "docs/api-0.2-contract.json": "c301d621f9cc6e02a3b677b8373af383b933eadda758bf34839907453a26c75f",
     "docs/integration-contracts.md": "845380d25a13a3479a02ab1fd00dd91a4b1243d40feb6bb5afed561603ed65ef",
-    "docs/arc42/08-crosscutting-concepts.adoc": "dd87a0d8cf80d360998ece848c7aaec146036a70dd46ff4efef38f7fa0a94ecd"
+    "docs/arc42/08-crosscutting-concepts.adoc": "7fe55f560e2cde2691d5141a61d2aa77bca3a20e584c6df4c546fab83826ad56"
   },
   "limitations": [
-    "IDE Rust boundary verification passed on runtime candidate; X11 navigation with nonempty references passed 33/33, but AppImage GUI coverage of the empty verified result remains pending.",
+    "The empty-result GUI scenario passed on the reported AppImage candidate for X11 and KWin Wayland; the artifact reused an existing AppDir with an updated binary and does not qualify a clean release build.",
     "Mixed-JVM route regression was run on Maven cold/warm; no Gradle mixed-JVM candidate regression was run in this slice.",
     "The first direct mixed test invocation used an expired Kotlin compiler path and failed setup; rerun with the reconstructed hash-verified toolchain passed.",
     "Attempted full runtime ZIP extraction exceeded available /tmp space; 200/200 ZIP entries matched the built package staging tree and the staged daemon was exercised over JSON-RPC.",
