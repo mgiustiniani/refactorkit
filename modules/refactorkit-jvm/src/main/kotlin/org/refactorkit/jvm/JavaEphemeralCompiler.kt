@@ -3,6 +3,7 @@ package org.refactorkit.jvm
 import org.refactorkit.core.ClasspathEvidence
 import org.refactorkit.core.ClasspathEvidenceKind
 import org.refactorkit.core.ExternalSemanticProcessManager
+import org.refactorkit.core.OwnedTemporaryTree
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SemanticProcessLimits
@@ -60,7 +61,7 @@ class JavaEphemeralCompiler(
         }
 
         override fun close() {
-            directory?.toFile()?.deleteRecursively()
+            directory?.let(OwnedTemporaryTree::delete)
             directory = null
             image = null
         }

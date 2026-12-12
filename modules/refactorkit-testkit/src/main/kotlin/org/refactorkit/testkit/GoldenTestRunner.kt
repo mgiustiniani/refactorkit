@@ -4,6 +4,7 @@ import org.refactorkit.core.ApplyAuthorization
 import org.refactorkit.core.ApplyResult
 import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.DiagnosticsGate
+import org.refactorkit.core.OwnedTemporaryTree
 import org.refactorkit.core.PatchEngine
 import org.refactorkit.core.PatchPlan
 import org.refactorkit.core.PatchStatus
@@ -58,7 +59,7 @@ class GoldenTestRunner(
         return try {
             runInDir(testCase, tempDir)
         } finally {
-            tempDir.toFile().deleteRecursively()
+            OwnedTemporaryTree.delete(tempDir)
         }
     }
 

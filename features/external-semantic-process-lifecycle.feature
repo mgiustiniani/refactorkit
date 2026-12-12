@@ -10,6 +10,17 @@ Feature: Managed semantic process lifecycle
     Then close reaps the admitted child and rejects subsequent launches
     And the fixture inputs remain unchanged and no managed process survives
 
+  @REQ-EXTERNAL-SEMANTIC-PROCESS-001#temporary-lease-cleanup-preserves-external-links
+  Scenario Outline: Temporary lease cleanup preserves external links
+    Given a "<lease>" semantic image lease containing a link to a separate owned fixture
+    When the semantic image lease is closed
+    Then its temporary directory is removed without changing the linked fixture
+
+    Examples:
+      | lease  |
+      | Kotlin |
+      | Java   |
+
   @REQ-EXTERNAL-SEMANTIC-PROCESS-001#mutated-environment-is-revalidated-before-launch
   Scenario Outline: Mutated environment is revalidated before launch
     Given a process specification with a mutable environment

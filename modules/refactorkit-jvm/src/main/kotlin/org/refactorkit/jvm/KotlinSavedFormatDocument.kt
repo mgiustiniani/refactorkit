@@ -8,6 +8,7 @@ import org.refactorkit.core.ClasspathEvidenceKind
 import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.DiagnosticsGate
 import org.refactorkit.core.ExternalSemanticProcessManager
+import org.refactorkit.core.OwnedTemporaryTree
 import org.refactorkit.core.FileEdit
 import org.refactorkit.core.ImmutableEditorOverlay
 import org.refactorkit.core.OperationAuthorityLease
@@ -468,7 +469,7 @@ object KotlinSavedFormatDocument {
         } catch (_: Exception) {
             throw FormatRefusal("kotlin.formatDocumentFormatterFailed", "The isolated Kotlin formatting worker was unavailable")
         } finally {
-            scratch.toFile().deleteRecursively()
+            OwnedTemporaryTree.delete(scratch)
         }
     }
 

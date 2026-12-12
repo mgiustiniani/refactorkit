@@ -3244,6 +3244,27 @@ external symlinks and its cleanup does not follow links. The incident and
 recovery evidence are retained in the integration run directory
 `semantic-manager-jdk-recovery`.
 
+A subsequent controlled probe found the same link-following deletion in the
+production Kotlin MAIN-image lease; a Story reproduced it for both Kotlin and
+Java image leases. The link pointed only to a separate test-owned sentinel.
+Those leases, the Kotlin test bootstrap and saved formatter scratch trees, and
+the golden-test workspace now use a shared best-effort temporary-tree cleanup
+that does not follow directory links. Its Boolean result is currently ignored,
+as with the previous cleanup. The Story checks both real lease implementations;
+an additional Linux JVM probe checks root, nested and dangling links. Existing
+golden-runner (26 cases) and Java/Kotlin compiler regressions (two cases) also
+passed. The two lease cases passed against the JAR extracted from Linux ZIP
+SHA-256 `340bfcb7eab2dee98e9fb42b8d5ab1f174a08f8f526fb9042a1503ab575daa96`;
+all 200 extracted files matched the archive. A separate direct packaged probe
+ran the real KtLint 1.5.0 and Kotlin parser and checked formatter scratch was
+removed. This private-method probe does not qualify formatter end-to-end
+integration. These checks do
+not establish that an IDE request can place a link in scratch, or prove safety
+against concurrent path replacement, mount manipulation, other operating
+systems, failed deletion, or arbitrary externally controlled directory trees.
+Evidence, including the two-case RED and GREEN, is retained under the
+integration run directory `scratch-cleanup-r001`.
+
 On Linux x86-64, AMD Ryzen AI MAX+ 395 and GraalVM 21.0.11, alternating
 baseline/candidate runs each launched `/usr/bin/true` with 128 arguments, ten
 warmups and 40 measured samples. Baseline median/p95 were 12.744/18.666 and

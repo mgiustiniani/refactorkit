@@ -8,6 +8,7 @@ import org.refactorkit.core.ClasspathEvidence
 import org.refactorkit.core.ClasspathEvidenceKind
 import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.ExternalSemanticProcessManager
+import org.refactorkit.core.OwnedTemporaryTree
 import org.refactorkit.core.SemanticProcessLimits
 import org.refactorkit.core.SemanticProcessSpec
 import org.refactorkit.core.SemanticWorkspaceOverlay
@@ -110,7 +111,7 @@ internal object KotlinTestSourceReads {
         fun directory(): Path = scratch ?: Files.createTempDirectory("refactorkit-kotlin-test-main-").also { scratch = it }
 
         override fun close() {
-            scratch?.toFile()?.deleteRecursively()
+            scratch?.let(OwnedTemporaryTree::delete)
             scratch = null
             key = null
             image = null
@@ -967,7 +968,7 @@ internal object KotlinTestSourceReads {
                     compiled.externalTypeUsages, usesMainFriend,
                 )
             } finally {
-                scratch.toFile().deleteRecursively()
+                OwnedTemporaryTree.delete(scratch)
             }
         }.getOrNull()
     }
