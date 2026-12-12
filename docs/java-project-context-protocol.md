@@ -1628,8 +1628,10 @@ outside the opt-in cell.
 
 For the bounded open-call cell, discover
 `intelligence.query.features.javaImmutableEditorOverlayOpenCallSignatureHelp`
-and send `javaOpenCallSignatureHelp: true` on the same Java overlay query. The
-caller must belong to one MAIN source set. The supported shape is a static
+and send `javaOpenCallSignatureHelp: true` on the same Java overlay query. A
+complete call keeps the ordinary complete-call route and its existing ownership
+rules even when opted in. For a synthetic open-call proof, the caller must
+belong to one MAIN source set. The supported shape is a static
 method selected through its type name, with one missing final reference-type
 argument immediately after a comma and an existing closing parenthesis. The
 method name must be unique across the receiver's type hierarchy. The target
@@ -1647,6 +1649,8 @@ gap, absent closing parentheses, instance calls, source-set errors, unavailable
 source declarations and incomplete evidence are refused. This
 opt-in cannot be combined with `parallelJavaSignatureHelp`.
 Existing complete-call responses and requests without the opt-in are unchanged.
+An incomplete call in TEST still returns `java.signatureHelp.bindingUnavailable`
+after the normal overlay checks; this does not enable synthetic TEST analysis.
 
 For example, after `project.open` and `project.context` attest the MAIN source
 set, the following `intelligence.query` parameters use the returned snapshot

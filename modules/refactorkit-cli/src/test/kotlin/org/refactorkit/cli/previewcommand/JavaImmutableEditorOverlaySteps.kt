@@ -21,6 +21,8 @@ class JavaImmutableEditorOverlaySteps {
     private val runnerPath = "src/main/java/pkg/Runner.java"
     private val consumerPath = "src/main/java/pkg/Consumer.java"
     private val childPath = "src/main/java/pkg/Child.java"
+    private val testPath = "src/test/java/pkg/TestConsumer.java"
+    private val testSignatureResponses = mutableListOf<JsonObject>()
     private val dirtyRunner = "package pkg;\npublic class Runner { public static String pending() { return \"dirty\"; } }\n"
     private val dirtyConsumer = "package pkg;\npublic class Consumer { String result = Runner.pending(); }\n"
     private val navigationRunner = """
@@ -37,16 +39,58 @@ class JavaImmutableEditorOverlaySteps {
     """.trimIndent() + "\n"
     private lateinit var navigationFixtures: Map<String, Pair<JsonObject, JsonObject>>
     @Given("saved Java sources and an explicit SDK context with two unsaved editor documents")
-    fun fixture() {
+    fun fixture() = createFixture(includeTest = false)
+
+    @Given("a saved Java TEST source and an explicit SDK context")
+    fun testFixture() = createFixture(includeTest = true)
+
+    private fun createFixture(includeTest: Boolean) {
         root = Files.createTempDirectory("rk-java-editor-overlay-")
         write("pom.xml", "<project><modelVersion>4.0.0</modelVersion><groupId>pkg</groupId><artifactId>app</artifactId><version>1</version><properties><maven.compiler.release>8</maven.compiler.release></properties></project>")
         write(runnerPath, "package pkg;\npublic class Runner { public static int existing() { return 1; } }\n")
         write(consumerPath, "package pkg;\npublic class Consumer { int result = Runner.existing(); }\n")
         write(childPath, "package pkg;\npublic class Child extends Runner {}\n")
+        if (includeTest) write(testPath, "package pkg;\nclass TestConsumer {}\n")
         baseline = contents();session = DaemonSession();hash = session!!.dispatch("project.open", buildJsonObject { put("root", root.toString()) }).jsonObject.getValue("snapshotHash").jsonPrimitive.content
         val sdkHome = System.getProperty("java.home")
         val c = session!!.dispatch("project.context", buildJsonObject { put("expectedSnapshotHash", hash);put("sdkHome", sdkHome) }).jsonObject
         assertEquals("available", c.getValue("status").jsonPrimitive.content);authority = buildJsonObject { put("sdkHome", sdkHome);put("expectedContextHash", c.getValue("contextHash")) }
+    }
+
+    @When("Java TEST signature help queries complete and open calls with and without opt in")
+    fun queryTestSignatures() {
+        testSignatureResponses.clear()
+        for ((arguments, version) in listOf("7, \"x\"" to 41, "7, " to 42)) {
+            val line = "class TestConsumer { static int score(int count, String text) { return count; } int value = /* 😀 */ score($arguments); }"
+            val content = "package pkg;\r\n$line\r\n"
+            val position = line.indexOf(',', line.indexOf("score(7,")) + 1
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(content.toByteArray()).joinToString("") { "%02x".format(it) }
+            for (optIn in listOf(false, true)) testSignatureResponses += session!!.dispatch("intelligence.query", buildJsonObject {
+                put("requestId", "test-signature"); put("kind", "signatureHelp"); put("languageId", "java"); put("path", testPath)
+                put("expectedSnapshotHash", hash); put("javaContext", authority)
+                put("position", buildJsonObject { put("line", 1); put("character", position) })
+                put("expectedDocumentVersion", version); put("expectedDocumentSha256", digest)
+                if (optIn) put("javaOpenCallSignatureHelp", true)
+                put("sourceAuthority", buildJsonObject { put("kind", "immutable-editor-overlay"); put("documents", buildJsonArray {
+                    add(buildJsonObject { put("path", testPath); put("version", version); put("content", content) })
+                }) })
+            }).jsonObject
+        }
+    }
+
+    @Then("complete TEST signatures agree and open TEST calls remain refused")
+    fun verifyTestSignatures() {
+        val (legacyComplete, optedComplete, legacyOpen, optedOpen) = testSignatureResponses
+        assertEquals("ready", legacyComplete.getValue("status").jsonPrimitive.content, legacyComplete.toString())
+        assertEquals(legacyComplete, optedComplete)
+        assertFalse("openCallResolution" in optedComplete)
+        assertEquals(1, optedComplete.getValue("activeParameter").jsonPrimitive.int)
+        assertEquals("int score(int count, String text)", optedComplete.getValue("signatures").jsonArray.single().jsonObject.getValue("label").jsonPrimitive.content)
+        for (result in listOf(legacyOpen, optedOpen)) {
+            assertEquals("refused", result.getValue("status").jsonPrimitive.content)
+            assertEquals("java.signatureHelp.bindingUnavailable", result.getValue("error").jsonObject.getValue("code").jsonPrimitive.content)
+            assertFalse("signatures" in result)
+        }
     }
     @When("Java {string} reads the immutable overlay after {string}")
     fun read(kind: String, event: String) {

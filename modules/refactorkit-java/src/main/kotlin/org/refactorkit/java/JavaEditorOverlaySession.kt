@@ -142,10 +142,6 @@ class JavaEditorOverlaySession {
             return refused(available.code, available.message)
         }
         val context = (available as JavaBoundContextResolution.Available).context
-        if (request.kind == JavaEditorQueryKind.OPEN_CALL_SIGNATURE_HELP &&
-            context.snapshot.owningJavaBuildSourceRoots(request.path).singleOrNull()?.sourceSet?.kind != SourceSetKind.MAIN) {
-            return refused("java.signatureHelp.bindingUnavailable", "Open Java signature help requires one MAIN source-set owner")
-        }
         val overlay = overlayFactory(context.snapshot)
         if (overlay.document(request.path) == null) return refused("java.overlay.selectionMissing", "Query path must be present in the closed overlay")
         checkOverlay?.invoke(overlay)?.let { return it }

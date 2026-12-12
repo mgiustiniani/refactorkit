@@ -75,6 +75,13 @@ Feature: SDK-bound immutable Java editor queries
     Then Java signature help reports "java.signatureHelp.bindingUnavailable" for argument "none"
     And Java overlay analysis leaves saved sources and transaction state unchanged
 
+  @partial @REQ-JAVA-EDITOR-OVERLAY-001#open-signature-opt-in-preserves-complete-test-calls
+  Scenario: Open signature opt in preserves complete TEST calls
+    Given a saved Java TEST source and an explicit SDK context
+    When Java TEST signature help queries complete and open calls with and without opt in
+    Then complete TEST signatures agree and open TEST calls remain refused
+    And Java overlay analysis leaves saved sources and transaction state unchanged
+
   @REQ-JAVA-EDITOR-OVERLAY-001#signature-help-revalidates-saved-authority-across-editor-reads
   Scenario Outline: Signature help revalidates saved authority across editor reads
     Given saved Java sources and an explicit SDK context with two unsaved editor documents

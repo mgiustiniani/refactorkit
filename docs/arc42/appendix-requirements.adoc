@@ -9430,6 +9430,36 @@ Temporary offline JUnit/Platform cache overrides and the qualification script,
 receipts, reports and responses are under
 `.refactorkit/runs/strategic-realignment/integration/java-open-unique-evidence/`.
 
+The follow-up `#open-signature-opt-in-preserves-complete-test-calls` moves the
+MAIN restriction to the synthetic proof itself. A complete TEST call produces
+the same ordinary response with or without the opt-in; an open TEST call
+remains refused after normal overlay checks. The captured source version is now
+observed even when that synthetic proof is refused. This does not enable
+synthetic TEST analysis.
+
+On Linux/JDK 21.0.11, archive SHA-256
+`b15b5d79b17dbab9b988dd65c28f381293cf2fa7080ff0a9f8bec2bcc8c0c5ed`
+passed the new Story and seven separate existing Story regressions (1, 1, 1, 6,
+3, 6, 3 and 6 cases); all 200 extracted files and the loaded daemon/JDT JAR
+identities were verified. Real NDJSON replays used Maven 3.9.16 and evaluated
+Gradle 9.6.1 offline, before and after each tool's actual MAIN compilation.
+The context identified the selected `src/test/java` owner as TEST; the single
+captured TEST buffer contains the target declaration. Both complete responses
+matched as entire JSON objects without a synthetic marker; both open requests
+and a stale digest were refused. Saved inputs and any compiled MAIN classes
+remained byte-identical. AJV 8.20.0 validated the four complete responses.
+The earlier R003 archive reproduced the opt-in refusal on the complete TEST call.
+
+On Linux x86-64, AMD Ryzen AI MAX+ 395 (32 logical CPUs), five alternating
+same-session complete TEST reads measured 1170–1221 ms without opt-in and
+1174–1230 ms with opt-in on Maven; Gradle measured 1858–1934 and 1843–1882 ms.
+These are small-fixture observations, not an IDE latency guarantee or a
+comparison of equivalent successful behavior with the former TEST refusal.
+The Story remains `@partial`: mixed-module/TEST classpath variations, synthetic
+TEST calls, other hosts and native IDE/GUI remain unqualified. Offline cache
+overrides, receipt, reports and replay inputs are under
+`.refactorkit/runs/strategic-realignment/integration/java-open-test-compat-evidence/`.
+
 Linux R002 runtime SHA-256
 `fc85e9fdee176312527a4706db561c3684f0d236786391cdaf950ad8c395ef5b`
 passed the packaged Maven and evaluated Gradle 8.10.2 MAIN fixtures with
@@ -22013,8 +22043,20 @@ plugin BOM. No skipped or failed runtime step is counted as a pass. The run
 is for `ff689cdb`, an older candidate than current development, and cannot
 establish qualification of later changes. The raw job observation is retained
 at `.refactorkit/runs/strategic-realignment/c17-live-audit/observed-48877839036-jobs-2356.json`;
-the failed runtime log above retains the original messages. C17 and release
-acceptance remain open while the running job is observed to completion.
+the failed runtime log above retains the original messages.
+
+That run subsequently completed with failure. The `build` job's source tests
+reported 3,533 tests, two failures and 2,172 skips. Both failures are the LTS
+examples of the native-fixture bootstrap Story: its workflow check searched
+the `build` job for the packaged Java diagnostics step after that step moved
+to the dependent `packaged-follow-up` job. The other two examples were
+skipped for missing SDK inputs. The Linux runtime job also remained failed as
+recorded above, and `packaged-follow-up` was skipped. The exact build log and
+uploaded XML are retained under
+`.refactorkit/runs/strategic-realignment/c17-live-audit/` as
+`final-48877839036-build.log` and `final-native-fixture-failure.xml`.
+This observation concerns `ff689cdb`, not the later source tree; no failed or
+skipped step qualifies the release. C17 and release acceptance remain open.
 
 A subsequent local replay downloaded the runtime artifact from that run and
 verified SHA-256 `1e8b88c7a5b0ccf9fb59ac60e6bae619dbacbdb4da2e00a2efaf9e0b9e25558e`
