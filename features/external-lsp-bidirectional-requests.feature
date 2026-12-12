@@ -426,3 +426,11 @@ Feature: External LSP client distinguishes server requests from responses
     Then the old provider cannot receive that cancellation after its caller returns
     And a restarted session accepts a concurrent public cancellation
     And the external session preserves saved source bytes
+
+  @REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#concurrent-close-does-not-release-an-incomplete-cancellation
+  Scenario: Concurrent close does not release an incomplete cancellation
+    Given a source-only external language server session with a bounded document notification
+    When a provider close is paused before termination during a blocked public cancellation
+    Then the old provider cannot receive that cancellation after its caller returns
+    And a restarted session accepts a concurrent public cancellation
+    And the external session preserves saved source bytes

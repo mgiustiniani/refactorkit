@@ -860,6 +860,44 @@ class ExternalLspBidirectionalSteps {
         assertTrue(Files.exists(started), "provider did not stop reading")
     }
 
+    @When("a provider close is paused before termination during a blocked public cancellation")
+    fun closeDuringPublicCancellation() {
+        val provider = requireNotNull(adapter)
+        blockProviderInput(provider)
+        val transportField = ExternalLspAdapter::class.java.getDeclaredField("publicCancellationTransport").apply { isAccessible = true }
+        val transportRef = transportField.get(provider) as java.util.concurrent.atomic.AtomicReference<*>
+        val transport = assertNotNull(transportRef.get())
+        val managedField = transport.javaClass.getDeclaredField("process").apply { isAccessible = true }
+        val managed = managedField.get(transport) as org.refactorkit.core.ManagedSemanticProcess
+        println("ManagedSemanticProcess code source=${managed.javaClass.protectionDomain.codeSource.location}")
+        val processField = managed.javaClass.getDeclaredField("process").apply { isAccessible = true }
+        val gated = GatedTerminationProcess(processField.get(managed) as Process)
+        processField.set(managed, gated)
+        val marker = emptyMarker()
+        val pool = Executors.newFixedThreadPool(2) { task -> Thread(task, "close-cancel-race-test").apply { isDaemon = true } }
+        stalledPool = pool
+        val closer = pool.submit { managed.close() }
+        try {
+            assertTrue(gated.entered.await(3, TimeUnit.SECONDS), "first close did not reach termination")
+            val pending = pool.submit { provider.sendNotification("\$/cancelRequest", buildJsonObject {
+                put("id", "x".repeat(1_000_000)); put("testMarker", marker.toString())
+            }.toString()) }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (!lspWriterInFrame() && !pending.isDone && System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue(lspWriterInFrame(), "cancellation frame was not in flight")
+            pending.get(3, TimeUnit.SECONDS)
+            stopRaceAlive = ProcessHandle.of(requireNotNull(providerPid)).map(ProcessHandle::isAlive).orElse(false)
+            Files.writeString(requireNotNull(releaseMarker), "release")
+            val markerDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+            while (stopRaceAlive && !Files.exists(marker) && System.nanoTime() < markerDeadline) Thread.sleep(5)
+            stopRaceLate = Files.exists(marker)
+        } finally {
+            Files.writeString(requireNotNull(releaseMarker), "release")
+            gated.resume.countDown()
+            closer.get(6, TimeUnit.SECONDS)
+        }
+    }
+
     @When("stop invalidates a session while its public cancellation frame is blocked")
     fun stopDuringPublicCancellation() {
         val provider = requireNotNull(adapter)
@@ -1542,4 +1580,27 @@ private class GatedCancellationExecutor(private val delegate: ExecutorService) :
             return future.get(timeout, unit)
         }
     }
+}
+
+private class GatedTerminationProcess(private val delegate: Process) : Process() {
+    val entered = CountDownLatch(1)
+    val resume = CountDownLatch(1)
+    private val firstHandle = AtomicBoolean(true)
+
+    override fun toHandle(): ProcessHandle {
+        if (firstHandle.compareAndSet(true, false)) {
+            entered.countDown()
+            check(resume.await(5, TimeUnit.SECONDS)) { "controlled termination was not released" }
+        }
+        return delegate.toHandle()
+    }
+    override fun getOutputStream() = delegate.outputStream
+    override fun getInputStream() = delegate.inputStream
+    override fun getErrorStream() = delegate.errorStream
+    override fun waitFor() = delegate.waitFor()
+    override fun waitFor(timeout: Long, unit: TimeUnit) = delegate.waitFor(timeout, unit)
+    override fun exitValue() = delegate.exitValue()
+    override fun destroy() = delegate.destroy()
+    override fun destroyForcibly(): Process { delegate.destroyForcibly(); return this }
+    override fun isAlive() = delegate.isAlive
 }

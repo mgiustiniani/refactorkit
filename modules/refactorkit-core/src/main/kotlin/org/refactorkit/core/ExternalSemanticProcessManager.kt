@@ -118,7 +118,10 @@ class ManagedSemanticProcess internal constructor(
         return false
     }
 
-    fun cancel() = close()
+    fun cancel() {
+        close()
+        if (process.isAlive) terminateTree(process, limits.gracefulShutdownMillis)
+    }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return

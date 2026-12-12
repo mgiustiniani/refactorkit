@@ -2639,7 +2639,7 @@ it changes adapter state only if that process remains the current session.
 An invalidated transport with no submitted write is not terminated by this
 path. Process termination and cleanup are not a hard end-to-end deadline; the
 case where a separate close is already in progress and an operating system
-has not yet terminated that process is not qualified by this test.
+has not yet terminated that process was not qualified by this test.
 
 A controlled executor gate pauses the cancellation wait while `stop` invalidates
 the transport and the provider does not read. After the caller returned, the
@@ -2666,6 +2666,41 @@ produced archive `1e5b58245f6c6579868b419fa8b050e5d8d6ddb321c40089aea058ba9a479a
 Its 200-file inventory matched the candidate and 199 files, including all
 project JARs, were byte-identical. The generated runtime `lib/modules` differed;
 its equivalence and byte-for-byte ZIP reproducibility are not established.
+
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#concurrent-close-does-not-release-an-incomplete-cancellation`
+qualifies one further interleaving in the shared process manager. If `cancel`
+finds that another caller has already entered `close` but the captured process
+is still alive, it also attempts to terminate that process tree. The first
+closer retains ownership of stream cleanup and deregistration. The existing
+`Unit` API remains unchanged; a concurrent cancellation can now wait for a
+termination attempt. This does not establish a hard cleanup deadline or prove
+termination when the operating system cannot terminate a process or an
+untracked descendant.
+
+A test proxy pauses the first close before its process-handle lookup while a
+real JVM provider is alive and not reading. In Linux archive
+`49440c8ec0d823796c38b6cf8da0ecc4e7df4b6ec3011d4242dbde59a3d33525`
+the second cancellation returned and the provider received the released frame.
+The same Story passed using the extracted core JAR of archive
+`de776e3061a216bc015b7f8328e7798895ce98ccd74744b0d082a2d760c1e719`:
+the captured process exited, no late frame was observed, and a restarted session
+accepted a correlated cancellation. Six process-manager and twelve LSP
+lifecycle tests passed, as did prior stop and generation Stories. C Stories
+for cancellation and concurrent close during clangd initialization passed with
+the pinned Clang/clangd 22.1.8 toolchain; a real clangd definition replay also
+passed with the extracted runtime JARs placed first on its test classpath. The
+first C Story attempt lacked the required toolchain configuration and failed
+before launch; it is retained as a setup failure. Real TypeScript 5.9.3 /
+typescript-language-server 5.1.3 managed rename and rollback passed, and
+fourteen TypeScript/JavaScript overlay replies matched the prior runtime in the
+same workspace. All 200 extracted files and four capability documents were
+checked. On Linux x86-64, Ryzen AI MAX+ 395, GraalVM 21.0.11 and Node 22.23.0,
+two alternating 12-query hover runs measured first queries at 100.0/100.2 ms
+before and 100.9/101.0 ms after; subsequent queries were 76.8–83.6 ms and
+77.9–81.2 ms. These small uncontrolled samples do not establish a general
+performance change. Receipts and logs are under
+`.refactorkit/runs/strategic-realignment/integration/external-lsp-close-public-cancel-r001/`.
+Native GUI, other platforms and a real blocked language server remain unqualified.
 
 `REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#typescript-client-propagates-cancellation-to-saved-symbol-projection`
 qualifies the additive `TypeScriptSemanticAdapter.symbolProjection` overload
