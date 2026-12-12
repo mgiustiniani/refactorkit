@@ -161,6 +161,7 @@ class ExternalLspAdapter(
     private var writer: OutputStream? = null
     private var reader: InputStream? = null
     private var requestExecutor: ExecutorService? = null
+    private var writeExecutor: ExecutorService? = null
     private var workspaceOverlay: SemanticWorkspaceOverlay? = null
     private var sessionSnapshotHash: String? = null
 
@@ -235,6 +236,9 @@ class ExternalLspAdapter(
         requestExecutor = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "refactorkit-lsp-read-$languageId").apply { isDaemon = true }
         }
+        writeExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "refactorkit-lsp-write-$languageId").apply { isDaemon = true }
+        }
 
         val initializeParams = buildString {
             append("{\"processId\":").append(ProcessHandle.current().pid())
@@ -289,6 +293,7 @@ class ExternalLspAdapter(
         }
         managedProcess?.close()
         requestExecutor?.shutdownNow()
+        writeExecutor?.shutdownNow()
         val overlay = workspaceOverlay
         val overlayDiagnostics = overlay?.verifySourcesUnchanged().orEmpty()
         if (overlayDiagnostics.isNotEmpty() && lastFailure == null) {
@@ -306,6 +311,7 @@ class ExternalLspAdapter(
         reader = null
         managedProcess = null
         requestExecutor = null
+        writeExecutor = null
     }
 
     override fun close() = stop()
@@ -1376,16 +1382,30 @@ class ExternalLspAdapter(
             lastFailure = ExternalSemanticFailure("semantic.requestCancelled", "LSP request '$method' was cancelled")
             return null
         }
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         val id   = nextId.getAndIncrement()
         val body = buildString {
             append("""{"jsonrpc":"2.0","id":$id,"method":${LspJson.quote(method)}""")
             if (paramsJson != null) append(""","params":$paramsJson""")
             append('}')
         }
-        writeFramed(body)
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        if (bytes.size > MAX_FRAME_BYTES) {
+            failAndStop("semantic.frameTooLarge", "outbound LSP frame exceeds $MAX_FRAME_BYTES bytes")
+            return null
+        }
+        val output = writer ?: return null
+        val write = writeExecutor?.submit { writeFrame(output, bytes) } ?: return null
+        val writeFailure = ExternalLspWriteDeadline.await(write, deadline, method, timeoutMillis, cancellation) {
+            pendingStops.get() > 0 && !shutdownInProgress
+        }
+        if (writeFailure != null) {
+            write.cancel(true)
+            failAndStop(writeFailure.code, writeFailure.message)
+            return null
+        }
         val executor = requestExecutor ?: return null
         val pending = executor.submit<String?> { readMatchingFrame(id) }
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         var cancellationSentAt: Long? = null
         return try {
             while (true) {
@@ -1527,6 +1547,10 @@ class ExternalLspAdapter(
             failAndStop("semantic.frameTooLarge", "outbound LSP frame exceeds $MAX_FRAME_BYTES bytes")
             return
         }
+        writeFrame(output, bytes)
+    }
+
+    private fun writeFrame(output: OutputStream, bytes: ByteArray) {
         synchronized(output) {
             output.write("Content-Length: ${bytes.size}\r\n\r\n".toByteArray(Charsets.US_ASCII))
             output.write(bytes)
@@ -1673,6 +1697,7 @@ class ExternalLspAdapter(
         lastFailure = ExternalSemanticFailure(code, message)
         managedProcess?.cancel()
         requestExecutor?.shutdownNow()
+        writeExecutor?.shutdownNow()
         workspaceOverlay?.close()
         workspaceOverlay = null
         sessionSnapshotHash = null
@@ -1682,6 +1707,7 @@ class ExternalLspAdapter(
         reader = null
         managedProcess = null
         requestExecutor = null
+        writeExecutor = null
     }
 
     private fun workspacePath(uri: String): Path {

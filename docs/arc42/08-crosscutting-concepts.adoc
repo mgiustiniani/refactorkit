@@ -2318,6 +2318,40 @@ qualification the TypeScript client and daemon lifecycle had not yet
 been migrated to this overload; cancellation remains cooperative and
 synchronous transport writes and cleanup do not have a hard end-to-end deadline.
 
+`REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#blocked-request-write-respects-timeout-and-cancellation`
+qualifies monitoring the frame write of an admitted external LSP request. If
+the provider stops reading during that write, an observed request timeout or
+cancellation retires the provider and returns `semantic.requestTimeout` or
+`semantic.requestCancelled` without publishing a response. A fresh session can
+then start against the same saved snapshot. The request queue remains
+serialized, and cancellation after a completed write retains the existing
+provider acknowledgement behavior. This is not a hard end-to-end deadline:
+notification and server-response writes, process termination and cleanup can
+still block or take additional time. No protocol or capability changed.
+
+Both controlled blocked-pipe cases failed on the preceding implementation and
+passed against the Linux archive
+`ed6094f8cbe252bb279d2e87e628d1b44709d765d50d59eeded7cfea5101ca34`;
+all 200 extracted files matched the archive. Existing lifecycle, framing,
+admission, cancellation and overlay-budget checks passed, as did a real
+TypeScript 5.9.3 / typescript-language-server 5.1.3 packaged replay including
+diagnostics, managed rename and rollback; eight concurrent overlay pairs
+retained their own types. The first two full replay attempts used a symlinked
+toolchain and could not load compiler standard libraries; the passing replay
+used an equivalent local copy without that symlink. On this host with Node 22.23.0 and
+GraalVM JDK 21, two alternating six-query runs over 12 saved TypeScript files
+measured first queries at 285/282 ms before and 270/275 ms after; subsequent
+queries took 3–7 ms and 3–8 ms respectively. These small samples do not prove
+a general performance change. The hash-bound Story receipt and logs are under
+`.refactorkit/runs/strategic-realignment/integration/external-lsp-write-timeout-evidence/`.
+An offline build from a clean export of the implementation commit produced
+archive `3b0c327b2de0823a3f49e309c46411f26c87fac839a5c057d4aaf85d115288db`.
+Its project JARs have identical file contents to the qualified archive, and
+the other runtime files match byte for byte, but the JAR and outer ZIP bytes
+differ; byte-for-byte archive reproducibility is not established by this run.
+Other platforms, language servers and GUI integration are not qualified by
+this evidence.
+
 `REQ-EXTERNAL-LSP-BIDIRECTIONAL-001#typescript-client-propagates-cancellation-to-saved-symbol-projection`
 qualifies the additive `TypeScriptSemanticAdapter.symbolProjection` overload
 with a cancellation token. It verifies the saved snapshot and toolchain

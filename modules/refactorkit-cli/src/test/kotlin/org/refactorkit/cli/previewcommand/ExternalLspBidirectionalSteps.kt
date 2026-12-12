@@ -24,6 +24,7 @@ import org.refactorkit.treesitter.ExternalCompletionProjection
 import org.refactorkit.treesitter.ExternalSignatureHelpProjection
 import org.refactorkit.treesitter.ExternalSymbolProjection
 import org.refactorkit.treesitter.ExternalLspAdapter
+import org.refactorkit.treesitter.ExternalLspRequestOutcome
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.nio.file.Files
@@ -32,6 +33,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
@@ -42,6 +44,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class ExternalLspBidirectionalSteps {
+    private var blockedWriteOutcome: ExternalLspRequestOutcome? = null
+    private var blockedWriteReturned = false
     private lateinit var root: Path
     private lateinit var snapshot: ProjectSnapshot
     private var adapter: ExternalLspAdapter? = null
@@ -810,6 +814,66 @@ class ExternalLspBidirectionalSteps {
         assertIs<ExternalHoverProjection.Available>(requireNotNull(firstHover).get(5, TimeUnit.SECONDS))
     }
 
+    @When("the server stops reading during a large request that is {string}")
+    fun blockedRequestWrite(action: String) {
+        val provider = requireNotNull(adapter)
+        val started = emptyMarker()
+        val release = emptyMarker().also { releaseMarker = it }
+        provider.sendNotification("test/blockInput", buildJsonObject {
+            put("started", started.toString()); put("release", release.toString())
+        }.toString())
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!Files.exists(started) && System.nanoTime() < deadline) Thread.sleep(10)
+        assertTrue(Files.exists(started), "provider did not stop reading")
+        val pool = Executors.newSingleThreadExecutor { task -> Thread(task, "blocked-lsp-write-test").apply { isDaemon = true } }
+        stalledPool = pool
+        val cancelled = AtomicBoolean(false)
+        val entered = CountDownLatch(1)
+        val pending = pool.submit<ExternalLspRequestOutcome> {
+            entered.countDown()
+            provider.sendRequestOutcome("workspace/symbol", buildJsonObject { put("query", "x".repeat(1_000_000)) }.toString(),
+                if (action == "cancelled") 10_000 else 300, SemanticCancellationToken(cancelled::get))
+        }
+        assertTrue(entered.await(2, TimeUnit.SECONDS))
+        if (action == "cancelled") { Thread.sleep(200); cancelled.set(true) }
+        try {
+            blockedWriteOutcome = pending.get(4, TimeUnit.SECONDS)
+            blockedWriteReturned = true
+        } catch (_: TimeoutException) {
+            Files.writeString(release, "release")
+            try { pending.get(10, TimeUnit.SECONDS) } catch (_: Exception) {
+                ProcessHandle.of(requireNotNull(providerPid)).ifPresent { it.destroyForcibly() }
+            }
+        }
+    }
+
+    @Then("the request reports {string} and the provider exits without publishing a response")
+    fun verifyBlockedRequestWrite(refusal: String) {
+        assertTrue(blockedWriteReturned, "blocked transport write ignored timeout or cancellation")
+        assertEquals(refusal, assertIs<ExternalLspRequestOutcome.Refused>(blockedWriteOutcome).failure.code)
+        assertTrue(!requireNotNull(adapter).isRunning)
+        assertTrue(!ProcessHandle.of(requireNotNull(providerPid)).map(ProcessHandle::isAlive).orElse(false))
+    }
+
+    @And("the external session can restart after the interrupted write")
+    fun restartAfterBlockedWrite() {
+        val provider = requireNotNull(adapter)
+        provider.start(snapshot)
+        val restartedPid = assertNotNull(provider.sessionProvenance).process.pid
+        assertTrue(restartedPid != providerPid)
+        val response = provider.sendRequestOutcome("workspace/symbol", "{\"query\":\"followup\"}", 5_000)
+        assertTrue("followup" in assertIs<ExternalLspRequestOutcome.Received>(response).response)
+        provider.stop()
+        assertTrue(!ProcessHandle.of(restartedPid).map(ProcessHandle::isAlive).orElse(false))
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (lspWriterAlive() && System.nanoTime() < deadline) Thread.sleep(10)
+        assertTrue(!lspWriterAlive(), "provider write worker survived session cleanup")
+    }
+
+    private fun lspWriterAlive(): Boolean = Thread.getAllStackTraces().keys.any {
+        it.isAlive && it.name == "refactorkit-lsp-write-typescript"
+    }
+
     @And("the external session preserves saved source bytes")
     fun verifySource() = assertEquals(source, Files.readString(root.resolve("sample.ts")))
 
@@ -885,6 +949,14 @@ object ExternalLspServerRequestFixture {
                 "initialize" -> send(buildJsonObject { put("jsonrpc", "2.0"); put("id", id!!); put("result", buildJsonObject {
                     put("capabilities", buildJsonObject { put("workspaceSymbolProvider", true); put("hoverProvider", true); put("completionProvider", true); put("signatureHelpProvider", true); put("documentSymbolProvider", true) })
                 }) })
+                "test/blockInput" -> {
+                    val params = frame.getValue("params").jsonObject
+                    val started = Path.of(params.getValue("started").jsonPrimitive.content)
+                    val release = Path.of(params.getValue("release").jsonPrimitive.content)
+                    Files.writeString(started, "blocked")
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+                    while (!Files.exists(release) && System.nanoTime() < deadline) Thread.sleep(10)
+                }
                 "textDocument/didOpen" -> {
                     openCount++
                     currentText = frame.getValue("params").jsonObject.getValue("textDocument").jsonObject.getValue("text").jsonPrimitive.content
