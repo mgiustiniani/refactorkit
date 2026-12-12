@@ -3121,6 +3121,30 @@ cross-platform behavior, unkillable processes, escaped descendants, native GUI
 and a hard end-to-end termination deadline remain unqualified. Existing release
 qualification is unchanged.
 
+`REQ-EXTERNAL-SEMANTIC-PROCESS-001#mutated-environment-is-revalidated-before-launch`
+and `#environment-capture-is-detached` extend that boundary to environment
+admission. A caller-owned map could previously change after construction of
+`SemanticProcessSpec` and bypass the configured secret-shaped-key, entry-count
+and value-size checks. The manager now copies the environment, revalidates that
+copy and passes the same copy to the child; invalid captured values fail before
+process creation. Concurrent map mutation during copying is not an atomic
+snapshot guarantee. This change does not establish immutable argument-vector
+provenance, which remains a separate concern.
+
+On Linux/JDK 21, real JVM provider tests reproduce three pre-launch validation
+bypasses and show a controlled later mutation reaching the child on the prior
+package; the corrected package refuses four invalid environments and preserves
+the earlier captured environment during the controlled race. The existing
+closure Story also passes, as do six core process tests, 12 LSP lifecycle tests,
+real clangd 22.1.8 definition and packaged TypeScript rename/WAL/rollback.
+Linux ZIP SHA-256
+`aa0a2d5798d98a87ab1ac36ccb075fd4a648d955ae8ae9d13a708012dcc29498`
+was checked against all 200 extracted files. Evidence and separate hash-bound
+receipts for both Story slices are retained under
+`.refactorkit/runs/strategic-realignment/integration/semantic-manager-environment-r001/`
+and `semantic-manager-environment-race-r001/`. Cross-platform, hostile JVM
+providers and a general concurrent-map consistency guarantee remain unqualified.
+
 == Security and Trust Boundaries
 
 RefactorKit operates locally on user workspaces. Main trust boundaries are:

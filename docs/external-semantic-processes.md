@@ -26,6 +26,12 @@ PID, and start timestamp are recorded as `SemanticProcessProvenance`. The
 executable is hashed before and after launch; drift terminates the process and
 refuses provenance.
 
+At launch the manager copies and revalidates the environment, then supplies that
+same copy to the child. Changes to a caller-owned map after specification
+construction are therefore checked again; changes after capture cannot change
+the launched environment. Invalid input is refused before a child is started.
+This does not promise an atomic view of a map being mutated while it is copied.
+
 The manager defaults to eight concurrent processes and supports at most 64.
 Duplicate IDs and capacity overflow fail before launch. Naturally exited
 processes release their registry slot.

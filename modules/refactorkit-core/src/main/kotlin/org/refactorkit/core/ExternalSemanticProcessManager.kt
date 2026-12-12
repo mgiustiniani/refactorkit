@@ -186,6 +186,9 @@ class ExternalSemanticProcessManager(
         check(!closed) { "semantic process manager is closed" }
         require(processes.size < maxProcesses) { "semantic process manager is at capacity" }
         require(!processes.containsKey(spec.id)) { "semantic process ID is already active: ${spec.id}" }
+        // Validate the detached environment that will actually reach the child.
+        val environment = spec.environment.toSortedMap()
+        spec.copy(environment = environment)
         val executable = spec.executable.toAbsolutePath().normalize()
         require(executable.isAbsolute && Files.isRegularFile(executable)) { "semantic executable must be an absolute regular file" }
         val executableReal = executable.toRealPath()
@@ -196,7 +199,7 @@ class ExternalSemanticProcessManager(
         val command = listOf(executableReal.toString()) + spec.arguments
         val builder = ProcessBuilder(command).directory(workingReal.toFile()).redirectErrorStream(false)
         builder.environment().clear()
-        builder.environment().putAll(spec.environment.toSortedMap())
+        builder.environment().putAll(environment)
         val process = builder.start()
         val provenance = SemanticProcessProvenance(
             id = spec.id,
