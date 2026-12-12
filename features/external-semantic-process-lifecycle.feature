@@ -30,3 +30,17 @@ Feature: Managed semantic process lifecycle
     When its source environment changes during the launch
     Then the provider sees only the validated captured environment
     And the process manager retains no active child
+
+  @REQ-EXTERNAL-SEMANTIC-PROCESS-001#argument-provenance-matches-launched-vector
+  Scenario: Argument provenance matches launched vector
+    Given a process specification whose caller-owned arguments may change
+    When the process is launched while those arguments change
+    Then the recorded argument digest matches the vector received by the provider
+    And the argument fixture leaves no managed process
+
+  @REQ-EXTERNAL-SEMANTIC-PROCESS-001#arguments-are-validated-after-capture
+  Scenario: Arguments are validated after capture
+    Given a launch paused while capturing caller-owned arguments
+    When an argument exceeds the limit during capture
+    Then the captured argument vector is refused before the provider starts
+    And the argument fixture leaves no managed process

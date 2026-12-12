@@ -17,7 +17,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -27,7 +26,7 @@ import kotlin.test.assertTrue
 class ExternalSemanticManagerLifecycleSteps {
     private var root: Path? = null
     private var manager: ExternalSemanticProcessManager? = null
-    private var gate: LaunchArguments? = null
+    private var gate: ProcessStartGate? = null
     private var pool: ExecutorService? = null
     private var launch: Future<ManagedSemanticProcess>? = null
     private var process: ManagedSemanticProcess? = null
@@ -51,16 +50,24 @@ class ExternalSemanticManagerLifecycleSteps {
             .replace("\\", "\\\\").replace("\"", "\\\"")
         val argfile = directory.resolve("provider.args")
         Files.writeString(argfile, "-classpath\n\"$classpath\"\n")
-        val owner = ExternalSemanticProcessManager().also { manager = it }
+        val startGate = ProcessStartGate().also { gate = it }
+        lateinit var owner: ExternalSemanticProcessManager
+        val start: (ProcessBuilder) -> Process = { builder ->
+            check(Thread.holdsLock(owner))
+            startGate.start(builder)
+        }
+        val constructor = ExternalSemanticProcessManager::class.java.getDeclaredConstructor(
+            Int::class.javaPrimitiveType, kotlin.jvm.functions.Function1::class.java,
+        )
+        constructor.isAccessible = true
+        owner = constructor.newInstance(8, start).also { manager = it }
         println("managerSource=${ExternalSemanticProcessManager::class.java.protectionDomain.codeSource.location}")
-        val arguments = LaunchArguments(listOf("@$argfile", LifecycleProvider::class.java.name, marker.toString()), owner)
-        gate = arguments
+        val arguments = listOf("@$argfile", LifecycleProvider::class.java.name, marker.toString())
         val executable = Path.of(System.getProperty("java.home"), "bin", "java")
         spec = SemanticProcessSpec("admitted", executable, arguments, directory, limits = SemanticProcessLimits(gracefulShutdownMillis = 200))
         val executor = Executors.newFixedThreadPool(2).also { pool = it }
-        arguments.arm()
         launch = executor.submit<ManagedSemanticProcess> { owner.launch(spec) }
-        assertTrue(arguments.entered.await(10, TimeUnit.SECONDS), "launch did not reach post-start gate")
+        assertTrue(startGate.entered.await(10, TimeUnit.SECONDS), "launch did not reach post-start gate")
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         while (!Files.exists(marker) && System.nanoTime() < deadline) Thread.sleep(10)
         assertTrue(Files.exists(marker), "real child did not start")
@@ -108,20 +115,19 @@ class ExternalSemanticManagerLifecycleSteps {
     }
 }
 
-private class LaunchArguments(private val values: List<String>, private val owner: ExternalSemanticProcessManager) : AbstractList<String>() {
+private class ProcessStartGate {
     val entered = CountDownLatch(1)
     val release = CountDownLatch(1)
-    private val armed = AtomicBoolean(false)
-    private val paused = AtomicBoolean(false)
-    fun arm() { armed.set(true) }
-    override val size: Int get() = values.size
-    override fun get(index: Int): String {
-        if (armed.get() && Thread.currentThread().stackTrace.any { it.methodName == "hashArguments" } && paused.compareAndSet(false, true)) {
-            check(Thread.holdsLock(owner))
+    fun start(builder: ProcessBuilder): Process {
+        val process = builder.start()
+        try {
             entered.countDown()
             check(release.await(10, TimeUnit.SECONDS))
+            return process
+        } catch (failure: Throwable) {
+            process.destroyForcibly()
+            throw failure
         }
-        return values[index]
     }
 }
 

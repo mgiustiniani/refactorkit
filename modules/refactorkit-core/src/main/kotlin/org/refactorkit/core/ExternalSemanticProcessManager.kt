@@ -171,9 +171,13 @@ class ManagedSemanticProcess internal constructor(
 }
 
 /** Launches a bounded number of provenance-recorded external semantic engines. */
-class ExternalSemanticProcessManager(
-    private val maxProcesses: Int = ProtocolLimits.MAX_SEMANTIC_PROCESSES,
+class ExternalSemanticProcessManager private constructor(
+    private val maxProcesses: Int,
+    private val startProcess: (ProcessBuilder) -> Process,
 ) : AutoCloseable {
+    constructor(maxProcesses: Int = ProtocolLimits.MAX_SEMANTIC_PROCESSES) : this(maxProcesses, { it.start() })
+    constructor() : this(ProtocolLimits.MAX_SEMANTIC_PROCESSES)
+
     private val processes = ConcurrentHashMap<String, ManagedSemanticProcess>()
     private var closed = false
 
@@ -186,9 +190,10 @@ class ExternalSemanticProcessManager(
         check(!closed) { "semantic process manager is closed" }
         require(processes.size < maxProcesses) { "semantic process manager is at capacity" }
         require(!processes.containsKey(spec.id)) { "semantic process ID is already active: ${spec.id}" }
-        // Validate the detached environment that will actually reach the child.
+        // Validate the detached inputs that will actually reach the child.
         val environment = spec.environment.toSortedMap()
-        spec.copy(environment = environment)
+        val arguments = spec.arguments.toList()
+        spec.copy(arguments = arguments, environment = environment)
         val executable = spec.executable.toAbsolutePath().normalize()
         require(executable.isAbsolute && Files.isRegularFile(executable)) { "semantic executable must be an absolute regular file" }
         val executableReal = executable.toRealPath()
@@ -196,16 +201,16 @@ class ExternalSemanticProcessManager(
         require(Files.isDirectory(workingDirectory)) { "semantic working directory must exist" }
         val workingReal = workingDirectory.toRealPath()
         val executableHash = hashFile(executableReal)
-        val command = listOf(executableReal.toString()) + spec.arguments
+        val command = listOf(executableReal.toString()) + arguments
         val builder = ProcessBuilder(command).directory(workingReal.toFile()).redirectErrorStream(false)
         builder.environment().clear()
         builder.environment().putAll(environment)
-        val process = builder.start()
+        val process = startProcess(builder)
         val provenance = SemanticProcessProvenance(
             id = spec.id,
             executable = executableReal,
             executableSha256 = executableHash,
-            argumentsSha256 = hashArguments(spec.arguments),
+            argumentsSha256 = hashArguments(arguments),
             workingDirectory = workingReal,
             pid = process.pid(),
             startedAt = Instant.now(),

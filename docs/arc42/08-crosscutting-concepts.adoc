@@ -3128,8 +3128,7 @@ admission. A caller-owned map could previously change after construction of
 and value-size checks. The manager now copies the environment, revalidates that
 copy and passes the same copy to the child; invalid captured values fail before
 process creation. Concurrent map mutation during copying is not an atomic
-snapshot guarantee. This change does not establish immutable argument-vector
-provenance, which remains a separate concern.
+snapshot guarantee. Argument-vector provenance is addressed separately below.
 
 On Linux/JDK 21, real JVM provider tests reproduce three pre-launch validation
 bypasses and show a controlled later mutation reaching the child on the prior
@@ -3144,6 +3143,39 @@ receipts for both Story slices are retained under
 `.refactorkit/runs/strategic-realignment/integration/semantic-manager-environment-r001/`
 and `semantic-manager-environment-race-r001/`. Cross-platform, hostile JVM
 providers and a general concurrent-map consistency guarantee remain unqualified.
+
+`REQ-EXTERNAL-SEMANTIC-PROCESS-001#argument-provenance-matches-launched-vector`
+and `#arguments-are-validated-after-capture` address the corresponding argument
+boundary. The former implementation could hash a caller-owned list after the
+child had received an earlier vector; a mutation after validation could also
+insert an oversized argument into the launched command. The manager now copies
+arguments before validation, launches from that copy and hashes that same copy.
+It does not promise an atomic view of a list modified during copying.
+
+On Linux/JDK 21, controlled JVM provider tests reproduce the digest mismatch
+and oversized-argument launch on the prior runtime; both refuse or attest
+correctly on the candidate. The earlier close and environment Stories continue
+to pass. The close Story now uses a private process-start injection to pause
+after a real child starts, so it remains independent of argument hashing.
+Public JVM signatures were compared with the previous package and a Java client
+compiled against that package ran against the candidate. Six core process tests,
+12 LSP lifecycle tests, a real clangd 22.1.8 definition and packaged TypeScript
+rename/WAL/rollback also passed. Linux ZIP SHA-256
+`1bfefbd5e76a10a0217be97d5a2dda0ea53bf56e5a4c22bb98166c3c53b62a14`
+was checked against all 200 extracted files. Evidence and separate Story
+receipts are retained under
+`.refactorkit/runs/strategic-realignment/integration/semantic-manager-arguments-r001/`
+and `semantic-manager-argument-capture-r001/`. The captured-list interleavings
+are controlled; exceptional failures after OS process creation and before
+registration require separate investigation. Other operating systems,
+unkillable processes and native GUI remain outside this qualification.
+
+On Linux x86-64, AMD Ryzen AI MAX+ 395 and GraalVM 21.0.11, alternating
+baseline/candidate runs each launched `/usr/bin/true` with 128 arguments, ten
+warmups and 40 measured samples. Baseline median/p95 were 8.059/11.411 and
+7.791/10.620 ms; candidate runs were 7.660/8.677 and 7.648/11.603 ms. The
+fixture and logs are retained with the evidence. These small local samples do
+not establish IDE latency or a general performance improvement.
 
 == Security and Trust Boundaries
 

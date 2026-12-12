@@ -31,6 +31,11 @@ same copy to the child. Changes to a caller-owned map after specification
 construction are therefore checked again; changes after capture cannot change
 the launched environment. Invalid input is refused before a child is started.
 This does not promise an atomic view of a map being mutated while it is copied.
+The manager likewise copies and revalidates the argument vector and computes
+provenance from that same copy. Mutating a caller-owned list after capture
+cannot change the launched vector or its digest; an invalid captured vector is
+refused before launch. A list being modified during copying is not guaranteed
+to yield an atomic view.
 
 The manager defaults to eight concurrent processes and supports at most 64.
 Duplicate IDs and capacity overflow fail before launch. Naturally exited
