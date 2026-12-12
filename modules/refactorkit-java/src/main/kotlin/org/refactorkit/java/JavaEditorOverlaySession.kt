@@ -3,7 +3,7 @@ package org.refactorkit.java
 import org.refactorkit.core.*
 import java.nio.file.Path
 
-enum class JavaEditorQueryKind { HOVER, DEFINITION, REFERENCES, DOCUMENT_SYMBOLS, WORKSPACE_SYMBOLS, MUTATION_SELECTION, DIAGNOSTICS, RENAME_TARGET_SELECTION, SIGNATURE_HELP }
+enum class JavaEditorQueryKind { HOVER, DEFINITION, REFERENCES, DOCUMENT_SYMBOLS, WORKSPACE_SYMBOLS, MUTATION_SELECTION, DIAGNOSTICS, RENAME_TARGET_SELECTION, SIGNATURE_HELP, OPEN_CALL_SIGNATURE_HELP }
 data class JavaEditorQueryRequest(val kind: JavaEditorQueryKind, val path: Path, val position: SourcePosition,
                                  val limit: Int, val includeDeclaration: Boolean = true, val query: String = "",
                                  val selectLocalVariable: Boolean = false)
@@ -11,6 +11,7 @@ sealed interface JavaEditorQueryPayload {
     data class Hover(val value: JavaJdtHoverProjection.Available) : JavaEditorQueryPayload
     data class Definition(val value: JavaJdtDefinitionProjection.Available) : JavaEditorQueryPayload
     data class SignatureHelp(val signature: SemanticSignature, val activeParameter: Int?, val provenanceHash: String) : JavaEditorQueryPayload
+    data class OpenCallSignatureHelp(val signature: SemanticSignature, val activeParameter: Int, val provenanceHash: String) : JavaEditorQueryPayload
     data class References(val value: JavaJdtReferencesProjection.Available) : JavaEditorQueryPayload
     data class Symbols(val values: List<Symbol>, val total: Int, val provenanceHash: String) : JavaEditorQueryPayload
     data class MutationSelection(val value:JavaEditorMutationSelection,val boundContext:JavaBoundContext) : JavaEditorQueryPayload
@@ -131,7 +132,7 @@ class JavaEditorOverlaySession {
               attestReferences: ((JavaBoundContext, ImmutableEditorOverlay, SourceLocation) -> Unit)? = null,
               requiresDefinitionAttestation: (() -> Boolean)? = null,
     ): JavaEditorQueryResult {
-        val signatureHelp = request.kind == JavaEditorQueryKind.SIGNATURE_HELP
+        val signatureHelp = request.kind in setOf(JavaEditorQueryKind.SIGNATURE_HELP, JavaEditorQueryKind.OPEN_CALL_SIGNATURE_HELP)
         val available = JavaBoundContext.acquire(contextRequest, scan, cancellation, signatureBase.takeIf { signatureHelp })
         if (available is JavaBoundContextResolution.Refused) {
             if (signatureHelp) {
@@ -141,6 +142,10 @@ class JavaEditorOverlaySession {
             return refused(available.code, available.message)
         }
         val context = (available as JavaBoundContextResolution.Available).context
+        if (request.kind == JavaEditorQueryKind.OPEN_CALL_SIGNATURE_HELP &&
+            context.snapshot.owningJavaBuildSourceRoots(request.path).singleOrNull()?.sourceSet?.kind != SourceSetKind.MAIN) {
+            return refused("java.signatureHelp.bindingUnavailable", "Open Java signature help requires one MAIN source-set owner")
+        }
         val overlay = overlayFactory(context.snapshot)
         if (overlay.document(request.path) == null) return refused("java.overlay.selectionMissing", "Query path must be present in the closed overlay")
         checkOverlay?.invoke(overlay)?.let { return it }
@@ -207,8 +212,9 @@ class JavaEditorOverlaySession {
                         val selection=JavaMutationSelectionService.select(bound,request.path,request.position)
                         JavaEditorQueryPayload.MutationSelection(JavaEditorMutationSelection.create(overlay,selection),bound)
                     }
-                    JavaEditorQueryKind.SIGNATURE_HELP -> JavaEditorSignatureHelp.query(
+                    JavaEditorQueryKind.SIGNATURE_HELP, JavaEditorQueryKind.OPEN_CALL_SIGNATURE_HELP -> JavaEditorSignatureHelp.query(
                         staged, providerSnapshot.hash, context.view.contextHash, request.path, request.position, cancellation,
+                        request.kind == JavaEditorQueryKind.OPEN_CALL_SIGNATURE_HELP,
                     )
                     JavaEditorQueryKind.HOVER -> when (val value = adapter.semanticHover(providerSnapshot, location, cancellation)) {
                         is JavaJdtHoverProjection.Available -> JavaEditorQueryPayload.Hover(value)

@@ -16,6 +16,7 @@ class JavaImmutableEditorOverlaySteps {
     private lateinit var baseline: Map<String, String>
     private lateinit var response: JsonObject
     private lateinit var queryKind: String
+    private var signatureCall: String? = null
     private lateinit var firstSignature: JsonObject
     private val runnerPath = "src/main/java/pkg/Runner.java"
     private val consumerPath = "src/main/java/pkg/Consumer.java"
@@ -73,12 +74,24 @@ class JavaImmutableEditorOverlaySteps {
     }
     @When("Java signature help reads the {string} in the immutable overlay")
     fun readSignature(call: String) {
+        signatureCall = call
         response = signatureQuery(call, 41)
     }
 
     private fun signatureQuery(call: String, version: Long): JsonObject {
-        val competingOverloads = call in setOf("ambiguous open", "string complete", "integer complete")
-        val runner = (if (competingOverloads) """
+        val uniqueCalls = setOf("unique open", "unique open legacy", "invalid open", "unique unclosed", "unique complete", "broken peer", "legacy broken caller")
+        val competingOverloads = call in setOf("ambiguous open", "string complete", "integer complete", "overloaded open")
+        val runner = (if (call == "broken peer") """
+            package pkg;
+            public class Runner {
+                public static int score(int count, String text) { return count; }
+                /* public static int score(int count, Integer value) { return count; }
+        """ else if (call in uniqueCalls) """
+            package pkg;
+            public class Runner {
+                public static int score(int count, String text) { return count; }
+            }
+        """ else if (competingOverloads) """
             package pkg;
             public class Runner {
                 public static int score(int count, String text) { return count; }
@@ -98,12 +111,19 @@ class JavaImmutableEditorOverlaySteps {
             "overload" -> """"x", 7"""
             "incomplete" -> "7, "
             "ambiguous open" -> "7, "
+            "unique open", "unique open legacy", "overloaded open", "unique unclosed", "broken peer", "legacy broken caller" -> "7, "
+            "invalid open" -> "\"wrong\", "
+            "unique complete" -> "7, \"x\""
             "string complete" -> "7, \"x\""
             "integer complete" -> "7, Integer.valueOf(2)"
             "ambiguous" -> "null, null"
             else -> error(call)
         }
-        val line = "public class Consumer { int result = /* 😀 */ Runner.score($arguments); }"
+        val line = when (call) {
+            "unique unclosed" -> "public class Consumer { int result = /* 😀 */ Runner.score($arguments"
+            "legacy broken caller" -> "public class Consumer { int result = /* 😀 */ Runner.score($arguments); /*"
+            else -> "public class Consumer { int result = /* 😀 */ Runner.score($arguments); }"
+        }
         val consumer = "package pkg;\r\n$line\r\n"
         val column = if (call in setOf("first", "stale")) line.indexOf("score(") + "score(".length
             else line.indexOf(',', line.indexOf("score(")) + 1
@@ -111,6 +131,7 @@ class JavaImmutableEditorOverlaySteps {
         return session!!.dispatch("intelligence.query", buildJsonObject {
             put("requestId", "java-signature")
             put("kind", "signatureHelp")
+            if (call in uniqueCalls - setOf("unique open legacy", "legacy broken caller") || call == "overloaded open") put("javaOpenCallSignatureHelp", true)
             put("languageId", "java")
             put("path", consumerPath)
             put("expectedSnapshotHash", hash)
@@ -139,6 +160,7 @@ class JavaImmutableEditorOverlaySteps {
         assertEquals(hash, response.getValue("snapshotHash").jsonPrimitive.content)
         assertEquals(authority.getValue("expectedContextHash"), response.getValue("contextHash"))
         assertEquals("compiler", response.getValue("evidence").jsonPrimitive.content)
+        if (signatureCall == "unique open") assertEquals("unique-synthetic-completion", response.getValue("openCallResolution").jsonPrimitive.content)
         assertEquals(0, response.getValue("activeSignature").jsonPrimitive.int)
         assertEquals(active.toInt(), response.getValue("activeParameter").jsonPrimitive.int)
         val signature = response.getValue("signatures").jsonArray.single().jsonObject

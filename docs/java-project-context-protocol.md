@@ -1617,12 +1617,60 @@ parameter ordinal or null when the method has no parameters. The innermost
 complete invocation at the cursor supplies the signature. Overload selection
 comes from the JDT binding in the captured Java source-set environment.
 
-Open calls, ambiguous or inapplicable overloads, and unsupported cursor
-shapes return `java.signatureHelp.bindingUnavailable`. Results with more
+Without the opt-in below, open calls, ambiguous or inapplicable overloads,
+and unsupported cursor shapes return `java.signatureHelp.bindingUnavailable`.
+Results with more
 than 64 parameters or a label over 8192 UTF-16 units return
 `java.signatureHelp.limitExceeded`. This read operates within the Maven
 and evaluated Gradle MAIN cells verified on JDK 21. JDT LS remains the
-transition for Java prefix completion and open-call signature suggestions.
+transition for Java prefix completion and open-call signature suggestions
+outside the opt-in cell.
+
+For the bounded open-call cell, discover
+`intelligence.query.features.javaImmutableEditorOverlayOpenCallSignatureHelp`
+and send `javaOpenCallSignatureHelp: true` on the same Java overlay query. The
+caller must belong to one MAIN source set. The supported shape is a static
+method selected through its type name, with one missing final reference-type
+argument immediately after a comma and an existing closing parenthesis. The
+method name must be unique across the receiver's type hierarchy. The target
+and source-backed ancestors must be identified in the same MAIN source set,
+whose Java sources must have unique non-generated ownership and compile without
+errors in the synthetic analysis. The bounded set is at most 64 files and two
+million UTF-16 code units. JDT must bind the call after inserting `null` in an
+isolated temporary source overlay; that synthetic source is never written to the
+workspace or executed. A ready
+open-call response adds `openCallResolution: "unique-synthetic-completion"`.
+This attests the declaration and synthetic proof, not a binding for the
+unfinished source or the type of the future argument. Overloads, primitive final
+parameters, generic owners or methods, varargs, comments in the missing-argument
+gap, absent closing parentheses, instance calls, source-set errors, unavailable
+source declarations and incomplete evidence are refused. This
+opt-in cannot be combined with `parallelJavaSignatureHelp`.
+Existing complete-call responses and requests without the opt-in are unchanged.
+
+For example, after `project.open` and `project.context` attest the MAIN source
+set, the following `intelligence.query` parameters use the returned snapshot
+and context hashes (replace the angle-bracketed values):
+
+```json
+{
+  "requestId": "open-signature-1", "kind": "signatureHelp", "languageId": "java",
+  "path": "src/main/java/p/Caller.java", "position": {"line": 1, "character": 38},
+  "expectedSnapshotHash": "<snapshot-sha256>",
+  "javaContext": {"sdkHome": "<jdk-home>", "expectedContextHash": "<context-sha256>"},
+  "javaOpenCallSignatureHelp": true,
+  "sourceAuthority": {"kind": "immutable-editor-overlay", "documents": [
+    {"path": "src/main/java/p/Caller.java", "version": 1,
+     "content": "package p;\nclass Caller { int v = Target.score(1, ); }\n"},
+    {"path": "src/main/java/p/Target.java", "version": 1,
+     "content": "package p;\nclass Target { static int score(int n, String s) { return n; } }\n"}
+  ]}
+}
+```
+
+The saved workspace must contain the corresponding owned paths. The selected
+position is immediately after the comma; the second parameter is active. The
+normal overlay version, digest and optional whole-overlay pins still apply.
 
 Discover `intelligence.query.features.parallelJavaSignatureHelp` before
 sending `parallelJavaSignatureHelp: true` on this route. Include an explicit

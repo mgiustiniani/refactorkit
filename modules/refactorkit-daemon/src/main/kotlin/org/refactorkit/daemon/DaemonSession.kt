@@ -1723,9 +1723,16 @@ class DaemonSession(
         if (kind in setOf("diagnostics", "signatureHelp") && (requestId.isBlank() || requestId.length > ProtocolLimits.MAX_DIAGNOSTICS_REQUEST_ID_CHARS ||
                 params.string("priority") !in setOf(null, "interactive", "normal", "background"))) throw JsonRpcException(
             JsonRpcErrorCodes.INVALID_PARAMS, "Java editor query request identity or priority is invalid")
+        val openCallSignature = params["javaOpenCallSignatureHelp"]?.let { value ->
+            if (kind != "signatureHelp") throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS,
+                "javaOpenCallSignatureHelp requires Java signatureHelp")
+            (value as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.booleanOrNull
+                ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "javaOpenCallSignatureHelp must be boolean")
+        } ?: false
         val queryKind = when (kind) {
             "diagnostics" -> org.refactorkit.java.JavaEditorQueryKind.DIAGNOSTICS
-            "signatureHelp" -> org.refactorkit.java.JavaEditorQueryKind.SIGNATURE_HELP
+            "signatureHelp" -> if (openCallSignature) org.refactorkit.java.JavaEditorQueryKind.OPEN_CALL_SIGNATURE_HELP
+                else org.refactorkit.java.JavaEditorQueryKind.SIGNATURE_HELP
             "hover" -> org.refactorkit.java.JavaEditorQueryKind.HOVER
             "definition" -> org.refactorkit.java.JavaEditorQueryKind.DEFINITION
             "references" -> org.refactorkit.java.JavaEditorQueryKind.REFERENCES
@@ -1950,6 +1957,14 @@ class DaemonSession(
                         put("snapshotHash", index.snapshotHash); put("indexGeneration", index.generation)
                         put("providerId", JdtJavaAnalysisCache.PROVIDER_ID); put("backend", JdtJavaAnalysisCache.BACKEND)
                         put("evidence", "compiler"); put("provenanceHash", payload.provenanceHash)
+                        putSignatureHelp(listOf(payload.signature), 0, payload.activeParameter)
+                    }
+                    is org.refactorkit.java.JavaEditorQueryPayload.OpenCallSignatureHelp -> buildJsonObject {
+                        put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", "signatureHelp")
+                        put("snapshotHash", index.snapshotHash); put("indexGeneration", index.generation)
+                        put("providerId", JdtJavaAnalysisCache.PROVIDER_ID); put("backend", JdtJavaAnalysisCache.BACKEND)
+                        put("evidence", "compiler"); put("provenanceHash", payload.provenanceHash)
+                        put("openCallResolution", "unique-synthetic-completion")
                         putSignatureHelp(listOf(payload.signature), 0, payload.activeParameter)
                     }
                     is org.refactorkit.java.JavaEditorQueryPayload.Hover -> javaHoverResponse(requestId, index, path, payload.value, result.adapter).jsonObject
@@ -7917,6 +7932,7 @@ class DaemonSession(
                     "javaImmutableEditorOverlayDiagnostics" to true,
                     "javaUnifiedEditorRenameSelection" to true,
                     "javaImmutableEditorOverlaySignatureHelp" to true,
+                    "javaImmutableEditorOverlayOpenCallSignatureHelp" to true,
                     "parallelJavaSignatureHelp" to true,
                     "javaEntryPointsClassicDeclared" to true,
                     "javaEntryPointsEnclosingType" to true,

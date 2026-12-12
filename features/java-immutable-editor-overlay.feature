@@ -45,6 +45,36 @@ Feature: SDK-bound immutable Java editor queries
       | string complete  | int score(int count, String text)       | 1      |
       | integer complete | int score(int count, Integer value)      | 1      |
 
+  @partial @REQ-JAVA-EDITOR-OVERLAY-001#signature-help-proves-a-unique-open-static-java-call
+  Scenario Outline: Signature help proves a unique open static Java call
+    Given saved Java sources and an explicit SDK context with two unsaved editor documents
+    When Java signature help reads the "<call>" in the immutable overlay
+    Then Java signature help reports "<outcome>" for argument "<active>"
+    And Java overlay analysis leaves saved sources and transaction state unchanged
+
+    Examples:
+      | call                  | outcome                                | active |
+      | unique open           | int score(int count, String text)       | 1      |
+      | unique open legacy    | java.signatureHelp.bindingUnavailable | none   |
+      | invalid open          | java.signatureHelp.bindingUnavailable | none   |
+      | overloaded open       | java.signatureHelp.bindingUnavailable | none   |
+      | unique unclosed       | java.signatureHelp.bindingUnavailable | none   |
+      | unique complete       | int score(int count, String text)       | 1      |
+
+  @partial @REQ-JAVA-EDITOR-OVERLAY-001#open-signature-refuses-incomplete-peer-evidence
+  Scenario: Open signature refuses incomplete peer evidence
+    Given saved Java sources and an explicit SDK context with two unsaved editor documents
+    When Java signature help reads the "broken peer" in the immutable overlay
+    Then Java signature help reports "java.signatureHelp.bindingUnavailable" for argument "none"
+    And Java overlay analysis leaves saved sources and transaction state unchanged
+
+  @partial @REQ-JAVA-EDITOR-OVERLAY-001#signature-help-preserves-refusal-on-a-malformed-legacy-caller
+  Scenario: Signature help preserves refusal on a malformed legacy caller
+    Given saved Java sources and an explicit SDK context with two unsaved editor documents
+    When Java signature help reads the "legacy broken caller" in the immutable overlay
+    Then Java signature help reports "java.signatureHelp.bindingUnavailable" for argument "none"
+    And Java overlay analysis leaves saved sources and transaction state unchanged
+
   @REQ-JAVA-EDITOR-OVERLAY-001#signature-help-revalidates-saved-authority-across-editor-reads
   Scenario Outline: Signature help revalidates saved authority across editor reads
     Given saved Java sources and an explicit SDK context with two unsaved editor documents

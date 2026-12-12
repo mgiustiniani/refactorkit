@@ -9364,7 +9364,8 @@ and pass with compiler evidence for complete calls, overload selection,
 ambiguity, incomplete calls and stale frames. JDT 3.44 can expose a
 non-recovered candidate for an open or inapplicable invocation. This cell
 requires a complete invocation and checks JDT errors at the call before
-using the binding. Oversized signatures return a typed refusal.
+using the binding. The separately opted-in open-call cell below has a distinct
+proof and does not change that default. Oversized signatures return a typed refusal.
 
 `#signature-help-refuses-an-open-call-with-distinct-overload-completions`
 adds an explicit ambiguity regression. In the same captured Maven MAIN overlay,
@@ -9382,6 +9383,52 @@ the corrected runner was verified to execute exactly three. Gradle, native GUI
 and arbitrary incomplete forms are not qualified by this new regression.
 Probe, receipt and reports are under
 `.refactorkit/runs/strategic-realignment/integration/java-open-signature-probe/`.
+
+Approved change to `REQ-JAVA-EDITOR-OVERLAY-001`:
+`#signature-help-proves-a-unique-open-static-java-call` adds the explicitly
+discovered and opted-in synthetic-completion cell described in the Java protocol.
+The original source is not executed, saved, or claimed to have a complete call
+binding. This slice authorizes **9 changed files** rather than the default 8:
+the feature, existing runner and glue, two Java service files, daemon routing,
+the closed JSON schema, protocol contract and this integrated requirement must
+move together to keep discovery, behavior and documentation consistent. No new
+step definition or runner is introduced.
+
+The first Linux candidate `e6835c12` is withdrawn: a separately reproduced peer
+with an unterminated comment caused an incorrect ready response by hiding a
+potential overload from JDT. The follow-up Story
+`#open-signature-refuses-incomplete-peer-evidence` captures that RED. The
+correction requires a bounded same-MAIN source analysis and exact source type
+evidence before accepting a synthetic completion. A further compatibility
+review restored the original early refusal on the non-opted-in route; the
+malformed legacy example tested also passed on R002, so no difference was
+reproduced for that example. Linux/JDK 21.0.11 candidate
+`6c1235edc9a35c986fc88518936180aef31c29a0c5f1487a2236b2daab257991`
+passed the separate legacy, peer, open, ambiguity and complete-call Stories
+(1, 1, 6, 3 and 6 cases); all 200 extracted files and the loaded daemon/JDT JAR
+identities were verified. Packaged regressions for saved-authority reuse and
+existing Java overlay reads passed three and six cases. NDJSON replays on isolated plugin-free Maven and evaluated
+Gradle 9.6.1 contexts before project build verified the closed two-document
+overlay, UTF-16 after emoji, stale versions/digests, MAIN ownership, broken
+peer, missing superclass, inherited/local overloads, wrong arguments, instance
+receiver, primitive/vararg/generic exclusions and legacy behavior. Saved inputs, build output directories and journal
+were unchanged. Two additional Maven replays verified typed refusal for 65 MAIN
+Java files and for a source set over two million UTF-16 code units; exact limit
+boundaries and Gradle limits were not tested. AJV 8.20.0 validated the ready responses against the
+draft-2020-12 schema and rejected invalid proof marker, provider, evidence and
+authority combinations.
+
+On Linux x86-64, AMD Ryzen AI MAX+ 395 (32 logical CPUs), five repeated reads
+after one cold request measured 1749–1827 ms for Maven and 2434–2489 ms for
+Gradle; the first requests measured 2169 and 3030 ms respectively. The samples
+include authority checks and provider work on these small fixtures; they are
+not an IDE latency guarantee. The scenario remains `@partial`: arbitrary
+expressions, overload suggestions, other incomplete forms, Java TEST, parallel
+opt-in, native GUI, other platforms and general interactive performance are
+not qualified. The IDE retains JDT LS for automatic open-call assistance.
+Temporary offline JUnit/Platform cache overrides and the qualification script,
+receipts, reports and responses are under
+`.refactorkit/runs/strategic-realignment/integration/java-open-unique-evidence/`.
 
 Linux R002 runtime SHA-256
 `fc85e9fdee176312527a4706db561c3684f0d236786391cdaf950ad8c395ef5b`

@@ -1658,6 +1658,9 @@
               "type": "string",
               "pattern": "^[0-9a-f]{64}$"
             },
+            "openCallResolution": {
+              "const": "unique-synthetic-completion"
+            },
             "activeSignature": {
               "type": [
                 "integer",
@@ -1723,6 +1726,19 @@
             },
             "sourceAuthority": {
               "type": "object"
+            }
+          }
+        },
+        {
+          "if": { "required": ["openCallResolution"] },
+          "then": {
+            "properties": {
+              "providerId": { "const": "java-jdt-bindings-v1" },
+              "evidence": { "const": "compiler" },
+              "sourceAuthority": {
+                "required": ["kind"],
+                "properties": { "kind": { "const": "immutable-editor-overlay" } }
+              }
             }
           }
         }
