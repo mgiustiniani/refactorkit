@@ -44,6 +44,17 @@ Feature: Saved snapshot symbol queries preserve language authority
       | missing import    |
       | ambiguous imports |
 
+  @partial @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#lsp-symbol-code-actions-require-compiler-bindings
+  Scenario Outline: LSP symbol code actions require compiler bindings
+    Given a Java cursor has an "<problem>" and a same-named class exists
+    When LSP requests code actions at the unproven Java cursor
+    Then only file-scoped actions remain while a bound control offers symbol actions
+
+    Examples:
+      | problem           |
+      | missing import    |
+      | ambiguous imports |
+
   @partial @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#strict-compiler-cursor-selection-rejects-recovered-or-ambiguous-bindings
   Scenario Outline: Strict compiler cursor selection rejects recovered or ambiguous bindings
     Given real JDT cursor evidence with the controlled "<case>" condition

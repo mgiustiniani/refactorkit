@@ -1186,6 +1186,32 @@ Receipt, RED/GREEN reports and frames are under
 `.refactorkit/runs/strategic-realignment/integration/strict-reference-evidence/`.
 No native IDE GUI or release-wide qualification is claimed.
 
+`REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#lsp-symbol-code-actions-require-compiler-bindings`
+applies the same registry-selected compiler-position authority to LSP Java
+symbol code actions. A missing or ambiguous binding no longer proposes rename,
+move, safe delete or a method rewrite for a different same-named symbol. The
+file-scoped organize-imports command remains available. This selection does not
+change the authority or client-managed ownership of the commands and edits
+subsequently returned by the existing planners.
+
+Linux runtime SHA-256
+`97aec5757315b472f4cca60e34dc2b12a14e116b491038d469fc277d0e173646`
+passed two Story examples against extracted JARs, covering unresolved and
+ambiguous dirty cursors, a bound UTF-16 control, and correction/reversion in
+the same session. Offline Maven 3.9.16 and Gradle 9.6.1 on JDK 21 preserved
+sources and compiled classes; unresolved and ambiguous cases retained only the
+file-scoped action, while the bound case targeted the expected class. Real
+packaged method probes preserved the prior eligible make-static edit and the
+instance-dependent refusal. All 23 LSP session tests and packaged
+Java/TypeScript/JavaScript/C routing passed; all 200 runtime files were
+verified. On Linux x86-64, Ryzen AI MAX+ 395 and GraalVM 21.0.11, two warm
+medians for a TypeScript change followed by Java codeAction on a three-file
+fixture were 5.559 and 6.313 ms before, and 6.114 and 6.537 ms after. These
+small sequential samples do not establish a general performance change.
+Receipt, RED/GREEN reports and frames are under
+`.refactorkit/runs/strategic-realignment/integration/strict-codeaction-evidence/`.
+Native IDE GUI and release-wide qualification are not claimed.
+
 `REQ-JAVA-ANNOTATED-NAVIGATION-001#packaged-navigation-preserves-annotated-declarations-and-distinguishes-unresolved-analysis`
 now exercises CLI definition through the registry's optional
 `SnapshotDefinitionLookup` capability. The Java provider returns a found

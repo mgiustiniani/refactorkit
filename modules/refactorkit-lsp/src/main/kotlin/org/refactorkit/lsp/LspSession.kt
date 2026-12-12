@@ -585,7 +585,8 @@ class LspSession {
         val line = range?.obj("start")?.get("line")?.jsonPrimitive?.content?.toIntOrNull()
         val char = range?.obj("start")?.get("character")?.jsonPrimitive?.content?.toIntOrNull()
         val symbol = if (line != null && char != null) {
-            adapter.resolveSymbol(snap, pointLocation(file.path, line, char)).symbol
+            languageAdapters.compilerPositionQueries("java", "definition")
+                ?.resolveCompilerPosition(snap, pointLocation(file.path, line, char))?.symbol
         } else {
             null
         }

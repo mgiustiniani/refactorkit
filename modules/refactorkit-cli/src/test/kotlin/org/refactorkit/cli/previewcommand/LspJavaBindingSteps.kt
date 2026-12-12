@@ -35,6 +35,7 @@ class LspJavaBindingSteps {
     private lateinit var saved: Map<Path, ByteArray>
     private lateinit var badResults: List<JsonElement>
     private var badRename: Result<JsonElement>? = null
+    private lateinit var badActions: JsonArray
 
     @Given("a Java cursor has an {string} and a same-named class exists")
     fun prepare(problem: String) {
@@ -67,6 +68,24 @@ class LspJavaBindingSteps {
     fun query() {
         badResults = listOf("definition", "references", "prepareRename").map { bad.dispatch("textDocument/$it", badParams) }
         badRename = runCatching { bad.dispatch("textDocument/rename", renameParams(badParams)) }
+    }
+
+    @When("LSP requests code actions at the unproven Java cursor")
+    fun queryActions() { badActions = codeActions(bad, badParams) }
+
+    @Then("only file-scoped actions remain while a bound control offers symbol actions")
+    fun verifyActions() {
+        assertEquals(listOf("source.organizeImports"), badActions.map { it.jsonObject.getValue("kind").jsonPrimitive.content })
+        val bound = codeActions(good, goodParams)
+        val rename = bound.single { it.jsonObject.getValue("kind").jsonPrimitive.content == "refactor.rename" }.jsonObject
+        val args = rename.getValue("command").jsonObject.getValue("arguments").jsonArray.single().jsonObject
+        assertEquals("alpha.Account", args.getValue("symbol").jsonPrimitive.content)
+        changeBad(2, "package other;\nimport alpha.Account;\nclass Caller { Account value; }\n")
+        assertTrue(codeActions(bad, position(badCaller, 2, 16)).any { it.jsonObject.getValue("kind").jsonPrimitive.content == "refactor.rename" })
+        changeBad(3, badDraft)
+        assertEquals(1, codeActions(bad, badParams).size)
+        saved.forEach { (path, bytes) -> assertTrue(Files.readAllBytes(path).contentEquals(bytes)) }
+        roots.forEach { assertTrue(!Files.exists(it.resolve(".refactorkit/transactions"))) }
     }
 
     @Then("LSP refuses that cursor and preserves a separately bound Java control")
@@ -129,5 +148,10 @@ class LspJavaBindingSteps {
     private fun renameParams(position: JsonObject) = buildJsonObject {
         position.forEach { (key, value) -> put(key, value) }; put("newName", "Customer")
     }
+    private fun codeActions(session: LspSession, position: JsonObject): JsonArray = session.dispatch("textDocument/codeAction", buildJsonObject {
+        put("textDocument", position.getValue("textDocument"))
+        put("range", buildJsonObject { put("start", position.getValue("position")); put("end", position.getValue("position")) })
+        put("context", buildJsonObject { put("diagnostics", JsonArray(emptyList())) })
+    }).jsonArray
     @After fun close() { roots.forEach { it.toFile().deleteRecursively() } }
 }
