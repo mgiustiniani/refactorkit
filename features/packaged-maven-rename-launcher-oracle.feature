@@ -1,6 +1,6 @@
 # language: en
-@REQ-JAVA-MAVEN-MODULE-RENAME-PACKAGED-001
-@REQ-JAVA-MAVEN-MODULE-RENAME-PACKAGED-001#select-versioned-packaged-launcher-identities
+@REQ-C17-PACKAGED-LAUNCHER-ORACLE-001
+@REQ-C17-PACKAGED-LAUNCHER-ORACLE-001#select-versioned-packaged-launcher-identities
 Feature: Select packaged Maven module rename launcher identities by release
 
   Scenario: Select versioned packaged launcher identities

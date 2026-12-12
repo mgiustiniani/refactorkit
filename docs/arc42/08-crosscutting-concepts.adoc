@@ -1263,6 +1263,11 @@ replay frames and timing samples are under
 the mixed-guard qualification is under the adjacent
 `mixed-overlay-pinned-evidence/` directory.
 
+The IDE agent subsequently reproduced saturation with three simultaneous
+saved-base checks despite the per-check limit of two reads. A shared bounded
+coordinator is under IDE qualification; the preceding results do not prove
+that concurrent-check case or the absence of other worker contention.
+
 CI run `48915502745` on older commit `0d39c853` reported a stale daemon
 capability expectation: TypeScript `snapshotSymbolSearch` was already present
 in the composed descriptor but absent from the legacy test's exact list. The
@@ -1297,6 +1302,12 @@ qualification. The original feature, requirement, approved change and 0.7
 oracle bytes are unchanged. Receipts and reports are under
 `.refactorkit/runs/strategic-realignment/integration/c17-launcher-oracle-evidence/`.
 Exact-source CI, other native hosts, C17 and 0.8 release acceptance remain open.
+
+The version-selection Story is separately identified as
+`REQ-C17-PACKAGED-LAUNCHER-ORACLE-001#select-versioned-packaged-launcher-identities`;
+the frozen Maven rename requirement remains the single source for its three
+packaged operation examples. The retagged Story reused all three existing steps
+without ambiguous glue and passed again with the project's declared dependencies.
 
 A subsequent local replay on clean commit
 `f11bd6c155abafc0f5c03e38502c95f17f3f2c70` passed the same three packaged
