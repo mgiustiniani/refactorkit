@@ -13,6 +13,7 @@ import org.refactorkit.core.AuthoritativeDiagnosticsEvaluation
 import org.refactorkit.core.AuthoritativeDiagnosticsProvider
 import org.refactorkit.core.BuildDependency
 import org.refactorkit.core.BuildAnnotationProcessorConfiguration
+import org.refactorkit.core.BuildCompilationUnit
 import org.refactorkit.core.BuildArtifactCoordinates
 import org.refactorkit.core.BuildCompilerOption
 import org.refactorkit.core.BuildFactAvailability
@@ -462,6 +463,47 @@ class AuthoritativeDiagnosticsEvaluationSteps {
     @When("the caller invokes the real public PatchEngine.apply for the approved model-changing plan")
     fun invokeApprovedModelChangingPlan() {
         invokeAuthoritativeApply()
+    }
+
+    @Then("staged and committed compilation units differ while their snapshot hashes agree")
+    fun compilationUnitDriftHasTheSameSnapshotHash() {
+        val staged = authoritativeTrace[1].outputSnapshot
+        val committed = authoritativeTrace[2].outputSnapshot
+        val before = staged.buildModels.single().modules.single().sourceSets.single().compilationUnits.single()
+        val after = committed.buildModels.single().modules.single().sourceSets.single().compilationUnits.single()
+        assertEquals(staged.hash, committed.hash)
+        assertEquals("-DVALUE=7", before.arguments.last())
+        assertEquals("-DVALUE=9", after.arguments.last())
+        assertNotEquals(before.configurationFingerprint, after.configurationFingerprint)
+    }
+
+    @Then("restored compilation unit drift is separately reported despite the unchanged snapshot hash")
+    fun restoredCompilationUnitDriftIsReported() {
+        val baseline = authoritativeTrace[0].outputSnapshot
+        val restored = authoritativeTrace[3].outputSnapshot
+        assertEquals(baseline.hash, restored.hash)
+        assertTrue(baseline.buildModels.single().modules.single().sourceSets.single().compilationUnits.isEmpty())
+        assertEquals("-DVALUE=9", restored.buildModels.single().modules.single().sourceSets.single()
+            .compilationUnits.single().arguments.last())
+        val refused = assertIs<ApplyResult.Refused>(authoritativeResult)
+        assertTrue(refused.diagnostics.any { it.code == "authoritative.postApplySnapshotMismatch" })
+        assertTrue(refused.diagnostics.any { it.code == "authoritative.rollbackSnapshotMismatch" })
+    }
+
+    @Then("unchanged compilation units allow apply and byte-exact rollback")
+    fun unchangedCompilationUnitsAllowApplyAndRollback() {
+        val world = requireModelWorkspace()
+        val applied = assertIs<ApplyResult.Applied>(authoritativeResult)
+        val staged = authoritativeTrace[1].outputSnapshot
+        val committed = authoritativeTrace[2].outputSnapshot
+        val units = staged.buildModels.single().modules.single().sourceSets.single().compilationUnits
+        assertEquals(1, units.size)
+        assertEquals(units, committed.buildModels.single().modules.single().sourceSets.single().compilationUnits)
+        assertEquals(JournalState.APPLIED, world.log.listRecordsReadOnly().single().state)
+        assertIs<ApplyResult.Applied>(world.engine.rollback(applied.transaction, RollbackMode.NORMAL))
+        assertEquals(JournalState.ROLLED_BACK, world.log.listRecordsReadOnly().single().state)
+        assertEquals(world.baselineBytes, captureWorkspaceBytes(world.root, world.s0.trackedFiles.map(SourceFile::path)))
+        assertFalse(Files.exists(world.root.resolve(CREATED_FILE), LinkOption.NOFOLLOW_LINKS))
     }
 
     // 21
@@ -1396,7 +1438,7 @@ class AuthoritativeDiagnosticsEvaluationSteps {
                 else -> Unit
             }
         }
-        if (invocation == 3 && behavior == ProviderBehavior.POST_SEMANTIC_MISMATCH) {
+        if (invocation == 3 && behavior in setOf(ProviderBehavior.POST_SEMANTIC_MISMATCH, ProviderBehavior.POST_RESTORED_COMPILATION_MISMATCH)) {
             authoritative = authoritative.copy(
                 modules = semanticModules("committed-mismatch", exactExternalEvidence(authoritative).path),
             )
@@ -1406,6 +1448,17 @@ class AuthoritativeDiagnosticsEvaluationSteps {
         if (invocation == 3 && behavior == ProviderBehavior.POST_DIAGNOSTIC_MISMATCH) {
             assertEquals(world.s1.hash, authoritative.hash)
             diagnostics = immutableList(world.d1 + mismatchDiagnostic())
+        }
+        if (behavior in setOf(ProviderBehavior.POST_COMPILATION_UNIT_MISMATCH, ProviderBehavior.STABLE_COMPILATION_UNITS) && invocation in 2..3) {
+            val option = if (behavior == ProviderBehavior.STABLE_COMPILATION_UNITS || invocation == 2) "-DVALUE=7" else "-DVALUE=9"
+            authoritative = withCompilationUnit(authoritative, option)
+            assertEquals(world.s1.hash, authoritative.hash)
+            diagnostics = world.d1
+        }
+        if (behavior == ProviderBehavior.POST_RESTORED_COMPILATION_MISMATCH && invocation == 4) {
+            authoritative = withCompilationUnit(authoritative, "-DVALUE=9")
+            assertEquals(world.s0.hash, authoritative.hash)
+            diagnostics = world.d0
         }
 
         val evaluation = if (deepDetachmentRequired && mutationExerciseRequired) {
@@ -1428,6 +1481,19 @@ class AuthoritativeDiagnosticsEvaluationSteps {
             workspaceLockHeld = workspaceLockIsHeld(world.root),
         )
         return evaluation
+    }
+
+    private fun withCompilationUnit(snapshot: ProjectSnapshot, option: String): ProjectSnapshot {
+        val source = Path.of("src/main/c/example.c")
+        val directory = Path.of(".")
+        val arguments = immutableList("clang", "-c", source.toString(), option)
+        val unit = BuildCompilationUnit("tu-c", source, directory, arguments, null, emptyList(),
+            BuildCompilationUnit.fingerprint(source, directory, arguments, null))
+        val model = snapshot.buildModels.single()
+        val module = model.modules.single()
+        val sourceSet = module.sourceSets.single().copy(compilationUnits = immutableList(unit))
+        val updatedModule = module.copy(sourceSets = immutableList(sourceSet))
+        return snapshot.copy(buildModels = immutableList(model.copy(modules = immutableList(updatedModule))))
     }
 
     private fun invokeAuthoritativeApply() {
@@ -2111,6 +2177,9 @@ class AuthoritativeDiagnosticsEvaluationSteps {
         LIVE_WORKSPACE_MUTATION,
         POST_SEMANTIC_MISMATCH,
         POST_DIAGNOSTIC_MISMATCH,
+        POST_COMPILATION_UNIT_MISMATCH,
+        POST_RESTORED_COMPILATION_MISMATCH,
+        STABLE_COMPILATION_UNITS,
     }
 
     private companion object {
@@ -2232,14 +2301,20 @@ class AuthoritativeDiagnosticsEvaluationSteps {
         val POST_APPLY_RESULTS = mapOf(
             "a hash different from S1.hash with diagnostics D1" to ProviderBehavior.POST_SEMANTIC_MISMATCH,
             "exact S1.hash with diagnostics different from D1" to ProviderBehavior.POST_DIAGNOSTIC_MISMATCH,
+            "exact S1.hash with changed C compilation arguments" to ProviderBehavior.POST_COMPILATION_UNIT_MISMATCH,
+            "a semantic mismatch followed by changed restored C compilation arguments" to ProviderBehavior.POST_RESTORED_COMPILATION_MISMATCH,
+            "exact S1.hash with unchanged C compilation arguments" to ProviderBehavior.STABLE_COMPILATION_UNITS,
         )
         val MISMATCHES = mapOf(
             "semantic snapshot mismatch" to ProviderBehavior.POST_SEMANTIC_MISMATCH,
             "diagnostic multiset mismatch" to ProviderBehavior.POST_DIAGNOSTIC_MISMATCH,
+            "compilation unit mismatch" to ProviderBehavior.POST_COMPILATION_UNIT_MISMATCH,
         )
         val POST_APPLY_BEHAVIORS = setOf(
             ProviderBehavior.POST_SEMANTIC_MISMATCH,
             ProviderBehavior.POST_DIAGNOSTIC_MISMATCH,
+            ProviderBehavior.POST_COMPILATION_UNIT_MISMATCH,
+            ProviderBehavior.POST_RESTORED_COMPILATION_MISMATCH,
         )
         val NEW_SEMANTIC_BOUNDARY_BEHAVIORS = setOf(
             ProviderBehavior.MODULE_ROOT_OUTSIDE,

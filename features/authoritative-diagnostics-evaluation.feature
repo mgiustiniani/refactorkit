@@ -87,6 +87,38 @@ Feature: Evaluate authoritative snapshots and diagnostics for model-changing edi
       | semantic snapshot mismatch  | a hash different from S1.hash with diagnostics D1     |
       | diagnostic multiset mismatch | exact S1.hash with diagnostics different from D1      |
 
+  @REQ-AUTHORITATIVE-DIAGNOSTICS-EVALUATION-003
+  @REQ-AUTHORITATIVE-DIAGNOSTICS-EVALUATION-003#post-apply-compilation-unit-drift-automatically-rolls-back
+  Scenario: Post apply compilation unit drift automatically rolls back
+    Given authoritative baseline and staged evaluation have accepted exact "S0" with "D0" and exact "S1" with "D1"
+    And committed evaluation will return "exact S1.hash with changed C compilation arguments" while restored evaluation will reproduce exact "S0.hash" and "D0"
+    When the caller invokes the real public PatchEngine.apply for the approved model-changing plan
+    Then staged and committed compilation units differ while their snapshot hashes agree
+    And "compilation unit mismatch" is detected after the sole record reached APPLIED and is reported as post-apply failure rather than pre-WAL refusal
+    And that same schema-v8 record advances through "PREPARED, APPLYING, APPLIED, ROLLING_BACK, ROLLED_BACK"
+    And automatic rollback restores every tracked byte and created-directory fact to the exact "S0" image
+    And the restored workspace is reevaluated as exact "S0.hash" with the complete "D0" multiset before the refusal returns
+    And TransactionLog.listRecordsReadOnly contains exactly that one transaction and no second transaction
+
+  @REQ-AUTHORITATIVE-DIAGNOSTICS-EVALUATION-003
+  @REQ-AUTHORITATIVE-DIAGNOSTICS-EVALUATION-003#rollback-reports-restored-compilation-unit-drift
+  Scenario: Rollback reports restored compilation unit drift
+    Given authoritative baseline and staged evaluation have accepted exact "S0" with "D0" and exact "S1" with "D1"
+    And committed evaluation will return "a semantic mismatch followed by changed restored C compilation arguments" while restored evaluation will reproduce exact "S0.hash" and "D0"
+    When the caller invokes the real public PatchEngine.apply for the approved model-changing plan
+    Then restored compilation unit drift is separately reported despite the unchanged snapshot hash
+    And that same schema-v8 record advances through "PREPARED, APPLYING, APPLIED, ROLLING_BACK, ROLLED_BACK"
+    And automatic rollback restores every tracked byte and created-directory fact to the exact "S0" image
+    And TransactionLog.listRecordsReadOnly contains exactly that one transaction and no second transaction
+
+  @REQ-AUTHORITATIVE-DIAGNOSTICS-EVALUATION-001
+  @REQ-AUTHORITATIVE-DIAGNOSTICS-EVALUATION-001#unchanged-compilation-units-allow-managed-apply-and-rollback
+  Scenario: Unchanged compilation units allow managed apply and rollback
+    Given authoritative baseline and staged evaluation have accepted exact "S0" with "D0" and exact "S1" with "D1"
+    And committed evaluation will return "exact S1.hash with unchanged C compilation arguments" while restored evaluation will reproduce exact "S0.hash" and "D0"
+    When the caller invokes the real public PatchEngine.apply for the approved model-changing plan
+    Then unchanged compilation units allow apply and byte-exact rollback
+
   @REQ-AUTHORITATIVE-DIAGNOSTICS-EVALUATION-004
   Scenario: Existing diagnostics-only gates retain additive compatibility
     Given two otherwise identical diagnostics-only plans cannot change hash-bound modules, classpathEvidence, or buildModels and start from the same immutable "S0"

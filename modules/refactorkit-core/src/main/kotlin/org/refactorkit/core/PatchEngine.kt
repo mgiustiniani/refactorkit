@@ -1410,8 +1410,10 @@ class PatchEngine(
                 committedCandidate,
                 committedEvaluation.snapshot,
             )
+            val unitsMatch = compilationUnitsMatch(expected.snapshot, committedEvaluation.snapshot)
             val semanticMismatch = boundaryDiagnostics.isNotEmpty() ||
                 committedEvaluation.snapshot.hash != expected.snapshot.hash ||
+                !unitsMatch ||
                 committedEvaluation.rollbackEmptyDirectories != expected.rollbackEmptyDirectories ||
                 committedEvaluation.sourceDirectoryToRetire != expected.sourceDirectoryToRetire
             val diagnosticDifferences = diagnosticMultisetDifferenceCount(
@@ -1422,7 +1424,8 @@ class PatchEngine(
             when {
                 semanticMismatch -> Diagnostic(
                     "Authoritative diagnostics gate '$gateId' observed a post-apply semantic snapshot mismatch" +
-                        boundaryDiagnostics.firstOrNull()?.let { ": ${it.message}" }.orEmpty(),
+                        (boundaryDiagnostics.firstOrNull()?.let { ": ${it.message}" }
+                            ?: if (!unitsMatch) ": compilation-unit evidence differs" else ""),
                     Diagnostic.Severity.ERROR,
                     code = "authoritative.postApplySnapshotMismatch",
                 )
@@ -1467,8 +1470,10 @@ class PatchEngine(
                 restoredCandidate,
                 restoredEvaluation.snapshot,
             )
+            val unitsMatch = compilationUnitsMatch(expected.snapshot, restoredEvaluation.snapshot)
             val semanticMismatch = boundaryDiagnostics.isNotEmpty() ||
-                restoredEvaluation.snapshot.hash != baselineSnapshot.hash
+                restoredEvaluation.snapshot.hash != baselineSnapshot.hash ||
+                !unitsMatch
             val diagnosticDifferences = diagnosticMultisetDifferenceCount(
                 expected.diagnostics,
                 restoredEvaluation.diagnostics,
@@ -1476,7 +1481,11 @@ class PatchEngine(
             val liveAfterProvider = rehydrateSnapshot(baselineSnapshot)
             when {
                 semanticMismatch -> Diagnostic(
-                    "Authoritative diagnostics gate '$gateId' did not reproduce exact S0 hash after rollback",
+                    if (!unitsMatch) {
+                        "Authoritative diagnostics gate '$gateId' did not reproduce baseline compilation-unit evidence after rollback"
+                    } else {
+                        "Authoritative diagnostics gate '$gateId' did not reproduce exact S0 hash after rollback"
+                    },
                     Diagnostic.Severity.ERROR,
                     code = "authoritative.rollbackSnapshotMismatch",
                 )

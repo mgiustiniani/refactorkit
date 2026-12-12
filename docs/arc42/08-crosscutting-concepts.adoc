@@ -1623,6 +1623,39 @@ the requirements appendix. Native GUI, other platforms, full C17 and release
 qualification remain open. Receipts, reports, identity probe and timings are
 under `.refactorkit/runs/strategic-realignment/integration/authoritative-compilation-unit-evidence/`.
 
+An additive in-flight guard now compares authoritative compilation-unit facts
+after Apply and after automatic rollback. It identifies each unit by provider,
+module, source set and unit ID and compares source, working directory, ordered
+arguments, output, fingerprint and language facets. Unit ordering does not
+affect the comparison. A committed mismatch uses the existing typed snapshot
+refusal and compensates through the same journal; a restored mismatch is also
+reported. The public snapshot hash, persisted journal schema and external
+protocol remain unchanged.
+
+On Linux/JDK 21, the three individually selected Stories for committed drift,
+restored drift and unchanged units passed respectively 9, 7 and 4 steps against
+the extracted `PatchEngine`; the existing exact managed post-image Story also
+passed 17 steps. The first two use synthetic authoritative provider evaluations:
+their equal snapshot hashes with different captured C facts were verified; they
+do not establish end-to-end C refactoring support. The prior Story using the
+real C compilation-database provider passed separately. Four approved Kotest
+cases cover unit ordering, argument ordering, facets and ownership, alongside
+the existing detached-copy specifications. The Linux archive SHA-256 is
+`92c01b5d65e82d61527c3a50ce78007b35372f2a8bd8dfd2f6d7dd7618293399`;
+all 200 files were compared to the extraction. Offline tests used the same
+temporary cache overrides described above. An initial provider regression used
+an incorrect runner class and executed no tests; its corrected single-scenario
+replay passed.
+
+Three in-process comparator measurements on the same host used 128 synthetic
+units, 20 warmups and 80 measurements per run; median/p95 were 0.072–0.117 /
+0.174–0.252 ms. This measures the new comparison alone, not full transaction or
+IDE latency. The unit evidence is not persisted in journal v8: restart recovery
+and later protected rollback cannot derive it from that journal. C operations
+using other gates, native GUI, other platforms and full C17/release qualification
+remain outside this evidence. Receipts, reports, extracted archive and the
+benchmark are under `.refactorkit/runs/strategic-realignment/integration/authoritative-c-unit-drift-evidence/`.
+
 An independent concurrent packaged replay exposed an actionable stdio boundary
 gap: in this sandbox, two JVMs sharing `/tmp` emitted a HotSpot `perf,memops`
 lock warning on stdout before an NDJSON daemon response, so the client could

@@ -2364,10 +2364,21 @@ argument: the two unit configuration fingerprints differed while the two
 included in that hash. Consequently an unchanged snapshot hash alone is not
 evidence of unchanged C invocation facts; the existing C compilation-context
 identity remains distinct. Whether managed authoritative evaluation must bind
-those facts through a separately versioned identity is actionable and is not
-resolved by preserving the values in the detached evaluation.
+those facts through a durable, separately versioned identity remains actionable;
+preserving the values alone does not establish that identity.
 
-Status: implementation-informed and `@implemented-and-validated`. `features/authoritative-diagnostics-evaluation.feature` contains two ordinary scenarios and two `Scenario Outline` declarations, no `Background`, four repository-unique functional requirement IDs, 16 expanded cases, 43 declared scenario steps, and 128 expanded case steps. Classification and status are inherited from feature-level `@functional-requirement @implemented-and-validated`. Independent OpenJDK 21.0.11 execution passed 16/16 scenarios and 128/128 steps (log/JSON SHA-256 `bba1414c3f21f05a7487364af135631574a4eb0dca1668a2285f7436e205fcd2`/`c56c28cec512a57c01e1e9aced0ea6f903b88339e661ffdc80f106044b3eb2a6`).
+The follow-up `REQ-AUTHORITATIVE-DIAGNOSTICS-EVALUATION-003#post-apply-compilation-unit-drift-automatically-rolls-back`
+requires the in-flight authoritative transaction to detect a changed captured
+compilation unit after apply even when its existing snapshot hash is unchanged,
+and to compensate through the same journal record. This scoped check must not
+change the published snapshot hash or journal schema. The matching rollback
+scenario requires a separately reported restored-unit mismatch, and the positive
+scenario requires an unchanged unit to permit Apply and byte-exact Undo. All
+three passed against the packaged Linux core on JDK 21; see section 8 for their
+precise evidence and limitations. Durable identity across process restart and
+the C operations that do not use this authoritative gate remain unqualified.
+
+Historical baseline: before the three additive compilation-unit scenarios, `features/authoritative-diagnostics-evaluation.feature` contained two ordinary scenarios and two `Scenario Outline` declarations, with 16 expanded cases. Independent OpenJDK 21.0.11 execution passed those 16 cases and 128 steps (log/JSON SHA-256 `bba1414c3f21f05a7487364af135631574a4eb0dca1668a2285f7436e205fcd2`/`c56c28cec512a57c01e1e9aced0ea6f903b88339e661ffdc80f106044b3eb2a6`). The added scenarios are qualified separately as stated above; the earlier run is not evidence that they ran.
 
 [cols="2,3,2,2,2",options="header"]
 |===
