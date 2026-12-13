@@ -14,6 +14,7 @@ import org.junit.platform.suite.api.Suite
 @SelectClasspathResource("java-immutable-editor-overlay.feature")
 @SelectClasspathResource("java-editor-mutation-preview.feature")
 @SelectClasspathResource("java-27-maven-semantic-analysis-refusal.feature")
+@SelectClasspathResource("java-external-import-comments.feature")
 @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "org.refactorkit.cli.previewcommand")
 @ConfigurationParameter(
     key = FILTER_TAGS_PROPERTY_NAME,
@@ -64,6 +65,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-JAVA-27-SEMANTIC-ANALYSIS-001#maven-java-27-definition-and-class-rename-refuse-unqualified-source-analysis or " +
         "@REQ-JAVA-PROJECT-CONTEXT-001#selected-jdk-8-attests-the-legacy-platform-for-maven-and-gradle or " +
         "@REQ-JAVA-PROJECT-CONTEXT-001#gradle-processor-options-retain-the-selected-java-api-platform or " +
-        "@slice-java-member-completion-r001",
+        "@slice-java-member-completion-r001 or " +
+        "@slice-java-import-comments-r001 or @slice-java-import-source-url-r001",
 )
 class MavenBuildHelperProjectContextCucumberTest

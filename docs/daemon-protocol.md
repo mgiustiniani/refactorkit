@@ -4784,10 +4784,28 @@ and rollback. Absolute workspace/module roots remain native descriptive paths.
     "previewDiagnostics":true,
     "apply":true,
     "discard":true,
-    "rollback":true
+    "rollback":true,
+    "preservesLeadingSourceComments":true
   }
 }
 ```
+
+`preservesLeadingSourceComments=true` attests that the importer retains
+file-header/license comments and comments/Javadoc associated with each emitted
+top-level type through package rewrite and public-type splitting. Header/license
+comments are copied to each generated public-type file; other leading comments
+are assigned to the next emitted public type, with trailing comments retained
+in the last file. Comments inside an emitted type are carried with that type's
+source. If the declaration-gap lexer cannot classify the source safely, preview
+returns a typed refusal and no Apply plan is retained. The guarantee covers both
+`targetDirectory` and the compatible `targetPackage` route. Older daemons that
+omit the feature may still show a read-only preview, but clients must not enable
+managed Apply when preservation of leading comments is required.
+
+For `java.importExternalClass`, `sourceUrl` accepts a JSON string, JSON `null`,
+or omission. JSON `null` and omission mean that no URL is known; structured
+provenance retains a null URL. A non-string, non-null value is rejected as
+invalid parameters. The warning text renders an unknown URL as `(none)`.
 
 See [Integration contracts](integration-contracts.md),
 [External class importer](external-class-importer.md),

@@ -173,9 +173,27 @@ class ExternalJavaClassImporter {
             val relPath = toRelativePath(request.resolvedTarget, sourceRoot, targetPkg, mainType.name)
             filePlans += Triple(mainType.name, relPath, content)
         } else {
+            val comments = try {
+                partitionLeadingComments(code, types, publicTypes)
+            } catch (failure: CommentMappingFailure) {
+                return refused(
+                    "Leading comments could not be mapped safely: ${failure.message}",
+                    provenance,
+                )
+            }
             // Multiple public types or only one type: split
             for (t in publicTypes) {
-                val fileContent = normalizeImportedContent(buildSingleFileContent(code, t, existingPackage, targetPkg), targetPkg)
+                val fileContent = normalizeImportedContent(
+                    buildSingleFileContent(
+                        code,
+                        t,
+                        targetPkg,
+                        comments.header,
+                        comments.beforeType[t.startOffset].orEmpty(),
+                        if (t == publicTypes.last()) comments.trailing else emptyList(),
+                    ),
+                    targetPkg,
+                )
                 val relPath = toRelativePath(request.resolvedTarget, sourceRoot, targetPkg, t.name)
                 filePlans += Triple(t.name, relPath, fileContent)
             }
@@ -282,24 +300,129 @@ class ExternalJavaClassImporter {
         }
     }
 
+    private data class SourceComment(val text: String, val start: Int, val end: Int)
+    private data class LeadingCommentPlan(
+        val header: List<String>,
+        val beforeType: Map<Int, List<String>>,
+        val trailing: List<String>,
+    )
+    private class CommentMappingFailure(message: String) : IllegalArgumentException(message)
+
+    private fun partitionLeadingComments(
+        code: String,
+        types: List<JavaClassSplitter.ExtractedType>,
+        publicTypes: List<JavaClassSplitter.ExtractedType>,
+    ): LeadingCommentPlan {
+        val packageStart = PACKAGE_DECLARATION.find(code)?.range?.first
+        val header = mutableListOf<String>()
+        val beforeType = linkedMapOf<Int, List<String>>()
+        val pending = mutableListOf<String>()
+        var previousEnd = 0
+        for (type in types.sortedBy(JavaClassSplitter.ExtractedType::startOffset)) {
+            commentsInGap(code, previousEnd, type.startOffset).forEach { comment ->
+                if (isFileHeader(comment, packageStart)) header += comment.text else pending += comment.text
+            }
+            if (type.isPublic) {
+                beforeType[type.startOffset] = pending.toList()
+                pending.clear()
+            }
+            previousEnd = type.endOffset
+        }
+        val tail = commentsInGap(code, previousEnd, code.length)
+        tail.filter { isFileHeader(it, packageStart) }.forEach { header += it.text }
+        val trailing = pending + tail.filterNot { isFileHeader(it, packageStart) }.map(SourceComment::text)
+        val emittedStarts = publicTypes.map(JavaClassSplitter.ExtractedType::startOffset).toSet()
+        if (beforeType.keys != emittedStarts) throw CommentMappingFailure("an emitted type has no source mapping")
+        return LeadingCommentPlan(header, beforeType, trailing)
+    }
+
+    private fun isFileHeader(comment: SourceComment, packageStart: Int?): Boolean =
+        (packageStart != null && comment.end <= packageStart) || LICENSE_MARKER.containsMatchIn(comment.text)
+
+    private fun commentsInGap(code: String, start: Int, end: Int): List<SourceComment> {
+        val text = code.substring(start, end)
+        if (UNICODE_ESCAPE.containsMatchIn(text)) throw CommentMappingFailure("Unicode escapes in a declaration gap are not qualified")
+        val comments = mutableListOf<SourceComment>()
+        var index = 0
+        while (index < text.length) {
+            index = when {
+                text.startsWith("//", index) -> addLineComment(text, start, index, comments)
+                text.startsWith("/*", index) -> addBlockComment(text, start, index, comments)
+                text.startsWith("\"\"\"", index) -> skipTextBlock(text, index)
+                text[index] == '\"' || text[index] == '\'' -> skipQuoted(text, index, text[index])
+                else -> index + 1
+            }
+        }
+        return comments
+    }
+
+    private fun addLineComment(text: String, base: Int, start: Int, comments: MutableList<SourceComment>): Int {
+        val end = text.indexOf('\n', start).let { if (it < 0) text.length else it }
+        comments += SourceComment(text.substring(start, end), base + start, base + end)
+        return end
+    }
+
+    private fun addBlockComment(text: String, base: Int, start: Int, comments: MutableList<SourceComment>): Int {
+        val close = text.indexOf("*/", start + 2)
+        if (close < 0) throw CommentMappingFailure("unterminated block comment")
+        val end = close + 2
+        comments += SourceComment(text.substring(start, end), base + start, base + end)
+        return end
+    }
+
+    private fun skipTextBlock(text: String, start: Int): Int {
+        var close = text.indexOf("\"\"\"", start + 3)
+        while (close >= 0 && isEscaped(text, close)) close = text.indexOf("\"\"\"", close + 3)
+        if (close < 0) throw CommentMappingFailure("unterminated text block in a declaration gap")
+        return close + 3
+    }
+
+    private fun skipQuoted(text: String, start: Int, quote: Char): Int {
+        var index = start + 1
+        while (index < text.length) {
+            if (text[index] == '\n' || text[index] == '\r') {
+                throw CommentMappingFailure("line break in quoted annotation value")
+            }
+            if (text[index] == quote) return index + 1
+            index += if (text[index] == '\\') 2 else 1
+        }
+        throw CommentMappingFailure("unterminated quoted annotation value in a declaration gap")
+    }
+
+    private fun isEscaped(text: String, index: Int): Boolean {
+        var backslashes = 0
+        var cursor = index - 1
+        while (cursor >= 0 && text[cursor] == '\\') { backslashes++; cursor-- }
+        return backslashes % 2 == 1
+    }
+
     private fun buildSingleFileContent(
         fullCode: String,
         type: JavaClassSplitter.ExtractedType,
-        existingPackage: String,
         targetPackage: String,
+        headerComments: List<String>,
+        leadingComments: List<String>,
+        trailingComments: List<String>,
     ): String {
         // Extract imports from the original file
         val imports = IMPORT_REGEX.findAll(fullCode)
             .joinToString("\n") { it.value.trim() }
         val typeContent = type.content
         return buildString {
+            headerComments.forEach(::appendLine)
+            if (headerComments.isNotEmpty()) appendLine()
             if (targetPackage.isNotEmpty()) appendLine("package $targetPackage;")
             if (imports.isNotBlank()) {
                 appendLine()
                 appendLine(imports)
             }
             appendLine()
+            leadingComments.forEach(::appendLine)
             append(typeContent.trimStart())
+            if (trailingComments.isNotEmpty()) {
+                appendLine()
+                trailingComments.forEach(::appendLine)
+            }
         }
     }
 
@@ -431,5 +554,8 @@ class ExternalJavaClassImporter {
     companion object {
         private val DEFAULT_SOURCE_ROOT: Path = Paths.get("src/main/java")
         private val IMPORT_REGEX = Regex("""(?m)^\s*import\s+(?:static\s+)?[\w.]+(?:\.\*)?\s*;""")
+        private val PACKAGE_DECLARATION = Regex("""(?m)^\s*package\s+[\w.]+\s*;""")
+        private val LICENSE_MARKER = Regex("""(?i)\b(?:license|copyright|spdx)\b""")
+        private val UNICODE_ESCAPE = Regex("""\\u+[\da-fA-F]{4}""")
     }
 }

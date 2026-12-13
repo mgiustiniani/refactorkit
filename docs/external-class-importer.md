@@ -4,8 +4,9 @@ See AGENTS.md for the authoritative initial architecture and implementation rule
 
 ## Current MVP behavior
 
-`ExternalJavaClassImporter` produces preview-only `PatchPlan`s for importing Java
-source copied from a clipboard, file, URL, snippet, or LLM response.
+`ExternalJavaClassImporter` produces previewable `PatchPlan`s for importing Java
+source copied from a clipboard, file, URL, snippet, or LLM response. Daemon
+imports use the normal managed Apply, transaction, and rollback authority.
 
 Implemented safety checks:
 
@@ -27,7 +28,26 @@ Implemented safety checks:
 - refuses naming conflicts found in the snapshot or on disk;
 - creates files with `overwrite=false`;
 - sorts/deduplicates imports and removes same-package imports;
+- preserves leading license/header comments and type-associated comments/Javadoc
+  through package rewriting and public-type splitting; the runtime advertises
+  `java.importExternalClass.features.preservesLeadingSourceComments=true`;
 - warns about likely external unresolved imports.
+
+License/copyright/SPDX comments outside type bodies are copied to each emitted
+public type; other comments before a declaration are associated with the next
+emitted public type, and unmapped trailing comments remain in the last output.
+Comments inside an emitted type are retained with its extracted source. If the
+bounded declaration-gap lexer encounters an unterminated comment/string/text
+block or an unqualified Unicode escape, preview refuses without retaining an
+Apply plan. The guarantee is verified for line and block license headers, type
+Javadoc, a default-package source, split public types, and the
+one-public-type/package-private-helper path. Package-private helper bodies in a
+multi-public-type split are not covered by this comment guarantee.
+
+Clients integrating older daemons should treat a missing
+`preservesLeadingSourceComments` feature as unqualified for Apply. They may keep
+the read-only preview and discard path available; this feature is independent of
+other importer and refactoring capabilities.
 
 Beta P6 hardening evidence:
 
@@ -53,7 +73,9 @@ Provenance: sourceKind=... sourceUrl=... retrievedAt=... licenseDetected=... lic
 Field meanings:
 
 - `sourceKind`: `CLIPBOARD`, `URL`, `FILE`, `LLM`, or `SNIPPET`;
-- `sourceUrl`: source URL when known, otherwise `(none)`;
+- `sourceUrl`: source URL when known; otherwise structured provenance is JSON
+  `null` and warning text displays `(none)`. Request JSON `null` and omission
+  both mean unknown; other non-string values are invalid;
 - `retrievedAt`: ISO-8601 retrieval/planning timestamp;
 - `licenseDetected`: detector result such as `MIT`, `Apache-2.0`, `BSD`, `GPL`,
   `LGPL`, `MPL`, `copyright-notice`, or `unknown`;

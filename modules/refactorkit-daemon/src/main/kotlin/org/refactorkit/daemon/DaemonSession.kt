@@ -6023,7 +6023,7 @@ class DaemonSession(
             code = code,
             targetPackage = target?.packageName ?: requestedPackage.orEmpty(),
             targetModule = p.string("targetModule"),
-            sourceUrl = p.string("sourceUrl"),
+            sourceUrl = p.optionalString("sourceUrl"),
             sourceKind = parseSourceKind(p.string("sourceKind")),
             licensePolicy = parseLicensePolicy(p.string("licensePolicy")),
             snapshot = snap,
@@ -7371,6 +7371,16 @@ class DaemonSession(
     private fun JsonObject.string(key: String): String? =
         (this[key] as? JsonPrimitive)?.content
 
+    private fun JsonObject.optionalString(key: String): String? {
+        val value = this[key] ?: return null
+        if (value == JsonNull) return null
+        val primitive = value as? JsonPrimitive
+        if (primitive == null || !primitive.isString) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "$key must be a string or null")
+        }
+        return primitive.content
+    }
+
     private fun parseLicensePolicy(value: String?): LicensePolicy = when (value) {
         "block-unknown", "BLOCK_UNKNOWN" -> LicensePolicy.BLOCK_UNKNOWN
         "allow", "ALLOW" -> LicensePolicy.ALLOW
@@ -8600,6 +8610,7 @@ class DaemonSession(
                     "apply" to true,
                     "discard" to true,
                     "rollback" to true,
+                    "preservesLeadingSourceComments" to true,
                 ),
             ),
             DaemonMethodCapability(

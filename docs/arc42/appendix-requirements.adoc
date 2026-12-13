@@ -22468,3 +22468,64 @@ both null-root paths, explicit-root precedence and an omitted root URI. It
 reads symbols through the public LSP dispatcher and verifies the two saved
 sources byte for byte. The link:../integration-contracts.md#lsp-server-baseline[LSP integration contract]
 documents the client boundary.
+
+[[java-import-leading-source-comments]]
+=== Managed Java import preserves leading source comments
+
+`REQ-REFACTORKIT-JAVA-IMPORT-002` covers external Java imports through the
+existing `java.importExternalClass` planner and managed transaction authority.
+The
+link:../../features/java-external-import-comments.feature[Story]
+binds one exact scenario to line/block license headers, type Javadoc, a default
+package source, split public types, the one-public-type/helper path, and a
+malformed-comment refusal. Five eligible cases preserve the header in the
+read-only rendered preview and each generated source; the split case associates
+each type's Javadoc with its own file. Managed Apply compiles the generated
+sources with JDK 21 and rollback restores the original Java and Maven project
+files exactly. The malformed comment is a typed preview refusal with no write.
+
+The request/response path preserves `sourceUrl: null` as JSON null in structured
+provenance; omission has the same unknown-URL meaning, while a non-string value
+is rejected. A failing one-case Cucumber Story reproduced conversion of JSON
+null to the string `"null"` and acceptance of a numeric URL; the corrected
+Story checks null provenance, typed rejection, discard, and unchanged bytes.
+
+`server.capabilities` adds
+`java.importExternalClass.features.preservesLeadingSourceComments=true` without
+changing API version, request shape, or unrelated capabilities. It covers both
+the physical `targetDirectory` and legacy logical `targetPackage` routes. Clients
+may retain preview/discard for older daemons, but should gate Apply on this
+feature when source-comment retention is required.
+
+The first exact Cucumber scenario passes six expanded cases through the
+production `DaemonSession`, a captured Maven Java MAIN module, managed
+Apply/rollback, and the JDK compiler. The second exact scenario passes one case
+against the clipboard URL contract. A source-built packaged-daemon smoke also
+verified capability discovery, preview, managed Apply, `javac --release 21`,
+rollback, original bytes, and clean exit on an isolated Maven reactor. The IDE consumer
+has verified the missing-marker refusal against its legacy runtime; positive
+consumer integration with this provider candidate is pending.
+
+One unrelated targeted `DaemonSessionTest.serverCapabilitiesDescribesMethodsAndSafetyWithoutOpenProject`
+assertion remains stale: its expected TypeScript method list omits the already
+advertised `documentSymbols` capability. The exact managed importer daemon
+regression passes; this slice does not change the unrelated capability list or
+test expectation.
+
+An isolated packaged-daemon probe with an intentionally incomplete Maven POM
+returned `buildModel.unavailable` as an error with no path/line/column and kept
+`applyEligibility.eligible=true`; managed Apply and rollback both succeeded.
+This follows the existing differential diagnostics contract: unchanged errors
+already present before planning do not block an edit, while newly introduced
+errors do. Eligibility records the transaction/apply gate, not proof that the
+project build model or whole-project semantic diagnostics are complete. This
+probe is not Maven reactor or compile qualification. Consumers must keep the
+unavailable diagnostic visible and must not invent a source range.
+
+No performance claim is applicable. Multi-public inputs containing
+package-private helper bodies remain outside this comment guarantee.
+Evidence, pre/post effective-glue inventories, analyzer digest, RED/GREEN
+reports, and hash-bound receipts are in
+`.refactorkit/runs/strategic-realignment/integration/java-import-comments-r001/`
+and
+`.refactorkit/runs/strategic-realignment/integration/java-import-source-url-r001/`.
