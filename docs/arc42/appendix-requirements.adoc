@@ -22515,9 +22515,21 @@ separate Linux X11 release/no-bundle run (`run-KdPgQW`, 15/15 steps) exercised
 GUI preview and Apply, visible review, package rewrite, editor/explorer update,
 and preservation of the existing source and POM. That GUI run used an adapted
 local WebKit helper; it is not AppImage/package qualification and did not invoke
-Maven. The GUI has no Undo control: rollback and `javac` are qualified only at
-the native bridge boundary. AppImage and GUI Undo remain unqualified. The
-release/no-bundle binary SHA-256 is
+Maven. A separate Linux X11 AppImage replay (`run-p5SsEn`, 15/15 steps) on
+candidate SHA-256
+`57e85f56b7cbeabc006836b9aa38d74c7cca389e86f5a0418830f8becc7e3078`
+also exercised preview, Apply, and ownership-checked native window close with
+no surviving process. Two further standard-command replays (`run-ebfeC8` and
+`run-juZspz`) each passed 15/15 with the same AppImage SHA, using WM_DELETE
+while keeping WebDriver alive through process exit; cleanup found no survivors.
+The AppImage was assembled from a pre-existing AppDir, rebuilt binary, and
+local runtime, not a clean release build. Four earlier attempts completed Apply
+but timed out during WebDriver close (`run-iR66PS`, `run-XRmS83`, `run-oDiYkY`,
+`run-BNgSCq`). An intermediate WM_DELETE attempt (`run-opZtET`) also timed out
+when WebDriver was closed immediately. The cause of those timeouts is not
+established, so no general shutdown guarantee is claimed. Maven was not
+invoked. The GUI has no Undo control: rollback and `javac` are qualified only
+at the native bridge boundary. GUI Undo remains unqualified. The release/no-bundle binary SHA-256 is
 `d4048baf017658e862624546ebf40814bebea81d0fe728f30f361fb2d6b6f509`; its
 launcher ZIP SHA-256 is
 `174b20f9d998cf6fd1da77ed7e261616a7a35507d35cef4e0eee2c62cb042355`.
