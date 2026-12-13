@@ -3125,6 +3125,44 @@ opt-in remains pending. Replay scripts, BDD receipt and reports are retained
 under `.refactorkit/runs/strategic-realignment/` with the
 `daemon-parallel-*` and `qualify-daemon-parallel-*` names.
 
+The same bounded admission now supports the separately qualified synthetic
+open-call Signature Help proof. This reuses the existing parallel-read
+capability and the existing `javaOpenCallSignatureHelp` opt-in; it adds no
+worker, semantic service, capability or wire field. Clients must discover both
+features for the open-call case. A prepared read still requires the exact
+confirmed Java MAIN capture, snapshot/index generation, context, full immutable
+overlay and observed document versions. Each request receives its own detached
+Java editor session and staging root. The unique synthetic-completion proof and
+`openCallResolution` marker are unchanged. Cold or changed captures remain on
+serial admission, and existing control/mutation barriers still drain the same
+two-worker pool.
+
+The receipt-bound source-built Story
+`REQ-DAEMON-REQUEST-ISOLATION-001#parallel-java-open-call-signature-help-preserves-editor-authority`
+passes one scenario/five steps on GraalVM JDK 21.0.11. It runs the real JDT
+backend against a two-document Maven Java 21 MAIN fixture: a complete `score`
+call and a uniquely resolved `consume(7, )` open call. It verifies both active
+parameter positions, exact signatures, the synthetic proof marker, identical
+snapshot/index/context/source-authority evidence, typed rejection of a
+malformed opt-in, serial admission of a changed capture, unchanged saved source
+bytes, and no build output or `.refactorkit` journal. The surrounding daemon
+request-isolation regression set passes seven scenarios/27 steps.
+
+After one unmeasured scheduler warm-up, five alternating in-process pairs on
+the Linux x86-64 AMD Ryzen AI MAX+ 395 (32 logical CPUs), GraalVM JDK
+21.0.11, measured median pair times of 2880 ms for serial dispatch and
+1819 ms through the daemon scheduler (sample ranges 2864–3081 ms and
+1714–1912 ms respectively, about 37% lower observed pair time). The fixture is the same
+two-document Maven capture described above. These samples include scheduler
+admission and JDT work but exclude NDJSON, packaging and editor transport; they
+are not a latency budget or general IDE result. The
+scenario remains `@partial`: no packaged-runtime or native IDE adoption is
+claimed, and other open-call shapes and TEST remain outside its cell. The IDE
+continues to use JDT LS for automatic open-call assistance. The receipt,
+pre/post effective-glue inventories, exact-scenario report and measurement are
+retained under
+`.refactorkit/runs/strategic-realignment/integration/parallel-open-call-read/`.
+
 `REQ-DAEMON-REQUEST-ISOLATION-001#cancellation-cannot-overtake-a-committed-lifecycle`
 qualifies an internal atomic arbitration primitive for future staged lifecycle
 operations. Cancellation accepted before the commit prevents the staged change;

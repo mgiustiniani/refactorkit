@@ -133,10 +133,16 @@ and other serial requests wait for the in-flight reads. Cancellation uses
 `intelligence.cancel` and the standard cancellation error. This option
 uses the existing symbol projection and response model.
 
-The same scheduler also admits explicitly opted-in
-[Java complete-call signatures](java-project-context-protocol.md#complete-call-java-signature-help)
-with confirmed editor and SDK authority. Both request types share the two-worker
-limit and the same control and mutation barriers.
+The same scheduler also admits explicitly opted-in Java Signature Help reads
+with confirmed editor and SDK authority. Complete calls use
+`parallelJavaSignatureHelp: true`. A uniquely proven Java MAIN open call may
+combine that selector with the separately discovered and opted-in
+`javaOpenCallSignatureHelp: true`; its existing `openCallResolution` marker is
+still required. Both paths use the exact confirmed immutable capture, share the
+two-worker limit and control/mutation barriers, and retain serial admission for
+new or changed captures. See the
+[Java signature contract](java-project-context-protocol.md#complete-call-java-signature-help)
+for the bounded open-call proof and refusals.
 
 An unhandled request-handler failure is isolated to its request. The daemon
 returns a JSON-RPC `INTERNAL_ERROR` response for ordinary exceptions and

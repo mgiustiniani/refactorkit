@@ -1676,8 +1676,10 @@ This attests the declaration and synthetic proof, not a binding for the
 unfinished source or the type of the future argument. Overloads, primitive final
 parameters, generic owners or methods, varargs, comments in the missing-argument
 gap, absent closing parentheses, instance calls, source-set errors, unavailable
-source declarations and incomplete evidence are refused. This
-opt-in cannot be combined with `parallelJavaSignatureHelp`.
+source declarations and incomplete evidence are refused. This opt-in may be
+combined with `parallelJavaSignatureHelp` only on a previously confirmed Java
+MAIN capture, using the same snapshot, context, overlay and document-version
+authority.
 Existing complete-call responses and requests without the opt-in are unchanged.
 An incomplete call in TEST still returns `java.signatureHelp.bindingUnavailable`
 after the normal overlay checks; this does not enable synthetic TEST analysis.
@@ -1708,14 +1710,17 @@ normal overlay version, digest and optional whole-overlay pins still apply.
 
 Discover `intelligence.query.features.parallelJavaSignatureHelp` before
 sending `parallelJavaSignatureHelp: true` on this route. Include an explicit
-positive integer `expectedIndexGeneration`. The two parallel request options
-are mutually exclusive. The daemon can admit up to two eligible reads of a
-previously confirmed capture. Each worker uses a detached copy of that capture's
-document-version evidence, stages its own analysis and reattests workspace and SDK
-authority. Scope is Java MAIN in an offline Maven or evaluated Gradle project
-using the current JDK 21 system image. A first capture, changed capture,
-unavailable watcher or other ineligible project proceeds through serial admission
-and retains the ordinary signature response.
+positive integer `expectedIndexGeneration`. Complete calls may use this selector
+alone. The bounded synthetic open-call route may combine it with the separately
+discovered `javaImmutableEditorOverlayOpenCallSignatureHelp` capability and
+`javaOpenCallSignatureHelp: true`; it retains the same unique-completion proof
+and required `openCallResolution` marker. The daemon can admit up to two eligible
+reads of a previously confirmed capture. Each worker uses a detached copy of
+that capture's document-version evidence, stages its own analysis and reattests
+workspace and SDK authority. Scope is Java MAIN in an offline Maven or evaluated
+Gradle project using the current JDK 21 system image. A first capture, changed
+capture, unavailable watcher or other ineligible project proceeds through
+serial admission and retains the ordinary signature response.
 
 Correlate concurrent responses by JSON-RPC ID and semantic request ID. Stale
 pins keep their existing refusals. An observed editor version can advance only

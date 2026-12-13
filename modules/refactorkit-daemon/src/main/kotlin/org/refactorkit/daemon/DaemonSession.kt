@@ -735,8 +735,14 @@ class DaemonSession(
         val generation = (params["expectedIndexGeneration"] as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.longOrNull
         val allowed = setOf("parallelJavaSignatureHelp", "parallelIndexRead", "requestId", "kind", "languageId", "path",
             "position", "expectedSnapshotHash", "expectedIndexGeneration", "javaContext", "sourceAuthority",
-            "expectedOverlayHash", "expectedDocumentVersion", "expectedDocumentSha256", "priority", "limit",
+            "expectedOverlayHash", "expectedDocumentVersion", "expectedDocumentSha256", "javaOpenCallSignatureHelp", "priority", "limit",
             "triggerCharacter", "retrigger")
+        if ("javaOpenCallSignatureHelp" in params) {
+            val value = params["javaOpenCallSignatureHelp"] as? JsonPrimitive
+            if (value?.takeUnless(JsonPrimitive::isString)?.booleanOrNull == null) throw JsonRpcException(
+                JsonRpcErrorCodes.INVALID_PARAMS, "javaOpenCallSignatureHelp must be boolean",
+            )
+        }
         if (params.keys.any { it !in allowed } || params["parallelIndexRead"] == JsonPrimitive(true) ||
             params.string("kind") != "signatureHelp" || params.string("languageId") != "java" || "javaContext" !in params ||
             (params["sourceAuthority"] as? JsonObject)?.string("kind") != "immutable-editor-overlay" ||

@@ -24,6 +24,14 @@ Feature: Daemon request failures preserve session liveness
     Then the prepared reads bind each cursor with the same authority
     And a changed capture goes through serial admission
 
+  @REQ-DAEMON-REQUEST-ISOLATION-001#parallel-java-open-call-signature-help-preserves-editor-authority
+  Scenario: Parallel Java open-call signature help preserves editor authority
+    Given a Maven Java 21 daemon session and two captured documents with one open call
+    When a complete and an open-call signature read pin the confirmed Java capture
+    Then the prepared open-call reads bind each cursor with the same authority
+    And a malformed open-call selector is rejected before parallel dispatch
+    And a changed capture goes through serial admission
+
   @REQ-DAEMON-REQUEST-ISOLATION-001#cancellation-cannot-overtake-a-committed-lifecycle
   Scenario Outline: Cancellation cannot overtake a committed lifecycle
     Given a daemon scheduler with a staged lifecycle operation
