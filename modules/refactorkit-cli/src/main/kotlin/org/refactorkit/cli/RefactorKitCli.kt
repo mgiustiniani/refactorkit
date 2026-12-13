@@ -24,11 +24,14 @@ import org.refactorkit.core.PatchPreviewRenderer
 import org.refactorkit.core.PatchStatus
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.RefactorKitVersion
+import org.refactorkit.core.RefactoringEvidence
+import org.refactorkit.core.RefactoringRequest
 import org.refactorkit.core.RollbackLookupVisibility
 import org.refactorkit.core.RollbackMode
 import org.refactorkit.core.RollbackPreflightDecision
 import org.refactorkit.core.RollbackPreflightGuard
 import org.refactorkit.core.SnapshotDefinitionResult
+import org.refactorkit.core.SymbolId
 import org.refactorkit.core.TransactionLog
 import org.refactorkit.daemon.DaemonSession
 import org.refactorkit.java.JavaChangeSignaturePlanner
@@ -431,7 +434,7 @@ class RefactorKitCli(
         val newName = parsed.options["to"] ?: run { cliErr().println("rename requires --to"); return 2 }
         val root = parsed.positionals.firstOrNull() ?: "."
         val snap = scanFrom(root) ?: return 1
-        val plan = JavaRenameClassPlanner(javaAdapter).preview(snap, symbol, newName)
+        val plan = previewClassRename(snap, symbol, newName)
         val renderer = PatchPreviewRenderer(snap.workspace.root)
         cliOut().println(renderer.render(plan))
         if (plan.status == PatchStatus.REFUSED) return 1
@@ -439,6 +442,22 @@ class RefactorKitCli(
         cliOut().println("Use --apply to apply this change.")
         return 0
     }
+
+    private fun previewClassRename(snapshot: ProjectSnapshot, symbol: String, newName: String) =
+        languageAdapters.applyRefactoring(
+            RefactoringRequest(
+                operation = "renameClass",
+                symbolId = SymbolId(symbol),
+                arguments = mapOf("languageId" to "java", "newName" to newName),
+                snapshot = snapshot,
+            ),
+        ).let { registeredPlan ->
+            if (registeredPlan.refusalCode != "language.evidenceInsufficient") return@let registeredPlan
+            val legacyPlan = JavaRenameClassPlanner(javaAdapter).preview(snapshot, symbol, newName)
+            legacyPlan.takeIf {
+                it.status == PatchStatus.PREVIEW && it.evidence == RefactoringEvidence.LEXICAL_FALLBACK
+            } ?: registeredPlan
+        }
 
     // ── rename-member ─────────────────────────────────────────────────────────
 

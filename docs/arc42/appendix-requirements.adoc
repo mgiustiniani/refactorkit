@@ -22522,6 +22522,13 @@ also exercised preview, Apply, and ownership-checked native window close with
 no surviving process. Two further standard-command replays (`run-ebfeC8` and
 `run-juZspz`) each passed 15/15 with the same AppImage SHA, using WM_DELETE
 while keeping WebDriver alive through process exit; cleanup found no survivors.
+An additional X11 replay (`run-0MV0jX`) passed 15/15 and inspected Monaco's
+rendered editor text, confirming the MIT header, Javadoc, and rewritten package
+were visible. Its first assertion attempt (`run-6JMyt1`) timed out because the
+test did not normalize rendered non-breaking spaces; the normalized replay
+passed. The final release/no-bundle X11 replay (`run-z0sjeC`) also passed
+15/15; the AppImage and release/no-bundle executions retain separate
+provenance. This does not extend the Maven or GUI Undo scope.
 The AppImage was assembled from a pre-existing AppDir, rebuilt binary, and
 local runtime, not a clean release build. Four earlier attempts completed Apply
 but timed out during WebDriver close (`run-iR66PS`, `run-XRmS83`, `run-oDiYkY`,
@@ -22533,6 +22540,19 @@ at the native bridge boundary. GUI Undo remains unqualified. The release/no-bund
 `d4048baf017658e862624546ebf40814bebea81d0fe728f30f361fb2d6b6f509`; its
 launcher ZIP SHA-256 is
 `174b20f9d998cf6fd1da77ed7e261616a7a35507d35cef4e0eee2c62cb042355`.
+
+The IDE consumer also qualified plan-ID collision rejection at its native
+boundary: its process-lifetime history is capped at 65,536 IDs, collision
+retires the daemon session and invalidates transaction handles from that
+session, and the previous daemon produced distinct preview/discard IDs. This is
+consumer-side replay evidence, not a new RefactorKit wire guarantee. A separate
+import transaction created one source file and reported a `delete` change for
+that path on rollback. After an external edit to the created file, rollback
+returned JSON-RPC `-32005` / `rollback.conflict` without writing; the external
+bytes, POM, and pre-existing source remained intact. Restoring the post-image
+allowed the same transaction to roll back. GUI Undo with editor-buffer leases
+and staleness guards remains in progress and is not qualified by these native
+boundary tests.
 
 One unrelated targeted `DaemonSessionTest.serverCapabilitiesDescribesMethodsAndSafetyWithoutOpenProject`
 assertion remains stale: its expected TypeScript method list omits the already
@@ -22557,3 +22577,49 @@ reports, and hash-bound receipts are in
 `.refactorkit/runs/strategic-realignment/integration/java-import-comments-r001/`
 and
 `.refactorkit/runs/strategic-realignment/integration/java-import-source-url-r001/`.
+
+[[java-cli-registry-dispatch-2026-12-13]]
+=== CLI Java class rename uses registered semantic authority
+
+`REQ-JAVA-CLI-REGISTRY-DISPATCH-001` routes the public CLI `rename` command for
+Java classes through the existing `LanguageAdapterRegistry` and registered
+`renameClass` capability. The descriptor requires stable compiler evidence and
+managed mutation authority. Registry refusals other than
+`language.evidenceInsufficient` are returned unchanged.
+
+For compatibility, the previously qualified `JavaRenameClassPlanner` lexical
+fallback remains available only after that exact evidence refusal, and only if
+the existing planner returns a preview explicitly marked
+`LEXICAL_FALLBACK`. This avoids treating missing bindings as compiler-backed
+authority and retains the established refusal behavior for other failures. The
+wire/API and other language or surface routes are unchanged. This is one
+operation-level production adoption, not completion of registry dispatch across
+all CLI operations.
+
+The exact two-case Story
+link:../../features/java-cli-registry-dispatch.feature[checks the public CLI]
+with a binding-clean Maven fixture and an unresolved-binding fixture. It verifies
+declaration, same-package caller and file-path changes, evidence disposition,
+and byte-preserving preview. Under the required JDK 21 toolchain, the focused
+Gradle Cucumber runner completed both expanded examples with no failures. The
+feature uses the existing CLI preview runner and its analyzer inventory reports
+four reused glue expressions, no new definitions, and no ambiguity. A
+pre-promotion repository-wide story validation reported duplicate scenario
+identities and status/classification conflicts outside this feature; its full
+report is preserved at
+`.refactorkit/runs/strategic-realignment/integration/registry-dispatch-validation-repository.txt`.
+The hash-bound Gherkin receipt, pre/post effective-glue inventories, and focused
+two-example JUnit result are preserved under
+`.refactorkit/runs/strategic-realignment/integration/registry-dispatch-*`.
+No performance claim is made; the
+legacy fallback performs a second analysis only on the registry evidence-refusal
+path.
+
+The IDE consumer separately verified import rollback at its native boundary:
+rolling back a transaction that created one source reports a `delete` entry in
+`patch.rollback.changedFiles` for that path. If the created file has been
+externally changed since Apply, rollback refuses with a conflict and preserves
+the external bytes, POM, and pre-existing source. This does not qualify the
+consumer's in-progress GUI Undo workflow. Its adjacent import AppImage evidence
+still does not invoke Maven or expose GUI Undo, and the AppImage was built from a
+pre-existing AppDir rather than a clean release build.

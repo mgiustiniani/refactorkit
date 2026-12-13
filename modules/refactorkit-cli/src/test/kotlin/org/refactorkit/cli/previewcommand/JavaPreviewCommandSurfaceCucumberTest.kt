@@ -36,6 +36,7 @@ import kotlin.test.assertTrue
 @SelectClasspathResource("external-lsp-bidirectional-requests.feature")
 @SelectClasspathResource("external-semantic-process-lifecycle.feature")
 @SelectClasspathResource("java-change-visibility.feature")
+@SelectClasspathResource("java-cli-registry-dispatch.feature")
 // Select the admitted parameter-rename and remove-parameter refusal scenarios.
 @SelectClasspathResource(value = "java-capability-truth.feature", line = 18)
 @SelectClasspathResource(value = "java-capability-truth.feature", line = 105)
