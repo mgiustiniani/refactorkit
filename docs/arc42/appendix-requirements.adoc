@@ -22535,8 +22535,12 @@ but timed out during WebDriver close (`run-iR66PS`, `run-XRmS83`, `run-oDiYkY`,
 `run-BNgSCq`). An intermediate WM_DELETE attempt (`run-opZtET`) also timed out
 when WebDriver was closed immediately. The cause of those timeouts is not
 established, so no general shutdown guarantee is claimed. Maven was not
-invoked. The GUI has no Undo control: rollback and `javac` are qualified only
-at the native bridge boundary. GUI Undo remains unqualified. The release/no-bundle binary SHA-256 is
+invoked. Those GUI runs predate the IDE consumer's current Undo control, so they
+qualify Apply and window close only; rollback and `javac` remain qualified only
+at the native bridge boundary. The newer GUI Undo flow blocks unsaved buffers and
+distinguishes confirmed conflict from uncertain outcome, but its lease/staleness
+replay is still pending. No GUI Undo qualification is claimed yet. The
+release/no-bundle binary SHA-256 is
 `d4048baf017658e862624546ebf40814bebea81d0fe728f30f361fb2d6b6f509`; its
 launcher ZIP SHA-256 is
 `174b20f9d998cf6fd1da77ed7e261616a7a35507d35cef4e0eee2c62cb042355`.
