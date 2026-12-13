@@ -22502,9 +22502,25 @@ production `DaemonSession`, a captured Maven Java MAIN module, managed
 Apply/rollback, and the JDK compiler. The second exact scenario passes one case
 against the clipboard URL contract. A source-built packaged-daemon smoke also
 verified capability discovery, preview, managed Apply, `javac --release 21`,
-rollback, original bytes, and clean exit on an isolated Maven reactor. The IDE consumer
-has verified the missing-marker refusal against its legacy runtime; positive
-consumer integration with this provider candidate is pending.
+rollback, original bytes, and clean exit on an isolated Maven reactor. The IDE
+consumer verified missing-marker refusal against its legacy runtime, then
+exercised Linux ZIP candidate SHA-256
+`449b60f95d2f35ba5f04633b702465c617a39057cdae4c9c6f7518219c95c4b5`
+through its production native bridge on a valid Maven POM. Preview, managed
+Apply, and rollback preserved the MIT header and type Javadoc, rewrote the
+package, compiled the imported source with JDK 21 `javac` into a separate output
+directory, preserved the POM and original source bytes, and removed the
+imported file on rollback. The consumer verified all 200 ZIP entries. A
+separate Linux X11 release/no-bundle run (`run-KdPgQW`, 15/15 steps) exercised
+GUI preview and Apply, visible review, package rewrite, editor/explorer update,
+and preservation of the existing source and POM. That GUI run used an adapted
+local WebKit helper; it is not AppImage/package qualification and did not invoke
+Maven. The GUI has no Undo control: rollback and `javac` are qualified only at
+the native bridge boundary. AppImage and GUI Undo remain unqualified. The
+release/no-bundle binary SHA-256 is
+`d4048baf017658e862624546ebf40814bebea81d0fe728f30f361fb2d6b6f509`; its
+launcher ZIP SHA-256 is
+`174b20f9d998cf6fd1da77ed7e261616a7a35507d35cef4e0eee2c62cb042355`.
 
 One unrelated targeted `DaemonSessionTest.serverCapabilitiesDescribesMethodsAndSafetyWithoutOpenProject`
 assertion remains stale: its expected TypeScript method list omits the already
