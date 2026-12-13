@@ -63,6 +63,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-JAVA-PROJECT-CONTEXT-001#maven-reactor-annotation-processor-context-refreshes-after-workspace-output-materializes or " +
         "@REQ-JAVA-27-SEMANTIC-ANALYSIS-001#maven-java-27-definition-and-class-rename-refuse-unqualified-source-analysis or " +
         "@REQ-JAVA-PROJECT-CONTEXT-001#selected-jdk-8-attests-the-legacy-platform-for-maven-and-gradle or " +
-        "@REQ-JAVA-PROJECT-CONTEXT-001#gradle-processor-options-retain-the-selected-java-api-platform",
+        "@REQ-JAVA-PROJECT-CONTEXT-001#gradle-processor-options-retain-the-selected-java-api-platform or " +
+        "@slice-java-member-completion-r001",
 )
 class MavenBuildHelperProjectContextCucumberTest

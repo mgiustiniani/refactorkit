@@ -435,7 +435,7 @@ class DaemonSession(
             supportsCancellation = cancellable,
             limits = runtime.limits.copy(maxOutputBytes = ProtocolLimits.MAX_DAEMON_RESPONSE_BYTES.toLong()),
         )
-        val cancellableReads = setOf("definition", "hover", "references", "typeDefinition", "typeHierarchy", "callHierarchy", "implementations")
+        val cancellableReads = setOf("completion", "definition", "hover", "references", "typeDefinition", "typeHierarchy", "callHierarchy", "implementations")
         val daemonCapabilities = descriptor.capabilities.map { capability ->
             val runtime = capability.runtime ?: descriptor.runtime
             capability.copy(runtime = daemonRuntime(runtime, capability.operation in cancellableReads))
@@ -1746,6 +1746,7 @@ class DaemonSession(
                 ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "javaOpenCallSignatureHelp must be boolean")
         } ?: false
         val queryKind = when (kind) {
+            "completion" -> org.refactorkit.java.JavaEditorQueryKind.COMPLETION
             "diagnostics" -> org.refactorkit.java.JavaEditorQueryKind.DIAGNOSTICS
             "signatureHelp" -> if (openCallSignature) org.refactorkit.java.JavaEditorQueryKind.OPEN_CALL_SIGNATURE_HELP
                 else org.refactorkit.java.JavaEditorQueryKind.SIGNATURE_HELP
@@ -1759,7 +1760,7 @@ class DaemonSession(
             else -> return intelligenceRefusal(requestId, kind, index, "intelligence.overlayKindUnsupported", "Java editor query kind is not supported")
         }
         val path = protocolRelativePath(params.string("path") ?: missing("path"))
-        val position = if (kind in setOf("hover", "definition", "references", "typeDefinition", "typeHierarchy", "callHierarchy", "implementations", "mutationSelection", "signatureHelp")) {
+        val position = if (kind in setOf("completion", "hover", "definition", "references", "typeDefinition", "typeHierarchy", "callHierarchy", "implementations", "mutationSelection", "signatureHelp")) {
             val value = params["position"] as? JsonObject ?: missing("position")
             val line = value.string("line")?.toIntOrNull() ?: missing("position.line")
             val character = value.string("character")?.toIntOrNull() ?: missing("position.character")
@@ -1971,6 +1972,7 @@ class DaemonSession(
                         )
                     }
                 } else when (val payload = result.payload) {
+                    is org.refactorkit.java.JavaEditorQueryPayload.Completion -> javaEditorCompletionResponse(requestId, index, payload)
                     is org.refactorkit.java.JavaEditorQueryPayload.Diagnostics -> javaEditorDiagnosticsResponse(requestId, index, payload)
                     is org.refactorkit.java.JavaEditorQueryPayload.SignatureHelp -> buildJsonObject {
                         put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", "signatureHelp")
@@ -2013,13 +2015,16 @@ class DaemonSession(
                 } ?: namedReferences?.let {
                     namedKotlinReferencesResponse(requestId, index, response, it, includeDeclaration, limit, result.overlay)
                 } ?: localJavaMethodReferences?.let { javaLocalMethodReferencesResponse(response, it) } ?: response
-                JsonObject(qualified + definitionMetadata.orEmpty() + mapOf(
+                val contextMetadata = mutableMapOf(
                     "contextHash" to JsonPrimitive(result.context.view.contextHash),
-                    "contextSchemaVersion" to JsonPrimitive(result.context.contextSchemaVersion),
-                    "platformIdentities" to JsonArray(result.context.view.sdk.map { JsonPrimitive(it.identitySha256) }),
                     "providerSnapshotHash" to JsonPrimitive(result.overlay.providerSnapshot.hash),
                     "sourceAuthority" to overlaySourceAuthority(result.overlay),
-                ))
+                )
+                if (result.payload !is org.refactorkit.java.JavaEditorQueryPayload.Completion) {
+                    contextMetadata["contextSchemaVersion"] = JsonPrimitive(result.context.contextSchemaVersion)
+                    contextMetadata["platformIdentities"] = JsonArray(result.context.view.sdk.map { JsonPrimitive(it.identitySha256) })
+                }
+                JsonObject(qualified + definitionMetadata.orEmpty() + contextMetadata)
             }
         }
     }
@@ -2035,6 +2040,28 @@ class DaemonSession(
             put("languageId", "java"); put("providerId", JdtJavaAnalysisCache.PROVIDER_ID); put("backend", JdtJavaAnalysisCache.BACKEND)
             put("evidence", "compiler"); put("completeness", "semantic"); put("provenanceHash", payload.provenanceHash)
             put("location", intelligenceLocationToJson(symbol.location))
+        }) } })
+    }
+
+    private fun javaEditorCompletionResponse(
+        requestId: String,
+        index: WorkspaceIndex,
+        payload: org.refactorkit.java.JavaEditorQueryPayload.Completion,
+    ): JsonObject = buildJsonObject {
+        put("schemaVersion", 1); put("requestId", requestId); put("status", "ready"); put("kind", "completion")
+        put("snapshotHash", index.snapshotHash); put("indexGeneration", index.generation)
+        put("providerId", JdtJavaAnalysisCache.PROVIDER_ID); put("backend", JdtJavaAnalysisCache.BACKEND)
+        put("evidence", "compiler"); put("incomplete", payload.incomplete)
+        put("provenanceHash", payload.provenanceHash)
+        put("items", buildJsonArray { payload.items.forEach { item -> add(buildJsonObject {
+            put("label", item.label); put("symbolKind", item.kind.name.lowercase().replace('_', '-'))
+            item.detail?.let { put("detail", it) }; item.documentation?.let { put("documentation", it) }
+            item.sortText?.let { put("sortText", it) }; item.filterText?.let { put("filterText", it) }
+            item.insertText?.let { put("insertText", it) }
+            put("insertTextFormat", item.insertTextFormat.name.lowercase().replace('_', '-'))
+            put("commitCharacters", buildJsonArray { item.commitCharacters.forEach { add(JsonPrimitive(it)) } })
+            item.replacementRange?.let { put("replacementRange", rangeToJson(it)) }
+            put("additionalTextEdits", JsonArray(emptyList()))
         }) } })
     }
 
@@ -7954,6 +7981,7 @@ class DaemonSession(
                     "hover" to true,
                     "immutableEditorOverlayHover" to true,
                     "javaSavedSnapshotHover" to true,
+                    "javaImmutableEditorOverlayPublicStaticSourceMemberCompletion" to true,
                     "javaImmutableEditorOverlayDiagnostics" to true,
                     "javaImmutableEditorOverlayExpectedAuthority" to true,
                     "javaReferenceCompletenessRequiresSelectedSourceTarget" to true,

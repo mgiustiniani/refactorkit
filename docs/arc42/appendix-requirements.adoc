@@ -9395,14 +9395,14 @@ Full M2, release and C roadmap remain open.
 [[JavaImmutableEditorOverlayDelivery]]
 === Closed SDK-bound Java editor queries
 
-REQ-JAVA-EDITOR-OVERLAY-001 owns six cases in
+REQ-JAVA-EDITOR-OVERLAY-001 retains its six previously qualified cases in
 `features/java-immutable-editor-overlay.feature`. A bounded application session owns
 version/content observations; the transport extracts requests and renders typed
 query projections. Full Java source staging combines saved sources and immutable
 dirty replacements, with configured SDK analysis and stable original-root provenance.
 No dirty symbols are contributed to the saved index and no project source is written.
 
-Six RED and six GREEN cases verify dirty hover, cross-document definition/references,
+The original six RED and six GREEN cases verify dirty hover, cross-document definition/references,
 outline/workspace symbols, stable replay and stale version/content refusal. Native
 package probes pass five query kinds and stale-version refusal on both real IDE
 Maven/Gradle fixtures with SDK21/25, validate every response against the public schema,
@@ -9414,6 +9414,31 @@ Dirty mutation remains capability=false and explicit dirty requests refuse inste
 of analyzing saved code as a fallback. Saved cursor selection and an editor-mediated
 versioned dirty edit/apply/undo/recovery contract remain actionable. Independent IDE
 overlay acceptance is unknown; full M2 and release remain open.
+
+`REQ-JAVA-EDITOR-OVERLAY-001#compiler-bound-java-static-member-completion-uses-dirty-peer-and-utf-16-range`
+adds one deliberately partial Java completion case on this route. It binds a
+dirty same-MAIN source peer with JDT, returns only direct public static methods
+from that source type, preserves UTF-16 replacement coordinates after an emoji,
+and reports `incomplete: true`. The selected document version/digest and the
+entire captured overlay authority are revalidated. It refuses binary/library
+receivers, inherited or instance methods, TEST/generated/ambiguous ownership,
+unsupported cursor forms, unrelated compiler errors and source-set bounds.
+It does not qualify Java completion generally, native IDE consumption, or
+packaged-runtime behavior.
+
+The exact Cucumber scenario is isolated in the existing Maven project-context
+runner and uses two Java MAIN documents with a Maven `release=8` fixture, JDK 21,
+dirty peer source, CRLF and an emoji. It checks capability discovery, exact
+method detail/range, five deterministic repeated query responses, and unchanged
+saved sources/transaction state. The fresh pre-edit analyzer receipt reports
+three exact step reuses, one required step, and no ambiguity; no new runner or
+duplicate step was added. Five in-process query samples measured 153–224 ms
+(median 159 ms) on Linux with GraalVM JDK 21.0.11. The samples include context
+and compiler work and are descriptive only, not a latency guarantee. Maven/Gradle
+reactor builds, AppImage/native GUI, and independent IDE acceptance remain
+unqualified. Evidence is under
+`.refactorkit/runs/strategic-realignment/integration/java-member-completion-r001/`;
+the public contract is in `daemon-protocol.md`.
 
 [[JavaEditorSignatureHelp]]
 === Complete-call Java Signature Help on an immutable overlay

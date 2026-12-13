@@ -3,7 +3,7 @@ package org.refactorkit.java
 import org.refactorkit.core.*
 import java.nio.file.Path
 
-enum class JavaEditorQueryKind { HOVER, DEFINITION, REFERENCES, DOCUMENT_SYMBOLS, WORKSPACE_SYMBOLS, MUTATION_SELECTION, DIAGNOSTICS, RENAME_TARGET_SELECTION, SIGNATURE_HELP, OPEN_CALL_SIGNATURE_HELP, ORDINARY_LOCAL_REFERENCES }
+enum class JavaEditorQueryKind { HOVER, DEFINITION, REFERENCES, DOCUMENT_SYMBOLS, WORKSPACE_SYMBOLS, MUTATION_SELECTION, DIAGNOSTICS, RENAME_TARGET_SELECTION, SIGNATURE_HELP, OPEN_CALL_SIGNATURE_HELP, ORDINARY_LOCAL_REFERENCES, COMPLETION }
 data class JavaEditorQueryRequest(val kind: JavaEditorQueryKind, val path: Path, val position: SourcePosition,
                                  val limit: Int, val includeDeclaration: Boolean = true, val query: String = "",
                                  val selectLocalVariable: Boolean = false)
@@ -12,6 +12,7 @@ sealed interface JavaEditorQueryPayload {
     data class Definition(val value: JavaJdtDefinitionProjection.Available) : JavaEditorQueryPayload
     data class SignatureHelp(val signature: SemanticSignature, val activeParameter: Int?, val provenanceHash: String) : JavaEditorQueryPayload
     data class OpenCallSignatureHelp(val signature: SemanticSignature, val activeParameter: Int, val provenanceHash: String) : JavaEditorQueryPayload
+    data class Completion(val items: List<SemanticCompletionItem>, val incomplete: Boolean, val provenanceHash: String) : JavaEditorQueryPayload
     data class References(val value: JavaJdtReferencesProjection.Available) : JavaEditorQueryPayload
     data class Symbols(val values: List<Symbol>, val total: Int, val provenanceHash: String) : JavaEditorQueryPayload
     data class MutationSelection(val value:JavaEditorMutationSelection,val boundContext:JavaBoundContext) : JavaEditorQueryPayload
@@ -168,6 +169,17 @@ class JavaEditorOverlaySession {
                 val adapter = JavaLanguageAdapter(cache)
                 val location = SourceLocation(request.path, SourceRange(request.position, request.position))
                 val payload = when (request.kind) {
+                    JavaEditorQueryKind.COMPLETION -> when (val completion = JavaEditorMemberCompletion.query(
+                        staged, request.path, request.position, request.limit, overlay.providerSnapshot.hash,
+                        overlay.overlayHash, context.view.contextHash, cancellation,
+                    )) {
+                        is JavaEditorMemberCompletion.Available -> JavaEditorQueryPayload.Completion(
+                            completion.items, incomplete = true, provenanceHash = completion.provenanceHash,
+                        )
+                        is JavaEditorMemberCompletion.Refused -> return@withDiagnosticsOverlay refused(
+                            completion.code, completion.message,
+                        )
+                    }
                     JavaEditorQueryKind.DIAGNOSTICS -> {
                         val paths = providerSnapshot.files.filter { it.languageId == "java" }.map { it.path }.toSet()
                         val native = JavaNativeCompilerDiagnostics().capture(staged, providerSnapshot.hash, context.authority, cancellation)

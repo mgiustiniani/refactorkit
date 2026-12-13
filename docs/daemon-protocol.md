@@ -4171,6 +4171,27 @@ total/returned/truncation metadata plus `complete` and JDT warning count. Respon
 content hash, resulting index generation and cache counters without exposing
 binding keys.
 
+Java completion on an immutable editor overlay is separately and narrowly
+qualified by `intelligence.query.features.javaImmutableEditorOverlayPublicStaticSourceMemberCompletion`.
+Send `kind: "completion"`, `languageId: "java"`, `javaContext`, the selected
+Java path/zero-based UTF-16 position, `expectedSnapshotHash`, and
+`sourceAuthority.kind: "immutable-editor-overlay"` with the complete captured
+Java document set. Supply both `expectedDocumentVersion` and
+`expectedDocumentSha256` for the selected buffer; `expectedOverlayHash` may pin
+the entire capture. The provider accepts only
+a prefix after a compiler-bound type receiver when that receiver is declared in
+the same authoritative, non-generated Java MAIN source set. Results contain
+directly declared public static source methods only; inherited, instance,
+binary/library, TEST, generated and ambiguous-source-set members are outside
+scope. The response has compiler evidence, `kind: "completion"`, always
+`incomplete: true`, an exact UTF-16 replacement range and capture provenance.
+An empty list is not evidence that the full completion set is empty. Unsupported
+positions, non-source receivers, unrelated compiler errors, stale authority,
+and bounded-source overflow return typed refusals. The query stages dirty
+documents privately and does not write sources, build outputs or transaction
+state. This capability does not qualify general Java completion, imports,
+types, locals or the interactive IDE workflow.
+
 TypeScript/JavaScript `documentSymbols`, `completion`, `hover` and `signatureHelp` additionally accept
 `sourceAuthority.kind=immutable-editor-overlay`, versioned existing documents and
 the active `semanticLease`. The selected path must be in the overlay. RefactorKit
@@ -4560,9 +4581,13 @@ the focused source-built/in-process receipt and does not qualify packaged,
 native, cross-platform, concurrent, crash-restart, general-orchestration, or
 numerical-coverage behavior.
 
-## External Java import preview
+## External Java import lifecycle
 
-`java.importExternalClass` is preview-only. `targetDirectory` is an existing
+`java.importExternalClass` creates a preview; it does not itself write files.
+When its exact plan is apply-eligible, the daemon retains that plan for
+`refactor.apply`; the resulting transaction can be reversed with
+`patch.rollback`. Apply revalidates the workspace snapshot and runs the managed
+JDT diagnostics gate. `targetDirectory` is an existing
 workspace-relative filesystem directory; RefactorKit derives module, source root,
 source set, and package. Legacy `targetPackage` is a logical Java package and
 continues to work. If both are supplied they must agree.

@@ -117,3 +117,10 @@ Feature: SDK-bound immutable Java editor queries
       | no change               | same signature                  |
       | a newer draft           | different overload              |
       | a changed saved source  | java.context.snapshotStale      |
+
+  @partial @slice-java-member-completion-r001 @REQ-JAVA-EDITOR-OVERLAY-001#compiler-bound-java-static-member-completion-uses-dirty-peer-and-utf-16-range
+  Scenario: Compiler-bound Java static member completion uses dirty peer and UTF-16 range
+    Given saved Java sources and an explicit SDK context with two unsaved editor documents
+    When Java "completion" reads the immutable overlay after "member prefix"
+    Then Java completion returns the uniquely bound dirty static member with an exact UTF-16 replacement range
+    And Java overlay analysis leaves saved sources and transaction state unchanged

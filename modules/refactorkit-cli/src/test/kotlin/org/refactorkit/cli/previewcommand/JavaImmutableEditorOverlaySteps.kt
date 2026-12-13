@@ -45,6 +45,11 @@ class JavaImmutableEditorOverlaySteps {
     )
     private val guardObservations = mutableListOf<GuardObservation>()
     private var guardSequence = 0
+    private lateinit var completionContent: String
+    private var completionPrefixStart = 0
+    private var completionPrefixEnd = 0
+    private var completionDigest = ""
+    private val completionSamplesNanos = mutableListOf<Long>()
     @Given("saved Java sources and an explicit SDK context with two unsaved editor documents")
     fun fixture() = createFixture(includeTest = false)
 
@@ -116,8 +121,95 @@ class JavaImmutableEditorOverlaySteps {
     @When("Java {string} reads the immutable overlay after {string}")
     fun read(kind: String, event: String) {
         queryKind = kind
+        if (kind == "completion" && event == "member prefix") {
+            completionSamplesNanos.clear()
+            repeat(5) {
+                val started = System.nanoTime()
+                val current = completionQuery()
+                completionSamplesNanos += System.nanoTime() - started
+                if (it == 0) response = current else assertEquals(response, current, "completion replay must be deterministic")
+            }
+            return
+        }
         if (event != "current") query("hover", 30, dirtyRunner)
         response = query(kind, if (event == "older version") 29 else 30, dirtyRunner + if (event == "same version changed") "// changed without new version\n" else "")
+    }
+
+    @Then("Java completion returns the uniquely bound dirty static member with an exact UTF-16 replacement range")
+    fun completionOutcome() {
+        assertEquals("ready", response.getValue("status").jsonPrimitive.content, response.toString())
+        assertEquals("completion", response.getValue("kind").jsonPrimitive.content)
+        assertEquals("compiler", response.getValue("evidence").jsonPrimitive.content)
+        assertEquals("java-jdt-bindings-v1", response.getValue("providerId").jsonPrimitive.content)
+        assertTrue(response.getValue("incomplete").jsonPrimitive.boolean)
+        val item = response.getValue("items").jsonArray.single().jsonObject
+        assertEquals("pending", item.getValue("label").jsonPrimitive.content)
+        assertEquals("method", item.getValue("symbolKind").jsonPrimitive.content)
+        assertEquals("String pending()", item.getValue("detail").jsonPrimitive.content)
+        assertEquals("pending", item.getValue("insertText").jsonPrimitive.content)
+        val range = item.getValue("replacementRange").jsonObject
+        val start = range.getValue("start").jsonObject
+        val end = range.getValue("end").jsonObject
+        assertEquals(1, start.getValue("line").jsonPrimitive.int)
+        assertEquals(completionPrefixStart, start.getValue("character").jsonPrimitive.int)
+        assertEquals(1, end.getValue("line").jsonPrimitive.int)
+        assertEquals(completionPrefixEnd, end.getValue("character").jsonPrimitive.int)
+        assertEquals(completionPrefixEnd - completionPrefixStart, 3)
+        assertTrue(response.getValue("provenanceHash").jsonPrimitive.content.matches(Regex("[0-9a-f]{64}")))
+        val source = response.getValue("sourceAuthority").jsonObject
+        assertEquals(hash, source.getValue("baseSnapshotHash").jsonPrimitive.content)
+        val documents = source.getValue("documents").jsonArray.map { it.jsonObject }
+        val selected = documents.single { it.getValue("path").jsonPrimitive.content == consumerPath }
+        assertEquals(42, selected.getValue("version").jsonPrimitive.int)
+        assertEquals(completionDigest, selected.getValue("contentSha256").jsonPrimitive.content)
+        assertEquals(setOf(runnerPath, consumerPath), documents.map { it.getValue("path").jsonPrimitive.content }.toSet())
+        val queryMethod = session!!.dispatch("server.capabilities", buildJsonObject { }).jsonObject
+            .getValue("methods").jsonArray.map { it.jsonObject }.single {
+                it.getValue("name").jsonPrimitive.content == "intelligence.query"
+            }
+        assertEquals(true, queryMethod.getValue("features").jsonObject
+        .getValue("javaImmutableEditorOverlayPublicStaticSourceMemberCompletion").jsonPrimitive.boolean)
+        writeCompletionLatencyReport(response)
+    }
+
+    private fun writeCompletionLatencyReport(response: JsonObject) {
+        val report = java.nio.file.Path.of(System.getProperty("user.dir"))
+            .resolve("build/reports/qualification/java-member-completion-r001-latency.json")
+        Files.createDirectories(report.parent)
+        Files.writeString(report, buildJsonObject {
+            put("scenario", "REQ-JAVA-EDITOR-OVERLAY-001#compiler-bound-java-static-member-completion-uses-dirty-peer-and-utf-16-range")
+            put("jdk", System.getProperty("java.version"))
+            put("os", System.getProperty("os.name"))
+            put("fixture", "two Java MAIN sources, Maven release 8, one dirty peer, one direct public static member")
+            put("sampleCount", completionSamplesNanos.size)
+            put("latencyMillis", buildJsonArray {
+                completionSamplesNanos.forEach { add(JsonPrimitive(it / 1_000_000.0)) }
+            })
+            put("response", response)
+        }.toString())
+    }
+
+    private fun completionQuery(): JsonObject {
+        val line = "public class Consumer { String result = /* 😀 */ Runner.pen; }"
+        completionContent = "package pkg;\r\n$line\r\n"
+        completionPrefixStart = line.indexOf("Runner.pen") + "Runner.".length
+        completionPrefixEnd = completionPrefixStart + "pen".length
+        completionDigest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(completionContent.toByteArray()).joinToString("") { "%02x".format(it) }
+        return session!!.dispatch("intelligence.query", buildJsonObject {
+            put("requestId", "java-completion")
+            put("kind", "completion"); put("languageId", "java")
+            put("path", consumerPath); put("expectedSnapshotHash", hash); put("javaContext", authority)
+            put("expectedDocumentVersion", 42); put("expectedDocumentSha256", completionDigest)
+            put("position", buildJsonObject { put("line", 1); put("character", completionPrefixEnd) })
+            put("sourceAuthority", buildJsonObject {
+                put("kind", "immutable-editor-overlay")
+                put("documents", buildJsonArray {
+                    add(buildJsonObject { put("path", runnerPath); put("version", 42); put("content", dirtyRunner.replace("\n", "\r\n")) })
+                    add(buildJsonObject { put("path", consumerPath); put("version", 42); put("content", completionContent) })
+                })
+            })
+        }).jsonObject
     }
 
     @When("ordinary Java {string} queries use optional editor authority guards")
