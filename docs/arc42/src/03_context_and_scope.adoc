@@ -12,7 +12,8 @@ source workspace.
 The editable C4 model (`SystemContext` view) lives in
 link:../../c4/workspace.dsl[docs/c4/workspace.dsl].
 
-NOTE: TODO (PDF export): export `SystemContext` from `docs/c4/workspace.dsl` to `docs/c4/images/SystemContext.png` via `structurizr-cli` and embed it here.
+.C4 System Context (`SystemContext`)
+image::../../c4/images/SystemContext.png[C4 System Context for RefactorKit,width=640]
 
 === Technical Context
 
