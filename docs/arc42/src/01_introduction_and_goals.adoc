@@ -1,0 +1,78 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-introduction-and-goals]]
+== Introduction and Goals
+
+=== Requirements Overview
+
+**RefactorKit** is the independent, multilingual Code Intelligence and
+deterministic refactoring engine of the **Paranoid** developer tools suite.
+It replaces fragile direct text edits — especially in AI-assisted workflows —
+with capability-qualified analysis, previewable patch plans, and rollbackable
+transactions.
+
+Consumers include **Paranoid IDE**, other editors (LSP), AI agents (MCP),
+local daemons (JSON-RPC over NDJSON), CLI users, CI pipelines, and JVM library
+callers. UI frameworks (Tauri, React, Monaco) stay strictly outside RefactorKit.
+
+Java is the widest qualified adapter; TypeScript/JavaScript, Kotlin, and
+C11/C17 have independently qualified bounded scopes. Release plans, support
+matrices, and language roadmaps live in
+link:../../releases/v0.8.0-plan.md[Appendix B: Release Plans & Roadmap].
+Executable requirement identifiers are indexed in
+link:../appendix-requirements.adoc[Appendix A: Executable Requirements].
+End-user instructions live in the link:../../usermanual/index.adoc[User Manual].
+
+=== Quality Goals
+
+[cols="1,3,3",options="header"]
+|===
+|Priority |Quality Goal |Description
+
+|1
+|Safety and reversibility
+|Every source modification is previewable, validated against exact snapshots, atomic, and rollbackable.
+
+|2
+|Determinism
+|Transformations produce structured `PatchPlan` / `WorkspaceEdit` outputs, never ad-hoc text replacement.
+
+|3
+|Honesty and fail-closed refusal
+|Unsupported source levels, incomplete classpaths, and ambiguous symbols return typed refusals instead of guessed edits.
+
+|4
+|Adapter extensibility
+|Language-independent core; Java, Kotlin, TypeScript/JavaScript, and C plug in through explicit `LanguageAdapter` contracts.
+
+|5
+|Multi-surface usability
+|Expose consistent capabilities across library, CLI, daemon, LSP, and MCP without coupling core logic to transports.
+
+|6
+|Portability
+|Package self-contained CLI distributions via `jlink` so end users do not need a global JVM for CLI execution.
+|===
+
+=== Stakeholders
+
+[cols="2,2,4",options="header"]
+|===
+|Role |Contact |Expectations
+
+|IDE & editor integrators
+|Paranoid IDE / LSP clients
+|Typed versioned APIs, snapshot-bound previews, reliable capability discovery, cancellation, and safe Apply/Undo.
+
+|AI agents / MCP clients
+|Local LLM harnesses
+|Focused semantic context and deterministic tool calls instead of raw regex edits.
+
+|CLI & CI users
+|Developers / automation
+|Reproducible exit codes, structured JSON results, self-contained packaging, and golden-test verification.
+
+|Maintainers
+|RefactorKit team
+|Clean module isolation, explicit ADRs, honest qualification matrices, and modular AsciiDoc documentation.
+|===

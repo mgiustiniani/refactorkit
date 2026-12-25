@@ -1,0 +1,23 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-deployment-view]]
+== Deployment View
+
+=== Distribution Modes
+
+* **Self-contained CLI (`jlink`):** ships an embedded runtime so end users invoke `refactorkit` without installing a global JDK (see link:../../adr/0005-jlink-self-contained-cli-packaging.adoc[ADR 0005]).
+* **Local daemon / LSP / MCP binaries:** launched by IDEs or agent harnesses over stdio/NDJSON with isolated per-workspace sessions and caches.
+* **JVM library artifacts:** embedded directly in Kotlin/Java hosts when API stability permits.
+
+=== External Toolchain Dependencies
+
+Language-specific semantic backends remain explicit runtime dependencies
+(e.g., target JDKs, Maven/Gradle wrappers, TypeScript toolchain, Clang for C).
+Missing or incompatible toolchains produce typed refusals rather than
+fallback guesses.
+
+Packaging, trust checks, and release preparation details live in
+link:../../packaging.md[Packaging] and
+link:../../distribution-trust.md[Distribution trust] (indexed in <<section-appendices>>).
+
+NOTE: TODO (PDF export): add deployment view to `docs/c4/workspace.dsl` and embed exported PNG here.

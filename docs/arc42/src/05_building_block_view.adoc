@@ -1,0 +1,60 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-building-block-view]]
+== Building Block View
+
+=== Level 1 — Containers and Module Architecture
+
+The editable C4 view (`ContainerAndBuildingBlockView`) is defined in
+link:../../c4/workspace.dsl[docs/c4/workspace.dsl].
+
+NOTE: TODO (PDF export): export `ContainerAndBuildingBlockView` from `docs/c4/workspace.dsl` to `docs/c4/images/ContainerAndBuildingBlockView.png` via `structurizr-cli` and embed it here.
+
+=== Level 2 — Gradle Modules
+
+[cols="3,5",options="header"]
+|===
+|Module |Responsibility
+
+|`modules/refactorkit-core`
+|Language-independent contracts, `PatchPlan`, `PatchEngine`, capability catalog, transaction journal, and shared orchestration.
+
+|`modules/refactorkit-jvm`
+|Shared JVM build-model, declaration identity, and cross-language Java/Kotlin foundations.
+
+|`modules/refactorkit-java`
+|Java compiler/JDT semantic analysis, navigation, diagnostics, and managed refactoring.
+
+|`modules/refactorkit-kotlin`
+|Kotlin semantic analysis, diagnostics, symbols, imports, and bounded refactoring.
+
+|`modules/refactorkit-typescript`
+|TypeScript/JavaScript project model, semantic adapter, and diagnostics integration.
+
+|`modules/refactorkit-c`
+|C11/C17 analysis and bounded refactoring backed by Clang and compilation databases.
+
+|`modules/refactorkit-tree-sitter`
+|Syntactic/tree-sitter parsing foundations for non-compiler utilities and future adapters.
+
+|`modules/refactorkit-web-importer`
+|External code snippet/URL/clipboard import planning with provenance checks.
+
+|`modules/refactorkit-cli`
+|Command-line interface and packaged `jlink` runtime entry point.
+
+|`modules/refactorkit-daemon`
+|Long-running local NDJSON JSON-RPC server managing sessions, caches, and transactions.
+
+|`modules/refactorkit-lsp`
+|Language Server Protocol adapter over stdio.
+
+|`modules/refactorkit-mcp`
+|Model Context Protocol adapter exposing scoped tools/resources to LLM agents.
+
+|`modules/refactorkit-testkit`
+|Shared golden-test and acceptance-harness utilities.
+|===
+
+Detailed module narratives preserved from the previous baseline remain
+available in link:../05-building-block-view.adoc[Appendix F: Detailed Architecture Baseline].

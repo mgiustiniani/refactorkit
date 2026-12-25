@@ -1,0 +1,100 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-appendices]]
+== Appendices
+
+Every supporting document outside the 12 core arc42 sections is indexed here.
+The **sole exception** is the link:../../usermanual/index.adoc[User Manual],
+which is linked directly from link:../../../README.md[README.md] alongside this
+architecture documentation.
+
+[cols="1,3,5",options="header"]
+|===
+|Appendix |Document |Purpose
+
+|Appendix A
+|link:../appendix-requirements.adoc[Executable Requirements]
+|Full inventory of Cucumber `.feature` requirements, status tags, and qualification records.
+
+|Appendix B
+|link:../../releases/v0.8.0-plan.md[Release Plans & Acceptance]
+|Active release plan (`v0.8.0`), historical plans (`v0.7.0`, `v1.0.0`), support matrices, and acceptance reports under `docs/releases/`.
+
+|Appendix C
+|link:../../integration-contracts.md[API Schemas & Protocol Specs]
+|Daemon, LSP, MCP, project-context, and `api-0.2-*.json` contract schemas.
+
+|Appendix D
+|link:../../testing.md[Testing, Safety & Operations]
+|Testing guide, safety model, transactionality audit, packaging, and distribution trust specs.
+
+|Appendix E
+|link:../../requirements/v0.7.x-completion-contract.md[Requirement Baselines & Research]
+|Approved change specs, baselines under `docs/requirements/`, and research notes under `docs/research/`.
+
+|Appendix F
+|link:../README.adoc[Detailed Baseline Chapters]
+|Legacy monolithic chapter files (`docs/arc42/01..12-*.adoc`) retained temporarily during active `develop` branch reconciliation.
+|===
+
+=== Index of Technical Specifications (`docs/*.md`)
+
+* link:../../ai-workflow.md[`docs/ai-workflow.md`]
+* link:../../architecture.md[`docs/architecture.md`]
+* link:../../build-model.md[`docs/build-model.md`]
+* link:../../c-language.md[`docs/c-language.md`]
+* link:../../change-signature.md[`docs/change-signature.md`]
+* link:../../compatibility-policy.md[`docs/compatibility-policy.md`]
+* link:../../daemon-protocol.md[`docs/daemon-protocol.md`]
+* link:../../distribution-trust.md[`docs/distribution-trust.md`]
+* link:../../external-class-importer.md[`docs/external-class-importer.md`]
+* link:../../external-semantic-processes.md[`docs/external-semantic-processes.md`]
+* link:../../extract-method.md[`docs/extract-method.md`]
+* link:../../formatting.md[`docs/formatting.md`]
+* link:../../framework-awareness.md[`docs/framework-awareness.md`]
+* link:../../gradle-build-model.md[`docs/gradle-build-model.md`]
+* link:../../integration-contracts.md[`docs/integration-contracts.md`]
+* link:../../java-adapter.md[`docs/java-adapter.md`]
+* link:../../java-capabilities.md[`docs/java-capabilities.md`]
+* link:../../java-project-context-protocol.md[`docs/java-project-context-protocol.md`]
+* link:../../kotlin-adapter.md[`docs/kotlin-adapter.md`]
+* link:../../kotlin-build-model.md[`docs/kotlin-build-model.md`]
+* link:../../kotlin-toolchain.md[`docs/kotlin-toolchain.md`]
+* link:../../move-class.md[`docs/move-class.md`]
+* link:../../move-source-root.md[`docs/move-source-root.md`]
+* link:../../multi-language.md[`docs/multi-language.md`]
+* link:../../organize-imports.md[`docs/organize-imports.md`]
+* link:../../packaging.md[`docs/packaging.md`]
+* link:../../patch-engine.md[`docs/patch-engine.md`]
+* link:../../recipe-engine.md[`docs/recipe-engine.md`]
+* link:../../refactoring-engine.md[`docs/refactoring-engine.md`]
+* link:../../release-plan.md[`docs/release-plan.md`]
+* link:../../rename.md[`docs/rename.md`]
+* link:../../resource-limits.md[`docs/resource-limits.md`]
+* link:../../safe-delete.md[`docs/safe-delete.md`]
+* link:../../safety-model.md[`docs/safety-model.md`]
+* link:../../testing.md[`docs/testing.md`]
+* link:../../transactionality-audit.md[`docs/transactionality-audit.md`]
+* link:../../typescript-diagnostics-protocol.md[`docs/typescript-diagnostics-protocol.md`]
+* link:../../typescript-project-model.md[`docs/typescript-project-model.md`]
+* link:../../typescript-semantic-adapter.md[`docs/typescript-semantic-adapter.md`]
+* link:../../typescript-toolchain.md[`docs/typescript-toolchain.md`]
+
+=== Index of API Schemas (`docs/*.json`)
+
+* link:../../api-0.2-contract.json[`docs/api-0.2-contract.json`]
+* link:../../api-0.2-diagnostics-v2-schema.json[`docs/api-0.2-diagnostics-v2-schema.json`]
+* link:../../api-0.2-intelligence-query-schema.json[`docs/api-0.2-intelligence-query-schema.json`]
+* link:../../api-0.2-java-context-authority-schema.json[`docs/api-0.2-java-context-authority-schema.json`]
+* link:../../api-0.2-java-gradle-sync-schema.json[`docs/api-0.2-java-gradle-sync-schema.json`]
+* link:../../api-0.2-kotlin-symbols-schema.json[`docs/api-0.2-kotlin-symbols-schema.json`]
+* link:../../api-0.2-project-context-request-schema.json[`docs/api-0.2-project-context-request-schema.json`]
+* link:../../api-0.2-project-context-schema.json[`docs/api-0.2-project-context-schema.json`]
+* link:../../api-0.2-project-context-v2-schema.json[`docs/api-0.2-project-context-v2-schema.json`]
+* link:../../api-0.2-project-context-v3-schema.json[`docs/api-0.2-project-context-v3-schema.json`]
+* link:../../api-0.2-project-context-v4-schema.json[`docs/api-0.2-project-context-v4-schema.json`]
+* link:../../api-0.2-project-context-v5-schema.json[`docs/api-0.2-project-context-v5-schema.json`]
+* link:../../api-0.2-project-context-v6-schema.json[`docs/api-0.2-project-context-v6-schema.json`]
+* link:../../api-0.2-project-context-v7-schema.json[`docs/api-0.2-project-context-v7-schema.json`]
+* link:../../api-0.2-workspace-refresh-schema.json[`docs/api-0.2-workspace-refresh-schema.json`]
+* link:../../java-declared-project-v1-schema.json[`docs/java-declared-project-v1-schema.json`]

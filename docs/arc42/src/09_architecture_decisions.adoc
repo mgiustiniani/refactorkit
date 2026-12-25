@@ -1,0 +1,61 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-design-decisions]]
+== Architecture Decisions
+
+Each decision lives in a single AsciiDoc file under `docs/adr/`. This chapter
+is the authoritative index.
+
+[cols="1,5,3",options="header"]
+|===
+|ADR |Title |Status
+
+|link:../../adr/0001-kotlin-jvm-java-8-bytecode.adoc[0001]
+|Use Kotlin/JVM with Java 8-Compatible Bytecode
+|Accepted; stable compatibility evidence pending
+
+|link:../../adr/0002-patchplan-patchengine-safety-model.adoc[0002]
+|Use PatchPlan and PatchEngine Preview-Apply-Rollback Safety Model
+|Accepted; qualified transactionality implementation and evidence complete
+
+|link:../../adr/0003-java-lexical-mvp-before-compiler-analysis.adoc[0003]
+|Start Java Refactoring with a Lexical MVP Before Compiler-Backed Analysis
+|Superseded by ADR 0008
+
+|link:../../adr/0004-cli-daemon-lsp-mcp-integration-split.adoc[0004]
+|Split Integration Surfaces into CLI, Daemon, LSP, and MCP
+|Accepted; stable surface classification and transaction-boundary evidence pending
+
+|link:../../adr/0005-jlink-self-contained-cli-packaging.adoc[0005]
+|Package the CLI with a Self-Contained jlink Runtime
+|Accepted; stable release evidence pending
+
+|link:../../adr/0006-mcp-scoped-tools-and-resources.adoc[0006]
+|Scope MCP Tools and Resources Without Arbitrary Filesystem Access
+|Accepted; stable MCP classification pending
+
+|link:../../adr/0007-lexical-java-mvp-vs-compiler-analysis.adoc[0007]
+|Lexical Java MVP vs Compiler-Backed Analysis Before v1.0.0
+|Superseded by ADR 0008
+
+|link:../../adr/0008-compiler-backed-java-analysis-strategy.adoc[0008]
+|Compiler-Backed Java Analysis Strategy
+|Accepted; stable semantic capability promotion is evidence-gated
+
+|link:../../adr/0009-supreme-multilanguage-v1-roadmap.adoc[0009]
+|Defer v1.0 Until IDE-Grade Multi-Language Completion
+|accepted
+
+|link:../../adr/0010-offline-build-models-and-source-ownership.adoc[0010]
+|Offline Effective Build Models and Source Ownership
+|accepted
+
+|link:../../adr/0011-credential-and-executable-build-provider-boundaries.adoc[0011]
+|Credential and Executable Build Provider Boundaries
+|accepted
+
+|link:../../adr/0012-authoritative-release-aware-java-maven-diagnostics.adoc[0012]
+|Make RefactorKit the Definitive Release-Aware Java/Maven Diagnostics Authority
+|accepted
+
+|===

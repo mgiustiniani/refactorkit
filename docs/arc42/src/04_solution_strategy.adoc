@@ -1,0 +1,36 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-solution-strategy]]
+== Solution Strategy
+
+[cols="2,4,2",options="header"]
+|===
+|Quality Goal |Architectural Strategy |Key ADRs
+
+|Safety and reversibility
+|Immutable `PatchPlan` validated by `PatchEngine` with revision guards, atomic staging, transaction journals, and rollback.
+|link:../../adr/0002-patchplan-patchengine-safety-model.adoc[ADR 0002]
+
+|Determinism & semantic depth
+|Compiler/type-checker backed analysis (JDT/Java, Kotlin compiler, TypeScript, Clang for C) superseding lexical MVP approaches.
+|link:../../adr/0008-compiler-backed-java-analysis-strategy.adoc[ADR 0008],
+link:../../adr/0012-authoritative-release-aware-java-maven-diagnostics.adoc[ADR 0012]
+
+|Build-model fidelity
+|Offline, credential-bounded build-model inspection preserving source ownership without implicit unsafe execution.
+|link:../../adr/0010-offline-build-models-and-source-ownership.adoc[ADR 0010],
+link:../../adr/0011-credential-and-executable-build-provider-boundaries.adoc[ADR 0011]
+
+|Multi-surface decoupling
+|Separate adapter shells for CLI, daemon, LSP, and MCP over shared core orchestration and capability registry.
+|link:../../adr/0004-cli-daemon-lsp-mcp-integration-split.adoc[ADR 0004],
+link:../../adr/0006-mcp-scoped-tools-and-resources.adoc[ADR 0006]
+
+|Portability
+|Self-contained `jlink` CLI runtime packaging for target platforms.
+|link:../../adr/0005-jlink-self-contained-cli-packaging.adoc[ADR 0005]
+
+|Multilingual sequencing
+|Independent adapters phased toward v1.0 without coupling language internals into core.
+|link:../../adr/0009-supreme-multilanguage-v1-roadmap.adoc[ADR 0009]
+|===

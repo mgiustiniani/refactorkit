@@ -1,0 +1,74 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-quality-scenarios]]
+== Quality Requirements
+
+=== Quality Tree
+
+Structured along https://iso25000.com/index.php/en/iso-25000-standards/iso-25010[ISO/IEC 25010]
+quality characteristics derived from <<section-introduction-and-goals>>:
+
+[cols="2,3,4",options="header"]
+|===
+|Characteristic |Sub-characteristic |RefactorKit Focus
+
+|Reliability
+|Recoverability & atomicity
+|Exact-plan Apply, zero partial writes, verified rollback on interruption or error.
+
+|Functional suitability
+|Correctness & determinism
+|Compiler-backed semantic resolution; identical outputs for identical inputs.
+
+|Security
+|Safety & least privilege
+|No arbitrary shell execution, no leaked credentials, bounded untrusted inputs.
+
+|Maintainability
+|Modularity & compatibility
+|Isolated language adapters, versioned `0.2` schemas, honest refusal contracts.
+
+|Performance efficiency
+|Resource bounds
+|Enforced request/output limits, bounded subprocess lifecycles, incremental refresh.
+
+|Portability
+|Installability
+|Self-contained `jlink` CLI packages with explicit per-platform qualification.
+|===
+
+=== Quality Scenarios
+
+[cols="2,3,3,2",options="header"]
+|===
+|Category |Stimulus & Environment |Expected Response |Measure
+
+|Reliability
+|A file on disk changes between `preview` and `apply`.
+|Engine refuses `apply` with a stale-plan error and leaves disk untouched.
+|0 stale writes applied; 100% refusal on mismatched revision.
+
+|Reliability
+|A confirmed refactoring is rolled back via the transaction journal.
+|Original byte content and file paths are restored exactly.
+|Byte-for-byte match against pre-apply snapshot.
+
+|Functional correctness
+|A refactoring targets an unsupported Java release or ambiguous overload.
+|Engine returns a typed refusal rather than a text-based guess.
+|0 unsafe edits emitted.
+
+|Security / Resource safety
+|An oversized request or untrusted build descriptor is submitted.
+|Request is bounded and rejected cleanly; no silent credential forwarding.
+|Enforced payload/timeout limits; 0 leaked secrets.
+
+|Portability
+|End user runs packaged CLI on a supported host without global JDK.
+|Bundled `jlink` runtime launches and completes capability discovery.
+|Exit code 0 with valid catalog output.
+|===
+
+Detailed historical qualification evidence lives in
+link:../appendix-requirements.adoc[Appendix A: Executable Requirements] and
+link:../../releases/v0.7.0-acceptance.md[Appendix B: Release Plans & Acceptance].

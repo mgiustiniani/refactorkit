@@ -1,0 +1,38 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-runtime-view]]
+== Runtime View
+
+=== Key Dynamic Flows
+
+[cols="2,4,2",options="header"]
+|===
+|Scenario |Flow Summary |Reference
+
+|Capability discovery
+|Client queries engine/daemon catalog; backend probes active runtime/toolchain and returns admitted operations and explicit refusals.
+|link:../../integration-contracts.md[Integration contracts]
+
+|Semantic query (saved or overlay)
+|Request binds to workspace root, project context, and source snapshot/overlay; stale or oversized inputs return typed refusals.
+|link:../../daemon-protocol.md[Daemon protocol]
+
+|Reviewed refactoring (preview → Apply → rollback)
+|Engine computes immutable `PatchPlan` and diagnostics; Apply rechecks exact revision hashes, stages atomic writes, records transaction journal, and supports guarded rollback.
+|link:../../patch-engine.md[Patch engine],
+link:../../safety-model.md[Safety model]
+
+|Project-context synchronization
+|Maven reactor or evaluated Gradle model supplies effective source roots, classpaths, and compiler options; ambiguous or missing metadata refuses semantic claims.
+|link:../../java-project-context-protocol.md[Java project context protocol]
+
+|C11/C17 compilation-database flow
+|Clang-backed adapter loads captured compile commands, enforces source ownership, and applies bounded refactorings with rollback.
+|link:../../c-language.md[C language spec]
+
+|External import preview
+|Web/clipboard importer validates provenance and generates a reviewed diff plan without writing directly to disk.
+|link:../../external-class-importer.md[External class importer]
+|===
+
+NOTE: TODO (PDF export): add C4 dynamic diagrams to `docs/c4/workspace.dsl` and embed exported PNGs for the preview/apply/rollback and project-context flows.

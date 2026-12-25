@@ -1,0 +1,61 @@
+// Master arc42 document (HTML and PDF export entry point)
+include::config.adoc[]
+
+= RefactorKit — Architecture Documentation
+:revnumber: 8.2
+:revdate: 2026-12-25
+:revremark: arc42 template
+:doctype: book
+
+include::about-arc42.adoc[]
+
+***
+
+:numbered:
+
+<<<
+include::src/01_introduction_and_goals.adoc[]
+
+<<<
+include::src/02_architecture_constraints.adoc[]
+
+<<<
+include::src/03_context_and_scope.adoc[]
+
+<<<
+include::src/04_solution_strategy.adoc[]
+
+<<<
+include::src/05_building_block_view.adoc[]
+
+<<<
+include::src/06_runtime_view.adoc[]
+
+<<<
+include::src/07_deployment_view.adoc[]
+
+<<<
+include::src/08_concepts.adoc[]
+
+<<<
+include::src/09_architecture_decisions.adoc[]
+
+<<<
+include::src/10_quality_requirements.adoc[]
+
+<<<
+include::src/11_technical_risks.adoc[]
+
+<<<
+include::src/12_glossary.adoc[]
+
+<<<
+:numbered!:
+include::src/13_appendices.adoc[]
+
+// Optional self-contained PDF export: pass `-a include-adrs` to bundle full ADR texts.
+ifdef::include-adrs[]
+<<<
+== Full Architectural Decision Records
+NOTE: Single-source ADR files live under `docs/adr/`.
+endif::[]

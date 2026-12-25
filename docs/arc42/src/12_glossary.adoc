@@ -1,0 +1,62 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-glossary]]
+== Glossary
+
+[cols="2,5",options="header"]
+|===
+|Term |Definition
+
+|ADR
+|Architecture Decision Record documenting status, context, decision, and consequences under `docs/adr/`.
+
+|API 0.2
+|Current versioned JSON-RPC / schema contract exposed by the daemon and CLI.
+
+|BDD / Cucumber
+|Executable `.feature` requirement specifications defining observable behavior and status tags.
+
+|Compilation database
+|`compile_commands.json` capturing exact compiler flags and include paths for C/C++ translation units.
+
+|Daemon
+|Long-running local NDJSON JSON-RPC process owning session state, caches, and transactions.
+
+|Golden test
+|Fixture-based test comparing transformed source trees against expected output snapshots.
+
+|`jlink`
+|JDK tool producing self-contained minimal Java runtime images for packaged CLI distributions.
+
+|LanguageAdapter
+|Core contract implemented independently by each language module (Java, Kotlin, TypeScript/JavaScript, C).
+
+|LSP
+|Language Server Protocol connecting RefactorKit intelligence to external editors.
+
+|MCP
+|Model Context Protocol exposing scoped context and deterministic refactoring tools to AI agents.
+
+|Overlay
+|Immutable in-memory representation of unsaved editor buffers passed to analysis without writing disk.
+
+|`PatchEngine`
+|Core component validating revision preconditions, applying `PatchPlan` atomically, and managing rollback.
+
+|`PatchPlan`
+|Deterministic, previewable description of edits, file moves, diagnostics, and revision checks.
+
+|Qualification
+|Executable evidence proving a capability on a declared provider, project shape, and operating system.
+
+|Typed refusal
+|Structured error/status indicating an unsupported, ambiguous, or unsafe operation without performing edits.
+|===
+
+=== Published References
+
+* https://arc42.org/overview[arc42 documentation template]
+* https://c4model.com/[C4 model]
+* https://microsoft.github.io/language-server-protocol/[Language Server Protocol]
+* https://modelcontextprotocol.io/[Model Context Protocol]
+* https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions[Documenting architecture decisions — Michael Nygard]

@@ -1,0 +1,30 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-architecture-constraints]]
+== Architecture Constraints
+
+[cols="3,5",options="header"]
+|===
+|Constraint |Background / Rationale
+
+|Consumer boundary
+|RefactorKit owns semantic analysis, project-model facts, plans, and managed writes. It contains no Tauri, React, or editor UI code.
+
+|Build-tool authority
+|External compilers/build tools own builds and execution. RefactorKit consumes verified project metadata and refuses incomplete or ambiguous models.
+
+|API versioning
+|The advertised daemon/protocol contract remains API `0.2` until an explicit migration is approved; schemas live in `docs/api-0.2-*.json` (see Appendix C).
+
+|Java compatibility
+|The Java adapter targets Java 8+ projects and analyzes language constructs per qualified parser/JDT support; unsupported levels fail closed.
+
+|Transaction safety
+|Writes require explicit plan identity and revision checks; concurrent external changes refuse Apply. Preview never writes disk silently.
+
+|Qualification honesty
+|Module presence or protocol stubs do not imply qualification. Stable capabilities require executable BDD, golden, and packaged evidence.
+
+|Documentation standard
+|Architecture follows modular AsciiDoc arc42 (`docs/arc42/arc42-template.adoc`) with PDF compatibility; non-arc42 docs are indexed via <<section-appendices>>.
+|===

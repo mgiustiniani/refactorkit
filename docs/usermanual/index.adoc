@@ -1,0 +1,82 @@
+= RefactorKit — User Manual
+:doctype: article
+:toc: left
+:toclevels: 3
+:icons: font
+:sectlinks:
+:imagesdir: images
+
+End-user guide for installing and using **RefactorKit** across CLI, daemon,
+LSP, and MCP integrations. For architecture, ADRs, C4 views, and appendices,
+see link:../arc42/arc42-template.adoc[arc42 Architecture Documentation].
+
+== Getting Started
+
+=== Build from Source
+
+[source,sh]
+----
+./gradlew check
+./gradlew :refactorkit-cli:installDist
+----
+
+For self-contained `jlink` packaging, see link:../packaging.md[Packaging].
+
+=== Verify Installation & Capabilities
+
+[source,sh]
+----
+refactorkit --version
+refactorkit capabilities --json
+----
+
+Always inspect advertised capabilities before invoking a refactoring: an
+unsupported language feature or incomplete toolchain returns a typed refusal
+instead of applying an unsafe edit.
+
+NOTE: TODO (Screenshot / capture): save a clean terminal output capture `images/01-cli-capabilities.png` from a released build.
+
+== Integration Modes
+
+=== CLI (Preview → Apply → Rollback)
+
+1. Run a dry-run preview against your workspace to inspect affected files, diagnostics, and revision checks.
+2. Review the emitted plan ID / diff.
+3. Apply only the exact reviewed plan.
+4. Roll back via the recorded transaction journal if needed.
+
+NOTE: TODO (Screenshot / capture): save `images/02-preview-apply-flow.png` illustrating a reviewed refactoring preview and rollback in a clean demo project.
+
+=== Local Daemon (JSON-RPC over NDJSON)
+
+IDEs (including Paranoid IDE) launch the daemon to share semantic indexes,
+project-context evaluations, and transaction sessions over stdio NDJSON. See
+link:../daemon-protocol.md[Daemon Protocol] for the exact message catalog.
+
+=== LSP Server
+
+Editors connect over stdio LSP for diagnostics, navigation, symbols, and code
+actions within each language adapter's qualified scope.
+
+=== MCP Server (AI Agents)
+
+Local LLM harnesses connect via MCP over stdio to request focused semantic
+context and deterministic refactoring plans rather than making raw text edits.
+
+NOTE: TODO (Screenshot / capture): save `images/03-ide-refactorkit-review.png` showing RefactorKit consumed inside Paranoid IDE's review panel.
+
+== Supported Languages
+
+* **Java** — widest qualified catalog (navigation, diagnostics, Maven/Gradle project context, managed refactoring).
+* **Kotlin** — qualified navigation, diagnostics, symbols, imports, and bounded refactoring.
+* **TypeScript / JavaScript** — qualified workspace index, navigation, and diagnostics foundations.
+* **C (C11/C17)** — Linux x86-64 Clang + `compile_commands.json` analysis and bounded refactoring (`v0.8.0` scope).
+
+See link:../releases/v0.7.0-support-matrix.md[Support Matrix] and
+link:../releases/v0.8.0-plan.md[v0.8.0 Plan] for exact operation limits.
+
+== Troubleshooting
+
+* **Typed refusal on source level or classpath:** ensure the selected JDK, Maven/Gradle model, or `compile_commands.json` matches the target project.
+* **Stale plan error on Apply:** re-run preview after any concurrent edit by an editor, Git, or another tool.
+* **Missing Clang / external compiler:** verify the explicit toolchain configuration for the target language.

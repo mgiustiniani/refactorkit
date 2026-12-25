@@ -1,0 +1,10 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-concepts]]
+== Cross-cutting Concepts
+
+* **Safety & Transactionality:** immutable `PatchPlan`, revision/hash binding, preview-before-apply, atomic staging, journaled rollback, and refusal on external edits. See link:../../safety-model.md[Safety model] and link:../../transactionality-audit.md[Transactionality audit].
+* **Capability & API Governance:** every surface advertises exact capabilities and API version (`0.2`); unsupported inputs or partial analyses return explicit refusal codes. See link:../../compatibility-policy.md[Compatibility policy].
+* **Resource Limits & Process Hygiene:** bounded request sizes, timeouts, cache invalidation, and owned external compiler/build subprocess lifecycles. See link:../../resource-limits.md[Resource limits] and link:../../external-semantic-processes.md[External semantic processes].
+* **Security & Credential Boundaries:** offline-first build-model evaluation with no silent credential forwarding or unsafe plugin execution (link:../../adr/0011-credential-and-executable-build-provider-boundaries.adoc[ADR 0011]).
+* **Test Strategy:** unit tests, Cucumber BDD `.feature` specifications, golden input/output fixtures, and packaged CLI/daemon smoke tests. See link:../../testing.md[Testing guide].
