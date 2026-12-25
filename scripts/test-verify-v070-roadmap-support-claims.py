@@ -13,6 +13,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+CI_TEMURIN = "21.0.13.1+2"
+
 
 class V070ReleasePolicyContractTest(unittest.TestCase):
     def release(self) -> str:
@@ -169,7 +171,9 @@ class RoadmapSupportClaimVerifierTest(unittest.TestCase):
         self.assertEqual(4, receipt["nativeRows"])
         self.assertEqual("PASSED", receipt["nativeEvidenceState"])
         self.assertFalse(receipt["nativeParentRowsOpen"])
-        self.assertEqual(8, receipt["exactTemurin2111Pins"])
+        self.assertEqual(CI_TEMURIN, receipt["qualificationTemurinVersion"])
+        self.assertEqual(8, receipt["exactQualificationTemurinPins"])
+        self.assertEqual(0, receipt["exactTemurin2111Pins"])
         self.assertEqual(7, len(receipt["closedRoadmapRowsVerified"]))
 
     def test_reopened_qualified_kotlin_foundation_row_fails(self) -> None:
@@ -276,7 +280,7 @@ class RoadmapSupportClaimVerifierTest(unittest.TestCase):
     def test_unavailable_or_unpinned_jdk_fails(self) -> None:
         path = self.root / ".github/workflows/ci.yml"
         text = path.read_text(encoding="utf-8").replace(
-            "java-version: '21.0.11+10.0.LTS'",
+            f"java-version: '{CI_TEMURIN}'",
             "java-version: '21.0.11+9'",
             1,
         )
@@ -284,7 +288,7 @@ class RoadmapSupportClaimVerifierTest(unittest.TestCase):
         result, receipt = self._run()
         self.assertNotEqual(0, result.returncode)
         self.assertIn(
-            "CI job build must have exactly one setup-java Temurin 21.0.11+10.0.LTS pin, found 0",
+            f"CI job build must have exactly one setup-java Temurin {CI_TEMURIN} pin, found 0",
             receipt["failures"],
         )
         self.assertIn("CI contains unavailable setup-java version 21.0.11+9", receipt["failures"])
@@ -293,9 +297,28 @@ class RoadmapSupportClaimVerifierTest(unittest.TestCase):
     def test_partition_pin_cannot_substitute_for_build_pin(self) -> None:
         path = self.root / ".github/workflows/ci.yml"
         text = path.read_text(encoding="utf-8").replace(
-            "java-version: '21.0.11+10.0.LTS'", "java-version: '21'", 1,
+            f"java-version: '{CI_TEMURIN}'", "java-version: '21'", 1,
         )
         prefix, body = text.split("  cli-c-regression:\n", 1)
+        body = body.replace(
+            "      - name: Prepare the pinned Clang 22.1.8 C qualification toolchain",
+            "      - uses: actions/setup-java@v4\n"
+            "        with:\n"
+            "          distribution: temurin\n"
+            f"          java-version: '{CI_TEMURIN}'\n"
+            "      - name: Prepare the pinned Clang 22.1.8 C qualification toolchain",
+            1,
+        )
+        path.write_text(prefix + "  cli-c-regression:\n" + body, encoding="utf-8")
+        result, receipt = self._run()
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual(8, receipt["exactQualificationTemurinPins"])
+        self.assertIn(f"CI job build must have exactly one setup-java Temurin {CI_TEMURIN} pin, found 0", receipt["failures"])
+        self.assertIn(f"CI job cli-c-regression must have exactly one setup-java Temurin {CI_TEMURIN} pin, found 2", receipt["failures"])
+
+    def test_second_setup_java_cannot_override_the_active_pin(self) -> None:
+        path = self.root / ".github/workflows/ci.yml"
+        prefix, body = path.read_text(encoding="utf-8").split("  cli-c-regression:\n", 1)
         body = body.replace(
             "      - name: Prepare the pinned Clang 22.1.8 C qualification toolchain",
             "      - uses: actions/setup-java@v4\n"
@@ -308,18 +331,19 @@ class RoadmapSupportClaimVerifierTest(unittest.TestCase):
         path.write_text(prefix + "  cli-c-regression:\n" + body, encoding="utf-8")
         result, receipt = self._run()
         self.assertNotEqual(0, result.returncode)
-        self.assertEqual(8, receipt["exactTemurin2111Pins"])
-        self.assertIn("CI job build must have exactly one setup-java Temurin 21.0.11+10.0.LTS pin, found 0", receipt["failures"])
-        self.assertIn("CI job cli-c-regression must have exactly one setup-java Temurin 21.0.11+10.0.LTS pin, found 2", receipt["failures"])
+        self.assertEqual(8, receipt["exactQualificationTemurinPins"])
+        self.assertEqual(1, receipt["exactTemurin2111Pins"])
+        self.assertIn("CI job cli-c-regression has an additional JDK 21 setup-java step outside the qualification pin",
+                      receipt["failures"])
 
     def test_follow_up_requires_its_own_exact_jdk_pin(self) -> None:
         path = self.root / ".github/workflows/ci.yml"
         prefix, body = path.read_text(encoding="utf-8").split("  packaged-follow-up:\n", 1)
-        body = body.replace("java-version: '21.0.11+10.0.LTS'", "java-version: '21'", 1)
+        body = body.replace(f"java-version: '{CI_TEMURIN}'", "java-version: '21'", 1)
         path.write_text(prefix + "  packaged-follow-up:\n" + body, encoding="utf-8")
         result, receipt = self._run()
         self.assertNotEqual(0, result.returncode)
-        self.assertIn("CI job packaged-follow-up must have exactly one setup-java Temurin 21.0.11+10.0.LTS pin, found 0", receipt["failures"])
+        self.assertIn(f"CI job packaged-follow-up must have exactly one setup-java Temurin {CI_TEMURIN} pin, found 0", receipt["failures"])
 
 
 if __name__ == "__main__":

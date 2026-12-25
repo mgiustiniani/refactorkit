@@ -963,6 +963,12 @@ returned hash, preserving the SDK and scope selectors and omitting any prior
 workspace and begin a new acquisition); do not loop or rebase a context-bound request.
 This recovery does not weaken the server's snapshot check.
 
+For an effective Maven project, creating or removing a declared output
+directory changes the saved snapshot even if the directory is empty.
+Adding or removing compiled output also changes the snapshot. The
+freshness check applies to those classpath inputs as well as saved source
+and POM bytes. See the [ARC42 packaged replay](arc42/appendix-requirements.adoc#java-maven-output-topology-context).
+
 `server.capabilities.project.context.features` advertises
 `mavenEffectiveContext`, `gradleEffectiveContext`, `gradlePartialContext`,
 `gradleCompositeBuildIdentity`,
@@ -2684,3 +2690,30 @@ is not marked fixed. Consumer evaluation must read the complete limits and
 original trace in
 `.refactorkit/runs/ide-java26-native-diagnostics-candidate-20261118-r001/handoff-review.json`.
 [ARC42 observation authority](arc42/appendix-requirements.adoc#java26-review-candidate-availability-2026-11-18).
+
+
+### Ordered cleanup of one saved Java file
+
+Use daemon `refactor.preview` with `languageId: "java"`,
+`operation: "cleanupFile"`, `arguments: {"file": "src/main/java/example/Example.java"}`
+and the exact current `expectedSnapshotHash`. Supply the existing `javaContext`
+object to bind the request to an evaluated project and a selected SDK. The file
+path uses the canonical workspace-relative protocol syntax.
+
+The Java adapter organizes imports and passes the staged source to the Eclipse
+JDT formatter. The response has one saved-file change and a rendered diff from
+the saved pre-image to the final result. Each stage may be a no-op. A completely
+unchanged file returns `java.cleanupFile.noChanges` without creating a plan.
+`batchCleanup` continues to require distinct paths.
+
+An optional top-level `formatterProfile` object accepts `path`, `profileName` and
+`xml`. A successful preview echoes the selected profile path, name, and digest.
+Supply the exact `formatterProfileSha256` in `refactor.apply` to approve that
+profile. If omitted from the preview, the operation uses the same workspace
+formatter configuration as `formatFile`. The output is one managed transaction,
+which can be undone through `patch.rollback` under the existing post-image guard.
+
+Discovery lists the operation under
+`server.capabilities.javaContextRefactoring.operationCapabilities`. See the
+[ARC42 qualification record](arc42/appendix-requirements.adoc#java-ordered-cleanup-r001-2026-12-23)
+for supported replay scopes.

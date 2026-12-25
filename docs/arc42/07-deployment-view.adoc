@@ -86,6 +86,2047 @@ A final native release row must bind all of the following into one versioned imm
 
 Source-built tests, local package observations, queued/running CI, and intermediate Actions artifacts remain distinct evidence subjects. A support-matrix row is a downstream projection and cannot create authority. These constraints change release evidence, not deployment topology, so `docs/c4/workspace.dsl` remains unchanged and no deployment-view delegation was needed.
 
+[[v080-current-linux-checks]]
+[[v08-linux-candidate-verification]]
+== v0.8 Linux candidate verification
+
+Local candidate `2a991b78` passed archive and MCP launcher verification, all
+42 packaged golden cases including 16 native C cases, and the C11/C17
+interruption and recovery checks. The C11 conflict preserved a foreign edit
+before an exact retry. The same archive passed the Java LTS diagnostics,
+TypeScript and Kotlin compatibility smokes. Pinned Syft and the SPDX
+verifier reconciled 200 archive files, 50 Gradle runtime components and 58
+SPDX packages. Independent licensing review, hosted binding and verification
+of downloaded assets remain open.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-release-native-controls-r002/qualification.json[Local candidate evidence].
+
+The later Linux candidate `018859ee` passed the same 42 golden cases and
+C11/C17 recovery controls, plus Java LTS, TypeScript restart and managed
+rollback, Kotlin/JVM compatibility, and ten release-policy checks. The
+first TypeScript attempt lacked its local dependencies. The passing replay
+used the retained offline toolchain with the same package and lockfile
+digests. SPDX verification binds 200 archive files, 50 Gradle runtime
+components and 58 packages to the exact candidate. Independent release
+review and hosted verification remain open.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-ci-followup-r001/native-controls/qualification.json[Updated candidate evidence].
+
+The direct packaged C04–C15 matrix passed all 295 existing cases on
+`018859ee` with Clang 22.1.8. The fixtures exercise lookup spaces,
+diagnostic gates, managed edit and rollback, and typed refusals on the
+applicable CLI, daemon, MCP and LSP routes. The matrix includes the
+independent native binding check for C06. The separate framed navigation
+Story profile and the remaining release gates retain their own evidence.
+The CLI C Rename and C Search partitions passed 133 and 158 cases
+respectively in both the clean and installed profiles. These runs used the
+frozen source and pinned `28bb8719` runtime. The clean profile retained its
+launcher tripwire and the installed profile matched all 200 archive files.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-cli-regression-r004/c-rename-partitions-qualification.json[Rename partitions],
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-cli-regression-r004/c-search-partitions-qualification.json[Search partitions] and
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-release-reproduction-r001/qualification.json[Direct packaged C evidence].
+
+Two separate clean-output offline builds from the same frozen source and
+selected GraalVM JDK 21 produced the same Linux ZIP, `43b1e00c`, and both
+passed the packaged CLI smoke. Compared with the qualified `018859ee`
+archive, all 199 other entries match, including the project JARs. The
+embedded Java image differs in 19 generated classes under
+`java.lang.invoke`. Two independent default `jlink` invocations with the
+current JDK reproduce the new image exactly and retain the same module set.
+Both archives passed startup of the CLI, daemon, MCP and LSP on the retained
+Ubuntu 24.04 root filesystem with the network namespace isolated. The
+rebuilt archive also passed the 42 golden cases, C11/C17 recovery, Java
+LTS diagnostics, TypeScript restart and rollback, and the Kotlin/JVM smoke.
+Exact SPDX verification used 50 runtime components confirmed by a fresh
+Gradle manifest.
+These measurements preserve the original archive as a separate test subject.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-release-reproduction-r001/qualification.json[Build, image and runtime evidence].
+
+The same ZIP passed the eight C03 compilation-model cases through the
+library JARs and the embedded Java runtime. The cases cover an available
+model, conflicting and duplicate commands, incomplete and missing inputs,
+empty and invalid databases, and a nested database. Four independent
+Clang 22.1.8 invocations confirmed that each translation unit accepted its
+own flags and rejected the other unit's flags. All project inputs remained
+byte-exact. The replay verified all 200 extracted archive files against the
+packaged inventory.
+Four C04/C16 navigation scenarios passed 24 cases and 96 steps on the
+archived CLI, daemon, MCP and LSP launchers. Their wire records preserve
+the distinction between an absent binding and unavailable native analysis.
+Thirteen C02 scenarios passed 28 cases and 112 steps using the archived
+production JARs and embedded JVM. The process cases cover initialization
+timeouts, cancellation and restart, descendant cleanup, malformed or
+oversized frames, bounded process streams and toolchain admission.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-packaged-c-foundations-r001/qualification.json[Exact-archive C foundation evidence].
+
+The direct C04–C15 matrix also passed all 295 cases on `43b1e00c` across
+15 fixture groups. It uses Clang 22.1.8 and the applicable packaged CLI,
+daemon, MCP and LSP routes. Ten independent Clang AST controls verify
+declaration and use identities for the C06 binding fixtures.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-packaged-c-matrix-r003/verified-progress.json[Exact-archive direct matrix].
+
+Seven module tasks on the same frozen source passed 1,090 tests with
+no skips, failures or errors. The counts were 138 core, 741 C, 33
+testkit, 74 Kotlin module tests, two Kotlin specifications, 70 daemon
+and 32 MCP. Both replays checked all 2,345 frozen source files before
+and after running the tasks.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-corrected-source-engine-r001/result.json[Core, C and testkit] and
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-corrected-source-surfaces-r001/result.json[Kotlin, daemon and MCP].
+
+The Java module replay passed 502 tests with 340 skipped. The exact-source
+LSP session selection passed 23 tests. The first Java run lacked its offline
+AJV schema validator and failed 24 Java 25 launch and cursor examples.
+Restoring the retained dependencies against the same lockfile fixed all
+24 on replay. The packaged runtime remained the same.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-corrected-source-java-schema-r001/result.json[Java replay] and
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-corrected-source-java-lsp-r001/result.json[Scoped LSP result].
+
+An isolated rerun from the matching frozen source checked the 60 configured
+PMD and SpotBugs tasks using a retained offline dependency cache. Of these,
+34 ran and 26 had no source input. The older cache reproduced dependency
+resolution errors. With the retained cache, PMD reported 285 rule violations
+and 30 SpotBugs tasks reported findings under the configured tolerance.
+The corrected frozen source also passed the same 60-task static-analysis
+selection with the same finding totals. The aggregate release gate remains
+open.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-static-analysis-r003/qualification.json[Initial static-analysis evidence] and
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-release-reproduction-r001/qualification.json[Corrected-source evidence].
+
+The local candidate `03ed237d` adds registry dispatch for the saved C
+mutation operations. It was built offline and differs from `43b1e00c`
+in the C, core and MCP JARs. The runtime smoke, eight wire comparisons,
+C11/C17 crash recovery, 42 packaged golden cases and Java LTS diagnostics
+passed on the new archive. All four launchers started on the retained
+Ubuntu 24.04 root filesystem with the network namespace isolated.
+The wire comparison includes formatting without a captured build model,
+where Apply refused and created no journal. The new SPDX reconciles the
+same 50 resolved component identities with the exact bytes of all 200
+archive files. The source-built core, C, daemon and MCP suites passed
+981 tests without skips. The separate direct replay passed all 295
+C04–C15 cases across 15 groups and ten independent Clang binding controls.
+The first binding replay stopped while writing its receipt because the
+runner used the wrong manifest field. The recorded retry corrected just
+that lookup and repeated all 48 selected cases on the same ZIP.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-managed-operation-registry-r001/wire-compatibility.json[Wire comparison] and
+link:../../.refactorkit/runs/strategic-realignment/integration/c-managed-operation-registry-r001/qualification.json[Candidate qualification] and
+link:../../.refactorkit/runs/strategic-realignment/integration/c-managed-operation-registry-r001/spdx/result.json[Exact SPDX verification].
+
+The Linux ZIP `5f829ccc` adds registry dispatch for C compiler reads. Its
+C and core JARs are the two changed entries relative to `03ed237d`.
+The source-built daemon/MCP Story passed six cases. Four separate
+packaged CLI, daemon, MCP and LSP Story profiles passed 24 cases in all,
+with exact runtime member hashes and embedded launcher evidence. A native
+C17 daemon comparison matched three ready replies and three refusals
+across the two ZIPs, including drift, a missing declaration and an invalid
+selector. Two pipelined requests per archive returned their exact
+correlated replies. Saved inputs stayed unchanged and no transaction was
+created. The source-built core, C, daemon and MCP suites passed 981 tests
+without skips. The compiler runtime currency Story passed six source-built
+cases, including refusal after executable or library drift. The package
+passed 42 golden cases. The C11 and C17 crash recovery controls restored
+the original workspace and snapshot. The C11 control also preserved an
+external edit during a refused recovery. Packaged Java LTS diagnostics
+passed for releases 8, 11, 17, 21 and 25. All four launchers started on
+isolated Ubuntu 24.04. SPDX verification matched all 200 archive files
+and 50 resolved components. The same ZIP passed the complete direct
+C04–C15 matrix of 295 cases and ten additional independent Clang
+binding controls for C06.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-snapshot-read-registry-r001/qualification.json[C compiler-read qualification].
+
+On that local C17 fixture, five candidate requests per operation yielded
+median times of 5.61 seconds for search, 5.57 for definition and 5.71 for
+references. Two paired search samples per archive recorded about 9.40 GB
+of JVM read traffic per request on both versions, with zero disk-read
+bytes reported during the requests. A separate JFR trace with the same
+candidate JARs on a full JDK 21 attributed 6.79 GB to the Clang executable
+and 1.80 GB to clangd. Runtime currency checks account for the largest
+recorded call stack by bytes read. The measurements cover one saved
+translation unit on this host. Interactive latency and concurrent query
+throughput remain open.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-snapshot-read-registry-r001/read-io-profile.json[Process I/O] and
+link:../../.refactorkit/runs/strategic-realignment/integration/c-snapshot-read-registry-r001/jfr-attach/read-summary.tsv[JFR file-read breakdown].
+
+The local Linux candidate `ab58fc1c` adds saved C query discovery to the
+daemon method table. Relative to `86d0d7a`, the C and daemon JARs are the
+two changed archive entries. Exact NDJSON discovery differs by the
+three advertised method feature maps. The packaged daemon replay
+checks ASCII source ranges, bound references, an empty reply with a
+declaration control, and typed refusals for stale, unknown and
+non-ASCII inputs. The separate 24-case packaged navigation matrix
+passed across CLI, daemon, MCP and LSP. The core, C, daemon and MCP
+source suites passed 981 tests without skips. Java LTS diagnostics, C11/C17
+crash recovery and all four Ubuntu 24.04 launcher checks also passed.
+The SPDX matched all 200 archive files and 50 resolved components.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-query-discovery-r001/qualification.json[Discovery candidate evidence].
+
+[[c-compiler-currency-read-verification]]
+Linux ZIP `39944e7` passed the 24 packaged C navigation cases across
+CLI, daemon, MCP and LSP. It matched the previous daemon's discovery,
+ready results and typed refusals on the native controls. Same-metadata
+compiler byte changes and formatter execute-bit removal remained visible.
+Managed C11/C17 recovery, Java LTS diagnostics and all four Ubuntu
+24.04 launcher checks passed. The SPDX matched all 200 archive files
+and 50 resolved components.
+The IDE team independently verified the saved ASCII C Search flow on X11
+and KWin with the earlier `ab58fc1c` ZIP, including same-name static
+declarations in separate C11/C17 translation units, stale database and
+draft refusals, and an empty reference reply without completeness evidence.
+
+On a single saved C17 translation unit, the medians of five warm daemon
+queries per operation moved from 2.96 to 2.03 seconds for search, 2.98 to
+2.08 for definition and 2.97 to 2.13 for references. With the same embedded
+JVM and each candidate's runtime JARs, a paired warm search recorded
+4.43 to 3.07 GB of logical reads and 2.80 to 2.07 seconds. These
+measurements cover local daemon requests on one host.
+
+The C JAR and `runtime/lib/modules` are the two changed archive entries.
+The Java image comparison found 19 generated classes differing only in
+the presence of a class-level `SourceFile` attribute. Both images appeared
+across four local `jlink` invocations with identical verified JDK inputs
+and production options. This is an open byte-reproducibility issue for
+the embedded image. The exact candidate archive still has its own
+complete file manifest.
+
+
+[[reproducible-linux-runtime-image]]
+The installed JDK 21 linker orders transformers of the same kind from
+an unordered map. Default method-handle pregeneration and debug
+stripping both use that group. Their interaction accounts for the two
+observed forms of the generated classes. With optional
+`generate-jli-classes` disabled, the three isolated links matched
+across 141 files and symlinks.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-jlink-repro-isolation-r001/full-image-and-startup.json[Isolated image experiment].
+
+The Linux Gradle `jlinkRuntime` task now leaves method-handle generation
+to the JVM on demand. The focused Story
+`REQ-C-RELEASE-EVIDENCE-001#linux-runtime-image-repeats-with-identical-bytes`
+compares independently linked trees and runs both Java launchers using
+the task's arguments. The pre-edit task configuration failed the Story.
+
+On the same Linux x86-64 host, two offline Gradle builds per JDK with
+independent build output and project cache directories produced
+identical complete ZIPs. GraalVM 21.0.11 produced `8978baad`. The
+CI-pinned Eclipse Temurin 21.0.11+10 produced `c1f06d0c`. Both build
+pairs used the same source manifest. Across the two JDK vendors, all
+uncompressed entries of the 13 application JARs matched, including
+their entry ordering and metadata apart from compressed size. The
+embedded JDK files and the compressed representations of those JARs
+differ by vendor. The matching ZIPs apply to fixed toolchain inputs.
+link:../../.refactorkit/runs/strategic-realignment/integration/linux-jlink-reproducible-packaging-r001/qualification.json[GraalVM package evidence] and
+link:../../.refactorkit/runs/strategic-realignment/integration/linux-temurin-ci-runtime-reproduction-r001/qualification.json[Temurin package evidence].
+
+Each candidate passed 24 packaged C navigation checks, saved static
+rename with stale-input and rollback conflict handling, managed C11/C17
+recovery, Java LTS diagnostics, Kotlin and TypeScript smoke, Ubuntu
+24.04 startup and SPDX verification. Ubuntu replies for CLI version,
+daemon discovery, MCP initialization and tools discovery, and LSP
+initialization matched the earlier qualified runtime. The Temurin
+inventory contains 226 verified files, including its own JDK notices.
+link:../../.refactorkit/runs/strategic-realignment/integration/linux-temurin-ci-runtime-reproduction-r001/unchanged-discovery.json[Launcher comparison].
+
+Across twelve alternating fresh-process pairs per JDK, the median time
+to first daemon discovery reply moved from 223 to 233 milliseconds
+on GraalVM and from 357 to 349 milliseconds on Temurin after warmup.
+These are local startup measurements under the concurrent qualification
+load.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-compiler-currency-read-bounds-r001/qualification.json[Candidate evidence].
+
+The direct C04–C15 matrix subsequently passed 295 cases in 15 groups on
+the exact `39944e7` ZIP. The selected C06 group also passed ten independent
+Clang AST binding controls.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-compiler-currency-read-bounds-r001/direct-matrix/result.json[Direct matrix].
+
+[[c-saved-position-package-verification]]
+Linux ZIP `daee0fc0` adds saved C cursor definition and references to
+`intelligence.query`. Its C and daemon JARs are the changed archive
+entries. The source-built and extracted-package Story distinguishes
+same-name static functions in separate C11/C17 translation units and
+refuses stale source, stale compilation data and a cursor without a
+source occurrence. A separate packaged fixture with a common workspace
+header resolves a call in one translation unit to its definition in
+another and returns the reference from that same compiler family.
+
+The daemon cancellation probe pauses one native Clang or clangd child
+at a time under a test-controlled schedule. It verifies cancellation
+with JSON-RPC `-32800`, retirement of the exact child and successful
+retry. Changing the compilation database while the clangd child is
+pending returns a stale-snapshot refusal. The 24 legacy navigation cases
+passed across CLI, daemon, MCP and LSP. Java LTS diagnostics, managed
+C11/C17 recovery and Ubuntu 24.04 launcher startup also passed. SPDX
+matches all 200 archive files and 50 resolved dependencies.
+
+Five warm daemon samples on the two-unit fixture gave median times of
+6.09 seconds for definition and 6.05 seconds for references. The
+controlled cancellation samples took 664 milliseconds with Clang held
+and 2.06 seconds with clangd held. These measurements cover the tested
+local daemon and process schedule. Interactive response time remains an
+open qualification item.
+
+The IDE team replayed saved C cursor navigation with the exact provider
+on its Linux AppImage `03bedd56`. X11 `run-HffDx2` and KWin
+`run-mZ1bOa` each passed 16 steps. They cover same-file static definition,
+shared-header cross-file definition, captured references, stale
+compilation and draft refusal.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-position-query-r001/qualification.json[Candidate evidence].
+
+The direct C04–C15 matrix also passed 295 cases on `daee0fc0`. The
+final consumer AppImage `033cd9cf` qualified cursor navigation,
+visible cursor refusal, C Search and TypeScript/JavaScript regression
+scenarios on X11 and KWin with that provider.
+
+Linux ZIP `2fa598d1` reuses the captured compiler proof for a
+source-local static function. In the two-unit fixture, both captured
+translation units still compile for each query. The proven selector
+omits the clangd navigation process. Five warm daemon samples per
+operation moved from 5.80 to 2.81 seconds for definition and from 6.04
+to 2.73 seconds for references. The corresponding JVM logical reads
+moved from 8.89 to 4.12 GB. The native replies and discovery matched the
+previous archive. The shared-header fallback, cancellation, stale input
+refusal and all 24 legacy navigation cases passed on the new archive.
+Java LTS diagnostics, C11/C17 recovery, Ubuntu launcher startup and
+SPDX also passed. The difference between the two archives is the C JAR.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-internal-function-cursor-proof-r001/qualification.json[Local provider evidence].
+
+[[c-saved-static-function-rename-package-verification]]
+Linux ZIP `09d672e2` adds managed rename for a saved C11/C17 static
+function in a captured project with multiple translation units. Discovery
+is `cSavedStaticFunctionRenameV1` on `c.preview`. The held plan binds the
+cursor, saved source digest, snapshot, compilation database and toolchain.
+Its one-file edit passes compiler checks before and after the shared
+patch transaction. The earlier preview path is preserved. Its multi-unit
+fixture still refuses Apply with `-32015` when the retained
+single-symbol lease is missing.
+link:../daemon-protocol.md#saved-static-c-function-rename[Daemon contract].
+
+The source Story passed six cases, including both homonym selections,
+stale source and compilation inputs, collision, and retry after rollback
+conflict. A separate extracted-daemon replay built both translation
+units offline before and after Apply and rollback, verified a single
+managed write, and restored the exact source and database bytes. Six
+legacy rename cases and all 24 packaged navigation cases passed. Java
+LTS diagnostics, C11/C17 recovery, four Ubuntu 24.04 launcher checks
+and the 200-file SPDX check also passed. The direct C04–C15 matrix passed
+295 cases on this archive. The archive differs from `2fa598d1` in the
+C and daemon JARs.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-static-rename-r001/direct-matrix/result.json[Direct matrix].
+link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-static-rename-r001/qualification.json[Provider and compatibility evidence].
+
+The IDE paired this exact archive with AppImage `75b22e18`.
+X11 `run-qFomwu` and KWin Wayland `run-iKkVzH` each passed 16 steps
+with no surviving processes. The tests exercise F2 review, Apply to the
+selected C11 file, independent C17 preservation, real compilation,
+rollback refusal on an external edit, byte-exact retry and stale
+compilation database refusal.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-static-rename-r001/managed-ide-replay.json[Consumer report hashes].
+
+The same AppImage passed C cursor navigation, C Search and
+TypeScript/JavaScript navigation on both display backends with this
+provider. The separate `daee0fc0` replay retained preview-only F2.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-static-rename-r001/managed-ide-regressions.json[Consumer regression reports].
+
+One isolated daemon run measured 12.93 seconds for preview, 16.14
+seconds for Apply and 37 milliseconds for successful rollback. A
+separate full-JDK profile recorded 21.22 GB of logical reads for preview
+and 23.21 GB for Apply. Dedicated syntax diagnostics repeated compiler
+reads already observed during AST acquisition.
+
+Linux ZIP `28e3aee9` uses each captured Clang AST invocation's bounded
+diagnostic output for managed static rename. The source Story retains a
+compiler warning from the untouched translation unit and observes
+four compiler invocations during preview and six during Apply across
+the original, staged and post-write images. The packaged daemon replay
+preserved managed eligibility, typed refusals, one-file Apply and
+byte-exact rollback. The difference between the two archives is the C
+and core JARs.
+
+Three repeated cycles per archive, after warmup and with alternating
+order on the same embedded JVM, moved median preview from 13.54 to
+7.26 seconds and median Apply from 14.80 to 5.85 seconds. In the separate
+full-JDK profile, the corresponding logical reads moved to 11.97 GB
+and 9.33 GB. These measurements cover the two-unit fixture under local
+qualification load. The aggregate release gate remains open.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-static-rename-diagnostics-r001/qualification.json[Diagnostic reuse and exact package evidence].
+
+The IDE also replayed managed rename against `28e3aee9` on AppImage
+`02da18c5`. X11 `run-2mQsp3` and KWin Wayland `run-kVTD4A` each
+passed 16 steps with no surviving processes. Each replay compiled both
+translation units, preserved the conflicting external bytes during
+rollback refusal and restored the original source on retry.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-static-rename-diagnostics-r001/managed-ide-replay.json[Consumer report hashes].
+
+
+The direct C04–C15 matrix passed 295 cases on `28e3aee9` and 295
+on the exact Temurin archive `c1f06d0c`. The Temurin CLI also passed
+all 42 packaged golden cases. Sixteen exercised Clang 22.1.8 and
+verified rollback. The aggregate release gate remains open.
+link:../../.refactorkit/runs/strategic-realignment/integration/linux-temurin-ci-runtime-reproduction-r001/direct-matrix/result.json[Temurin direct matrix] and
+link:../../.refactorkit/runs/strategic-realignment/integration/linux-temurin-ci-runtime-reproduction-r001/golden/result.json[packaged golden results].
+
+The separate Linux Temurin ZIP `8023a051` changes the core, daemon
+and MCP JARs for the shared dependency cycle inspection contract.
+It passed all 24 packaged C navigation checks, the saved static rename
+and recovery controls, Java LTS diagnostics, and startup of the four
+launchers on Ubuntu 24.04. SPDX verification covered 50 components and
+all 226 archive files.
+link:../../.refactorkit/runs/strategic-realignment/integration/mcp-dependency-cycle-inspection-r001/qualification.json[MCP inspection package evidence].
+
+[[c-diagnostic-report-integrity]]
+Linux Temurin ZIP `95420f35` changes the C JAR to require complete
+diagnostic capture and matching Clang counts. In the CMake Story,
+an isolated test peer altered the summary of a successful Clang
+22.1.8 response. The previous decoder accepted the inconsistent
+report at baseline, after staging and during Apply. After the fix,
+all four examples passed, including refusal before WAL during Apply
+and exact rollback with a complete report. All six existing exit
+examples and all 741 C adapter tests passed. The archive passed 27
+packaged C11/C17 diagnostic cases across CLI, daemon, MCP and LSP,
+including applied copies and rollback, plus packaged C recovery,
+Ubuntu 24.04 startup and SPDX verification. Startup discovery
+matched the preceding archive. All 42 packaged golden cases passed,
+including 16 with native Clang and verified rollback. The exact-source
+Linux aggregate runs in a separate frozen copy of the package inputs.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-compiler-diagnostic-report-r001/qualification.json[C diagnostics evidence].
+
+The IDE replayed managed C static function rename and Undo against
+`95420f35` on AppImage `3ee1e12f`. X11 `run-sbGbRm` and KWin
+`run-ZpIJEv` each passed 16 steps with no surviving processes. The IDE
+reported an exact provider archive and 226 extracted files. This is
+consumer coverage of the ordinary transaction, rollback conflict and
+stale compile database. The incomplete diagnostic report remained a
+controlled provider test.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-compiler-diagnostic-report-r001/ide-consumer-qualification.json[IDE consumer evidence].
+
+The earlier frozen `ab58fc1c` run timed out during two SPDX fixture
+captures. With an empty distribution cache, the Gradle wrapper attempted
+download before honoring `--offline` in a network-isolated control.
+Seeding the matching local Gradle 9.6.1 distribution let all six
+source-binding examples pass in that namespace. The active Temurin
+checks received the same 701-file wrapper seed before their nested
+wrapper invocations. These are separately recorded build inputs.
+
+The source inventory also found two omissions in the default C filter.
+It now selects the packaged saved cursor example and the Linux jlink
+reproducibility scenario. The inventory, both cursor examples, the
+independent repeatable links and the CI partition check passed.
+Repackaging after the test filter change reproduced every byte of
+`95420f35`. The outstanding aggregate result is separate from these
+focused passes.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-source-story-inventory-r001/qualification.json[Source scheduling and offline qualification].
+
+The frozen `c1f06d0c` build recorded a failure in the active-request
+example of the public LSP cancellation Story. A controlled replay with
+the packaged adapter reproduced its JSON validation error when the test
+peer exposed an empty request ID file. The fixture now waits for the
+complete ID. Both examples passed on the same Temurin JDK after this
+test-only change. The frozen run retains the original failure.
+link:../../.refactorkit/runs/strategic-realignment/integration/external-lsp-cancellation-marker-r001/qualification.json[Focused LSP fixture evidence].
+
+The earlier frozen aggregate failed the three CLI catalogue and result
+checks at the source-class location guard. Its compiled directory was
+outside the frozen checkout. All three checks passed on the current
+source with Gradle output inside its checkout. The earlier aggregate
+also recorded JVM test failures and offline static-analysis dependency
+failures, so the aggregate gate remains open.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-managed-operation-registry-r001/cli-path-guards/qualification.json[CLI replay].
+
+[[linux-928b-final-source-rehearsal]]
+== Earlier Linux x86-64 candidate `928b75dd`
+
+The offline build from 2,369 frozen integration files reproduced
+`928b75dde8f775f1590cfc227434fb323820eff90705892f26af919836da0635`.
+Archive verification checked all 226 members and permissions and matched
+the embedded Temurin `21.0.13.1+2` VM to the verified SDK input. The local
+standard regression on that snapshot is tracked separately from the CI
+partitions on the earlier snapshot.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-source-release-r001/clean-fixture/result.json[Archive and build receipt].
+link:../../.refactorkit/runs/strategic-realignment/integration/strategic-realignment-full-check-status.json[Local regression status].
+
+The frozen snapshot with the corrected process fixture independently
+rebuilt the same ZIP from 2,369 files and verified all 226 archive
+members and modes. Its own standard regression runs against that
+snapshot.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-post-process-fixture-release-r001/clean-fixture/result.json[Rebuild after the fixture correction].
+
+The JVM comparison against `dcc06ac5` checked 502 public or protected
+signatures across 31 selected classes. The three removed daemon accessor
+methods carry the JVM synthetic flag. The selected caller signatures and
+class declarations are compatible. A Kotlin consumer compiled once
+against the earlier package ran on both embedded JVMs against their
+respective JARs. It searched through the Java adapter registry, previewed
+and applied Organize Imports, preserved a foreign edit on rollback
+conflict, and retried to restore the original bytes and snapshot.
+Both original and applied-copy sources compiled with JDK 21 at release 17.
+An explicitly approval-required control plan was refused without approval.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-jvm-library-compatibility-r003/qualification.json[Selected JVM compatibility and consumer replay].
+
+The exact archive passed 24 packaged C04/C16 navigation cases and 96 steps,
+including twelve LSP cases using the extracted launcher. Local CI on the
+earlier 2,368-file snapshot passed the same 170 C Search cases and 686
+steps, and the same 140 C Rename cases and 560 steps, in each private-home
+profile. The clean profile used a tripwire and the installed profile used
+the Gradle distribution from that snapshot. The installed inventory
+retained all 53 files. The five native release probes cover Java
+diagnostics at LTS levels 8, 11, 17, 21 and 25, real TypeScript and Kotlin, and C and TypeScript
+restart recovery after interruption. The packaged Maven Rename Module
+rehearsal passed its three CLI, daemon and MCP cases with exact rollback.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-package-recipe-c04-c16-r001/story-qualification.json[Packaged navigation].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-package-recipe-exact-ci-r001/ci-c-search-clean/test/result.json[Clean C Search partition].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-package-recipe-exact-ci-r001/ci-c-rename-clean/test/result.json[Clean C Rename partition].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-package-recipe-exact-ci-r001/c-installation-profile-parity.json[Local C Search and Rename profile parity].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-package-recipe-workflow-native-r001/result.json[Native release probes].
+link:../../.refactorkit/runs/strategic-realignment/integration/java-packaged-maven-gate-proof-boundary-r001/qualification.json[Packaged Maven rename].
+
+The direct Linux C04–C15 matrix passed all 295 cases across 15 operation
+groups on the same ZIP. It covers compiler-backed lookup and diagnostics,
+rename, formatting, moves, signature changes, extraction, inlining, Safe
+Delete, include organization and component relocation. The replay used the
+prior frozen regression corpus. Its exact-selection rename feature differs
+from the current source. The direct cases are separate from the C04/C16
+navigation Stories and the current-source CI partitions. The replay
+verified all 226 archive members and permissions
+before and after execution.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-c04-c15-r001/direct-matrix/result.json[Direct packaged C matrix].
+
+The packaged golden command passed all 42 fixtures from the final source
+snapshot. Sixteen C fixtures used Clang 22.1.8 and verified rollback. The
+IDE agent independently extracted and matched all 226 archive members and
+permissions and exercised a saved ASCII C11/C17 rename through daemon
+discovery, read-only preview, Apply and rollback. Six compiler checks passed.
+The daemon refused a stale source digest and preserved an external edit
+during rollback refusal. After the edit was removed, retry restored the
+original bytes and snapshot. This replay used the daemon directly.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-packaged-controls-r001/golden/result.json[Packaged golden results].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-independent-c-consumer-r001/result.json[Independent consumer replay].
+
+Native transaction controls also passed on this archive. Two daemons
+serialised saved C11/C17 writes, and the competing Apply was refused before
+journal creation. The cross-transport control verified daemon and MCP lock
+refusal, stale-plan refusal and exact CLI rollback on one transaction journal.
+Two interrupted relocation rollbacks reached `ROLLING_BACK` before explicit
+recovery. Recovery preserved the foreign C11 edit on conflict and restored
+the original bytes and paths after the edit was resolved. CLI recovery retry
+left the restored files and journal intact. The first writer run stopped in
+test setup because its input omitted the archive digest. A separate replay
+supplied the digest and passed with the same executable and assertions.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-packaged-controls-r001/reconciled-result.json[Managed controls and first-attempt reconciliation].
+
+The standalone library replay used the bundled JDK and loaded the C and
+core classes from the exact packaged JARs. All eight compilation-model
+profiles passed, covering available, nested, incomplete, conflicting,
+missing, empty, duplicate and invalid databases. Four independent Clang
+checks admitted the two exact target, define, include and sysroot
+configurations and refused both swapped configurations. The fixture
+files and all 226 archive members and permissions were preserved.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-packaged-c-foundations-r001/c03-reconciled-result.json[C compilation model library replay].
+
+The packaged daemon also passed saved C11/C17 rename through an isolated,
+read-only Ubuntu 24.04 userspace with glibc 2.39. Clang 22.1.8 compiled both
+translation units before Apply, after Apply and after rollback. An external
+edit triggered `rollback.conflict` and was preserved; retry restored the
+saved bytes. A changed compilation database refused a later Apply and
+created no second transaction.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-ubuntu-managed-c-r001/result.json[Ubuntu managed C replay].
+
+The packaged daemon and MCP accepted exact 1 MiB NDJSON frames and
+refused oversized requests with `-32600` and `id: null`. Both peers
+resumed parsing subsequent requests on the same connection. For LSP,
+initialization matched the baseline. A `didOpen` body of 1,048,575 bytes
+admitted the draft and subsequent symbol request. A body of 1,048,577
+bytes returned the input-limit error and closed the stream before the
+next request. The saved source bytes were preserved in both cases.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-transport-bounds-r001/result.json[Packaged stdio compatibility and bounds].
+
+The packaged C process replay passed thirteen individually selected
+Stories, 28 cases and 112 steps. Each worker used the bundled Java launcher
+and the packaged C and core classes. The cases cover admission, timeout,
+cancellation, restart, concurrent shutdown, malformed or oversized
+initialization replies, output overflow and descendant cleanup.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-packaged-c-foundations-r001/reconciled-result.json[C02 and C03 packaged foundation evidence].
+
+The same daemon resolved saved document symbols from the external TypeScript
+and JavaScript indexes with Node 22.18.0, TypeScript 5.9.3 and
+typescript-language-server 5.1.3. The probe checked declaration evidence,
+per-file filtering, UTF-16 ranges, snapshot and generation refusals, provider
+retirement and rebuild after a saved edit, and child cleanup. The probe used
+`.ts` and `.js` fixtures.
+link:../integration-contracts.md#saved-typescript-and-javascript-document-symbols[Saved Structure integration contract].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-ts-js-saved-document-symbols-r001/result.json[Saved document-symbol replay].
+
+In a mixed project, the same provider stack returned declarations from
+`.ts`, `.tsx`, `.js` and `.jsx` separately. The independent TypeScript
+`--noEmit` check passed. The two JSX files used the same declaration name
+and an emoji before the name. The result selected the right file and the
+UTF-16 range in both languages. Starting or stopping a separate provider
+advanced the shared index generation. A read queued before JavaScript stop
+returned the captured declarations. A read queued after stop was refused
+for generation drift. A saved edit, explicit refresh and provider restart
+then returned the revised declaration.
+
+Thirteen pipelined opt-in query pairs matched thirteen serial pairs. The
+local medians were 0.767 ms serial and 0.602 ms pipelined over ten measured
+pairs per mode after three warmups. The measurements cover round trips on
+this fixture in a loaded host, with the index already available.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-ts-js-mixed-structure-r002/result.json[Mixed saved Structure and indexed-read barrier replay].
+
+The packaged daemon inspected an offline evaluated Gradle copy of
+RefactorKit's own frozen source. The model contained 13 modules and 47 MAIN
+compile edges, with no cycle. An independent topological traversal agreed.
+Core had zero workspace dependencies, and the C adapter depended on core.
+The 42 documented C4 module relationships matched recorded edges. Five
+previously omitted in-process relationships were then verified against the
+source and the evaluated graph. The revised C4 export covers all 47 module
+edges across the same three views.
+The separate MCP session still returned the typed partial-model refusal
+for the declarative Gradle model. The evaluation preserved the source
+inputs, and inspection created no transaction journal.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-architecture-dogfood-r001/result.json[Exact-archive architecture inspection].
+
+The C capability ledger ties the packaged library's fourteen conditionally
+managed operations to positive lifecycle and no-journal refusal cases
+through CLI, daemon, LSP and MCP. It pairs four registered compiler read
+kinds with six request/response observations per kind. Eight additional
+CLI and framed LSP relocation cases checked forwarding headers, API
+mapping, exact rollback and drift before journal creation.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-c-capability-coverage-r001/result.json[C registry and transport qualification].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-c4-compile-relationships-r001/result.json[C4 compile graph reconciliation].
+
+The IDE Structure profile used the exact daemon from this ZIP with the
+locally assembled AppImage `af4871a2…b473`. X11 `run-cWsvE6` and KWin
+Wayland `run-F5220n` each passed four scenarios and 47 steps. The saved
+and single-draft `.ts` and `.js` replays exercised UTF-16 navigation and
+withdrawal after a saved edit while preserving the draft. Saved Search,
+provider restart and process cleanup also passed. The AppImage used a
+rebuilt desktop executable and an existing AppDir. The TSX/JSX evidence
+above belongs to the provider replay.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-ide-ts-js-structure-r001/result.json[Independent IDE Structure evidence].
+
+SPDX reconciliation covers 226 runtime files and 50 component identities.
+The distribution license inventory matches 37 unchanged third-party JARs,
+105 unchanged JDK legal files, and cached publisher declarations for the
+three exact Tree-sitter JARs without embedded declarations. The SPDX retains
+47 package declarations as `NOASSERTION`. Distribution license review,
+formal source-revision binding, hosted attestations and independent download
+verification remain release gates.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-package-recipe-native-controls-r001/spdx-qualification.json[SPDX verification].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-license-inventory-r001/reconciliation.json[License review inputs].
+
+[[linux-mixed-c-typescript-reads]]
+== Saved C and TypeScript reads in one Linux daemon
+
+The private Linux candidate `9e2452ed` differs from `928b75dd` in the
+RefactorKit C JAR. All 226 archive members and modes were verified.
+A Cucumber Story reproduced `c.navigation.sourceUnsupported` with an
+unrelated TypeScript document in the workspace, then passed all five
+steps with the compiler input restricted to the C source and header
+inventory. The query keeps the full workspace hash and verifies its
+inputs throughout acquisition. Mixed-workspace C writes keep their
+operation-specific admission requirements.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-mixed-c-read-package-r001/clean-fixture/result.json[Candidate package].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-mixed-c-source-view-r001/green/cucumber.json[Mixed workspace Story].
+
+On the extracted candidate, an owned Clang pause let a TypeScript
+saved Structure request complete before the only requested provider
+stop. The stop drained the cancelled C read and both owned providers
+were reaped. An external TypeScript edit during another held C read
+returned `c.navigation.snapshotChanged`. An include into that TypeScript
+file was refused. The fixture retained its sources through refusal and
+restored the original hashes after the controlled edits. The mixed C
+rename was refused before journal creation. The single TypeScript reply
+took 2.63 ms while Clang was held in this local control.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-mixed-c-typescript-read-drain-r002/result.json[Mixed-provider wire and lifecycle replay].
+
+The CLI, NDJSON daemon and MCP returned identical compiler Search,
+definition and reference results for distinct declarations with the same spelling.
+Framed LSP returned the same definition and reference locations. In a
+separate C-only workspace, C11 and C17 interrupted relocation recovered
+the exact original snapshot, including retry after a preserved foreign
+edit in C11. The candidate's SPDX checks cover 226 archive files and
+58 packages. Distribution license review is still pending. The new
+Story is selected by both the default and C Search CI filters.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-mixed-c-read-package-r001/saved-read-transports/result.json[Mixed-workspace transport parity].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-mixed-c-read-package-r001/managed-c-recovery.json[Managed C crash recovery].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-mixed-c-read-package-r001/spdx/qualification.json[Candidate SPDX verification].
+
+The final snapshot with the new CI selection rebuilt `9e2452ed`
+byte for byte and verified 226 files and modes. The full local
+regression now runs on that snapshot.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-mixed-c-candidate-release-r001/clean-fixture/result.json[Reproduced candidate].
+
+On the retained Ubuntu 24.04 root filesystem with glibc 2.39, all four
+packaged launchers started and exited. Clang compiled C11 and C17, and
+TypeScript 5.9.3 compiled the saved project. The daemon returned C
+definition and TypeScript Structure on the same saved snapshot and
+generation. MCP and framed LSP opened the same C definition in the
+read-only fixture. The separate managed C11/C17 replay on the rebuilt
+ZIP passed six compiler checks, stale database refusal, a preserved
+foreign edit on rollback conflict, and exact rollback on retry.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-mixed-c-read-ubuntu-r001/result.json[Ubuntu startup and mixed reads].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-mixed-c-managed-ubuntu-r001/result.json[Ubuntu managed transaction].
+
+The same Kotlin consumer compiled against `928b75dd` returned identical
+C-only Search, definition and references on both packages. On `9e2452ed`
+it obtained the same C ranges with an unrelated TypeScript file in the
+captured snapshot. A separate held-read control confirmed that creating
+an unrelated TypeScript file can yield a result at the original identity.
+Creating a C header makes the held C read refuse. In both cases a refresh
+retired the old snapshot and fresh C navigation resolved the same binding.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-mixed-c-saved-library-r001/result.json[Baseline-compiled JVM consumer].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-mixed-c-inflight-addition-r002/result.json[In-flight membership controls].
+
+The license-review inputs preserve the coordinates and bytes of all 37
+third-party JARs, the bytes and modes of 105 embedded JDK legal files,
+and the packaged project license. SPDX package declarations reconcile
+across the two archives, including 47 `NOASSERTION` entries. The
+distribution license decision remains open.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-mixed-c-license-review-inputs-r001/result.json[License-review input reconciliation].
+
+The rebuilt candidate passed all five native workflow probes. The
+Java diagnostics cases covered releases 8, 11, 17, 21 and 25. The
+Kotlin and TypeScript probes exercised their pinned toolchains and
+the TypeScript and C recovery probes restored the fixture after an
+interrupted write.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-mixed-c-workflow-native-r002/result.json[Native workflow probes].
+
+The IDE agent replayed the mixed fixture with `9e2452ed` on AppImage
+`89c15129`. X11 `run-o9iiXk` and KWin Wayland `run-nEt5fK` each
+passed 13 steps. Local and cross-TU C definitions, C17 references,
+and TypeScript Structure on saved and draft text worked in the same
+workspace. Both cleanup reports list zero survivors or forced signals.
+The earlier archive `928b75dd` on the same AppImage failed at the first
+local C definition after the TypeScript steps passed. The repeated baseline
+X11 `run-xgH1U3` retained NDJSON showing TypeScript `documentSymbols` ready
+and C definition refused with `c.navigation.sourceUnsupported`. The
+candidate replays cover a rebuilt executable in an existing AppDir.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-mixed-c-ide-appimage-r001/result.json[Independent mixed-workspace IDE replay].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-mixed-c-ide-appimage-r001/durable-baseline-run-xgH1U3/result.json[Retained baseline protocol evidence].
+The later X11 replay `run-h0lDpf` on AppImage `499390a6` passed the
+same 13 steps on `9e2452ed`, with two ready TypeScript outlines on one
+lease and five ready C cursor queries. Cleanup reported no surviving
+processes or forced kills.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-mixed-c-ide-appimage-r001/durable-green-run-h0lDpf/result.json[Retained positive protocol evidence].
+
+The IDE observed one unanswered Maven Kotlin draft-outline request with
+`includeReferences` during X11 run `DBcJXP`. A separate NDJSON replay
+against `9e2452ed` used the three captured draft texts and document
+versions with a fresh project context, lease and index generation. Four
+fresh sessions returned ready in 10.419–10.868 seconds with Graal JDK 21
+and Kotlin 2.0.21. Both reference-enabled requests returned the three
+bound Kotlin occurrences, including the `previewValue` call. Saved
+inputs kept their exact bytes and no journal was created. On the final
+IDE AppImage `499390a6` with `9e2452ed`, X11 `run-1SqNhC` and KWin
+`run-vk2SZ1` each passed both Maven and Gradle scenarios (15 steps),
+with no surviving processes. The initial KWin run `run-b1uaIG` also
+timed out at the semantic-color assertion. The causes of those
+timeouts remain open.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-draft-outline-ide-recheck-r001/result.json[Scoped Kotlin provider replay].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-draft-outline-ide-recheck-r001/ide-evidence.json[Independent IDE parity and timeout history].
+
+The independent IDE X11 `run-uZTOQf` on `928b75dd` passed four scenarios
+and 47 steps on local AppImage `89c15129`. The profile covers TypeScript
+Problems for a draft, saved and draft Structure, and saved symbol recovery.
+The IDE agent used the matching 226-file extraction. The cleanup report
+lists no survivors or forced signals.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-final-ide-ts-js-tool-windows-r001/result.json[Independent IDE replay on 928b75dd].
+
+[[linux-java-compilation-scope-diagnostics]]
+== Java diagnostics qualification after the Linux workflow replay
+
+The exact-source matrix for `928b75dd` passed the clean and installed
+C Search and C Rename partitions. The installed remainder had three
+failed cases. Two Java diagnostics cases found structural
+`java.duplicateSymbol` errors alongside compiler-authoritative diagnostics,
+including an incorrect collision between the MAIN and TEST compilations.
+The CLI catalogue compatibility oracle also lacked the two documented
+`--jdk-home` help additions for recipe execution and transaction rollback.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-package-recipe-exact-ci-r001/result.json[Exact matrix and terminal reports].
+
+The Java adapter uses compilation-scope type identities after successful
+platform evaluation. CLI, daemon and MCP saved diagnostics share that
+service with library callers. The library's structural diagnostics entry
+point retains its module-level duplicate check, and failed platform
+evaluation continues to report typed authority errors. The test oracle
+admits the two SDK help additions by matching the full usage lines, with
+v1/v2 catalogue expectations pinned.
+
+The private Linux x86-64 ZIP
+`724c9da7efafbb12982572cc7dd386c02b038ae046439492c42685d26f2492ac`
+uses the same embedded Temurin 21.0.13.1+2. Two independent offline
+builds produced byte-identical ZIPs. The archive comparison
+verified all 226 member bytes and modes. The Java JAR is the only member
+that changed from `9e2452ed`. The source-built native compiler Story
+passed six scenarios. The CLI catalogue Story passed all 22 steps with
+the exact SDK help lines and catalogue expectations. The packaged JPMS
+recipe passed five cases and 20 steps, including compilation and exact
+rollback after Apply and four pre-write refusals. The extracted CLI,
+daemon, MCP and a library consumer compiled against `9e2452ed` agreed on two compiler errors for
+a duplicate within MAIN and zero for the same binary name in separate
+MAIN and TEST compilations. The library's structural method still
+emitted two legacy structural diagnostics in both fixtures. The API
+discovery documents, source bytes and snapshots matched, and neither
+fixture created a transaction journal. The no-SDK control retained the
+explicit authority refusal. The Ubuntu 24.04/glibc 2.39 replay passed
+mixed saved C and TypeScript reads with all four native launchers and
+real Clang and TypeScript compilation. The initial SPDX recorded
+58 packages for 226 files. All 37 third-party JARs and 105 embedded legal files match
+the predecessor. The five native release-workflow probes passed on this
+ZIP. Coverage includes Java diagnostics with SDK 8, 11, 17, 21 and 25,
+Kotlin, TypeScript, and interrupted-write recovery for C and TypeScript.
+All five local exact-source profiles have passed on this specific ZIP.
+C Search passed 171 cases and 691 steps in each of the clean and installed
+profiles. C Rename passed 140 cases and 560 steps in each profile.
+The installed remainder passed 1,331 cases and 5,210 steps with zero test
+failures or errors. Two supplemental Java 26/27 bootstrap cases were
+skipped under the approved LTS scope. The required LTS bootstrap cases
+passed. The standard regression, distribution license review, hosted
+workflow and aggregate release gate remain open.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-compiler-diagnostics-exact-ci-r001/qualified-terminal-evidence.json[Five exact-source local profile receipts].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-compilation-scope-diagnostics-r001/result.json[Native Story receipt and six-case result].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-compiler-diagnostics-candidate-r001/native-diagnostics-r002/result.json[Packaged diagnostic parity and unchanged structural contract].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-compiler-diagnostics-candidate-r001/catalogue-sdk-help-r002/result.json[CLI catalogue compatibility].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-compiler-diagnostics-candidate-r001/packaged-jpms-recipe/result.json[Managed JPMS recipe regression].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-compiler-diagnostics-candidate-r001/independent-reproduction.sha256[Independent archive reproduction].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-compiler-diagnostics-ubuntu-r001/result.json[Ubuntu 24.04 native launcher replay].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-compiler-diagnostics-candidate-r001/license-review-inputs.json[SPDX and distribution review inputs].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-compiler-diagnostics-native-workflow-r001/result.json[Five exact-package release-workflow probes].
+
+The independent IDE AppImage `6be717a2…5505` used an extraction checked
+against all 226 archive members and modes. In X11 run `run-LI0xVF`, the
+Maven Java 8 source/target fixture with JDK 21 returned two compiler
+errors for duplicate definitions in MAIN. Separate MAIN and TEST
+definitions with the same binary name returned zero errors when queried
+from each source set. The immutable editor queries retained the
+request, saved snapshot, context and overlay identity. Source bytes were
+preserved and the process scan found no survivors. This verifies the
+editor diagnostics route alongside the saved diagnostics parity above.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-724c-native-notice-review-r001/ide-java-overlay-724c-result.json[Independent IDE overlay diagnostics].
+
+The same ZIP passed all 42 packaged goldens. Sixteen exercised Clang
+22.1.8 and exact rollback. In the packaged architecture replay the
+evaluated frozen RefactorKit workspace had 13 modules, zero cycles and
+47 MAIN compile edges. All 47 matched C4. Core had no workspace
+dependencies. The separate MCP session retained its typed partial-model
+refusal while the daemon used its own evaluated context. The replay preserved
+the source inputs and created no transaction journal.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-724c-packaged-c-regression-r001/golden/result.json[Exact packaged goldens].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-724c-architecture-dogfood-r001/result.json[Exact packaged architecture replay].
+
+The same extracted runtime passed all 295 examples in the 15 direct
+C04–C15 operation groups. The first run bound the newer archive receipt
+without the historical `assetSha256` alias. Twelve groups stopped in
+fixture preparation. The replay restored that receipt field and retained
+the same package inputs and executable bytes.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-724c-direct-c-matrix-r002/direct-matrix/result.json[Exact direct C replay].
+Four C04/C16 Stories ran 24 examples and 96 steps against the extracted
+CLI, daemon, MCP and LSP launchers. They covered exact compiler-bound
+navigation and distinguished absent symbols from unavailable analysis.
+The LSP sessions shut down with their children reaped.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-724c-packaged-c04-c16-r001/story-qualification.json[Native navigation across transports].
+
+The exact-source clean C Rename profile on `724c9da7` passed
+140 cases and 560 steps. Its independent Gradle test reports recorded
+zero failures and errors. The installed and remaining profiles
+retain their own qualification gates.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-compiler-diagnostics-exact-ci-r001/ci-c-rename-clean/result.json[Exact clean C Rename profile].
+
+[[linux-724c-concurrent-reads]]
+=== Concurrent reads on the same extracted runtime
+
+For six warm pairs of saved C11/C17 cursor requests, median local
+pair completion was 6.27 seconds with serial dispatch and 3.36 with
+parallel opt-in. The controlled compiler pause let the independent
+peer finish. Cancellation retired the held compiler before the managed
+Apply proceeded. Both translation units compiled, and rollback restored
+the original bytes. Five warm Java signature-help pairs per provider
+used two versioned overlays and verified exact results, capture
+retirement and request-scoped cancellation. Median local pair times
+were 837 ms serial and 507 ms parallel for Maven, and 3,803 ms serial
+and 2,177 ms parallel for evaluated Gradle 9.6.1. All timings were
+observed over local stdio while other qualification jobs shared the
+host. GUI latency and production workloads remain outside these
+measurements.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-724c-parallel-c-r001/wire-result.json[Saved C request timing and managed write ordering].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-724c-parallel-java-signatures-r001/qualification.json[Java signature-help timing and authority checks].
+
+[[linux-724c-woodstox-spdx-identities]]
+=== Embedded Woodstox components in the candidate SPDX
+
+The initial scanner reported the Woodstox parent, ISO RELAX and XSDLib.
+It omitted MSV Core and the RELAX NG Datatype Library. The Woodstox
+7.1.1 release POM declares four shade inputs. A comparison of the
+published JARs and the Woodstox member in this ZIP matched 735
+relocated class names across those inputs.
+link:https://central.sonatype.com/artifact/com.fasterxml.woodstox/woodstox-core/7.1.1[Woodstox 7.1.1 publisher metadata].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-724c-embedded-component-review-r001/result.json[Byte-bound embedded-component observations].
+
+The inventory qualifier binds the Woodstox coordinate to the reviewed
+parent JAR digest. The corrected SPDX retains the two scanner-detected
+identities and supplies the other two. All four are linked to Woodstox
+by containment. The new entries use Maven package identifiers, with
+license conclusions set to `NOASSERTION`. Physical checksums remain
+bound to the containing JAR. The corrected
+inventory has 60 package records, 50 Gradle-resolved JARs and the same
+226 verified archive files. Revalidation refuses the earlier incomplete
+SPDX and a scanner row with a contradictory embedded version. The
+four-case Story passed all 16 steps and is selected in the default
+and remainder profiles. The existing runtime-coordinate, JNA-declaration
+and source-bound binder Stories passed 17 more cases and 68 steps.
+The metadata source rebuild reproduced the original ZIP byte for byte
+with all 226 member modes intact. The distribution license review
+remains pending.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-724c-embedded-component-review-r001/candidate-spdx-final/result.json[Corrected SPDX and refusal evidence].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-724c-embedded-component-review-r001/scoped-story-evidence.json[Focused Story and binder regressions].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-724c-woodstox-final-source-r001/clean-fixture/result.json[Byte-identical rebuild from the metadata source].
+
+[[linux-724c-jna-libffi-notice]]
+=== Vendored libffi in the JNA Linux dispatch library
+
+The distributed JNA 5.19.1 JAR matches the Maven artifact. Its Linux
+x86-64 dispatch library matches the native archive in the JNA 5.19.1
+tag. The ELF defines libffi entry points in its own text section and
+lists only libc as a dynamic dependency. The tagged JNA build links
+the vendored libffi archive by default. Its vendored source identifies
+version 3.4.4 and supplies a notice distinct from the JNA JAR notice.
+link:https://github.com/java-native-access/jna/tree/1a91122853f6ab6f1fb2a4a284a6cf2ed8af0a4d/native/libffi[JNA tag and vendored libffi source].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-724c-native-notice-review-r001/jna-inputs-result.json[Publisher image and native symbol evidence].
+
+The SPDX qualifier checks the known JNA JAR digest and the notice
+digest. It records the vendored component under JNA, preserves the
+exact notice as extracted license information and leaves the license
+conclusion open. Reverification refused the earlier SPDX that omitted
+the component. The review now has 61 package records for the same
+226 archive files and 50 Gradle-resolved JARs. The exact rebuild
+reproduced both the ZIP and sidecar, using the same scanner input.
+The new four-case Story and the adjacent JNA, Woodstox, coordinate
+and source-bound binder Stories passed 25 cases and 100 steps together.
+The evidence covers the Linux x86-64 dispatch library. Overall
+distribution license review remains pending.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-724c-native-notice-review-r001/candidate-spdx/result.json[Exact SPDX delta and refusal].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-724c-native-notice-review-r001/scoped-story-evidence.json[Focused SPDX and binder verification].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-724c-native-notice-source-r001/clean-fixture/spdx-recheck/result.json[Byte-identical ZIP and SPDX replay from the metadata source].
+
+[[linux-kotlin-return-extraction-location-proof]]
+=== Kotlin return extraction and declaration coordinates
+
+The IDE Maven Extract Variable replays on two AppImages returned
+`kotlin.extractVariableEvaluationOrderUnproven` for the complete
+`(9 - 4) * 1` selection in a saved Kotlin return. The captured source
+and range reproduced the refusal on both `9e2452ed` and `724c9da7`
+with a reconstructed Maven scaffold. A proper subexpression in a
+return also refused. Both packages accepted the local initializer
+control. The isolated compiler trace identified a shifted
+`safeDeleteEnd` in a later, otherwise unchanged private function.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-extract-variable-ide-refusal-r001/result.json[Two packaged daemon reproductions].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-extract-variable-ide-refusal-r001/diagnostic/detail/wholeReturn/stderr.log[Source-coordinate mismatch in the isolated compiler trace].
+
+The binding comparison now projects compiler-supplied declaration
+coordinates through the staged edits in the changed file. This covers
+return ranges, Safe Delete boundaries, KDoc offsets and parameter
+syntax. It still compares mapped identities, JVM signatures, usages
+and the other compiler evidence fields. The new Story reproduced
+the refusal on the previous code in two cases. Both cases passed
+Preview, Apply and rollback with the correction, using Maven and
+evaluated Gradle 8.10.2. The six cases for saved Inline Variable also
+passed against the shared projection.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-extract-variable-ide-refusal-r001/correction/scoped-story-evidence.json[Focused Maven and Gradle regression].
+
+The private Linux candidate
+`054cad03be9778db05be384dfe90512d4becb5c3c2ef574a2b729fe4bf139e98`
+changes only the RefactorKit JVM JAR. Two isolated offline
+builds produced the same ZIP byte for byte. All 226 archive members
+and modes were checked. The public JVM signatures of the projector
+and the instructions and signatures of its text-change record agree
+with the prior archive. The extracted daemon completed Preview,
+Apply and byte-exact rollback for the captured return, a return
+subexpression and a local initializer operand. The incomplete
+selection and the expression with an unproven evaluation order
+retained their typed refusals before journal creation. An applied
+source copy compiled and ran offline with Maven 3.9.16 and JDK 21.
+The generated SPDX covers 226 archive files and 61 packages.
+The five native workflow probes passed, covering Java LTS diagnostics,
+Kotlin, TypeScript, and interrupted-write recovery for C and
+TypeScript. The exact-source CI matrix is running on this snapshot.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-projection-candidate-r001/native-result.json[Packaged Kotlin lifecycle and refusals].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-native-workflow-r001/result.json[Five exact-package release probes].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-exact-ci-r001/started.json[Exact-source CI run identity].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-projection-candidate-r001/clean-fixture/result.json[Exact Kotlin candidate archive].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-projection-candidate-r001/class-compatibility.json[JVM class compatibility].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-projection-candidate-r001/spdx/qualification.json[Candidate SPDX receipt].
+
+The extracted daemon also inspected RefactorKit's own evaluated
+Gradle model. The same 13 modules and 47 MAIN compile edges agreed
+with the prior C4 reconciliation, with zero cycles. The separate
+MCP session retained the typed refusal for the declarative model.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-architecture-r001/result.json[Exact archived architecture inspection].
+
+The independent IDE AppImage `9ee9e59f` used the same extracted
+package for Maven X11 `run-ZFgwAQ`, Gradle X11 `run-PavFV5` and both
+build tools on KWin `run-8apNIV`. The two X11 scenarios passed
+12 steps apiece. KWin passed all 24 steps. The wire records the two
+expected refusals per build tool and binds the successful preview,
+Apply and Undo to the same plan and transaction. The applied source
+copies built and ran offline. All three process scans found zero
+survivors and zero forced kills. The initial X11 Gradle attempt
+stopped at the draft input assertion with the first line outside
+the editor viewport. The replay makes that line visible and
+retains the exact text assertion.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-projection-candidate-r001/ide-run-ZFgwAQ-result.json[X11 Maven replay and initial Gradle fixture interruption].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-projection-candidate-r001/ide-run-PavFV5-result.json[X11 Gradle replay].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-projection-candidate-r001/ide-run-8apNIV-result.json[KWin Maven and Gradle replay].
+
+[[linux-054cad-packaged-golden-and-concurrency]]
+=== Packaged golden cases and concurrent C reads
+
+All 42 existing goldens passed through the exact `054cad03`
+CLI. All 16 C cases verified native compilation with Clang
+22.1.8 and exact rollback. The 246 frozen fixture files kept
+their original digests.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-packaged-golden-r001/result.json[Exact CLI golden results].
+
+The packaged daemon returned the same bindings in six warm pairs
+per mode on the two-TU C11/C17 fixture. Median pair completion
+under the local shared qualification workload was 7.21 seconds
+with serial dispatch and 3.75 seconds with parallel opt-in. The
+controlled pause confirmed that a peer query could finish while
+a compiler was stopped. Apply waited for cancellation and
+compiler exit, compiled both applied units and rolled back the
+change byte for byte. Five negative requests refused. These
+numbers describe local stdio on this fixture.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-parallel-c-r001/wire-result.json[Exact packaged C timing, cancellation and write ordering].
+
+[[linux-054cad-ubuntu-runtime-and-binding]]
+=== Exact Kotlin follow-up on Ubuntu 24.04
+
+The same `054cad03` ZIP ran in isolated Ubuntu 24.04 with glibc
+2.39. The CLI, NDJSON daemon, MCP and framed LSP launchers passed
+the mixed C and TypeScript replay. The daemon served both languages
+on the same saved snapshot, and the LSP C definition used the same
+source range. The runtime and the mixed fixture were read-only.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-ubuntu-launchers-r001/result.json[Ubuntu launcher and mixed-workspace evidence].
+
+On the reconstructed Kotlin Maven fixture, `724c9da7` reproduced
+the evaluation-order refusal. With the same saved snapshot,
+context and daemon capabilities, `054cad03` previewed and applied
+the extraction to the selected file. Maven 3.9.16 compiled the
+original and applied copies offline, and both ran with the same
+output. Rollback refused an external edit, preserved it, and
+restored the original bytes after the post-image was reinstated.
+The daemon exited cleanly in both runs.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-ubuntu-managed-r001/result.json[Ubuntu Kotlin comparison and rollback].
+
+The C11/C17 managed rename on this ZIP passed six Clang 22.1.8
+compilations across the original, applied and restored states.
+It preserved an external edit on rollback conflict, rolled back
+on retry, and refused Apply after the compilation database
+changed without creating another journal entry.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-ubuntu-c-r001/result.json[Ubuntu managed C replay].
+
+The two Ubuntu archives returned equivalent discovery results for
+CLI catalogue schemas v1 and v2, the daemon capability list, MCP
+initialization and its tools, templates and prompts, and LSP
+initialization with resource operations enabled. The MCP catalogue
+contains 24 tools and LSP advertises 27 commands in this fixture.
+The initial probe passed `--schema-version 2` explicitly and
+received the documented usage refusal. The replay uses v2 as the
+default and requests v1 explicitly.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-ubuntu-contract-r002/result.json[Ubuntu public discovery comparison].
+
+The production release binder ran against the integration checkout
+and returned `SOURCE_CHANGED`, as expected for the uncommitted
+tree. It created no start receipt. These runtime replays bind
+local evidence to a private archive. Formal source-revision
+binding and hosted release evidence remain open.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-binding-admission-r001/result.json[Formal source binding admission receipt].
+
+[[linux-054cad-java-workspace-symbols]]
+=== Java workspace-symbol evidence for IDE search
+
+On the exact `054cad03` daemon, a saved Maven release-17 fixture
+with JDK 21 starts with lexical Java declarations. A context-bound
+query materializes JDT at generation 3 and refuses a request
+pinned to generation 2. At the new generation the saved response
+returns four compiler-backed declarations, including two distinct
+overloads and both MAIN and TEST, alongside three lexical rows.
+It reports `coverage: "declarations"`. The optional saved path
+filter restricts the rows to that file. A subsequent plain request
+can read the warmed contribution without a context hash.
+
+The separate Java overlay probe returns compiler evidence for
+four declarations and attests the captured versioned document.
+The fixture verifies the UTF-16 range after a supplementary
+character, and stale context or document requests return typed
+refusals without rows. Saved bytes remain unchanged.
+
+A dedicated operation-level discovery contract for saved Java
+semantic search remains actionable. It needs an explicit
+evaluated context and source scope, honest coverage and
+per-result provenance, plus stale snapshot, index and context
+refusals. Materializing a provider or supplying an overlay
+cannot imply broader saved search authority. The IDE retains
+JDT LS for semantic Java workspace search.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-java-workspace-symbols-r001/result.json[Exact daemon evidence and reproducible Maven wire].
+Replaying in a fresh directory confirmed the same results. After
+a saved fixture edit and reopen, the old snapshot also refused
+with `java.context.snapshotStale` on the context-bound route and
+`intelligence.snapshotStale` on the plain route. Run the harness
+offline with `--output` pointing to a fresh directory.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-java-workspace-symbols-r001/replay.py[Disposable fixture harness].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-java-workspace-symbols-r003/result.json[Repeat and saved-snapshot refusal].
+link:../daemon-protocol.md#java-workspace-symbol-evidence[Existing Java workspace-symbol contract].
+
+[[linux-054cad-packaged-c-foundations]]
+=== Packaged C build-model library
+
+The embedded Java and the C and core JARs from `054cad03` passed
+eight direct C03 library profiles. The fixture verifies available,
+partial and unavailable compilation database outcomes and
+preserves the original inputs. Four independent Clang 22.1.8
+controls accept each translation unit's own flags and reject
+the other unit's target, include roots and sysroot.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-c-foundations-r001/result.json[Exact package library and native compiler evidence].
+
+The direct C04–C15 matrix passed all 295 examples in 15 groups on
+this archive. It binds all 79 fixture inputs to the frozen candidate
+source, including the updated exact-selection feature. The four separate
+C04/C16 navigation Stories completed all 24 cases and 96 steps with
+the extracted launchers, including the framed LSP clean-exit checks.
+The 13 C02 process Stories passed 28 cases and 112 steps. Their
+test workers used the embedded Java and loaded the inspected C and
+core classes from the exact candidate JARs. The fixtures cover launch
+authority, malformed and oversized replies, cancellation, timeout,
+output bounds and descendant cleanup.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-direct-c-matrix-r001/direct-matrix/result.json[Exact direct C04–C15 results].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-c-stories-r001/navigation-result.json[Exact packaged C04/C16 navigation].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-c-stories-r001/story-qualification.json[Exact C02 process and C04/C16 Story qualification].
+
+[[linux-054cad-java-library-and-managed-parity]]
+=== Java library and managed edits on the current Linux candidate
+
+The `054cad03` and `724c9da7` artifacts agree on 521 public or
+protected JVM descriptors in 33 selected classes. Both embedded
+runtimes executed the same Kotlin client compiled previously
+against `dcc06ac5`. The client exercised registered Java search,
+read-only Organize Imports preview, explicit approval, Apply,
+rollback conflict and byte-exact retry. The probe observed the
+library class origins in the candidate JARs. The original and
+applied source copies compiled at release 17.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-jvm-library-r001/result.json[Exact selected JVM ABI and precompiled client replay].
+
+The packaged CLI, daemon, MCP and LSP produced the same
+Organize Imports post-image. Each managed route completed Apply
+and rollback. The LSP replay additionally verified the separate
+client-owned edit, the closed-file managed plan, refusal of Apply
+with a dirty document, and preservation of an external edit on
+rollback conflict before exact retry. The same session returned a
+version-3 client-owned Extract Parameter edit with no managed plan.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-java-managed-parity-r002/result.json[Four-transport replay and transaction correlation].
+
+The local Maven Rename Module task rebuilt the exact ZIP and
+passed the CLI, daemon and MCP cases, 138 steps in total. The
+production finalizer marked the host evidence passed. The first
+local observer treated the published CLI and MCP label casing
+as a mismatch. Reconciliation checks the canonical labels and
+preserves the original observer record. The evidence comes from
+the uncommitted integration source in local preliminary mode.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-maven-rename-r001/reconciled-result.json[Exact Maven Rename Module and finalizer evidence].
+
+The packaged daemon qualified the Java Signature Help capture
+and cancellation protocol with five warm pairs per mode on
+each provider. Median local stdio pair completion was 1.18
+seconds serial and 0.62 parallel for Maven, and 6.67 seconds
+serial and 4.03 parallel for evaluated Gradle 9.6.1.
+The results concern two versioned Java 21 MAIN overlays per
+provider while the host ran qualification jobs.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-parallel-java-signatures-r001/qualification.json[Exact Java Signature Help timing and safety evidence].
+
+[[linux-java-saved-symbols-profile]]
+=== Saved compiler declaration search for Maven
+
+Private Linux ZIP `65c08f7d` qualifies the additive
+`javaSavedWorkspaceSymbolsV1` daemon profile. The existing declaration query
+keeps its index projection. The new route uses the Java SDK context and JDT
+declarations for one exact effective Maven MAIN or TEST source set. Scope
+and compiler provenance travel with each result set. A cold request leaves
+the saved index generation and provider inventory intact.
+
+A Maven release 17 fixture with an explicitly pinned Maven Compiler Plugin
+and JDK 21 has the same type name in MAIN and TEST and distinct overloads.
+The source-built Story and an exact packaged NDJSON replay prove the
+selected paths, overload IDs and UTF-16 ranges, complete empty results
+and truncation. The replay verifies stale generation, snapshot and context,
+external source drift, unavailable scope, unsupported authority and a
+genuinely broken selected source. No refusal publishes items or creates a
+transaction. The same fixture with implicit compiler configuration refuses
+in the incomplete compiler-options branch.
+
+The packaged daemon acknowledges a controlled cancellation and returns
+`-32800`. The next request succeeds in the same session and capture.
+One first request took 247 ms. The median of five subsequent requests was
+158 ms. These are local stdio measurements on the fixture. The archive
+preserves the prior inventory and modes with changes in the Java and
+daemon JARs. Existing discovery differs by the new marker, and 19
+intelligence results validate against the existing API 0.2 schema.
+IDE replay and aggregate release qualification remain open.
+link:../daemon-protocol.md#scoped-saved-java-workspace-symbols[Exact request and reply contract].
+link:../../.refactorkit/runs/strategic-realignment/integration/java-saved-workspace-symbols-r001/packaged-green-pinned-compiler/result.json[Archive, scoped authority and timing evidence].
+
+Private follow-up ZIP `8a8e2340` adds the separate
+`javaSavedWorkspaceSymbolsContentSha256` discovery marker and a captured
+file digest on each declaration. The replay verifies v2 and v3 SDK contexts.
+After a CRLF and emoji edit, the old capture refuses without items. A new
+capture returns the same declaration identities and the SHA-256 of the new
+saved bytes. Cancel and same-session retry remain green. All 21 scoped
+and legacy intelligence results in the replay validate against API 0.2.
+Negative schema controls reject missing and malformed digests on the new
+profile. The replay retained the archive inventory and modes and measured
+a 160 ms median over five warm requests. The IDE received the exact ZIP for
+isolated evaluation.
+link:../../.refactorkit/runs/strategic-realignment/integration/java-saved-workspace-symbols-digest-r002/packaged-green-r002/result.json[Archive and saved-document digest replay].
+link:../../.refactorkit/runs/strategic-realignment/integration/java-saved-workspace-symbols-digest-r002/packaged-green-r002/schema-result.json[API schema and negative controls].
+
+[[linux-java-search-distribution-compatibility]]
+==== Distribution and compatibility replay
+
+A clean offline build of 2,372 frozen source files with Temurin
+21.0.13.1+2 reproduced `8a8e2340` byte for byte. The archive verifier
+executed the extracted launchers, and the SPDX sidecar matched 226
+archive members and 61 package records. The package retains all 105
+JDK legal files and the third-party member bytes from `054cad03`.
+The SPDX license review remains pending.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-search-distribution-r001/qualification.json[Reproduction, SPDX and compatibility dossier].
+
+The extracted CLI help and both command-catalogue versions match the
+previous package. MCP retains the 24-tool catalogue, templates and
+prompts. LSP initialization and its 27 commands match. Daemon discovery
+adds the two saved Java symbol markers. A precompiled JVM client passed
+registry search, approval refusal, managed Organize Imports, rollback
+conflict and exact retry. Across 33 selected JVM classes, 519 public or
+protected descriptors match. The raw comparison also found two renamed
+Kotlin accessors in the daemon. Both versions mark those accessors
+`ACC_SYNTHETIC`.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-search-distribution-r001/transport-compatibility-r002/result.json[Transport discovery].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-search-distribution-r001/jvm-compatibility-r002/result.json[Selected JVM compatibility].
+
+The extracted daemon completed both C Relocate recovery controls after a
+real process interruption. The C11 conflict control preserved a foreign
+edit before retry. The C11 and C17 journals reached `ROLLED_BACK` with
+the source paths, bytes and snapshot restored.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-search-distribution-r001/packaged-c-crash-recovery.json[C relocation crash and retry].
+
+IDE AppImage `55e188e8` exercised the exact `8a8e2340` daemon in two
+Linux replays. X11 `run-hxBLLx` and KWin Wayland `run-CF5egs` each
+passed nine steps with three MAIN and two TEST compiler declarations.
+The traces correlate both RPC results with the requested snapshot,
+generation and context, and record a workspace watcher event after a
+saved edit. Cleanup reports contain no surviving processes or signals.
+The IDE evidence covers an AppDir reused with a rebuilt executable.
+Follow-up runs `run-1uVcO6` and `run-TNa1uC` on the same pair also
+assert the editor position after the supplementary character using
+Monaco's UTF-16 column. Both pass nine steps with no surviving processes.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-search-distribution-r001/ide-appimage-acceptance.json[IDE AppImage and exact runtime evidence].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-search-distribution-r001/ide-appimage-utf16-range-replay.json[Editor range assertion].
+
+[[linux-java-search-registry-dispatch]]
+==== Registered compiler read for saved Java symbols
+
+Private archive `b4b111b2` uses the scoped Java read capability for Maven
+MAIN and TEST. The packaged daemon emits the same method markers and
+adds `savedWorkspaceSymbols` to its language kernel with compiler
+evidence, no mutation authority and cooperative cancellation.
+The other transport discovery payloads match `8a8e2340`, including
+the CLI language kernel and LSP and MCP initialization. The extracted
+candidate passed the ready and refusal schema, scope and digest replay
+and same-session cancellation retry. Eight responses from the previous
+and registered providers match on the same captured workspace, context
+and index generation, including four refusals. The source-built Story
+passed six steps. A fixture-local five-request warm median was 167 ms.
+The IDE's native boundary test passed on `b4b111b2` with effective
+Maven MAIN and TEST and verified all 226 archive members. The AppImage
+replay is recorded on `8a8e2340`.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-search-registry-r001/qualification.json[Registered read source and packaged qualification].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-search-registry-r001/ide-native-consumer.json[Native consumer compatibility].
+
+[[linux-gradle-scoped-saved-java-symbols]]
+==== Registered saved Java symbols in evaluated Gradle source sets
+
+The private Linux candidate `e51f299c` admits a provider-qualified MAIN or TEST
+source set from an evaluated Gradle model and an explicit SDK context v3.
+It uses the registered Java compiler read and publishes the additive
+`javaSavedWorkspaceSymbolsEvaluatedGradleV1` marker on the existing daemon
+method. The packaged Gradle 9.6.1 and JDK 21 fixture returned distinct
+overloads for the same type in MAIN and TEST, UTF-16 ranges, exact document
+digests and an empty ready result. The first query preserved the acquired
+index generation. The daemon refused stale authority without items, cancelled
+with `-32800` and accepted a subsequent query in the same session.
+Changing only the saved Gradle build from release 17 to 11 refused the
+previous capture. Explicit synchronization acquired the new compiler
+context and restored search while the earlier snapshot remained stale.
+
+Eight Maven ready or refused results matched the predecessor on the same
+workspace and capture. CLI, MCP and LSP discovery matched and the daemon
+discovery comparison isolated the new marker. The Gradle benchmark measured
+local warm medians of 728 ms and 773 ms over five requests per replay under
+shared host load. The evidence covers the provider on this Linux fixture.
+The aggregate release gate remains open.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-search-gradle-r001/qualification.json[Scoped Gradle provider qualification].
+
+The same ZIP passed four queries in an evaluated Gradle composite with two
+projects named `:app`. The client took each canonical module `id` from
+`project.context.aggregate` v3. MAIN and TEST in each build returned their
+own exact overloads, paths, UTF-16 ranges and file digests. Editing only the
+included build script invalidated the capture. The daemon preserved the
+authored inputs and created no transaction journal.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-gradle-search-distribution-r001/composite-search/result.json[Composite provider replay].
+
+The IDE verified the same `e51f299c` runtime on local Linux AppImage
+`64d330c2` with its retained AppDir and rebuilt executable. The evaluated
+Gradle composite passed on X11 (`JjkNCv`) and KWin Wayland (`qQB1Jl`),
+seven steps each. The effective Maven regression passed on X11
+(`b2HQpP`) and KWin Wayland (`uhW8Ea`), nine steps each. The Gradle
+replay verified the four canonical source scopes and UTF-16 navigation
+with saved digests. The IDE watcher retired the result dialog after an
+external build edit. All four runs used the verified launcher and left no
+surviving processes or cleanup signals. Two native bridge tests also passed.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-gradle-search-distribution-r001/ide-appimage-matrix.json[Independent IDE consumer evidence].
+
+[[linux-gradle-search-distribution-reproduction]]
+==== Local distribution verification for the evaluated Gradle search candidate
+
+An independent offline build reproduced `e51f299c` from 2,372 frozen source
+files and verified 226 archive members and modes. The pinned Syft 1.42.3
+producer and SPDX verifier recorded 61 packages and 226 files. All five Linux
+native workflow probes and all 42 packaged goldens passed, including 16 goldens
+with independent Clang compilation and rollback. Recovery from interrupted
+managed writes passed for C and TypeScript. On Ubuntu 24.04 with glibc 2.39,
+the four launchers passed the mixed C and TypeScript replay.
+
+The previously compiled JVM client passed registry search, approval,
+Apply, conflict handling and rollback on the rebuilt package.
+The selected ABI comparison retained 538 public or protected descriptors
+across 36 classes and recorded eight additions. The architecture replay
+confirmed 13 modules, the same 47 MAIN compile edges as the recorded C4
+model and zero cycles. The evaluated read preserved the source inventory.
+MCP returned the typed partial-model refusal on the declarative capture.
+Formal revision binding, distribution license review, hosted attestation,
+independent download and the aggregate 0.8.0 gate remain open.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-gradle-search-distribution-r001/qualification.json[Exact local distribution evidence].
+
+[[linux-kotlin-declaration-distribution-reproduction]]
+==== Local distribution verification for the Kotlin declaration registry
+
+An independent offline build reproduced `b27d7621` byte for byte from
+2,374 frozen source files with Temurin 21.0.13.1+2. The archive verifier
+checked 226 members and modes. SPDX verification covered 61 packages and
+226 files. All five Linux native workflow probes passed, including C and
+TypeScript recovery from interrupted managed writes. All 42 packaged
+goldens passed, including 16 cases with Clang compilation and rollback.
+
+On Ubuntu 24.04 with glibc 2.39, the four launchers passed the mixed
+C and TypeScript replay. The previously compiled JVM client exercised
+registry search, approval, Apply, conflict and rollback. Against
+`e51f299c`, all 546 selected public or protected descriptors across 36
+classes matched.
+
+The five-profile local CI replay started on this frozen source. The main
+CLI suite selects 1,343 remainder cases, including Maven and evaluated
+Gradle saved-symbol Stories, plus 171 C Search and 140 C Rename cases
+in each installation profile. The separate JVM context suite selects
+the Kotlin declaration registry Story. This records the CI selection
+and launch. Distribution license review, formal revision binding,
+hosted attestation, independent download and the aggregate gate remain
+open.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-declaration-distribution-r001/qualification.json[Exact local distribution evidence].
+
+[[linux-kotlin-mixed-outline-distribution-reproduction]]
+==== Local distribution verification for the mixed Kotlin outline candidate
+
+An independent offline build reproduced `159b22da` byte for byte from
+2,377 frozen files with Temurin 21.0.13.1+2. The archive verifier checked
+226 members and modes. SPDX verification covered 61 package records and
+226 distributed files. The comparison with `b27d7621` found the same 37
+external component coordinates and bytes, and the same six SPDX notice-text
+records. The three changed archive members were RefactorKit's daemon, JVM
+and Kotlin JARs. Distribution license review remains open.
+
+All five native workflow probes and all 42 packaged goldens passed.
+Sixteen goldens included independent Clang compilation and rollback.
+The previously compiled JVM client passed Apply, conflict and rollback,
+and 546 selected descriptors across 36 classes matched. The four launchers
+passed the mixed C and TypeScript replay on Ubuntu 24.04 with glibc 2.39.
+On the frozen RefactorKit source, the evaluated Gradle provider reported
+13 modules, 47 MAIN compile edges and zero cycles, matching the C4
+baseline. The declarative MCP query returned the partial-model refusal,
+and the Gradle composite replay passed saved Java search in all four
+MAIN and TEST scopes.
+
+Four separate Kotlin Story selectors passed six cases and 24 steps on the
+reproduced source with explicit compiler and build fixtures. The earlier
+`b27d7621` installed remainder was launched without the compiler fixture
+required by its supplemental Kotlin assertion. Its in-flight process keeps
+its original inputs. The current five-profile local CI replay binds the
+dedicated Kotlin receipt, starts with clean C Search and retains its own
+terminal gate. Formal revision binding, hosted attestation and independent
+download remain open.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-mixed-outline-distribution-r001/qualification.json[Exact local distribution evidence].
+
+[[linux-159b22da-c-and-java-transport-replays]]
+=== Packaged C and Java transport replays on the current Linux candidate
+
+The independently reproduced ZIP `159b22da` passed 295 direct C04–C15
+cases in 15 groups. The 79 matrix fixture files match the prior qualified
+replay and are bound to this candidate's frozen source. The C03
+compilation model passed eight library profiles with the archive JVM and
+JARs, plus four independent Clang controls. Four navigation Stories
+passed 24 cases and 96 steps across packaged CLI, daemon, MCP and LSP.
+The 13 C02 process Stories passed 28 cases and 112 steps using the
+archive JDK and loaded C/core classes.
+
+On one local daemon and two saved C11/C17 translation units, the median
+completion of six warm query pairs per mode was 7.33 seconds serial
+and 3.98 seconds with the advertised opt-in. The query results retained
+the same bindings. A controlled compiler pause verified that another read
+completed before cancellation, that the native child exited, and that
+managed Apply waited for the read drain. Both units compiled after Apply
+and rollback restored the saved bytes. The mixed C/TypeScript replay
+verified the TypeScript peer during a controlled Clang pause, refusal
+after saved input drift, and restoration of the C binding. This timing
+covers the local fixtures and concurrent host load.
+
+The offline Ubuntu 24.04/glibc 2.39 managed C replay passed six Clang
+checks before Apply, after Apply and after rollback. An external edit
+survived rollback refusal. Retrying after restoration of the expected
+post-image restored the original bytes and left the journal ROLLED_BACK.
+Compile-database drift refused a later Apply without a new transaction.
+
+Java Organize Imports produced the same post-image on the CLI, daemon,
+MCP and LSP with four correlated managed transactions and exact undo.
+The LSP returned the versioned client-owned Extract Parameter edit,
+refused managed Apply for a dirty document, and preserved an external
+edit on rollback conflict. These are selected provider replays on this
+private ZIP. The five-profile CI, formal revision binding, distribution
+license review, hosted attestation and independent download retain their
+own gates.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-mixed-outline-c-qualification-r001/qualification.json[Archive-bound replay register].
+
+[[linux-159b22da-c-managed-recovery-and-lsp]]
+=== C writer isolation, recovery and managed LSP on the exact Linux ZIP
+
+The packaged `159b22da` daemon passed two-writer contention with C11 and
+C17. Each competing Apply refused before the journal was created.
+The daemon refused a preview from another session, and a stale plan
+preserved the committed image and journal. A separate C17 relocation
+control held an external POSIX lock. Daemon and MCP returned the lock
+refusal, the daemon then committed, MCP refused its stale plan, and CLI
+rolled back the same transaction. Six Clang checks covered the original,
+applied and restored workspaces.
+
+Two C relocation processes were interrupted during Apply and two during
+rollback. The restarted daemon observed the respective APPLYING and
+ROLLING_BACK states and required explicit recovery. A controlled foreign
+C11 edit survived refusal. Recovery after resolving the conflict restored
+the original paths, bytes and snapshot. CLI recovery retry was idempotent
+after both interrupted rollback cases.
+
+The real packaged LSP launcher passed three existing Stories, 14 cases
+and 56 steps. Six managed plans correlated preview, Apply and rollback
+across include-aware moves and component relocation with forwarding
+headers and API mappings. Five controls exercised the compile database,
+forwarded header and missing build evidence refusals. Three read-only
+diagnostics cases retained complete, truncated and unavailable projection
+for current and staged CMake source. The launch and shutdown records
+identify the packaged JVM and retain the LSP request and response IDs.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-mixed-outline-c-managed-qualification-r001/qualification.json[Archive-bound transaction and LSP evidence].
+
+[[linux-054cad-kotlin-and-mixed-reads]]
+=== Kotlin managed operations and mixed C/TypeScript reads on the follow-up
+
+The exact Linux ZIP `054cad03` passed two-provider daemon replays for Kotlin
+Extract Method, Reorder Parameters and Inline Variable on Maven 3.9.16 and
+evaluated Gradle 8.10.2 with project JDK 21 and Kotlin 2.0.21. All six
+transactions restored the original snapshot and file bytes. Replays exercised
+stale semantic-lease refusal, reacquisition and retained-plan rebind, offline
+builds and program output on original, applied and restored copies.
+Inline Variable inlined four compiler-proven reads, including a selection
+after an emoji on Gradle. Effectful and unused local controls refused before
+a journal was written.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-kotlin-managed-r001/results/result.json[Extract Method and Reorder Parameters].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-kotlin-inline-r003/results/result.json[Inline Variable].
+
+Saved Kotlin symbol search and launcher discovery qualified separately on both
+providers. The launcher query admits the exact MAIN source set and the Maven
+CUSTOM launcher request refuses. The replays verify stale authority refusals,
+the UTF-16 declaration range, source identity and scope, and workspace
+preservation. They cover launcher discovery over NDJSON.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-kotlin-launcher-r001/qualification.json[Saved Kotlin search and launcher discovery].
+
+In a shared saved C/TypeScript workspace, the TypeScript symbol query completed
+while an owned Clang child was deliberately paused. Cancellation drained the C
+read before provider shutdown. A TypeScript edit during the C query invalidated
+the workspace capture. Reacquisition restored the same C family. Foreign
+includes and mixed managed C rename refused. Both language fixtures compiled
+after restoration and the journal stayed absent.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-return-mixed-c-typescript-r001/result.json[Mixed read, drift and drain evidence].
+
+[[linux-054cad-distribution-review-inputs]]
+=== Distribution review inputs for the Kotlin follow-up
+
+The review inventory is bound to the exact `054cad03` ZIP and SPDX.
+It accounts for all 61 SPDX records, rechecks all 226 archive
+members and maps the 105 packaged JDK legal files by digest and
+mode. It identifies the two nested Eclipse JARs and binds the
+previous publisher evidence for Linux x86-64 libffi and the three
+Tree-sitter JARs to the bytes in this candidate.
+
+The Woodstox comparison matches 719 shaded classes to source
+attachments using the JVM `SourceFile` attribute. The 16 RELAX NG
+Datatype classes lack that attribute and are matched by top-level
+name. The evidence records the header markers observed in the exact
+versioned attachments and the files without those markers. None of
+the 51 same-named ISO RELAX classes matches the earlier 20030108
+artifact byte for byte. Its `COPYING.txt` stays comparison evidence.
+The SPDX license conclusions and distribution review remain open.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-054cad-woodstox-license-provenance-r001/result.json[Publisher source attachment comparison].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-054cad-woodstox-license-provenance-r001/distribution-review-inputs.json[Full archive review inputs].
+
+[[linux-patched-temurin-candidate]]
+== Linux candidate with the Temurin security update
+
+Two independent offline builds produced the same Linux x86-64 ZIP
+`dcc06ac5615f28c2628e111dc7b0ccd5946f38dbb3334651fdbbfd58c903f9c1`.
+The extracted Java launcher, Java library and HotSpot VM match the
+verified Eclipse Temurin `21.0.13.1+2` input. All 226 files and their
+modes were verified. The 45 changed archive members are inside the Java
+runtime. The project and dependency JARs, launchers and other packaged
+files match `25ab44a4`. Discovery matches that archive across seven JSON
+responses from the library, CLI, daemon, MCP and versioned and legacy
+LSP. All four launchers start and shut down on the isolated Ubuntu 24.04
+root filesystem. An independent IDE agent confirmed the archive digest,
+extracted files and modes, embedded runtime, CLI version and daemon
+discovery. On the prior IDE AppImage `11e9f0fd`, the IDE agent then
+verified C11/C17 saved static rename and conflict/undo on X11 and KWin
+at 16 steps per display, and concurrent saved C cursor navigation at
+11 steps per display. This replay used an independent extraction of
+`dcc06ac5`. All 226 members and modes match the archive and all four
+test sandboxes exited cleanly.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/reproducibility.json[Independent offline builds].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/capability-projection/result.json[Discovery parity].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/ubuntu-24.04/result.json[Ubuntu launcher replay].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/ide-independent-startup.json[Independent IDE agent startup report].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/ide-c-appimage-qualification.json[Independent IDE C AppImage replay].
+
+A later IDE AppImage `789aaf2d…24741` verified that C symbol Search can use
+its advertised methods independently of TypeScript diagnostics. The
+controlled relay removed only `diagnostics.v2` and preserved the other 63
+descriptors across the failing older IDE and the two passing replays.
+Search passed eight steps each on X11 and KWin. With the full catalogue,
+the same AppImage passed 11 concurrent C navigation steps and 31
+TypeScript/JavaScript navigation and diagnostics steps per display.
+The IDE agent used a private copy of the exact 226-member provider.
+The six passing runs closed without surviving processes or forced signals.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/ide-independent-method-catalogue.json[IDE method catalogue compatibility evidence].
+
+The saved C cursor replay alternated six warm pairs per mode on one
+daemon. Median pair makespan was 5.42 s with serial admission and
+3.02 s with explicit parallel admission on this host. Both modes
+returned the same compiler bindings. Controlled compiler pauses verify
+peer progress during cancellation, mutation after the read drain, exact
+rollback, refusal after saved input drift and child cleanup on EOF.
+The measurement covers the two-translation-unit fixture on a shared
+host.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/c-parallel-wire/wire-result.json[Paired timings and mutation isolation].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/c-parallel-currency/currency-close-result.json[Saved authority and shutdown replay].
+
+On this ZIP the Java diagnostics replay covers source and API levels
+8, 11, 17, 21 and 25 with the patched Java 25 qualification input.
+The Kotlin replay covers K2 declaration reads and managed refactorings
+with exact rollback. The TypeScript/JavaScript replay covers semantic
+reads, restart and managed rename with exact rollback. Both Clang C recovery scenarios
+restore the original workspace and snapshot. The C11 conflict leaves the
+foreign edit intact before the successful retry. All 42 packaged golden
+cases pass, including 16 that compile with Clang and verify exact rollback.
+The pinned SPDX producer and verifier reconcile 226 files and 50 runtime
+components. The six changed JDK legal files match the publisher archive.
+The release binder replays the resolved components, C recovery and SPDX
+for this digest. Its negative controls refuse a mismatched recovery
+archive and an altered component digest. Formal source-revision binding
+requires a separate authorized revision and workflow evidence.
+The local CI remainder and C partitions use the frozen source and verified
+LTS input profile. The clean C Rename partition passed all 140 cases and
+560 steps and preserved its installation tripwire. Its original local
+auditor required the four bootstrap cases that belong to the remainder.
+A replay of the exact compiled suite selectors with the Cucumber parser
+confirmed every expected case identity and tag in the original report.
+The installed C Rename partition also passed 140 cases and 560 steps
+with the exact installed launcher. Its original local auditor result is
+retained alongside the independent selection reconciliation.
+The corrected local auditor requires the bootstrap cases in the remainder
+and excludes them from both C partitions. Source binding, license review,
+hosted provenance and downloaded-asset checks remain open.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-patched-temurin-remainder-r001/partition-selection-reconciliation/ci-c-rename-clean.json[Exact clean C Rename reconciliation].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-patched-temurin-remainder-r001/partition-selection-reconciliation/ci-c-rename-installed.json[Exact installed C Rename reconciliation].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/language-smokes/java.json[Java LTS diagnostics].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/language-smokes/kotlin.json[Kotlin descriptor and managed transaction replay].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/language-smokes/typescript.json[TypeScript and JavaScript replay].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/c-recovery[C crash recovery].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/golden/result.json[Packaged golden cases].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/spdx/result.json[Exact SPDX verification].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/spdx/license-input-reconciliation.json[License review inputs].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/artifact-binding/result.json[Release binder artifact predicates].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-patched-temurin-remainder-r001/prepared.json[Local CI remainder input receipt].
+
+The support reconciler verifies all eight qualification jobs against the
+active Temurin `21.0.13.1+2` pin and reports that result separately from the
+historical v0.7.0 pin count. The native Maven Move Class finalizer checks
+the embedded release and Java version before recording that same build
+identity. The v0.7.0 release workflow pin and historical receipts are
+preserved.
+
+The packaged architecture inspection agrees across CLI, daemon and MCP
+for a Maven cycle, an acyclic reactor, a stale snapshot, a partial Gradle
+model and an unknown provider. Dogfooding evaluated an isolated copy of
+RefactorKit with Gradle. The 13-module compile graph has 47 edges, no cycles
+and no module dependencies from core. Its edge map matches the previous
+candidate, including the 11 relationships checked against the unchanged C4
+model. Inspection preserved the source and produced no transaction.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/architecture-replay/reconciliation.json[Exact archive architecture replay].
+
+The packaged C compilation model passed eight library cases, including
+missing, incomplete, conflicting and malformed compilation databases.
+Four independent Clang controls tested both translation units with their
+own and the other unit's flags. The two correct combinations passed and
+the mismatched combinations refused. Source and database bytes were
+preserved in all cases. The four packaged navigation Stories passed
+24 cases through CLI, daemon, MCP and LSP. Their controls distinguish
+unknown bindings from unavailable analysis and verify clean LSP shutdown.
+The direct C04–C15 matrix passed all 295 cases in 15 operation groups.
+Ten independent Clang AST controls checked declaration identity and
+reference counts for local binding fixtures. The packaged library rename
+Story passed six cases using the archive JVM and installed library classes.
+Thirteen packaged process lifecycle Stories passed all 28 cases with
+the archive JVM. They cover cancellation and restart, descendant
+cleanup, malformed or oversized streams and native-input authority.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/exact-c-native/c03/packaged-model-verification.json[Exact C compilation-model evidence].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/exact-c-native/wire-stories/story-qualification.json[Exact native navigation evidence].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/exact-c-native/direct-matrix/result.json[Native matrix results].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/exact-c-native/packaged-library-story/story-qualification.json[Packaged library rename evidence].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/exact-c-native/packaged-process-stories/story-qualification.json[Packaged process lifecycle evidence].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/exact-c-native/prepared.json[Native matrix inputs].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-temurin-cspu-r001/exact-c-native/story-matrix-prepared.json[Packaged Story inputs].
+
+[[c-retained-discovery-provenance]]
+=== Source follow-up for Clang discovery
+
+Discovery uses the executable evidence from its retained native runtime
+capture after the existing runtime checks. It no longer opens each
+configured tool separately just to compute the reported SHA-256. The
+discovery policy still checks the executable size, and tool probes and
+final admission still revalidate native inputs. The six native Story
+cases and the ten existing discovery regression tests passed. The Story
+covers executable changes, shared-library changes and refused inventory.
+A separate daemon recovery replay on a runtime with
+only the new C JAR preserved a C11 conflict and restored exact inputs
+after recovery.
+
+JFR recorded 383,024,648 fewer logical bytes per discovery from the three
+configured executables on this host. Warm medians were 4.35 s for the
+reference batch and 3.51 s and 3.96 s for the two changed batches. Each
+batch contains three samples with identical provenance. The measurement
+uses the full patched Temurin JVM and the packaged classpath with only the
+new C adapter JAR replaced. The release trial on `dcc06ac5` retains its
+original C adapter.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-c-discovery-retained-provenance-r001/result.json[Native Story and measurement].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-c-discovery-retained-provenance-r001/discovery-regression.json[Existing discovery regression suite].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-c-discovery-retained-provenance-r001/transport-overlay/recovery.json[Daemon recovery with the source-built C adapter].
+
+A combined replay used the source-built C and daemon JARs with the other
+224 archive members and modes verified against `dcc06ac5`. Discovery
+returned the same four NDJSON responses byte for byte. Six warm pairs
+per mode returned identical C cursor bindings. The replay verified peer
+progress during cancellation, mutation after the read drain, native child
+cleanup, compilation of both modified-fixture translation units, and
+byte-exact rollback. The C11 recovery replay preserved a conflicting
+external edit and restored the original workspace and snapshot after
+retry. This evidence covers the isolated runtime with the two source-built
+JARs.
+link:../../.refactorkit/runs/strategic-realignment/integration/daemon-capability-catalogue-extraction-r001/combined-c-daemon-replay/result.json[Combined daemon and C adapter replay].
+
+[[linux-saved-c-shared-query-rehearsal]]
+=== Private Linux rehearsal for saved C queries
+
+Two independent offline builds from 2,358 frozen worktree files produced
+the same x86-64 ZIP
+`c1d103a019a9ba6061ed21e16e8cd73836cbc855bff6248245f787535b59dad9`.
+All 226 members and modes were checked. Compared with `dcc06ac5`, the
+four changed members are the C, daemon, MCP and LSP JARs. The embedded
+Temurin `21.0.13.1+2` runtime and launcher files match the reference ZIP.
+
+Two framed LSP Stories passed twelve cases and 48 steps with the packaged
+launcher. The proof correlates JVM records by PID to twelve launches and
+clean exits. Seven library and protocol discovery projections match
+`dcc06ac5`. All four launchers and a read-only Maven graph inspection
+passed in the isolated Ubuntu 24.04 root filesystem. The SPDX producer and
+verifier agree on 226 runtime files and 50 components.
+
+On the exact ZIP, both C crash-recovery cases restored the original
+snapshot and files. The C11 conflict preserved the foreign edit before
+retry. In a separate two-translation-unit cursor replay, six warm pairs per
+mode returned the same bindings. Median makespan was 5.40 s serial and
+2.97 s with explicit parallel admission on this host. The controlled
+pause verified peer progress during cancellation, compiler cleanup, Apply
+after the read drain, compilation and byte-exact rollback.
+
+All 42 packaged golden cases passed, including 16 that compile with Clang
+and verify exact rollback. The language smoke tests cover Java diagnostics
+and Maven authority at releases 8, 11, 17, 21 and 25, Kotlin K2 declaration
+reads and managed JVM refactorings, and TypeScript restart, diagnostics,
+managed rename and rollback.
+
+The production binder replayed 50 Gradle component identities and checked
+the exact payload, C recovery and pinned SPDX producer evidence. It
+refused an archive mismatch in both recovery and producer evidence, a
+stale recovery receipt, and an altered component digest. Formal revision
+binding refused the dirty integration checkout.
+
+The private ZIP qualifies the shared C query boundary and its verified
+local runtime behavior. The aggregate Linux CI continues on `dcc06ac5`.
+Source revision binding, distribution license review, hosted attestations
+and downloaded-asset verification remain open.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-lsp-query-session-r001/golden/result.json[Exact packaged golden cases].
+link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-lsp-query-session-r001/language-smokes/qualification.json[Exact packaged language smoke tests].
+link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-lsp-query-session-r001/artifact-binding/result.json[Artifact predicates and refusal controls].
+link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-lsp-query-session-r001/qualification.json[Private ZIP qualification and exact evidence].
+link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-lsp-query-session-r001/reproducibility.json[Independent offline builds].
+
+[[linux-25ab-exact-package-matrix]]
+== Historical Linux qualification of the `25ab44a4` package
+
+The `25ab44a4` archive embeds Eclipse Temurin `21.0.11+10`. Its
+qualification is historical. The Linux x86-64 release candidate must be
+rebuilt with the Temurin `21.0.13.1+2` security update for
+CVE-2026-114938. Release and CI select that exact build for the v0.8
+runtime and `25.0.5.1+2` for the Java 25 qualification input. The six
+existing workflow-selection examples verify the v0.8 pin and retain the
+v0.7 version selection and the general release path. That replay verifies
+workflow selection. Archive, embedded runtime, launcher, transaction and
+release evidence for the successor require their own qualification.
+https://adoptium.net/news/2026/11/temurin-november-2026-cspu-java4shell[Adoptium security advisory].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-release-build-jdk-pin-r001/replay/green.json[Workflow-selection replay].
+
+The historical Linux x86-64 candidate
+`25ab44a4a213cd6d174ac76f52b3f1172edcb10167cf5ad43062537ce9ed2d08`
+passed 295 direct C04–C15 cases across 15 fixture groups, 28 C02 process
+cases, eight C03 compilation-model cases, 24 C04/C16 navigation cases,
+and six managed library rename cases. The evidence records the selected
+fixtures and launcher for each group. All 42 packaged goldens passed,
+including 16 with C compilation and exact rollback.
+link:../../.refactorkit/runs/strategic-realignment/integration/ndjson-stdio-input-frame-bounds-r001/native-c02-c16-acceptance.json[Native acceptance inventory].
+
+The embedded JVM's C registry declares 14 managed operations and four
+compiler reads. Each managed operation has a successful preview, Apply
+and rollback case and a refusal without a journal on the packaged CLI,
+daemon, MCP and LSP. The forwarding-header relocation replays additionally
+exercise mapping an API symbol and preserving the old include path. The
+exact post-images build, link and execute with Clang. CLI and LSP refuse
+an absent forwarding header. The retained LSP plan also refuses after
+the database or forwarded header changes.
+link:../../.refactorkit/runs/strategic-realignment/integration/ndjson-stdio-input-frame-bounds-r001/c-capability-evidence-ledger/result.json[Registry and transport evidence].
+
+The candidate ran all four launchers in Ubuntu 24.04. A separate daemon
+replay on the same root filesystem used Clang 22.1.8 on two translation
+units with distinct C11 and C17 contexts. Preview was read-only and Apply
+changed only the selected C11 file. Both units passed Clang syntax checking
+before Apply, after Apply, and after rollback. An external edit was preserved and
+audited. Retry restored every input byte. Compilation database drift
+refused a subsequent Apply before a second journal was created.
+link:../../.refactorkit/runs/strategic-realignment/integration/ndjson-stdio-input-frame-bounds-r001/ubuntu-24.04-c-managed/run-cnuC2T/result.json[Ubuntu managed rename replay].
+
+The pinned offline rebuild reproduced all 226 runtime files, their modes,
+and the ZIP digest. SPDX reconciliation matched 50 Gradle-resolved runtime
+components. Packaged Java LTS, Kotlin and TypeScript controls passed within
+their documented scopes. The independent IDE replay used the exact
+candidate daemon on a separate C11/C17 fixture and verified managed
+preview, Apply and rollback at the provider boundary. The independent
+consumer review checked the exact runtime's C discovery and replayed the
+Java Maven and Gradle ordered cleanup workflows on X11 and KWin Wayland.
+link:../../.refactorkit/runs/strategic-realignment/integration/ndjson-stdio-input-frame-bounds-r001/independent-ide-contract-review.json[Independent consumer review].
+
+The IDE's Linux Maven debugger replays used the same daemon archive
+on X11 and KWin Wayland. Both reported two scenarios and 22 steps
+passing. Each trace records four available `project.context.v7`
+responses from `maven-effective-v1` for the `app` module's `test` source
+set. The IDE used that context for its failed-test debug and rerun flows
+and owned Maven and JDI execution. Verification matched the 226
+extracted provider files and modes to the ZIP, the local AppImage to
+the run manifests, and both cleanup reports to clean exit.
+link:../../.refactorkit/runs/strategic-realignment/integration/ndjson-stdio-input-frame-bounds-r001/ide-maven-execution-context-25ab.json[IDE Maven context replay].
+
+The Java cursor AppImage replay used the same daemon archive on X11
+and KWin Wayland. The full cursor workflow passed 39 steps per display
+and the closed-overlay workflow passed seven per display. The traces
+correlated all 69 query requests with their replies. The 67 ready
+replies retained the requested snapshot, context and source authority.
+Each full cursor run recorded one cancellation. The call hierarchy
+fixture returned partial results. The closed-overlay replay confirmed
+that the IDE withdrew an outdated implementation result after the saved
+inputs changed.
+link:../../.refactorkit/runs/strategic-realignment/integration/ndjson-stdio-input-frame-bounds-r001/ide-java-cursor-context-25ab.json[IDE cursor and overlay replay].
+
+The local C17 LTS fixture profile accepted verified Temurin SDKs 8,
+11 and 17 alongside Temurin 21 and the configured GraalVM 25 SDK.
+The existing bootstrap Story passed both LTS cases and eight steps
+on the frozen source. Substituting JDK 8 for JDK 11 produced
+`SDK11_VERSION_MISMATCH` and preserved both the profile receipt and
+the environment selectors. The first runner invocation also launched
+the Cucumber engine outside its suite and hit duplicate glue. The
+suite-only invocation passed with the same fixture inputs.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-native-lts-sdk-profile-r001/run-YExTcv/result.json[LTS fixture Story and refusal].
+
+For each of SDKs 8, 11 and 17, the packaged daemon's Maven
+`project.context.v7` response bound `app/main` to the selected SDK's
+native `ct.sym` digest. The context hash survived an exact repeat
+request. Native `javac` and `java` compiled and ran the fixture on the
+selected SDK, while a later-platform API was rejected. The project
+and SDK evidence were preserved. These are local Linux controls for
+the declared LTS range.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-native-lts-sdk-profile-r001/qualification.json[Native LTS SDK and packaged Maven authority].
+
+A direct replay of the exact daemon ZIP qualified saved Kotlin Extract
+Method and parameter reordering on Maven 3.9.16 and evaluated Gradle
+8.10.2 with Kotlin 2.0.21 and JDK 21. All four previews were read-only.
+Apply refused after the original lease was retired and created no journal.
+The retained plan applied after a new lease was acquired for the same
+snapshot and Java project context. Each post-image matched the earlier
+IDE fixture byte for byte. Rollback restored the original source bytes
+and compiler snapshot. Twelve offline builds and application runs checked
+isolated copies before Apply, after Apply, and after rollback. The IDE GUI
+replays cited below use their own pinned archive.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-kotlin-managed-build-parity-r001/run-jNOon2/result.json[Packaged Kotlin managed replay].
+
+Both C Rename CI partitions passed 140 scenarios and 560 steps each on
+the original frozen candidate source. Both C Search partitions passed
+170 scenarios and 686 steps each on the corrected frozen fixture.
+The clean profiles verified one installation tripwire each. The installed
+profiles verified their 53-file installation images. The original C
+Search failures remain recorded. Their cursor fixture expected the
+in-flight change refusal after the watcher had already published a new
+snapshot. The corrected fixture refreshes explicitly, checks the stale
+capture refusal and repeats with the current capture. The in-flight
+change refusal has a separate replay on the same daemon archive.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-c-saved-position-watch-phase-r001/qualified-c-cli-partitions.json[Four local C CLI partitions].
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-25ab-c-search-corrected-r001/result.json[Corrected C Search reports].
+
+The release binder requires every C scenario and Examples row. Expanding
+the 107 C features with Cucumber's Gherkin and tag-expression engines
+identified 1,439 required cases. The default CLI filter omitted the two
+examples that refuse an archive with a missing or nonexecutable LSP
+launcher. The corrected default admits all required cases across CLI and
+LSP. The two examples passed eight steps when filtered through the
+corrected default. The completed LSP task in the earlier corrected lane
+matched all 214 C cases and 856 steps. Both C Rename partitions and both C
+Search partitions retained their exact scenario sets. An offline build
+from the selector-corrected source reproduced `25ab44a4` with all 226
+files and modes. The running aggregates retain the source selections
+recorded at their start. The hosted release gate remains open.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-c-release-story-selection-audit-r001/selection-after.json[Release Story selection audit].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-c-release-story-selection-audit-r001/compatible-lsp-c-report.json[Completed LSP C report].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-c-release-story-selection-audit-r001/selected-replay/result.json[Executable-LSP Story and exact ZIP rebuild].
+
+The Java CLI catalogue scenarios ran with Gradle reports inside the
+existing harness-output exclusion. The earlier aggregate wrote the reports
+into the repository manifest being compared by the scenarios. With the
+reports isolated, v2 passed, and v1 identified the additive
+`dependency-cycles` help line as the sole difference. The v1 scenario now
+requires that line exactly once while retaining the pinned Java catalogue
+and workspace and installation tripwires. The focused replay passed. Four
+separate SDK bootstrap examples in the earlier `dd47a83d` aggregate were
+skipped because its native SDK inputs were absent.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-cli-catalogue-build-output-isolation-r001/run-ETePj3/v1-green-result.json[Java CLI catalogue verification].
+
+The release source inventory excludes the root `.refactorkit/tmp/`
+directory. Native Git had included 25,864 generated entries there. The
+inventory now matches all 2,355 authored candidate paths and preserves
+nested authored fixtures and `.refactorkit/settings.json`. Six sampled
+temporary files retained their bytes. The existing inventory Story
+reproduced the admission and passed all four steps after the correction.
+An offline clean build from this frozen source reproduced the exact
+`25ab44a4` ZIP, including 226 files and their modes. The release workflow's
+pinned Syft 1.42.3, SPDX 2.3 schema and inventory checks passed on the exact
+archive with that build's 50 Gradle-resolved runtime components. The
+SBOM records 58 packages. The artifact-local license inventory records
+47 SPDX `NOASSERTION` declarations. For 34 of the 37 third-party JARs
+it locates a bundled notice, Eclipse `about.html`, bundle header or
+explicit POM declaration. For the other three JARs, the published
+versioned POMs declare MIT and the published Gradle runtime variants
+match the exact Tree-sitter JAR sizes and SHA-256 digests in the ZIP.
+This evidence covers the publisher declarations. License review and
+hosted attestations remain open. The integrated CI remainder uses
+this frozen source and verified LTS inputs, with the C CLI partition
+reports tracked separately. The production binder refused `SOURCE_CHANGED`
+on the current uncommitted integration checkout and wrote no start receipt.
+Formal source-revision binding remains open.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-source-inventory-SDK-cache-exclusion-r001/run-MPHhwx/green.json[Native Git Story verification].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-source-inventory-SDK-cache-exclusion-r001/result.json[Exact clean rebuild].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-spdx-exact-25ab-r001/result.json[Exact candidate SPDX qualification].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-spdx-exact-25ab-r001/artifact-local-license-review-inputs.json[Artifact-local license review inputs].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-spdx-exact-25ab-r001/publisher-declarations/result.json[Versioned Tree-sitter publisher declarations].
+
+The packaged CLI produced native JavaScript and TypeScript outlines in
+fresh Java homes on Linux x86-64. The JNI logs and the extracted `.so`
+digests identify the exact libraries in the archive JARs. The fixtures
+exercised generator functions and class methods. Removing the TypeScript
+grammar solely from an isolated runtime copy exercised the lexical
+outline fallback, which returned the interface and class. Both native
+runs and the control preserved source bytes and created no workspace
+journal. TypeScript compiler navigation and other hosts have separate
+qualification scopes.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-spdx-exact-25ab-r001/tree-sitter-native-outline/repair-r002/result.json[Packaged native CLI outlines].
+
+The original frozen aggregate completed with four test failures. Two
+LSP fixtures sent a second `initialize`. Two catalogue fixtures included
+active Gradle output in their source inventory. The main CLI Story suite
+passed 1,304 of 1,308 cases and skipped the four native SDK bootstrap
+examples because the requested inputs were absent. The pending-plan
+lifecycle correction passed separately with the packaged code. The
+Maven lexical-review fixture now submits the expired review identity in a
+fresh LSP session. Its targeted replay passed five Background steps, 33
+scenario steps and both hooks. The replay retained the checks on read-only
+previews, managed-write refusal, exact workspace preservation and a new
+compiler-backed preview. The corrected fixture rebuilt the same ZIP byte
+for byte. The other aggregate runs retain the source inputs captured at
+launch.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-maven-lexical-review-lsp-lifecycle-r001/aggregate-terminal-diagnosis.json[Original aggregate terminal diagnosis].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-maven-lexical-review-lsp-lifecycle-r001/replay/result.json[Maven LSP fixture replay and exact ZIP rebuild].
+
+The local artifact preflight exercised the production binder's artifact
+checks after the selector correction. It replayed all 50 Gradle runtime
+component identities through the source-owned wrapper and checked the
+exact 226-file archive against fresh SPDX and pinned Syft evidence. The
+packaged C17 interruption and C11 conflict retry produced fresh recovery
+receipts for the same archive. The binder refused a recovery receipt for
+another archive digest and a component manifest with a changed digest.
+Source revision binding, aggregate completion and the hosted provenance
+and download gates remain open.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-c-release-story-selection-audit-r001/selected-replay/artifact-binding-preflight/result.json[Exact artifact binding preflight].
+
+The earlier archive verifier accepted a local negative control with the
+LSP launcher removed. The 0.8 Linux x86-64 verifier and release binder now
+require an executable LSP launcher alongside CLI, daemon and MCP. Local
+CI infers the 0.8 layout from the packaged core when it has no explicit
+version. The corrected verifier accepted the exact candidate and refused
+the copies with a missing or nonexecutable launcher before the smoke ran.
+The existing CLI and MCP smoke remains separate from the native LSP replay.
+link:../../.refactorkit/runs/strategic-realignment/integration/ndjson-stdio-input-frame-bounds-r001/runtime-archive-policy/gap-jvyRla/lsp-layout-gap.json[Archive verifier finding].
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-lsp-launcher-layout-r001/native-9eBbN7/result.json[Archive guard verification].
+link:../../.refactorkit/runs/strategic-realignment/integration/ndjson-stdio-input-frame-bounds-r001/candidate-release-progress.json[Candidate qualification record].
+
+[[linux-dd47-exact-package-matrix]]
+== Linux qualification of the `dd47a83d` package
+
+The exact Linux x86-64 ZIP `dd47a83d` passed all 295 direct C04-C15
+cases across 15 fixture groups on the packaged CLI, daemon, MCP and LSP.
+The replay pins the historical fixture inputs. The current rename feature
+adds saved static rename cases, which have a separate managed wire replay.
+Ten independent Clang AST controls confirmed the expected declaration and
+use bindings. The 24 saved navigation cases, 28 C02 process cases, eight
+C03 library compilation-model cases and four native flag controls also
+passed. Six C11/C17 library rename cases used the embedded JVM and the
+archived `CRefactoringFacade`, registry and patch engine. They covered
+read-only preview, byte-exact rollback, and refusals for missing approval,
+changed inputs and altered lease evidence.
+
+All 42 packaged golden cases passed, including 16 C cases with compilation
+and rollback. The two-translation-unit saved cursor rename replay proved
+that Apply changes only the selected C11 file. Both units compiled.
+Rollback preserved an external edit on conflict and restored exact inputs
+on retry. The archive passed SPDX inventory and Ubuntu 24.04 launcher
+checks, Java source/API levels 8, 11, 17, 21 and 25, and the bounded Kotlin
+and TypeScript smokes.
+
+The packaged daemon inspected a separate copy of the exact source after
+explicit offline Gradle evaluation. An independent topological traversal
+confirmed no cycles among the 47 recorded MAIN edges across 13 modules.
+Core recorded no workspace module dependencies. The C adapter recorded
+only core. MCP refused the partial declarative model. Inspection left the
+source intact and produced no transaction journal.
+
+The IDE replayed parallel C17 Find References on AppImage `11e9f0fd`
+with this provider ZIP. X11 `run-Jdvgnh` and KWin Wayland `run-d5OsAy`
+passed 11 steps each with clean process exit. The consumer requested the
+references and definition with distinct request IDs on one saved capture,
+refused navigation after compilation database drift and preserved source
+bytes. The reported desktop qualification covers the pinned local pair.
+Fine-grained cancellation through the GUI remains open.
+
+The same AppImage passed C Search, managed C rename, and TypeScript and
+JavaScript navigation with `dd47a83d` on both display backends. The
+serial C cursor profile also passed on both backends with `95420f35`.
+All ten IDE runs reported no surviving processes and required no forced
+kill. The IDE handoff binds each run to its provider archive.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-preview-discovery-additive-contract-r001/ide-appimage-regression.json[IDE replay reports].
+
+The IDE also replayed saved Kotlin Extract Method and parameter reordering
+with the same `dd47a83d` ZIP and AppImage `22ea1ba8`. Extract Method passed
+22 steps each on X11 `run-CXbLhA` and KWin Wayland `run-IWeVOJ`. Parameter
+reordering passed 22 steps each on X11 `run-D5EMcP` and KWin Wayland
+`run-hvct1Y`. Maven and Gradle built and executed the applied source
+copies with Kotlin 2.0.21 and JDK 21. Verification matched the 226
+provider files to the ZIP and matched each preview, Apply and rollback
+to the same source file and transaction. The eight scenarios preserved
+saved inputs and reported no processes left behind.
+See link:../../.refactorkit/runs/strategic-realignment/integration/ide-kotlin-saved-review-dd47-r001/qualification.json[Kotlin consumer evidence].
+
+A clean rebuild with the pinned Temurin JDK and Gradle distribution in a
+network-isolated namespace reproduced the ZIP byte for byte. All 226
+files and their modes matched. Packaged smoke passed. The first
+component capture refused an output path outside the copied source
+root. The retry wrote its manifest inside that root and matched all 50
+resolved component records without rebuilding or changing the ZIP.
+link:../../.refactorkit/runs/strategic-realignment/integration/dd47-exact-clean-package-reproduction-r001/reproduction-qualification.json[Clean rebuild and component capture].
+
+An earlier aggregate reported a failure in the CMake `c.preview`
+discovery Story. The focused replay on `dd47a83d` reproduced an assertion
+failure after a successful read-only preview. The descriptor retained all
+four expected fields and also included `cSavedStaticFunctionRenameV1`.
+The corrected assertion requires exactly one descriptor with the expected
+name, stability, project requirement and read-only flag. All four steps
+passed against the packaged daemon and in the source-built runner.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-preview-discovery-additive-contract-r001/qualification.json[Discovery regression evidence].
+
+The frozen `dd47a83d` aggregate also recorded an empty observation in
+the process environment capture Story. The fixture used creation of the
+marker as its readiness signal. The provider now publishes the complete
+observation with an atomic rename inside the fixture directory. Replay
+with the packaged core and replay from source both read `C:false` and
+verified that the manager retained no active child.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-process-environment-fixture-publication-r001/qualification.json[Environment fixture regression evidence].
+
+The aggregate `clean build goldenTest` continues on the separate frozen
+copy of all 2,354 package source files with the verified offline Gradle
+distribution. It retains the original fixture and discovery assertion.
+The local package matrix passes. A second frozen source includes both
+test corrections and keeps the same verified ZIP. Its two affected
+Stories each passed all four steps under the ordinary CI `remainder`
+selector using an isolated source-built `installDist`. The remainder
+build and the clean and installed C partitions continue on that corrected
+source. Final aggregate and hosted release checks remain open.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-dd47-corrected-ci-r001/corrected-discovery-and-launch.json[Corrected source CI selection].
+link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-cursor-parallel-r001/release-matrix-qualification.json[Exact package evidence].
+
+[[kotlin-style-story-routing]]
+== Kotlin style verification by runner
+
+The Kotlin style feature uses one JUnit Platform runner for the 19 local
+JVM cases. Seven saved-provider scenarios, comprising 26 examples, run through
+the existing CLI runner with Maven and evaluated Gradle fixtures. An explicit
+feature tag gives the CLI scenarios one owner. The JVM suite exercises the
+local layout rules while the CLI exercises retained plan authority and byte
+preservation across saved Apply and rollback. The TEST scenarios distinguish
+before-build class evidence from attested MAIN output. Their warm fixture
+copies are built offline with Maven 3.9.16 and Gradle 8.10.2 on JDK 21. The
+fixture manifest records the unchanged input digests and generated class
+digests. The 19 JVM cases and all 26 saved-provider CLI examples passed.
+The complete JVM module rerun from the corrected frozen source passed
+360 cases, with 57 skipped and zero failures.
+link:../../.refactorkit/runs/strategic-realignment/integration/kotlin-style-story-routing-r001/qualification.json[Runner and fixture evidence] and
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-jvm-regression-r001/result.json[JVM module result].
+
 == Published Deployment Evidence
 
 The immutable `v0.3.0` tag points to commit `ba114134be605b7b0076e7471f8111c081a8aaa3`. The https://github.com/mgiustiniani/refactorkit/releases/tag/v0.3.0[GitHub Release] is latest and non-prerelease and publishes the runtime ZIP with its `.sha256` asset. The downloaded archive matched SHA-256 `0cf054a7eb99a86734f663ca0966da2b47259b8a4658bca97f9044bc2d21ff10`, passed version, help, and sample-project scan checks with `JAVA_HOME` unset, and was deployed locally.

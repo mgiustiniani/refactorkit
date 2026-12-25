@@ -83,28 +83,29 @@ def safe_entries(archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
     return names
 
 
-def require_layout(entries: dict[str, zipfile.ZipInfo], platform: str) -> None:
+def require_layout(
+    entries: dict[str, zipfile.ZipInfo], platform: str, *, expected_version: str | None = None,
+) -> None:
     windows = platform.startswith("windows-")
-    required = {
-        "refactorkit/runtime/release",
-        "refactorkit/bin/refactorkit.bat" if windows else "refactorkit/bin/refactorkit",
-        "refactorkit/bin/refactorkit-daemon.bat" if windows else "refactorkit/bin/refactorkit-daemon",
-        "refactorkit/bin/refactorkit-mcp.bat" if windows else "refactorkit/bin/refactorkit-mcp",
-        "refactorkit/runtime/bin/java.exe" if windows else "refactorkit/runtime/bin/java",
-    }
+    launchers = {"refactorkit", "refactorkit-daemon", "refactorkit-mcp"}
+    # Local CI may verify an unnamed distribution without an expected version.
+    packaged_v080 = any(
+        name.startswith("refactorkit/lib/refactorkit-core-0.8.") and name.endswith(".jar")
+        for name in entries
+    )
+    if platform == "linux-x86_64" and ((expected_version or "").startswith("0.8.") or packaged_v080):
+        launchers.add("refactorkit-lsp")
+    suffix = ".bat" if windows else ""
+    executable = {f"refactorkit/bin/{name}{suffix}" for name in launchers}
+    executable.add("refactorkit/runtime/bin/java.exe" if windows else "refactorkit/runtime/bin/java")
+    required = executable | {"refactorkit/runtime/release"}
     missing = required - entries.keys()
     if missing:
         raise AssertionError(f"archive layout is missing: {sorted(missing)}")
     if not any(name.startswith("refactorkit/lib/") and name.endswith(".jar") for name in entries):
         raise AssertionError("archive contains no application JARs")
     if not windows:
-        executable = {
-            "refactorkit/bin/refactorkit",
-            "refactorkit/bin/refactorkit-daemon",
-            "refactorkit/bin/refactorkit-mcp",
-            "refactorkit/runtime/bin/java",
-        }
-        for name in executable:
+        for name in sorted(executable):
             mode = entries[name].external_attr >> 16
             if mode & 0o111 == 0:
                 raise AssertionError(f"required executable bit is absent: {name}")
@@ -490,7 +491,7 @@ def main() -> int:
     verify_checksum(args.archive, args.checksum)
     with zipfile.ZipFile(args.archive) as archive:
         entries = safe_entries(archive)
-        require_layout(entries, args.platform)
+        require_layout(entries, args.platform, expected_version=args.expected_version)
         verify_modules(archive)
         verify_architecture(archive, args.platform)
         with tempfile.TemporaryDirectory(prefix="refactorkit-archive-verify-") as temporary:

@@ -35,8 +35,8 @@ RefactorKit provides deterministic code-intelligence and refactoring capabilitie
 
 |JSON-RPC Daemon
 |Kotlin/JVM application
-|Long-running stdio JSON-RPC session for pre-project version/capability discovery, read-only project open/summary, symbols, diagnostics, explicit mutating patch recovery, refactor preview/apply, and rollback. Capability discovery describes method stability, project requirements, workspace-write behavior, and safety guarantees without opening a workspace. Read-only open inspects WAL state without creating `.refactorkit` or the writer lock. Java `moveClass` now dispatches through the operation outcome boundary: lexical preview returns the canonical envelope without `pendingPlans`; the bounded Java-owned audit cache holds envelopes only and is lifecycle-cleared. Shared exactly-one apply-identity parsing returns a known `operationId` as `PLAN_VALIDATION_FAILED (-32008)` with blocker/envelope in JSON-RPC error `data`, while unknown/evicted operation IDs and unknown plan IDs are `INVALID_PARAMS`.
-|`modules/refactorkit-daemon`, `DaemonSession`, `DaemonRequestScheduler`, `RefactoringApplyIdentity`, and `JavaMavenMoveClassLexicalFallbackReviewCucumberTest`; implemented-and-validated REQ-JAVA-MAVEN-MOVE-AUTH-004.
+|Long-running stdio JSON-RPC session for pre-project version/capability discovery, read-only project open/summary, symbols, diagnostics, explicit mutating patch recovery, refactor preview/apply, and rollback. Capability discovery describes method stability, project requirements, workspace-write behavior, and safety guarantees without opening a workspace. `DaemonMethodCatalogue` owns the ordered JSON-RPC method metadata. `DaemonCapabilities` projects that catalogue and the current adapter descriptors, including daemon cancellation limits and Java mutation authority. `DaemonSession` delegates discovery and continues to own workspace state. Read-only open inspects WAL state without creating `.refactorkit` or the writer lock. Java `moveClass` now dispatches through the operation outcome boundary: lexical preview returns the canonical envelope without `pendingPlans`; the bounded Java-owned audit cache holds envelopes only and is lifecycle-cleared. Shared exactly-one apply-identity parsing returns a known `operationId` as `PLAN_VALIDATION_FAILED (-32008)` with blocker/envelope in JSON-RPC error `data`, while unknown/evicted operation IDs and unknown plan IDs are `INVALID_PARAMS`.
+|`modules/refactorkit-daemon`, `DaemonSession`, `DaemonRequestScheduler`, `DaemonMethodCatalogue`, `DaemonCapabilities`, `RefactoringApplyIdentity`, and `JavaMavenMoveClassLexicalFallbackReviewCucumberTest`; implemented-and-validated REQ-JAVA-MAVEN-MOVE-AUTH-004. The discovery extraction preserves the 64 methods and complete NDJSON response on a runtime with only the source-built daemon JAR replaced. The source-built Java entrypoint discovery Story and two daemon contract regressions passed. link:../../.refactorkit/runs/strategic-realignment/integration/daemon-capability-catalogue-extraction-r001/result.json[Discovery compatibility evidence].
 |implementation-informed for the bounded in-process daemon-session contract; packaged stdio/runtime/native qualification remains open
 
 |LSP Server
@@ -93,6 +93,18 @@ RefactorKit provides deterministic code-intelligence and refactoring capabilitie
 |`modules/refactorkit-jvm`, `ManagedApplyDiagnosticsGateSelector`, `docs/requirements/java-kotlin-shared-jvm-rename.md`; delegated EARLY and LATE SURFACE-005 C4 assessment; implementation-informed direct `LspSession.applyPlan` adoption.
 |existing bidirectional mutation rows, selector adoption and normalized shared identity/index foundation are separately qualified; no general cross-language mutation authority is implied
 
+|C Language Adapter
+|Kotlin/JVM library with configured native tools
+|Captures saved C sources and compilation database inputs. Resolves declaration families and supplies registered refactoring plans and operation-specific diagnostics. The CLI uses the daemon session in process. Daemon, LSP, MCP, and library callers use the shared adapter. Managed Apply and rollback use the core transaction engine.
+|`modules/refactorkit-c`, link:../c-language.md[C capability boundaries], link:07-deployment-view.adoc#linux-dd47-exact-package-matrix[Linux package evidence].
+|qualified for the recorded Clang 22.1.8 C11/C17 fixtures
+
+|TypeScript and JavaScript Semantic Adapter
+|Kotlin/JVM library with configured Node.js tooling
+|Binds the declarative project model and external compiler or language-server evidence to the requested source state. Produces navigation, diagnostics, and supported refactoring proposals. Structural evidence comes from the structural adapter where applicable. Managed writes use the core transaction engine.
+|`modules/refactorkit-typescript`, link:../typescript-semantic-adapter.md[semantic adapter], link:../releases/v0.6.2-acceptance.md[bounded runtime acceptance].
+|qualified by operation and provider profile
+
 |External Java Class Importer
 |Kotlin/JVM library
 |Preview-only external Java class import with provenance/license warnings, package rewriting, public type splitting, conflict detection, and PatchPlan output.
@@ -101,9 +113,9 @@ RefactorKit provides deterministic code-intelligence and refactoring capabilitie
 
 |Multi-language Structural Foundation
 |Kotlin/JVM library
-|Regex-backed outline/search/local rename, generic scanner, comment/literal filtering, TreeSitterAdapter facade, native binding extension point, and ExternalLspAdapter stub.
-|`modules/refactorkit-tree-sitter`, `docs/multi-language.md`.
-|implementation-informed / planned for full semantic LSP-backed support
+|Native Tree-sitter grammar bindings and structural fallback supply outline, search, and local rename. The same module contains `ExternalLspAdapter`, which runs bounded sessions with configured language servers, uses source overlays, and normalizes proposals. The TypeScript and JavaScript adapter owns its provider-specific declaration and mutation evidence.
+|`modules/refactorkit-tree-sitter`, `docs/multi-language.md`, link:07-deployment-view.adoc#linux-928b-final-source-rehearsal[packaged saved-symbol evidence].
+|qualified by grammar, operation, and external provider profile
 
 |Test Harness
 |Kotlin/JVM library
@@ -156,8 +168,9 @@ The current C1/C2 model already contains every participant needed for these resp
 
 == Key Dependencies
 
-* CLI depends on core, Java and Kotlin adapters, daemon, web importer, tree-sitter foundation, and testkit.
-* Daemon and MCP depend on core, Java, Kotlin, and shared JVM composition. LSP depends directly on `refactorkit-jvm` for the bounded SURFACE-005 path and on `refactorkit-c` for its managed C preview/transaction route.
+* The CLI calls `DaemonSession` in process for its C saved queries and managed previews. It has a direct dependency on the TypeScript adapter.
+* Daemon, LSP and MCP have direct dependencies on the C and TypeScript adapters. For LSP, the TypeScript dependency supplies capability descriptors. The C adapter also supplies compiler navigation and its explicit managed preview commands.
+* The C adapter depends only on core among workspace modules. The TypeScript adapter depends on core and the structural foundation. The evaluated MAIN compile graph confirms these relationships in the link:07-deployment-view.adoc#linux-dd47-exact-package-matrix[packaged dogfood replay].
 * Shared JVM composition depends on core and both Java/Kotlin adapters. The implemented managed-apply gate selector uses this dependency closure; direct LSP adoption adds no TypeScript, protocol, filesystem, lifecycle, or persistence dependency to `refactorkit-jvm`.
 * The implemented Workspace Snapshot Composition service and `WorkspaceRefreshCoordinator` belong to core but accept only language-neutral per-invocation collaborators. Daemon/MCP retain concrete scan composition; daemon/LSP/MCP retain refresh storage, index, semantic-session, pending-plan, diagnostics and protocol policy. Core gains no concrete adapter or surface dependency, `refactorkit-jvm` does not become an all-language inventory orchestrator, and no new module is added.
 * Implemented daemon/MCP Java-preview adoption uses their existing dependency on the Java adapter. The sealed command hierarchy, fieldless dispatcher, and internal per-call invoker seam remain in `refactorkit-java`; core retains only `RefactoringRequest`, `LanguageAdapter`, `ProjectSnapshot`, and `PatchPlan` contracts and does not import Java command types.
@@ -170,14 +183,72 @@ Status: implementation-informed from Gradle module build files and C4 model.
 
 == Level 3: Components
 
-C3 component diagrams were not generated in this baseline. Source code already exposes candidate components, for example:
+[[c-adapter-components]]
+=== C adapter components
+
+The `CAdapterComponents` view in link:../c4/workspace.dsl[the Structurizr model]
+shows the saved C query and managed preview boundaries.
+
+[cols="2,3,4",options="header"]
+|===
+|Component |Implementation |Responsibility
+
+|C workspace and compilation capture
+|`CProjectScanner`, `CCompilationSnapshotCapture`
+|Bind saved sources, headers, and per-translation-unit configuration. The captured inputs supply authority for compiler reads and managed previews.
+
+|Clang toolchain authority
+|`ClangToolchainDiscoverer`, `CReadToolchainSession`
+|Verify explicitly configured binaries and native resources. A session can reuse verified discovery while the inputs are current. Compiler results remain request-scoped.
+
+|Compiler navigation
+|`CLanguageRegistration`, `CCompilerReadQueries`, `CSavedCompilerQuerySession`, `CSavedCompilerPositionQuery`
+|Bind registered read-only capabilities and resolve captured declaration families. Daemon and MCP delegate saved symbol search, definition and references to a shared query session in the C adapter. Each caller session owns its retained toolchain discovery. The daemon uses the same service for saved cursor queries and owns admission to the parallel read lane and the read drain before managed commands. LSP uses the service for C workspace symbols, document symbols, definition and references. LSP supplies the open-document captures and converts compiler locations into standard LSP responses.
+
+|Managed C refactoring plans
+|`CRefactoringFacade`, `CManagedRefactoringOperation`
+|Select the registered planner and retain the operation's diagnostics gate. Surface or library callers supply approval, and `PatchEngine` owns filesystem writes and the journal.
+
+|Clang evaluation
+|`CFunctionFactsService`, `ClangdSemanticClient`, `CCompilerDiagnostics`, `CFormatter`
+|Acquire evidence through owned native processes. The core process manager owns their lifecycle, and a query carries its cancellation token.
+|===
+
+The source-built shared C query session passed six daemon/MCP navigation
+cases and four retained-discovery cases, including drift and missing
+bindings. A runtime copy with the source-built C, daemon and MCP JARs
+passed six launcher cases across CLI, daemon and MCP. Daemon capability
+responses and MCP tool discovery matched the reference runtime byte for
+byte. The remaining 223 archive members and their modes were verified.
+Six warm cursor pairs per mode returned the same bindings. An interactive
+peer completed while a controlled compiler was paused. Cancellation reaped
+that compiler, Apply ran after the read drain, both fixture translation
+units compiled, and rollback restored the exact bytes.
+link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-compiler-query-session-r001/result.json[Shared query session qualification].
+link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-compiler-query-session-r001/mcp-wire-parity.json[MCP discovery parity].
+
+The private Linux rebuild passed twelve framed LSP cases covering
+declaration families, missing bindings, unsupported drafts and typed
+refusals. All twelve real LSP processes used the embedded JVM and exited
+cleanly. The same ZIP retained the public discovery projections across
+the library and four launchers.
+link:07-deployment-view.adoc#linux-saved-c-shared-query-rehearsal[Private Linux runtime evidence].
+
+The model was validated with Structurizr and exported as Mermaid and JSON.
+The verified relationships match the evaluated MAIN dependency graph for
+the C and TypeScript adapters and their transport callers.
+link:../../.refactorkit/runs/strategic-realignment/integration/c4-compiler-adapter-reconciliation-r001/qualification.json[Model validation and exports].
+
+=== Remaining component views
+
+Source code already exposes candidates for further views:
 
 * `PatchEngine`, `TextEdits`, `TransactionLog` in core;
 * `JavaProjectScanner`, `JavaLanguageAdapter`, and individual Java planner classes;
 * `ExternalJavaClassImporter`, `JavaClassSplitter`, `LicenseDetector`;
 * `GenericOutline`, `GenericStructuralSearch`, `GenericLocalRenamePlanner`, `ExternalLspAdapter`.
 
-Status: actionable documentation gap; owner `arc42` with `c4model` when a deeper component view is needed.
+Status: actionable documentation gap for the remaining views. The C diagram documents implemented boundaries in the existing modules.
 
 The catalogue family is not another C3 component or structural participant. V1/v2 documents and their selector are transient CLI values/logic constructed, rendered, and discarded inside the existing CLI Application. They add no module, process, store, workspace lifecycle, mutation authority, or runtime relationship.
 

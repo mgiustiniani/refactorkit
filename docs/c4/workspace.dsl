@@ -5,7 +5,7 @@ workspace "RefactorKit" "Deterministic refactoring and code-intelligence engine 
         editorUser = person "Editor / IDE User" "Uses editor-native code intelligence and refactoring actions exposed through LSP."
         automation = person "Automation / CI User" "Runs scan, diagnostics, recipes, and smoke-test commands in scripts or CI jobs."
 
-        ide = softwareSystem "Editor / IDE" "External editor or IDE that speaks Language Server Protocol." {
+        ide = softwareSystem "Editor / IDE" "External editor or IDE that uses RefactorKit over LSP or its daemon protocol." {
             tags "External System"
         }
         localAgent = softwareSystem "Local LLM Agent / MCP Client" "External local AI agent or MCP client that asks RefactorKit for focused context and deterministic tool execution." {
@@ -23,7 +23,13 @@ workspace "RefactorKit" "Deterministic refactoring and code-intelligence engine 
         externalCodeSources = softwareSystem "External Code Sources" "Clipboard, local files, URLs, snippets, or LLM responses used by the external Java class importer." {
             tags "External System"
         }
-        externalLanguageServers = softwareSystem "External Language Servers" "Optional language servers such as TypeScript, Pyright, rust-analyzer, gopls, Roslyn, or Kotlin language server." {
+        externalLanguageServers = softwareSystem "Optional Language Servers" "Extension point for external providers such as Pyright, rust-analyzer, gopls, Roslyn, and Kotlin language servers." {
+            tags "External System"
+        }
+        clangToolchain = softwareSystem "Configured Clang Toolchain" "Explicit Clang, clangd, clang-format, and native resource inputs for the qualified C profiles." {
+            tags "External System"
+        }
+        typeScriptToolchain = softwareSystem "Configured TypeScript Toolchain" "Explicit Node.js, TypeScript compiler and language-server inputs for the qualified TypeScript and JavaScript profiles." {
             tags "External System"
         }
 
@@ -46,13 +52,24 @@ workspace "RefactorKit" "Deterministic refactoring and code-intelligence engine 
             kotlinAdapter = container "Kotlin Language Adapter" "Hash-bound Kotlin/JVM projection, external K2 diagnostics, durable declarations/usages, and bounded managed private-declaration rename proposals over immutable overlays." "Kotlin/JVM library (modules/refactorkit-kotlin)" {
                 tags "Runtime Building Block"
             }
+            cAdapter = container "C Language Adapter" "Captures saved C sources and compilation inputs, resolves compiler declaration families, and prepares operation-specific managed plans and diagnostics." "Kotlin/JVM library (modules/refactorkit-c)" {
+                tags "Runtime Building Block"
+                cInputs = component "C Workspace and Compilation Capture" "CProjectScanner and CCompilationSnapshotCapture bind source, header and per-translation-unit configuration to the saved workspace." "Kotlin/JVM"
+                cTools = component "Clang Toolchain Authority" "ClangToolchainDiscoverer verifies the explicitly configured provider. CReadToolchainSession can retain discovery evidence while the executables and native inputs remain current." "Kotlin/JVM"
+                cNavigation = component "Compiler Navigation" "CLanguageRegistration admits typed snapshot reads. CCompilerReadQueries obtains declaration families and CSavedCompilerPositionQuery binds the saved cursor request." "Kotlin/JVM"
+                cPlanning = component "Managed C Refactoring Plans" "CRefactoringFacade uses registered capabilities to select a planner and retain a diagnostic gate for the resulting plan." "Kotlin/JVM"
+                cNative = component "Clang Evaluation" "CFunctionFactsService, ClangdSemanticClient, CCompilerDiagnostics and CFormatter acquire compiler facts, navigation, diagnostics and formatting evidence." "Kotlin/JVM and native child processes"
+            }
+            typeScriptAdapter = container "TypeScript and JavaScript Semantic Adapter" "Binds compiler-backed project, navigation and diagnostics evidence and prepares normalized proposals for the supported managed operations." "Kotlin/JVM library (modules/refactorkit-typescript)" {
+                tags "Runtime Building Block"
+            }
             jvmComposition = container "Shared JVM Semantic Composition" "Composes exact K2/JDT and bounded annotation-processing-free ECJ/K2 evidence for bidirectional public type/member rename and bounded Kotlin package-move plans without coupling core to either adapter." "Kotlin/JVM library (modules/refactorkit-jvm)" {
                 tags "Runtime Building Block"
             }
             webImporter = container "External Java Class Importer" "Preview-only external source assimilation for Java classes: strips Markdown fences, detects license/provenance, validates package names, detects/splits public types, rewrites packages, organizes imports, refuses conflicts, and emits PatchPlans." "Kotlin/JVM library (modules/refactorkit-web-importer)" {
                 tags "Runtime Building Block"
             }
-            treeSitterFoundation = container "Multi-language Structural Foundation" "Regex-backed structural scanner, outline/search/local-rename planner, comment/literal filtering, TreeSitterAdapter facade, native binding extension point, and ExternalLspAdapter stub for future language-server-backed integration." "Kotlin/JVM library (modules/refactorkit-tree-sitter)" {
+            treeSitterFoundation = container "Multi-language Structural Foundation" "Native Tree-sitter grammar bindings and a structural fallback for outline, search and local rename. ExternalLspAdapter owns bounded language-server sessions, source overlays and normalized protocol proposals for configured providers." "Kotlin/JVM library (modules/refactorkit-tree-sitter)" {
                 tags "Runtime Building Block"
             }
             testkit = container "Test Harness" "Golden test loader/runner and agent simulation support for preview/apply/rollback and refusal scenarios across Java and importer workflows." "Kotlin/JVM library (modules/refactorkit-testkit)" {
@@ -68,12 +85,15 @@ workspace "RefactorKit" "Deterministic refactoring and code-intelligence engine 
         editorUser -> ide "Requests editor-native navigation, diagnostics, and refactorings" "Editor UI"
         automation -> cli "Runs deterministic scans, diagnostics, golden tests, recipes, and smoke tests" "Shell / CI job"
         ide -> lsp "Uses editor integration" "LSP over stdio"
+        ide -> daemon "Discovers capabilities, reads saved semantic results, and reviews managed transactions" "JSON-RPC over stdio"
         localAgent -> mcp "Uses deterministic tools, resources, and prompts" "MCP / JSON-RPC over stdio"
         hostJvmApp -> embeddedRuntime "Calls in-process APIs" "Kotlin/JVM API"
 
         cli -> core "Creates snapshots, renders previews, applies/rolls back PatchPlans, and writes transactions" "In-process calls"
+        cli -> daemon "Reuses the in-process session for C saved queries and managed previews" "Kotlin/JVM calls"
         cli -> javaAdapter "Runs Java scan, symbols, references, diagnostics, and Java refactoring commands" "In-process calls"
         cli -> kotlinAdapter "Configures explicit Kotlin toolchain and requests diagnostics, navigation, and bounded mutation previews" "In-process orchestration + external K2 worker"
+        cli -> typeScriptAdapter "Configures the explicit TypeScript provider for supported semantic commands" "In-process calls"
         cli -> jvmComposition "Requests mixed Java/Kotlin public rename previews with explicit public-API risk acceptance" "In-process calls"
         cli -> webImporter "Runs external Java class import preview workflows" "In-process calls"
         cli -> treeSitterFoundation "Runs outline, structural search, and local-rename commands" "In-process calls"
@@ -84,32 +104,67 @@ workspace "RefactorKit" "Deterministic refactoring and code-intelligence engine 
         daemon -> javaAdapter "Delegates Java scans, symbol queries, diagnostics, and refactoring previews" "In-process calls"
         daemon -> kotlinAdapter "Manages Kotlin read lease, snapshot and compiler worker" "In-process orchestration + external K2 worker"
         daemon -> jvmComposition "Composes K2/JDT evidence for mixed-language managed previews" "In-process calls"
+        daemon -> cAdapter "Binds saved C navigation and review requests to the configured native provider" "In-process calls"
+        daemon -> typeScriptAdapter "Owns the semantic session and requests saved or overlay reads and managed proposals" "In-process calls"
+        daemon -> treeSitterFoundation "Scans saved non-Java source and configuration inputs for project snapshots" "In-process calls"
+        daemon -> webImporter "Previews external Java imports with provenance and license warnings" "In-process calls"
 
         lsp -> core "Maps LSP workspace edits, commands, and diagnostics to patch-oriented models" "In-process calls"
         lsp -> javaAdapter "Delegates Java navigation, references, rename, code actions, symbols, semantic tokens, and diagnostics" "In-process calls"
         lsp -> kotlinAdapter "Reports Kotlin capability/refusal metadata without claiming LSP ownership" "In-process calls"
         lsp -> jvmComposition "Selects an operation-owned diagnostics gate for retained plans before apply" "In-process calls"
+        lsp -> cAdapter "Requests compiler navigation and C managed plans through the explicit C commands" "In-process calls"
+        lsp -> typeScriptAdapter "Uses TypeScript and JavaScript capability descriptors" "In-process calls"
+        lsp -> treeSitterFoundation "Projects syntax-level outlines for supported document views" "In-process calls"
 
         mcp -> core "Generates project resources, focused context, previews, applies, and rollbacks" "In-process calls"
         mcp -> javaAdapter "Delegates project scan, symbols, definitions, references, diagnostics, and Java refactorings" "In-process calls"
         mcp -> kotlinAdapter "Configures and queries compiler-backed Kotlin diagnostics and symbols" "In-process orchestration + external K2 worker"
         mcp -> jvmComposition "Composes K2/JDT evidence for mixed-language managed previews" "In-process calls"
         mcp -> webImporter "Delegates import_external_java_class preview workflows" "In-process calls"
+        mcp -> cAdapter "Requests saved symbol reads and managed C proposals" "In-process calls"
+        mcp -> typeScriptAdapter "Requests compiler-backed symbol reads and supported managed previews" "In-process calls"
+        mcp -> treeSitterFoundation "Scans saved non-Java inputs for project and context tools" "In-process calls"
 
         embeddedRuntime -> core "Uses language-independent patch, model, diagnostics, and transaction APIs" "In-process calls"
         embeddedRuntime -> javaAdapter "Uses Java intelligence and refactoring planners when Java support is enabled" "In-process calls"
         embeddedRuntime -> kotlinAdapter "Can inspect Kotlin capability/refusal metadata" "In-process calls"
+        embeddedRuntime -> cAdapter "Uses saved compiler reads and the C managed refactoring facade" "In-process calls"
         embeddedRuntime -> webImporter "Can preview external Java class imports" "In-process calls"
         embeddedRuntime -> treeSitterFoundation "Can use structural multi-language outline/search/local rename" "In-process calls"
 
         javaAdapter -> core "Builds SymbolIndex, diagnostics, and PatchPlan objects through core contracts" "Kotlin/JVM API"
         javaAdapter -> javaPlatformSignatures "Consumes exact release platform signatures as semantic evidence" "Hash-attested reads"
         kotlinAdapter -> core "Uses immutable overlays/process manager and returns compiler diagnostics, durable declarations/usages and normalized proposals" "Kotlin/JVM API"
+        cAdapter -> core "Uses snapshot, capability registry, process lifecycle, diagnostics and patch contracts" "Kotlin/JVM API"
+        cAdapter -> clangToolchain "Acquires evidence from explicitly configured native tools" "Owned native processes"
+        typeScriptAdapter -> core "Uses snapshot, diagnostic, normalized proposal and process contracts" "Kotlin/JVM API"
+        typeScriptAdapter -> treeSitterFoundation "Uses structural adapters where the supported operation calls for structural evidence" "Kotlin/JVM API"
+        typeScriptAdapter -> typeScriptToolchain "Uses bounded compiler and language-server processes" "Local protocol and process I/O"
+
+        daemon -> cNavigation "Submits saved snapshot queries, including the opt-in paired cursor reads" "Kotlin/JVM API"
+        daemon -> cPlanning "Retains the plan and diagnostic gate for managed Apply" "Kotlin/JVM API"
+        lsp -> cNavigation "Resolves compiler-bound definitions and references" "Kotlin/JVM API"
+        lsp -> cPlanning "Previews explicit managed C commands" "Kotlin/JVM API"
+        mcp -> cNavigation "Resolves saved declarations and references" "Kotlin/JVM API"
+        mcp -> cPlanning "Previews requested managed operations" "Kotlin/JVM API"
+        embeddedRuntime -> cPlanning "Uses the facade for preview and the core engine for authorized apply" "Kotlin/JVM API"
+        cNavigation -> cInputs "Binds facts to saved source and compilation context" "Kotlin/JVM calls"
+        cNavigation -> cTools "Uses the request toolchain and verifies its currency" "Kotlin/JVM calls"
+        cNavigation -> cNative "Acquires compiler declaration and reference evidence" "Kotlin/JVM calls"
+        cPlanning -> cInputs "Proves source, build and configuration authority for a proposed edit" "Kotlin/JVM calls"
+        cPlanning -> cNative "Uses compiler diagnostics and operation-specific evidence" "Kotlin/JVM calls"
+        cNavigation -> core "Binds read-only capabilities and immutable snapshot inputs" "Kotlin/JVM API"
+        cPlanning -> core "Admits the registered capability and delegates writes to PatchEngine after approval" "Kotlin/JVM API"
+        cNative -> core "Uses the external semantic process manager and cancellation token" "Kotlin/JVM API"
+        cNative -> clangToolchain "Runs the owned compiler, navigation or formatting process" "Native process I/O"
+        cTools -> clangToolchain "Verifies native executables and resource evidence" "Local reads and bounded probes"
         jvmComposition -> core "Produces normalized mixed-language PatchPlans and typed refusals" "Kotlin/JVM API"
         jvmComposition -> kotlinAdapter "Consumes exact K2 declaration, internal/external usage, diagnostics and hash-bound ephemeral class-file evidence" "Kotlin/JVM API"
         jvmComposition -> javaAdapter "Consumes exact JDT binding uses and diagnostics" "Kotlin/JVM API"
         webImporter -> core "Creates preview PatchPlans and file creation edits" "Kotlin/JVM API"
         webImporter -> javaAdapter "Reuses Java package/import parsing and source-root knowledge" "Kotlin/JVM API"
+        testkit -> cAdapter "Executes C golden previews, compiler checks and exact rollback cases" "In-process calls"
         treeSitterFoundation -> core "Produces ProjectSnapshot, outline symbols, and local-rename PatchPlans" "Kotlin/JVM API"
         treeSitterFoundation -> externalLanguageServers "Can launch optional language servers for future LSP-backed language support" "LSP over stdio"
         testkit -> core "Applies, rolls back, and compares patch plans in tests" "Kotlin/JVM API"
@@ -129,12 +184,17 @@ workspace "RefactorKit" "Deterministic refactoring and code-intelligence engine 
 
     views {
         systemContext refactorKit "SystemContext" {
-            include developer editorUser automation ide localAgent hostJvmApp targetWorkspace buildToolchain externalCodeSources externalLanguageServers refactorKit
+            include developer editorUser automation ide localAgent hostJvmApp targetWorkspace buildToolchain externalCodeSources externalLanguageServers clangToolchain typeScriptToolchain refactorKit
             autolayout lr
         }
 
         container refactorKit "ContainerAndBuildingBlockView" {
             include *
+            autolayout lr
+        }
+
+        component cAdapter "CAdapterComponents" "Saved C authority, compiler evidence and managed preview boundaries." {
+            include cInputs cTools cNavigation cPlanning cNative daemon lsp mcp embeddedRuntime core clangToolchain
             autolayout lr
         }
 

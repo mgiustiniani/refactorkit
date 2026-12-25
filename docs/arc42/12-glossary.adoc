@@ -661,7 +661,7 @@ REQ-JAVA-MAVEN-MODULE-RENAME-001 contributes the three implementation-informed t
 |Authority-preserving Recipe Composition
 |Recipe reduction that retains every authority-owning child's exact operation identity, plan, evidence, lease, auxiliary inputs, and diagnostics/evaluation gate through final-candidate apply, or uses a separately proven recipe-wide evaluator. Net-byte composition or relabeling to `recipe:<id>` is insufficient.
 |Recipe orchestration / managed apply
-|`RPK-V07-RECIPE-AUTHORITY-001`; reviewed concept `authority-preserving-recipe-composition`; planned correction
+|`RPK-V07-RECIPE-AUTHORITY-001` and link:appendix-requirements.adoc#java-recipe-preserved-authority[bounded Java Maven qualification]
 
 |Client-managed Module-rename Proposal
 |API `0.2` LSP module/identifier rename `WorkspaceEdit` that is version-checked, applied by the editor, marked `client-managed`, and has no RefactorKit transaction or rollback. It must not be reported as managed apply.

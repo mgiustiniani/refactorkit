@@ -115,6 +115,124 @@ Unsupported language/provider definition/reference rows remain refused until
 their implementations qualify. They never fall back to
 fabricated lexical semantics.
 
+### Java workspace symbol evidence
+
+A fresh Java index supplies `java-source-declarations-v1` rows with
+`evidence: "lexical"`. In the serial saved `workspaceSymbols` route,
+a request can supply `javaContext` with `sdkHome`,
+`expectedContextHash`, and the applicable `contextSchemaVersion`.
+Use the exact saved snapshot returned by context acquisition.
+The daemon can then materialize a `java-jdt-bindings-v1` contribution.
+This can advance the index generation and refuse the first request
+with `intelligence.indexStale` when it specified the old generation.
+After `index.status`, retry only with the current generation for the
+same saved snapshot and context.
+
+The saved response enumerates the index. It can contain both JDT
+`compiler` rows and `lexical` rows and can report
+`coverage: "declarations"`. Inspect the provider, evidence,
+completeness and provenance on each row. An ordinary query can see
+the materialized JDT contribution within the session without a
+`contextHash` in its response. A workspace-relative `path` filters
+the saved rows. The saved route has no Java module or source-set
+selector.
+
+With `javaContext` and an `immutable-editor-overlay`, a Java
+`workspaceSymbols` request takes a saved workspace-relative anchor
+`path` and the selected document's expected version and SHA-256.
+In the qualified Maven fixture it returns JDT rows with
+`coverage: "semantic"` and attests the captured documents in
+`sourceAuthority`. The anchor selects the overlay context and the
+query can return declarations from other analyzed files.
+`java.context.contextStale` and `java.overlay.documentStale` refuse
+the respective mismatches without returning rows.
+
+Discovery uses the general `intelligence.query.features.workspaceSymbols`
+and `project.context.features.javaQueriesUseContextAuthority` flags.
+The overlay also uses `project.context.features.immutableJavaEditorOverlays`.
+There is no standalone Java compiler workspace-search marker.
+See [the exact packaged Maven replay and IDE decision](arc42/07-deployment-view.adoc#linux-054cad-java-workspace-symbols).
+
+### Scoped saved Java workspace symbols
+
+Discover `features.javaSavedWorkspaceSymbolsV1: true` on
+`intelligence.query` before using its saved Java declaration profile.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 17,
+  "method": "intelligence.query",
+  "params": {
+    "requestId": "java-search-main",
+    "kind": "workspaceSymbols",
+    "languageId": "java",
+    "expectedSnapshotHash": "<from index.status>",
+    "expectedIndexGeneration": 2,
+    "sourceAuthority": {"kind": "saved-snapshot"},
+    "javaContext": {
+      "sdkHome": "/absolute/project-jdk",
+      "expectedContextHash": "<from the acquired context>",
+      "contextSchemaVersion": "java-project-context-v2"
+    },
+    "javaSavedWorkspaceSymbols": {
+      "providerId": "maven-effective-v1",
+      "moduleId": "<exact provider module ID>",
+      "sourceSetId": "main"
+    },
+    "query": "example.Engine",
+    "limit": 50
+  }
+}
+```
+
+The profile admits one effective Maven MAIN or TEST source set with complete
+compiler options and an explicit v2 or v3 SDK context.
+
+Discover `features.javaSavedWorkspaceSymbolsEvaluatedGradleV1: true` on
+`intelligence.query` for the evaluated Gradle profile. Synchronize explicitly
+with `project.sync`, then use `project.context` for provider
+`gradle-effective-v1` with the exact `moduleId` and `sourceSetId`. Send its v3
+schema version, SDK home and context hash in `javaContext`. Use the same
+provider-qualified source set in `javaSavedWorkspaceSymbols` and take
+the snapshot and generation from the synchronized `index.status`.
+The profile requires one evaluated MAIN or TEST source set with complete
+compiler options. If a saved build input changes, synchronize explicitly
+and capture the new context and index before searching again.
+
+Both profiles use the captured index generation without publishing a JDT
+partition on the first request. A ready result may contain zero matches.
+Ordinary workspace-symbol requests retain their index and materialization
+behavior.
+
+Ready replies use `coverage: "declarations"`. They echo the exact snapshot,
+index generation, context and platform identities.
+`sourceAuthority.javaSavedWorkspaceSymbols` contains the exact provider,
+module and source-set IDs, the source-set kind, `scopeAnalysisComplete: true`
+and a compiler provenance hash. Coverage is limited to declarations
+projected by JDT from the captured, uniquely owned Java sources in that
+source set. Every row has compiler evidence, semantic binding completeness,
+the same provenance hash and a workspace-relative UTF-16 range.
+Discovery `javaSavedWorkspaceSymbolsContentSha256: true` additionally
+attests `items[].contentSha256`. Compare that SHA-256 with the saved
+UTF-8 bytes at the returned path before using a location. The digest
+belongs to the captured snapshot. If the file changes, reacquire context
+and search again. The compiler provenance hash identifies the analysis.
+The same class ID can occur in two source sets. Keep the scope and path
+when combining results. Method IDs include the signature. `total` is the
+match count before limiting, and `truncated` indicates a limited result.
+
+Stale snapshot, index or context, unsupported authority and incomplete
+compiler analysis yield typed refusals without `items`. Source-set
+selectors with no effective row, generated or ambiguous ownership, and
+recovered declarations cannot confer complete coverage. This profile
+accepts saved snapshots and runs serially. Cancel by semantic
+`requestId` using `intelligence.cancel`. An accepted cancellation returns
+JSON-RPC `-32800` for the query. A later request can reuse the same session
+and authority while the captured inputs are current.
+
+See [ARC42 packaged evidence](arc42/07-deployment-view.adoc#linux-java-saved-symbols-profile).
+
 Clients that discover `intelligence.query.features.parallelSavedIndexQueries`
 can opt in with `parallelIndexRead: true` on `workspaceSymbols` or
 `documentSymbols`. Supply the exact `expectedSnapshotHash` and positive integer
@@ -1738,8 +1856,16 @@ Callers can cancel the request through `intelligence.cancel`.
 production module. Discover `verifiedJvmLauncher` before using this route.
 Supply `requestId`, `expectedSnapshotHash`, `expectedIndexGeneration`,
 `semanticLease`, `javaContext` and `scope` with `providerId`, `moduleId`
-and `sourceSetId`. The requested source set must be the module's production
-source set. The optional `limit` defaults to 100.
+and `sourceSetId`. Use the source set with `kind: "main"` for that
+provider and module in the same `project.context.aggregate` capture.
+The optional `limit` defaults to 100.
+
+A Maven Kotlin source can belong to a `custom` source set with MAIN
+visibility and the same output directories as the module's MAIN set.
+Workspace symbol search and verified launcher candidates report that
+source's exact owner. The request scope stays on the base MAIN set.
+Passing the custom owner as the request's `scope.sourceSetId` returns
+`kotlin.entryPointScopeUnavailable`.
 
 With `sourceSelection`, supply a workspace-relative Kotlin `path` and its saved
 `contentSha256`. An optional `position` selects the exact `main` name by
@@ -3968,7 +4094,7 @@ Java.
 local binding. `kotlin.inlineVariableEvaluationOrderUnproven` covers an
 effectful initializer, a conditional or otherwise unproved evaluation
 path, or incomplete compiler evidence. `kotlin.inlineVariableUsageCountUnsupported`
-covers zero or multiple proven reads. `kotlin.inlineVariableAuthorityStale`
+covers a local with zero compiler-proven reads. `kotlin.inlineVariableAuthorityStale`
 covers an outdated snapshot, generation or lease. Refusals leave sources
 and journal untouched.
 
@@ -4216,11 +4342,17 @@ Automatic refresh
 runs before later requests after coalesced events. Watcher failure or the 4,096-
 directory bound falls back to refresh-before-request.
 
-`intelligence.cancel` accepts a semantic `requestId`. A queued or running query
-finishes with JSON-RPC error `-32800`. Running LSP operations receive
-`$/cancelRequest`; acknowledged cancellation preserves the provider lease, while
-no acknowledgement within 250 ms stops the provider. Cancellation never
-publishes partial semantic results.
+`intelligence.cancel` accepts a semantic `requestId`. When the daemon accepts
+cancellation, the request finishes with JSON-RPC error `-32800`. This applies
+when a query fails while preparing a parallel read or executing it. Once the
+daemon commits a response or a staged lifecycle change, cancellation returns
+`not-found` and the original outcome stands. Cancellation is cooperative and
+does not interrupt every preparation step immediately. The request and its
+cancellation acknowledgement have separate JSON-RPC IDs.
+
+Running LSP operations receive `$/cancelRequest`. Acknowledged cancellation
+preserves the provider lease. Without acknowledgement within 250 ms the daemon
+stops the provider. Cancellation never publishes partial semantic results.
 
 When `cooperativeCancellation` is advertised on `kotlin.script.query`
 or `kotlin.dependencySource`, send the same cancellation notification with
@@ -5016,3 +5148,38 @@ covers the daemon method and the CLI.
 The daemon lists `c.preview` in `server.capabilities` as experimental, with
 `requiresProject: true` and `writesWorkspace: false`. Open a project before
 requesting a preview. Applying a retained plan uses `refactor.apply`.
+
+#### Saved static C function rename
+
+`c.preview.features.cSavedStaticFunctionRenameV1: true` advertises the
+saved-cursor profile for `renameSymbol`. Use the `expectedSnapshotHash` from
+`project.open`, the explicit `clang`, `clangd` and `clangFormat` paths,
+and `cSavedRename` with these four fields.
+
+| Field | Authority |
+| --- | --- |
+| `path` | Workspace-relative path of the selected saved `.c` translation unit. |
+| `position` | Zero-based UTF-16 `line` and `character` inside the declaration or a compiler-bound reference. |
+| `expectedSourceSha256` | Lowercase SHA-256 digest of the saved source bytes. |
+| `newName` | The replacement C identifier. |
+
+This profile requires bounded ASCII C11/C17 translation units from the
+explicit captured compilation database. The selected family has one
+declaration, which is also its definition, and all its references are
+inside the selected source. The compiler checks the captured and staged
+translation units. A successful response includes
+`managedWriteEligibility: "ELIGIBLE"` and `cSavedRenameAuthority` with
+`schemaVersion`, `snapshotHash`, `sourceSha256`, `path`, `position`,
+`symbolId` and `compilationContextHash`, together with the retained
+`planId` and preview diagnostics. Review the diff before applying that
+plan ID. The receipt of a preview leaves workspace bytes and the
+transaction history intact.
+
+A stale workspace or selected source refuses with `-32002` and a typed
+`refusalCode` such as `c.rename.snapshotStale` or `c.rename.sourceStale`.
+An unproven family or a collision refuses with `-32001` and
+`c.rename.cursorScopeUnavailable` or `c.rename.targetCollision`. Apply
+revalidates the captured snapshot, compiler inputs and staged edit. The
+returned transaction ID supports ordinary `patch.rollback`, including
+conflict detection when a post-apply file has changed.
+[Architecture boundary](arc42/04-solution-strategy.adoc#saved-c-cursor-navigation).

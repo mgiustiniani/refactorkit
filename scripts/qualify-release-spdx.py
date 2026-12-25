@@ -25,10 +25,25 @@ ROOT_PREFIX = 'SPDXRef-RefactorKitRuntime-'
 INVENTORY_KIND = 'refactorkit.archive-inventory/v1'
 MAX_JSON = 32 * 1024 * 1024
 JNA_PUBLISHER_LICENSE = 'Apache-2.0 OR LGPL-2.1-or-later'
-JNA_RELEASE_COORDINATES = {
-    ('net.java.dev.jna', 'jna', '5.19.1'),
-    ('net.java.dev.jna', 'jna-platform', '5.19.1'),
-}
+JNA_CORE_RELEASE = ('net.java.dev.jna', 'jna', '5.19.1')
+JNA_RELEASE_COORDINATES = {JNA_CORE_RELEASE, ('net.java.dev.jna', 'jna-platform', '5.19.1')}
+JNA_CORE_RELEASE_SHA256 = '4fb141dd8ef6b0585ffceea4bc49602fbc6312fa977e2c488794ea3e6aafecae'
+JNA_LINUX_DISPATCH = 'com/sun/jna/linux-x86-64/libjnidispatch.so'
+JNA_LINUX_DISPATCH_SHA256 = 'ca07953d595210082339753d9e818a1fdb40509a17a41914d9a2cb0d2df6b6af'
+JNA_LIBFFI_VERSION = '3.4.4'
+JNA_LIBFFI_NOTICE_SHA256 = '2c9c2acb9743e6b007b91350475308aee44691d96aa20eacef8e199988c8c388'
+JNA_LIBFFI_SOURCE = ('https://github.com/java-native-access/jna/tree/'
+                     '1a91122853f6ab6f1fb2a4a284a6cf2ed8af0a4d/native/libffi')
+WOODSTOX_RELEASE_COORDINATES = ('com.fasterxml.woodstox', 'woodstox-core', '7.1.1')
+WOODSTOX_RELEASE_SHA256 = '02b9d022e9d47704ff8a7a859a0dbfd3b2882a8311eb7ff1e180f760ccda2712'
+WOODSTOX_SOURCE_POM = 'https://raw.githubusercontent.com/FasterXML/woodstox/woodstox-core-7.1.1/pom.xml'
+WOODSTOX_SOURCE_POM_SHA256 = 'da8801d642c0afbc2cedbfd27cdaa12875cbdc1f4629bc1160eead0dc9a8613f'
+WOODSTOX_SHADED_COMPONENTS = (
+    ('com.sun.xml.bind.jaxb', 'isorelax', '20090621'),
+    ('net.java.dev.msv', 'msv-core', '2022.7'),
+    ('net.java.dev.msv', 'xsdlib', '2022.7'),
+    ('relaxngDatatype', 'relaxngDatatype', '20020414'),
+)
 
 
 class Refused(RuntimeError):
@@ -285,6 +300,74 @@ def add_jna_publisher_license(package, archive, path, expected_sha256):
     package['licenseComments'] = '\n'.join(filter(None, [package.get('licenseComments'), observation]))
 
 
+def add_jna_vendored_libffi(document, parent, path, jar_sha256):
+    """Record the vendored code present in the byte-verified Linux x86-64 dispatch library."""
+    mismatch = 'SPDX_EMBEDDED_COMPONENT_EVIDENCE_MISMATCH'
+    require(jar_sha256 == JNA_CORE_RELEASE_SHA256, mismatch)
+    notice_path = Path(__file__).resolve().parent.parent / 'qualification/spdx-2.3/notices/jna-5.19.1-libffi.txt'
+    notice = regular(notice_path, 8192).read_bytes()
+    require(hashlib.sha256(notice).hexdigest() == JNA_LIBFFI_NOTICE_SHA256, mismatch)
+    license_id = 'LicenseRef-JNA-5.19.1-Libffi'
+    licenses = document.setdefault('hasExtractedLicensingInfos', [])
+    require(all(item['licenseId'] != license_id for item in licenses), mismatch)
+    notice_url = JNA_LIBFFI_SOURCE.replace('/tree/', '/blob/') + '/LICENSE'
+    licenses.append({'licenseId': license_id, 'extractedText': notice.decode('utf-8'),
+                     'name': 'libffi notice from the JNA 5.19.1 vendored source',
+                     'seeAlsos': [notice_url]})
+
+    locator = f'pkg:generic/libffi@{JNA_LIBFFI_VERSION}'
+    packages = document['packages']
+    require(not any(ref['referenceType'] == 'purl' and ref['referenceLocator'] == locator
+                    for package in packages for ref in package.get('externalRefs', [])),
+            'SPDX_RUNTIME_COMPONENT_AMBIGUOUS')
+    identity = 'SPDXRef-RefactorKitJnaVendoredLibffi-3.4.4'
+    packages.append({'SPDXID': identity, 'name': 'libffi', 'versionInfo': JNA_LIBFFI_VERSION,
+                     'filesAnalyzed': False, 'downloadLocation': 'NOASSERTION',
+                     'licenseDeclared': license_id, 'licenseConcluded': 'NOASSERTION',
+                     'copyrightText': 'NOASSERTION',
+                     'sourceInfo': f'Vendored in {path} (SHA-256 {jar_sha256}), '
+                                   f'{JNA_LINUX_DISPATCH} (SHA-256 {JNA_LINUX_DISPATCH_SHA256}). '
+                                   f'Publisher vendored source: {JNA_LIBFFI_SOURCE}.',
+                     'externalRefs': [{'referenceCategory': 'PACKAGE-MANAGER',
+                                       'referenceType': 'purl', 'referenceLocator': locator}]})
+    document['relationships'].append({'spdxElementId': parent['SPDXID'], 'relatedSpdxElement': identity,
+                                      'relationshipType': 'CONTAINS'})
+
+
+def add_woodstox_shaded_components(document, parent, path, jar_sha256):
+    """Reconcile the shaded inputs of the byte-verified Woodstox release."""
+    evidence_mismatch = 'SPDX_EMBEDDED_COMPONENT_EVIDENCE_MISMATCH'
+    require(jar_sha256 == WOODSTOX_RELEASE_SHA256, evidence_mismatch)
+    packages = document['packages']
+    relations = document['relationships']
+    scanner_source = 'acquired package info from installed java archive: /' + path
+    for group, artifact, version in WOODSTOX_SHADED_COMPONENTS:
+        locator = f'pkg:maven/{group}/{artifact}@{version}'
+        matches = [package for package in packages if package.get('sourceInfo') == scanner_source and
+                   any(ref['referenceType'] == 'purl' and ref['referenceLocator'] == locator
+                       for ref in package.get('externalRefs', []))]
+        require(len(matches) <= 1, 'SPDX_RUNTIME_COMPONENT_AMBIGUOUS')
+        if matches:
+            component = matches[0]
+            require(component.get('name') == artifact and component.get('versionInfo') == version, evidence_mismatch)
+        else:
+            identity = hashlib.sha256(f'{path}:{locator}'.encode()).hexdigest()
+            component = {'SPDXID': 'SPDXRef-RefactorKitShadedComponent-' + identity,
+                         'name': artifact, 'versionInfo': version, 'filesAnalyzed': False,
+                         'downloadLocation': 'NOASSERTION', 'licenseDeclared': 'NOASSERTION',
+                         'licenseConcluded': 'NOASSERTION', 'copyrightText': 'NOASSERTION',
+                         'sourceInfo': f'Shaded in {path} (SHA-256 {jar_sha256})',
+                         'comment': f'Publisher shade inputs: {WOODSTOX_SOURCE_POM} '
+                                    f'(SHA-256 {WOODSTOX_SOURCE_POM_SHA256}).',
+                         'externalRefs': [{'referenceCategory': 'PACKAGE-MANAGER',
+                                           'referenceType': 'purl', 'referenceLocator': locator}]}
+            packages.append(component)
+        relation = {'spdxElementId': parent['SPDXID'], 'relatedSpdxElement': component['SPDXID'],
+                    'relationshipType': 'CONTAINS'}
+        if relation not in relations:
+            relations.append(relation)
+
+
 def add_runtime_coordinates(result, inventory, manifest, version, distribution, archive):
     by_path = resolved_components(manifest, inventory, version)
     packages = result['packages']
@@ -320,8 +403,13 @@ def add_runtime_coordinates(result, inventory, manifest, version, distribution, 
                        'checksums': [{'algorithm': algorithm, 'checksumValue': row[algorithm.lower()]}
                                      for algorithm in ('SHA256', 'SHA1')], 'externalRefs': [purl]}
             packages.append(package)
-        if (coords['group'], coords['artifact'], coords['version']) in JNA_RELEASE_COORDINATES:
+        coordinate = coords['group'], coords['artifact'], coords['version']
+        if coordinate in JNA_RELEASE_COORDINATES:
             add_jna_publisher_license(package, archive, path, row['sha256'])
+        if coordinate == JNA_CORE_RELEASE:
+            add_jna_vendored_libffi(result, package, path, row['sha256'])
+        if coordinate == WOODSTOX_RELEASE_COORDINATES:
+            add_woodstox_shaded_components(result, package, path, row['sha256'])
         relation = {'spdxElementId': distribution, 'relatedSpdxElement': package['SPDXID'],
                     'relationshipType': 'CONTAINS'}
         result['relationships'].append(relation)

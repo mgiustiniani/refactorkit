@@ -1232,6 +1232,11 @@ discovered from `PATH` by default.
 
 - Discovery is configured with `allowPathToolDiscovery = false`. Callers pass
   exact executable paths.
+- RPC toolchain fields `clang`, `clangd` and `clangFormat` accept nonblank JSON
+  strings that represent executable paths. Invalid values return `INVALID_PARAMS`
+  with `data.refusalCode` equal to `c.toolchainConfigurationInvalid` and the
+  invalid key in `data.field`. MCP carries this data in its structured tool
+  error. See the [ARC42 boundary](arc42/04-solution-strategy.adoc#c-toolchain-request-boundary).
 - Each executable must be an **existing non-symlink file** (directories must be
   non-symlink too); a symlink or missing path is refused with
   `clang.toolchainPathInvalid`. Use the real path of the explicitly selected

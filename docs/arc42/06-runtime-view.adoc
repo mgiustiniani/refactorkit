@@ -336,13 +336,17 @@ No runtime/dynamic C4 view is added for this implemented extraction: participant
 |Any refusal, diagnostics error, invalid edit, or later planning failure returns before journaling and leaves the workspace untouched. Implemented REQ-004 treats a lexical `moveClass` review as a terminal `RecipeResult.NonManaged`: it returns the envelope, discards prior in-memory staging, runs no later steps, and does not proceed to reduction.
 
 |4
-|After all eligible steps succeed, the engine computes one initial-to-final workspace delta and exposes one recipe-wide preview plan. Bounded REQ-004 proves that no recipe-wide plan exists for its lexical-review stop; no recipe-path parity is claimed here for REQ-003 or REQ-008 guidance.
+|After all eligible ordinary steps succeed, the engine computes one initial-to-final workspace delta and exposes one recipe-wide preview plan. A sole authority-owning Maven mutation returns its original plan. Combining it with another mutation refuses. Bounded REQ-004 proves that no recipe-wide plan exists for its lexical-review stop.
 
 |5
-|Apply validates the initial engine-owned snapshot and commits the recipe-wide plan through one lock/WAL/staged replacement transaction. No-op recipes create no transaction.
+|Apply validates the initial engine-owned snapshot and commits the admitted plan through one lock/WAL/staged replacement transaction. A retained Maven plan uses its operation-owned diagnostics gate. No-op recipes create no transaction.
 |===
 
-Status: implementation-informed from `RecipeEngine`, `docs/transactionality-audit.md`, and bounded REQ-JAVA-MAVEN-MOVE-AUTH-004 acceptance. `TX-008` remains closed with one staged recipe transaction for successful admitted steps; lexical `moveClass` now returns before aggregate construction, with a null `recipePlan`, discarded prior staged image, no later step, and no transaction.
+This scenario reflects `RecipeEngine`, `docs/transactionality-audit.md`
+and bounded REQ-JAVA-MAVEN-MOVE-AUTH-004 acceptance. The lexical `moveClass`
+branch ends before aggregate construction, discards staged changes and
+creates no transaction. See the separate
+link:appendix-requirements.adoc#java-recipe-preserved-authority[Maven recipe qualification].
 
 == Runtime Scenario: External Java Class Import Preview
 

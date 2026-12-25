@@ -13,6 +13,8 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from qualification_temurin import verified_embedded_identity
+
 ALLOWED_PLATFORMS = {
     "linux-x86_64",
     "windows-x86_64",
@@ -135,6 +137,8 @@ def finalize(repository: Path, build_root: Path, platform: str, expected_revisio
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
+    version_output = java_version.stdout + java_version.stderr
+    jdk_identity = verified_embedded_identity(runtime_release.read_text(encoding="utf-8"), version_output)
 
     return {
         "schema": "refactorkit.native-maven-move-class-authority/v1",
@@ -151,9 +155,9 @@ def finalize(repository: Path, build_root: Path, platform: str, expected_revisio
             "runAttempt": os.environ.get("GITHUB_RUN_ATTEMPT", "local"),
         },
         "jdk": {
-            "setupJavaIdentity": "temurin/21.0.11+10.0.LTS",
+            "setupJavaIdentity": jdk_identity,
             "embeddedReleaseSha256": sha256(runtime_release),
-            "embeddedVersionOutput": (java_version.stdout + java_version.stderr).strip().splitlines(),
+            "embeddedVersionOutput": version_output.strip().splitlines(),
         },
         "baselineSha256": EXPECTED_BASELINE_SHA256,
         "featureSha256": feature_identity,

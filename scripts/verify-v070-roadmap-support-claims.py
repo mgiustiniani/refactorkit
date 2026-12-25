@@ -9,6 +9,8 @@ import re
 import sys
 from pathlib import Path
 
+from qualification_temurin import ACTIVE_TEMURIN_21
+
 OPEN_PLAN_ROWS = {
     "kotlin-depth": "- [ ] Move declaration/file/package with import and Java interoperability updates.",
     "typescript-advanced": "- [ ] Source-file relocation using exact `getEditsForFileRename` authority,",
@@ -80,20 +82,25 @@ JDK_21_QUALIFICATION_JOBS = (
     "k5-move-next-native",
     "k5-bounded-completion-native",
 )
-JDK_21_VERSION = "21.0.11+10.0.LTS"
+HISTORICAL_TEMURIN_2111 = "21.0.11+10.0.LTS"
 
 
-def setup_java_pins(job_body: str) -> int:
-    steps = re.split(r"^      - ", job_body, flags=re.MULTILINE)[1:]
+def setup_java_steps(job_body: str) -> list[str]:
+    return [
+        step for step in re.split(r"^      - ", job_body, flags=re.MULTILINE)[1:]
+        if re.search(r"^(?: {8})?uses: actions/setup-java@[^\s]+", step, re.MULTILINE)
+    ]
+
+
+def temurin_exact_pins(steps: list[str], version: str) -> int:
     return sum(
-        bool(re.search(r"^(?: {8})?uses: actions/setup-java@[^\s]+", step, re.MULTILINE))
-        and bool(re.search(r"^          distribution: temurin[ \t]*$", step, re.MULTILINE))
-        and bool(re.search(rf"^          java-version: '{re.escape(JDK_21_VERSION)}'[ \t]*$", step, re.MULTILINE))
+        bool(re.search(r"^          distribution: temurin[ \t]*$", step, re.MULTILINE))
+        and bool(re.search(rf"^          java-version: '{re.escape(version)}'[ \t]*$", step, re.MULTILINE))
         for step in steps
     )
 
 
-def verify_qualification_jdk_pins(workflow: str, failures: list[str]) -> int:
+def verify_qualification_jdk_pins(workflow: str, failures: list[str]) -> tuple[int, int]:
     # CI's repository-owned workflow also has non-qualification jobs that may
     # use setup-java. Their pins cannot substitute for a missing required pin.
     job_section = workflow.partition("\njobs:\n")[2]
@@ -104,12 +111,17 @@ def verify_qualification_jdk_pins(workflow: str, failures: list[str]) -> int:
         required += ("cli-c-regression",)
     if "packaged-follow-up" in jobs:
         required += ("packaged-follow-up",)
-    pins_by_job = {job: setup_java_pins(body) for job, body in jobs.items()}
+    steps_by_job = {job: setup_java_steps(body) for job, body in jobs.items()}
+    pins_by_job = {job: temurin_exact_pins(steps, ACTIVE_TEMURIN_21) for job, steps in steps_by_job.items()}
     for job in required:
         pins = pins_by_job.get(job, 0)
         if pins != 1:
-            failures.append(f"CI job {job} must have exactly one setup-java Temurin {JDK_21_VERSION} pin, found {pins}")
-    return sum(pins_by_job.values())
+            failures.append(f"CI job {job} must have exactly one setup-java Temurin {ACTIVE_TEMURIN_21} pin, found {pins}")
+        elif sum(bool(re.search(r"""^          java-version: ['"]?21(?=[.+'"-]|[ \t]*$)""",
+                                step, re.MULTILINE)) for step in steps_by_job[job]) != 1:
+            failures.append(f"CI job {job} has an additional JDK 21 setup-java step outside the qualification pin")
+    historical_pin_count = sum(temurin_exact_pins(steps, HISTORICAL_TEMURIN_2111) for steps in steps_by_job.values())
+    return sum(pins_by_job.values()), historical_pin_count
 
 
 def verify(repository_root: Path) -> dict[str, object]:
@@ -206,7 +218,7 @@ def verify(repository_root: Path) -> dict[str, object]:
     if not native_parent_rows_open and native_state != "PASSED":
         failures.append("closed P0 native parent rows require all four native rows to be PASSED")
 
-    exact_jdk_count = verify_qualification_jdk_pins(workflow, failures)
+    exact_jdk_count, historical_pin_count = verify_qualification_jdk_pins(workflow, failures)
     if "java-version: '21.0.11+9'" in workflow:
         failures.append("CI contains unavailable setup-java version 21.0.11+9")
 
@@ -223,7 +235,9 @@ def verify(repository_root: Path) -> dict[str, object]:
         "nativeRows": len(native_states),
         "nativeEvidenceState": native_state,
         "nativeParentRowsOpen": native_parent_rows_open,
-        "exactTemurin2111Pins": exact_jdk_count,
+        "qualificationTemurinVersion": ACTIVE_TEMURIN_21,
+        "exactQualificationTemurinPins": exact_jdk_count,
+        "exactTemurin2111Pins": historical_pin_count,
         "failures": failures,
     }
     return result

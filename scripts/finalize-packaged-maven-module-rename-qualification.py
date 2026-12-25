@@ -753,6 +753,43 @@ class Finalizer:
                 f"{surface} JVM JAR hash differs from the extracted-tree manifest",
             )
 
+            direct_offsets = tuple(gate_selector.get(field) for field in (
+                "operationConstantOffset", "equalityBranchTarget", "gateConstantOffset", "lazyAuthoritativeCallOffset",
+            ))
+            project_route = gate_selector.get("projectGateRoute")
+            if project_route is None:
+                self.require(
+                    all(type(offset) is int and offset >= 0 for offset in direct_offsets),
+                    f"{surface} selector route evidence is incomplete",
+                )
+            else:
+                self.require(
+                    isinstance(project_route, dict) and all(offset is None for offset in direct_offsets),
+                    f"{surface} selector route evidence mixes direct and delegated proofs",
+                )
+                project_route = project_route if isinstance(project_route, dict) else {}
+                project_path = project_route.get("jarPath")
+                project_entry = candidate_entries.get(project_path, {})
+                self.require(
+                    bool(re.fullmatch(r"lib/refactorkit-java-[^/]+\.jar", str(project_path)))
+                    and project_entry.get("sha256") == project_route.get("jarSha256")
+                    and project_route.get("jarSha256") == project_route.get("archiveEntrySha256"),
+                    f"{surface} Java project gate JAR differs from the verified archive or extracted tree",
+                )
+                self.require(
+                    project_route.get("classPath") == "org/refactorkit/java/JavaProjectApplyDiagnostics.class"
+                    and all(SHA256.fullmatch(str(project_route.get(field, ""))) for field in
+                            ("jarSha256", "classSha256", "javapSha256")),
+                    f"{surface} Java project gate bytecode evidence is absent",
+                )
+                self.require(
+                    all(type(project_route.get(field)) is int and project_route[field] >= 0 for field in
+                        ("selectorCallOffset", "selectorReturnOffset", "operationKeyOffset"))
+                    and all(isinstance(project_route.get(field), str) and project_route[field] for field in
+                            ("gateFactory", "plannerFactory")),
+                    f"{surface} Java project gate delegation is incomplete",
+                )
+
             launcher_path = str(package.get("launcherPath", "UNAVAILABLE")).replace("\\", "/")
             embedded_path = str(package.get("embeddedJavaPath", "UNAVAILABLE")).replace("\\", "/")
             launcher_entry = candidate_entries.get(launcher_path, {}) if isinstance(candidate_entries, dict) else {}
@@ -822,6 +859,7 @@ class Finalizer:
                         "selectorClassPath": gate_selector.get("selectorClassPath", "UNAVAILABLE"),
                         "selectorClassSha256": gate_selector.get("selectorClassSha256", "UNAVAILABLE"),
                         "javapSelectorMethodSha256": gate_selector.get("javapSelectorMethodSha256", "UNAVAILABLE"),
+                        **({"projectGateRoute": project_route} if project_route is not None else {}),
                         "operationToGateMappingProofSha256": gate_selector.get(
                             "operationToGateMappingProofSha256", "UNAVAILABLE"
                         ),

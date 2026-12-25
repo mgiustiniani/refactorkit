@@ -23,3 +23,21 @@ reports live under `.refactorkit/runs/ide-java-organize-imports-path-r001/`.
 This change corrects saved-snapshot selection. A versioned IDE changed/unchanged/refused
 envelope, Java overlays, cursor-to-mutation selection and full Maven/Gradle effective
 project context remain `actionable`; this requirement does not qualify those contracts.
+
+## Registry-dispatch compatibility revalidation (2026-12-13)
+
+The exact-tagged scenario is now included in the shared CLI preview Cucumber
+runner to revalidate the existing multi-file `organize-imports` command path
+alongside the new single-file registry dispatch. With Oracle GraalVM
+21.0.11+9 and Gradle 9.6.1 offline, all six examples and 24 expanded steps
+passed. Absolute and normalized-relative paths, duplicate path spellings,
+missing/outside-workspace refusals, and valid-plus-missing all exercise the
+public CLI and planner; fixture bytes and the saved snapshot remain unchanged.
+
+No step definitions were added for this revalidation. The pre/post analyzer
+classifies all four selected steps as exact reuse with zero ambiguity; the
+repository-wide 200 runner ambiguities and 104 duplicate expression groups
+remain outside scope. Reports and hash-bound receipts are retained under
+`.refactorkit/runs/strategic-realignment/integration/java-cli-organize-imports-multifile-compatibility-*`.
+ARC42 retains the integrated architecture and qualification status. This does
+not expand the registered operation beyond its current single-file request.

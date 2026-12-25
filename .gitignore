@@ -15,4 +15,5 @@ __pycache__/
 .refactorkit/runs/
 /.refactorkit/candidates/
 /.refactorkit/toolchains/
+/.refactorkit/tmp/
 /.gradle-tmp/

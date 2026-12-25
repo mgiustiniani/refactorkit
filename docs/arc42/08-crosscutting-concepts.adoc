@@ -23,6 +23,41 @@ The ordered state simulation runs before the first write. It prevents a predicta
 
 Status: implementation-informed for structural/overlap validation, conservative symlink refusal, ordered state simulation, and snapshot-aware managed-write isolation. Eligible managed paths hold a non-blocking OS workspace lock across validation/apply/rollback and revalidate initially affected paths under that lock for first-party managed integrations; immutable ineligible evidence can refuse before lock acquisition. The hash-only overload is removed, all callers use the snapshot-aware contract, and snapshot hashes bind declared source scope that the engine independently walks/rehashes under lock. Classpath evidence covers active entries, prospective compiled outputs, local JAR directories, and generated declarations; all are recomputed before journaling (`TX-005` and source/classpath-scope `TX-014` closed). Modify entries are normalized into one original-content coordinate space per path/structural segment, with merged overlap checks, complete preflight rendering, and line/character-within-line validation (`TX-009`, `TX-010` closed). Full post-images are rendered before mutation, staged in same-directory temporary files, forced, atomically replaced, and followed by directory force; unsupported durability capability is reported/refused (`TX-001`, `TX-006` implementation-closed on supported filesystems). Managed flows provide filesystem-qualified WAL recovery with per-path atomic commits; they do not claim an impossible filesystem-wide atomic rename across independent paths. No RefactorKit-managed production write may bypass `PatchEngine`; native LSP client writes are outside this boundary.
 
+=== Managed C writes across daemon processes
+
+Two daemons launched from the same Linux x86-64 candidate
+`25ab44a4` prepared distinct managed rename plans on the same saved C
+file. The replay repeated the contention with a C11 target and a C17
+target. In each case Linux `F_GETLK` identified the first daemon as the
+workspace lock owner. The harness paused that process before the journal
+was created. The second daemon returned `-32009` while the first remained
+paused. The source and compilation database were unchanged. Reusing the
+refused plan ID returned `-32602`, so a new Apply attempt requires a fresh
+preview.
+
+After the first daemon resumed and committed, a different plan from the
+original snapshot returned `-32002` without altering the committed file or
+journal. The second daemon then rolled back the first daemon's transaction
+and restored the original bytes and snapshot. Each fixture retained one
+journal in `ROLLED_BACK`. Twelve Clang checks covered both translation units
+before Apply, after Apply and after rollback. Both daemons exited cleanly in
+each case. The replay controlled the interleaving and observed the kernel
+lock on the production binaries.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-packaged-c-two-writer-qualification-r001/run-pSQgJs/result.json[Cross-process write and rollback evidence].
+
+A separate C17 component relocation used a fixture-owned POSIX lock
+to verify both launchers at the same admission boundary. Daemon Apply
+returned `-32009` and MCP Apply returned the same code in its tool text.
+Both refused before a journal was created. With the lock released, the
+daemon prepared a fresh plan and committed the relocation, API mapping
+and forwarding header. The earlier MCP plan then returned `-32013`
+with snapshot drift and conflicting-path diagnostics. The committed
+bytes and journal remained exact. The CLI used the daemon's transaction
+ID for normal rollback and restored the original bytes, directories
+and snapshot. Both translation units passed Clang before and after the
+commit and after rollback.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-packaged-c-two-writer-qualification-r001/transport-control-j69KHM/result.json[Daemon, MCP and CLI transaction replay].
+
 == Compensation, Journal, and Recovery
 
 Before every managed write, `PatchEngine` durably creates a versioned `PREPARED` journal record containing transaction identity, operation, forward/compensation edits, and affected-path pre/post images, then advances to `APPLYING`. Apply, rollback, and explicit restart recovery retain lifecycle states through `APPLIED`, `ROLLING_BACK`, `ROLLED_BACK`, or `RECOVERY_REQUIRED`; integrations no longer persist metadata after mutation (`TX-002` closed, `TX-001` narrowed). Read-only daemon/MCP/LSP startup calls `inspectRecovery`, which performs no lock-file, directory, quarantine or journal write and refuses incomplete state until `patch.recover` is explicitly authorized.
@@ -32,6 +67,25 @@ Transaction identifiers now enforce the generated UUIDv4 grammar; normalized tra
 Normal rollback verifies exact retained post-images under the workspace lock and refuses conflicts without writes; explicit force restores pre-images and records the override (`TX-004` closed for versioned records). Snapshot-aware apply independently rescans hash-bound source roots/extensions/ignore policy under the workspace lock, so stale library snapshots cannot omit newly appeared declared-scope sources. Java classpath artifacts and discovery manifests are likewise fingerprinted and revalidated (`TX-014` closed for source/classpath scope). Recipe steps are evaluated against one evolving immutable snapshot and reduced to one recipe-wide `PatchPlan`; apply creates one WAL transaction, while planning failure writes nothing (`TX-008` closed).
 
 Status: implementation-informed from `docs/transactionality-audit.md`. Write-ahead lifecycle, compatible startup compensation, explicit `RECOVERY_REQUIRED`, conflict-safe rollback, durable supported-filesystem replacement, and engine-owned source/classpath scope are implemented. Versioned checksums, independent image hashes, migration, quarantine, metadata policy, deterministic faults, real kills, truncation, and cross-store evidence close the qualified diagnostics-only transactionality requirements. For selected edits that can change modules, classpath evidence, or build models, the implemented bounded authoritative mode replaces stale simulator-carried semantic metadata with exact `S1` journal identity and same-record automatic rollback. General model-changing operations and broader support remain unqualified.
+
+=== Recovery after an interrupted C rollback
+
+The Linux x86-64 candidate `25ab44a4` was interrupted during managed
+relocation rollback, after the old forwarding-header path had regained
+its original bytes. In both C11 and C17 the journal was still
+`ROLLING_BACK` with seven images pending. A fresh daemon required explicit
+recovery. The C11 replay introduced a foreign edit to a pending header.
+Recovery preserved the edit, retained the same journal, and returned
+`RECOVERY_REQUIRED`. After the original post-image was restored, explicit
+recovery restored all original files and directories and marked the
+journal `ROLLED_BACK`. Both translation units passed Clang syntax checking
+before Apply, after Apply and after recovery.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-packaged-c-rollback-interruption-r001/run-lR3GCn/result.json[Native interruption and recovery].
+
+Repeating explicit recovery from the CLI after the daemon completed
+recovery preserved the restored files, modes, directories and journal
+bytes in both fixtures.
+link:../../.refactorkit/runs/strategic-realignment/integration/v080-packaged-c-rollback-interruption-r001/run-lR3GCn/retry-recovery-result.json[Recovery retry across daemon and CLI].
 
 == Diagnostics Model
 
@@ -130,6 +184,17 @@ the wider configured SpotBugs baseline remains non-blocking.
 Status: implementation-informed within a bounded source-built/in-process selector and daemon/MCP regression boundary, with dated whole-working-tree aggregate evidence. REQ-MANAGED-APPLY-DIAGNOSTICS-SELECTOR-001/002 and all 11 expanded cases in `features/managed-apply-diagnostics-gate-selector.feature` are `@implemented-and-validated`. Production evidence is `modules/refactorkit-jvm/src/main/kotlin/org/refactorkit/jvm/ManagedApplyDiagnosticsGateSelector.kt`; source inspection confirms adoption in `DaemonSession.refactorApply`, `McpSession.toolApplyRefactoring`, and the bounded `LspSession.applyPlan` path; the JVM module build supplies the feature resource plus Cucumber/JUnit scaffold, and `ManagedApplyDiagnosticsGateSelectorCucumberTest.kt` with its steps supplies acceptance glue. Final independent OpenJDK 21.0.11 acceptance passed 11/11 scenarios and 92/92 steps with zero failures, errors, skips, undefined, ambiguous, or pending results (log SHA-256 `74749cf8635d7bbbac3abb4a3eeaf669f6aab3d58770e423094ce791c7882997`); daemon regression passed 58/58 and MCP regression passed 26/26. The preceding official four-feature audit recorded 18 unique definitions, 43 cases, and 679 expanded steps, all implemented-and-validated with zero errors (log SHA-256 `fb7c81a1d3223e6959d6838ac38c5c737f1bf8804570489405ed59bc1a279bc7`). The preceding official five-feature audit recorded 23 unique definitions, 51 cases, 340 declared steps, and 744 expanded steps, all implemented-and-validated with zero parse/tag/status/duplicate-ID errors (log SHA-256 `b40dc349e7d500b8d5068c15869c4908fb89c68519041e0006c60e2fd9b58867`). Final whole-working-tree source-built verification on the same OpenJDK used `./gradlew --no-daemon --rerun-tasks check goldenTest`: `BUILD SUCCESSFUL` in 7m 11s; 1021 discovered, 801 executed, 220 skipped/tag-filtered, zero failures/errors; 78 tasks; log SHA-256 `e3e4b3e02fac87003f12cbf87801298653eb12e43c213d1f40fe5177ece75e02`. The standalone `:modules:refactorkit-jvm:compileTestKotlin --rerun-tasks` command initially failed because `testRuntimeClasspath` was resolved eagerly during configuration (RED log SHA-256 `798419c8a27a9a0c9ca74dd3d41ab2851acfb84d3d4f492002aaed71bfafa98a`); it passed after the compiler-classpath system property was deferred to test execution (GREEN log SHA-256 `c0ee8f6dfc932015dbb8b2067a3f3637c2208b6888a72bc672369bbb3d5df7e7`). This RED/GREEN pair is build-scaffold correctness evidence only, not product or package qualification. The selector's initial one production NP finding was eliminated by making the final-segment non-null requirement explicit. The final full log contains no production finding for `ManagedApplyDiagnosticsGateSelector.kt` or its provider functions; 23 glue-only Kotlin/generated findings remain non-blocking (2 RCN, 13 MS, 1 SA, 7 BC), and the broader configured SpotBugs baseline remains non-blocking. The 2026-07-31 EARLY review at commit `642c1876848bf7f10dcbcc25be36fdd616b930f6` and pre-promotion audit SHA-256 `57a48fbdf31f91e2ab0d54443849225ba51a4349cc8be84236f62210adc90c14` remain historical evidence. This qualification covers selector behavior, daemon/MCP regression, bounded SURFACE-005 LSP adoption, and dated source-built aggregate verification only; it makes no packaged, native, cross-platform, concurrent, general apply-authority, or numerical-coverage claim.
 
 REQ-JAVA-MAVEN-MODULE-RENAME-SURFACE-001 later adds one exact operation-owned route without changing the component boundary. `DiagnosticsGate.lazyAuthoritative` is language-neutral; it defers authoritative gate construction through gate creation and ID inspection, uses synchronized one-time construction, validates exact gate identity plus authoritative-provider presence, and exposes no observer. Exact raw operation `java.renameMavenModule` selects `java-rename-maven-module-staged-reactor-v1`; every case/spacing/prefix/alias non-match retains the real existing fallback. The final official JDK 21 focused acceptance passed one scenario, all 25 scenario steps plus six Background steps (31 expanded), and two hooks, with no failures, skips, or undefined results (log SHA-256 `4e826737d94150bcebe0a38d3fee970e84339532f3fe4ef07189da2506bdedef`; Cucumber JSON SHA-256 `2cf337ab1f963b133222b941df0fd577b9518794e60d23dde81390ba6e760a4c`), and independent review returned `PASS_FOR_PROMOTION`. The subsequent required whole-tree gate passed in 7m 31s with 82/82 tasks; standard `test` XML only, excluding the intentionally separate stale packaged Maven task, reconciles 146 files, 1,068 discovered, 835 executed, 233 skipped/tag-filtered, and zero failures/errors (log SHA-256 `663ddcf3cb836fa2058d65160b57df19202b2f1908a0331faeb96ee6ca66209d`; XML manifest SHA-256 `bca4e1f718f56ce3095ef9168267b42506f467ec5b1046408e764b1948502905`). Static analysis remains configured non-blocking, and no aggregate numerical coverage is claimed. This qualifies one production-selector/direct-`PatchEngine` apply/normal-rollback sequence, not public daemon/MCP behavior beyond selector selection or any preview route.
+
+The Java branch now resolves project-operation gates through
+`JavaProjectApplyDiagnostics`. The exact `java.renameMavenModule` registration
+constructs the same lazy authoritative gate. The packaged qualification binds
+both JARs to the ZIP and follows the JVM selector's non-null return through the
+Java operation key, its registered factory, and the lazy planner callback.
+The local Linux replay on ZIP `928b75dd` passed three cases and 138 steps across
+CLI, daemon, and MCP. Each case verified the five-entry Apply, one transaction,
+exact rollback, and process cleanup. This is local preliminary evidence for the
+dirty integration source. Clean-revision CI and release qualification remain open.
+See link:../../.refactorkit/runs/strategic-realignment/integration/java-packaged-maven-gate-delegation-r001/qualification.json[the packaged replay receipt].
 
 REQ-JAVA-MAVEN-MODULE-RENAME-SURFACE-005 is bound by
 `REQ005-BDD-EVIDENCE-001` at
@@ -426,7 +491,14 @@ A recipe is safe only when it composes authority as well as bytes. For each auth
 . Delegate a bounded single authority-owning mutation to its exact child plan/gate, allowing only non-mutating projection or summary steps around it.
 . Construct a separately proven recipe-wide authoritative evaluation over the complete final candidate while preserving every child prerequisite and refusal semantic.
 
-Until design 2 is accepted, a second authority-owning mutation, stale or mismatched child authority, dropped auxiliary input, changed operation identity, unavailable final evaluator, or proposal/review-only child must refuse before lock and WAL. The current `RecipeEngine.composeRecipePlan` relabeling to `recipe:<id>`, generic `java-jdt` apply gate, and file-only delta that omits auxiliary POM documents are negative evidence for model-changing operation composition. Existing qualified ordinary recipe behavior and REQ-004's terminal non-managed branch remain intact; they do not qualify this wider row.
+The Java recipe engine implements design 1 for the qualified Maven
+project transformations. It passes the exact child plan to `PatchEngine`
+with the same diagnostics gate as the direct operation. A second mutation
+causes refusal before journaling. The predecessor discarded auxiliary POM
+edits during reduction to `recipe:<id>`. See the
+link:appendix-requirements.adoc#java-recipe-preserved-authority[bounded qualification].
+Design 2 remains open. Ordinary source recipes use staged reduction and
+REQ-004 still returns its non-managed lexical review.
 
 === Release Evidence Identity and Resolved Local P0 Admission Gate
 
@@ -1138,6 +1210,72 @@ retain the existing Java adapter's evidence and limitations, including lexical
 type indexing; this change does not establish complete compiler-proven usages
 or add other languages to those MCP outputs. Diagnostics and output rendering
 remain with their existing owners.
+
+The JVM snapshot context service assembles the MCP Java bundle from the
+registered snapshot symbol queries and the Java diagnostics application policy.
+The bundle, `diagnostics` and `diagnostics://latest` agree on standalone SDK
+authority. A caller-free read reports the need for an explicit SDK when a
+Maven source set uses source and target compilation. The bundle and
+`project://dependencies` display descriptors present in the captured workspace
+inputs. A later descriptor addition or deletion becomes visible after the next
+scan. MCP owns the existing text projection.
+
+The Java declaration index uses JDT tokens over the captured source. A type
+can follow a package or another top-level declaration on the same line.
+Comments, literals and nested declarations provide no top-level symbols,
+and locations use the original UTF-16 offsets. The index retains lexical
+evidence. Move Class and Safe Delete require JDT structural proof that the
+selected declaration is the only top-level type in the file. A binding-backed
+rename of a secondary type updates its exact declaration and references in
+place. A file rename requires the selected type's original name to match
+the source filename.
+
+Java package identity comes from the declaration tokens in the captured
+source. Package text in comments and literals has no authority over the
+index. Move Class uses the same header to replace the package name and
+anchor imports in callers. It preserves comments outside the edited name
+and the caller's LF or CRLF line endings. A comment within a package name
+yields a typed refusal when the operation would rewrite that name.
+
+Move Package classifies matching qualified type names with JDT in the
+captured Java source-set environment. A matching value access keeps its
+original spelling. The planner stages the edit in the shared Java snapshot
+overlay and rechecks each rewritten type reference at its relocated
+position. An unresolved candidate or a reference captured by the
+destination yields a typed refusal before the engine retains a plan.
+The same planner serves registered Java preview and recipe execution.
+
+Move Class and Move Package validate named destinations before retaining
+a plan. The spelling rules reject Java keywords and literals while
+preserving valid contextual identifiers. The source level of the
+destination compilation unit determines whether a package segment may be
+a single underscore. Move Package also checks the destination type names
+against the captured Java index, including non-public types declared in
+files whose names differ from the moved files.
+
+For Move Package in a named Java module, the planner selects access
+directives from the same captured build source set as the moved sources.
+It preserves the qualified target modules of `exports` and `opens` and
+checks the bindings of rewritten `uses` and `provides` type names in the
+staged descriptor. Ambiguous descriptor ownership, a conflicting target
+visibility or a split with retained sources refuses before plan retention.
+The planner also compares the compiler diagnostic multisets for saved and
+staged Java in a workspace with a module descriptor. It uses the managed
+diagnostic identity rules to refuse new compiler errors before retaining a
+plan, including errors in an unchanged descriptor or at the new source path.
+Existing diagnostics with the same identity and count can remain. This
+admission rule is shared by the library and callers of the registered Java
+operation.
+
+An explicit SDK on the local Java recipe route admits one registered package
+move and optional diagnostic or summary steps against the same captured
+context. The recipe retains the child plan, SDK lease and authoritative
+diagnostic gate through Apply. The CLI returns its journal transaction ID.
+CLI Rollback supplies a caller-selected SDK to the Java context service, which
+revalidates the original journal context and committed snapshot under the
+PatchEngine rollback lock. The
+link:../requirements/java-package-migration.md[package migration requirement]
+defines the CLI arguments and named-module SDK boundary.
 
 Linux archive `a19d12382ebabb4154d679d637cc439ee5cff8bc52a463705828914c43825cff`
 passed the saved-snapshot Story through its extracted MCP JAR; 25 existing MCP
@@ -3205,6 +3343,45 @@ with the opt-in. Two 101-query saved-index runs measured warm median/p95 of
 0.216/0.505 and 0.196/0.499 ms before, versus 0.189/0.511 and
 0.201/0.579 ms after. These small stdio samples do not establish a general
 performance change or an end-to-end cancellation budget.
+
+[[daemon-query-response-arbitration]]
+`REQ-DAEMON-REQUEST-ISOLATION-001#accepted-cancellation-wins-before-the-query-response`
+uses one scheduler decision for the response and cancellation. An accepted
+cancellation replaces a query result, including a failure raised during
+parallel preparation or during execution, with JSON-RPC `-32800`. Once the
+scheduler commits the response, a later cancel is refused. The existing
+TypeScript staged lifecycle keeps cleanup failures visible after accepted
+cancellation, as required by its separate startup contract.
+
+Three controlled failure cases reproduced the incorrect result on the old
+scheduler. The corresponding non-cancelled controls preserve their typed
+refusals. All six examples passed on source and on Linux ZIP `2d447e18`.
+The full daemon suite passed 79 tests. A separately selected packaged
+TypeScript startup Story verified that cancellation and injected cleanup
+failure preserve their distinct outcomes, and that commit still prevents
+cancellation. The checks use controlled interleavings. They establish
+response arbitration without an end-to-end cancellation deadline.
+
+On the same ZIP, a real Clang 22.1.8 compiler paused during a saved C read
+while the peer completed. Apply waited for the cancelled read to drain.
+Both units compiled after Apply and rollback restored the saved bytes.
+Separate runs verified saved-input drift refusal and closed both compiler
+children when the daemon received EOF. Six alternating warm C11/C17 pairs
+per mode took medians of 6586 ms serial and
+3486 ms with the opt-in on this local fixture.
+See link:../../.refactorkit/runs/strategic-realignment/integration/daemon-cancellation-result-arbitration-r001/qualification.json[scoped scheduler and runtime qualification].
+
+The IDE replayed Java draft field reviews and C parallel references on
+AppImage `85cfde1c` with that exact provider. Java passed 22 steps in
+each of four X11 and KWin sessions, with and without JDT LS. The
+composed Java 8 post-images compiled, the unresolved reader was
+refused and saved sources remained unchanged. Saved C reference
+families passed 11 steps on each display backend. Verification matched
+the AppImage and 226 extracted provider files and found no surviving
+processes in the six reports. The GUI exercised ordinary workflows.
+The IDE's injected Java edit/restore and close/reopen interleavings
+retain their separate controller evidence.
+See link:../../.refactorkit/runs/strategic-realignment/integration/ide-java-draft-and-c-parallel-2d44-r001/qualification.json[IDE consumer evidence].
 
 Current evidence includes structured diagnostics and command outputs. No dedicated logging, metrics, tracing, telemetry, or accepted performance-budget evidence was found beyond module-specific protocol behavior.
 

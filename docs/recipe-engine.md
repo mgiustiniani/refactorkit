@@ -27,10 +27,12 @@ Safety behavior:
 - required parameters are validated;
 - parameter defaults are supported;
 - simple parameter types are validated: `string`, `boolean`, `integer`/`int`;
-- each mutating step produces a `PatchPlan` and is evaluated against the staged
-  result of all previous steps without writing the workspace;
-- all successful steps are reduced to one recipe-wide `PatchPlan` from the initial
-  snapshot to the final staged snapshot;
+- ordinary mutating steps produce `PatchPlan` values against a staged snapshot
+  and reduce to one recipe-wide plan without writing the workspace;
+- an authority-owning Maven project transformation retains its original
+  `PatchPlan` and diagnostics gate. It can include summary and diagnostic
+  steps, but combining it with any other mutation returns
+  `recipe.childAuthorityCompositionUnsupported` before journaling;
 - apply mode performs exactly one managed `PatchEngine` transaction and saves one
   lifecycle record under `.refactorkit/transactions`;
 - later-step refusal or failure occurs before journaling and leaves the workspace
@@ -57,6 +59,12 @@ Safety behavior:
   scope;
 - recipe-wide reduction and preview evaluate modifications after renames against
   the staged file image, avoiding stale source offsets.
+
+The local Linux qualification covers Maven Add Module, Rename Module and
+ownership migration. Add and Rename pass offline builds on applied copies,
+refuse rollback over an external edit, and roll back exactly after the
+post-image is restored. Ownership migration passes Java 8 compilation
+and exact rollback. See the [ARC42 evidence](arc42/appendix-requirements.adoc#java-recipe-preserved-authority).
 
 Limitations:
 

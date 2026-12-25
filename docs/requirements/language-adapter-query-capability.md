@@ -2,7 +2,7 @@
 
 **Requirement:** `REQ-LANGUAGE-QUERY-CAPABILITY-001`
 
-**Status:** registry implementation validated; actual TypeScript language-server integration blocked
+**Status:** registry admission validated. Live TypeScript and JavaScript query authority qualified on the bounded Linux candidate identified below.
 
 **Architecture:** [ARC42 Solution Strategy](../arc42/04-solution-strategy.adoc)
 
@@ -30,27 +30,24 @@ that the exact declaration admits document symbols while not admitting
 workspace bytes, mutation authority and public request/response shapes remain
 unchanged.
 
-This requirement corrects capability admission metadata and routing only. It
-adds the existing TypeScript document-symbol operation to capability discovery,
-but it does not add a semantic provider, claim Java completion, broaden
-TypeScript query behavior, or change daemon, LSP, MCP, CLI or library schemas.
+This requirement exposes the existing TypeScript document-symbol operation
+through capability discovery and routes the exact query to its declared
+provider. The saved workspace-symbol index remains a separate route.
 
 ## Verification Boundaries
 
 - Kotest verifies the language-neutral query-kind/operation mapping, and the
   exact Story verifies registry refusal and admission against the descriptor
   and provider contract.
-- TypeScript descriptor and semantic-adapter regressions are run separately.
-  The full TypeScript suite is not claimed green: this checkout lacks the
-  configured external TypeScript language-server package root, so integration
-  tests that require the external provider refuse during setup. The broader
-  module run discovered 129 tests, with 63 failures and one skipped, so that
-  run is not acceptance evidence. The expected root
-  `qualification/typescript-toolchain/node_modules/typescript-language-server`
-  is absent. No dependency was downloaded for this slice.
-- Managed mutation, transaction recovery, native GUI and packaged-application
-  behavior are N/A because this read-only registry admission change creates no
-  mutation authority and changes no deployment path.
+- The packaged replay covers the two typed queries, exact saved and overlay
+  authority, and lifecycle cleanup. The full TypeScript suite and IDE product
+  qualification are separate gates.
+- In the earlier environment, the broader module run discovered 129 tests,
+  with 63 failures and one skip. Provider setup lacked
+  `qualification/typescript-toolchain/node_modules/typescript-language-server`.
+  This historical run supplies setup-failure evidence.
+- Managed mutation and transaction recovery are outside this read-only
+  requirement.
 - The exact adapter/provider mismatch must remain fail-closed.
 
 ## Acceptance Evidence
@@ -69,3 +66,13 @@ TypeScript query behavior, or change daemon, LSP, MCP, CLI or library schemas.
 - The TypeScript descriptor and semantic-adapter test classes passed in a
   separate focused run. No wire schema, toolchain authority, project bytes or
   mutation path changed.
+- The Linux x86-64 candidate
+  `25ab44a4a213cd6d174ac76f52b3f1172edcb10167cf5ad43062537ce9ed2d08`
+  passed real daemon replays for both TypeScript and JavaScript using Node
+  22.18.0, TypeScript 5.9.3 and typescript-language-server 5.1.3. In each
+  case, `documentSymbols` returned the draft declaration with
+  `language-server` evidence. The overlay query for `workspaceSymbols`
+  returned `intelligence.overlayKindUnsupported`. The saved
+  `workspaceSymbols` query returned the saved declaration. Snapshot and
+  provider authority were checked, saved bytes were preserved, and both
+  daemon and semantic child exited.

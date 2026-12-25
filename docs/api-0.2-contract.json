@@ -22,6 +22,7 @@
       "move-class",
       "organize-imports",
       "format-file",
+      "cleanup-file",
       "safe-delete",
       "patch recover",
       "patch rollback",
@@ -368,6 +369,19 @@
           "typedBuildModelSchema": true,
           "offlineMissingStatus": true,
           "executionRefusedStatus": true
+        }
+      },
+      {
+        "name": "project.dependencyCycles",
+        "stability": "experimental",
+        "requiresProject": true,
+        "writesWorkspace": false,
+        "features": {
+          "typedSchemaV1": true,
+          "readOnly": true,
+          "snapshotBound": true,
+          "mainCompileDependencies": true,
+          "cooperativeCancellation": true
         }
       },
       {
@@ -3423,6 +3437,7 @@
       "changeSignature.removeParameter",
       "changeVisibility",
       "batchCleanup",
+      "cleanupFile",
       "moveClass",
       "moveSourceRoot",
       "organizeImports",
@@ -3494,6 +3509,7 @@
         "changeSignature.reorderParameters",
         "changeType",
         "changeVisibility",
+        "cleanupFile",
         "encapsulateField",
         "extractConstant",
         "extractDelegate",
@@ -3571,6 +3587,15 @@
           "stability": "stable",
           "mutationAuthority": "managed-stable",
           "evidence": "compiler"
+        },
+        {
+          "operation": "cleanupFile",
+          "stability": "stable",
+          "mutationAuthority": "managed-stable",
+          "evidence": "structural-parse",
+          "features": {
+            "formatterProfile": true
+          }
         },
         {
           "operation": "encapsulateField",
@@ -3762,7 +3787,7 @@
         "transport": "daemon-jsonrpc",
         "optionalRequestField": "formatterProfile",
         "requestFields": ["path", "profileName", "xml"],
-        "savedOperations": ["formatFile", "batchCleanup"],
+        "savedOperations": ["formatFile", "batchCleanup", "cleanupFile"],
         "editorOperations": ["formatFile"],
         "responseFields": ["formatterProfilePath", "formatterProfileName", "formatterProfileSha256"],
         "applyApprovalField": "formatterProfileSha256",
@@ -3807,6 +3832,17 @@
           "target": "distinct normalized workspace-relative saved Java source files",
           "result": "one previewable low-risk WorkspaceEdit with staged Java diagnostic validation, daemon/MCP managed Apply, and exact rollback",
           "refusal": "empty edit and no transaction for stale snapshots, duplicate/overlapping targets, unsupported or high-risk operations, child refusals, non-local edits, no-op children, or diagnostic regressions"
+        },
+        {
+          "operation": "cleanupFile",
+          "requiredArguments": ["file"],
+          "requiredPreviewIdentity": ["expectedSnapshotHash"],
+          "selectionAuthority": "saved-snapshot",
+          "target": "one normalized workspace-relative saved Java source file",
+          "operationOrder": ["organizeImports", "formatFile"],
+          "contract": "docs/java-project-context-protocol.md#ordered-cleanup-of-one-saved-java-file",
+          "result": "one preview and one managed transaction for the final post-image, with exact rollback",
+          "refusal": "typed refusal without writes for stale snapshots, invalid targets, refused stages, diagnostic regressions or a completely unchanged file"
         },
         {
           "operation": "changeVisibility",

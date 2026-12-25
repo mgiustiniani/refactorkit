@@ -522,7 +522,7 @@ follows.
 |Authority preservation and recoverability
 |A recipe containing an authority-owning mutation retains that child's exact operation identity, plan, evidence, lease, auxiliary inputs, and diagnostics/authoritative-evaluation gate through final-candidate apply, or uses a separately proven recipe-wide evaluator. Until the latter exists, a second authority-owning mutation or any stale/lost/relabelled/proposal-only authority refuses before lock/WAL. Relabeling as `recipe:<id>` cannot weaken the gate.
 |`RPK-V07-RECIPE-AUTHORITY-001`; ADRs 0002/0004; reviewed concept `authority-preserving-recipe-composition` at commit `2b5aa7234cc385214acb6958834763288aefc527`.
-|confirmed target; current model-changing composition path is negative evidence, corrective acceptance planned
+|confirmed target with link:appendix-requirements.adoc#java-recipe-preserved-authority[bounded local acceptance] for a sole Java Maven mutation. Final-candidate review and a recipe-wide evaluator remain open.
 
 |QS-V07-RELEASE-001
 |Supply-chain integrity and reproducibility

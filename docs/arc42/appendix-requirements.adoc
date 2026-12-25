@@ -1677,7 +1677,7 @@ The following stable IDs decompose the user-confirmed completion program. They a
 |A recipe preserves each authority-owning child's exact operation identity, plan, evidence, lease, auxiliary inputs, and diagnostics/evaluation gate, or uses a separately proven recipe-wide final-candidate evaluator. Until then, admit at most one authority-owning mutation plus non-mutating projection/summary steps and refuse stale, lost, relabelled, review-only, or second authority before WAL.
 |UC-RECIPE-RUN
 |confirmed
-|planned correction; current `recipe:<id>`/generic-gate/file-only reduction is negative evidence for model-changing children
+|implementation-informed for retained TypeScript compiler plans and the bounded Java Maven recipe qualification. See link:#java-recipe-preserved-authority[Java Maven recipe evidence].
 
 |RPK-V07-RELEASE-EVIDENCE-001
 |non-functional / supply-chain integrity
@@ -1920,9 +1920,9 @@ UC_APPLY ..> UC_ROLLBACK : after complete success
 |UC-RECIPE-RUN
 |Run recipe
 |Developer, CI, Agent
-|Stage eligible YAML-defined Java refactoring steps against one evolving immutable snapshot and apply one admitted final candidate through one WAL transaction. Planning failure/no-op writes nothing. Implemented REQ-004 retains its terminal non-managed lexical branch. For authority-owning model-changing children, planned `RPK-V07-RECIPE-AUTHORITY-001` additionally requires exact child operation/plan/evidence/lease/auxiliary-input/gate preservation or a separately proven recipe-wide evaluator; net-byte relabeling is insufficient.
-|`RecipeEngine`, recipe tests, transactionality audit `TX-008`; implemented-and-validated REQ-JAVA-MAVEN-MOVE-AUTH-004; planned `RPK-V07-RECIPE-AUTHORITY-001`.
-|implementation-informed only for existing eligible/lexical boundaries; authority-preserving model-changing composition planned and current generic path is negative evidence
+|Stage eligible YAML-defined Java refactoring steps against one evolving immutable snapshot and apply one admitted final candidate through one WAL transaction. Planning failure and no-op write nothing. REQ-004 retains its terminal non-managed lexical branch. A sole authority-owning Maven mutation keeps its operation, plan, evidence, lease, auxiliary inputs and gate.
+|`RecipeEngine`, recipe tests, transactionality audit `TX-008`, REQ-JAVA-MAVEN-MOVE-AUTH-004 and link:#java-recipe-preserved-authority[Java Maven recipe evidence].
+|implementation-informed for ordinary eligible steps, lexical reviews and the bounded Maven cases. A recipe-wide evaluator for multiple authoritative mutations remains open.
 
 |UC-IMPORT-EXTERNAL-JAVA
 |Import external Java class
@@ -2081,7 +2081,7 @@ UC_APPLY ..> UC_ROLLBACK : after complete success
 
 |UC-RECIPE-RUN
 |REQ-TX-010; RPK-V07-RECIPE-AUTHORITY-001
-|Existing recipe tests and transactionality audit qualify only their exact eligible/terminal-refusal boundaries. The completion row is confirmed but planned: model-changing composition must preserve exact child operation/plan/evidence/lease/auxiliary inputs/gate or use a separately proven final-candidate evaluator. Current generic relabeling is negative evidence.
+|The link:#java-recipe-preserved-authority[local Linux qualification] covers the exact Maven Add Module, Rename Module and ownership migration cases. A sole admitted authority-owning mutation retains its original plan and diagnostics gate. Final-candidate review and a recipe-wide evaluator remain open.
 
 |UC-LSP
 |REQ-TX-009; RPK-V07-LSP-MODULE-RENAME-001
@@ -2484,6 +2484,7 @@ copied unmodifiable list and deep mutation probes passed. PMD was `NO-SOURCE`
 for Kotlin, and the wider configured SpotBugs baseline remains non-blocking.
 Broader operation/surface/support qualification is not inferred.
 
+[[bounded-maven-module-rename]]
 == Bounded Maven Module Rename
 
 The original direct-child acceptance scenario carries `@implemented-and-validated`. Its recorded library run selects one 50-step case in `features/java-maven-module-rename.feature`. Independent OpenJDK 21.0.11 execution passed 1/1 scenario and 50/50 steps (log/JSON SHA-256 `b882c9393147fb52e6106329e15b521b3ab19274eb4866a25f8737e5b27fc479`/`d2ff5c1c87b533ad4c760274b6fd191b68f0113e71cf2b268af7831c48e65958`).
@@ -2509,6 +2510,61 @@ reactor succeeded. This is an observed interaction between generated build
 outputs and rollback eligibility; no cause has been attributed. The bounded
 direct-library Story does not execute Maven between Apply
 and rollback, so lifecycle interleaving remains outside its qualified boundary.
+
+Empty conventional destination outputs — 2026-12-23. The previous Java module
+regression recorded 500 passes, two failures and 340 skips. Both failures
+refused an authorized empty output directory after removal of its children
+changed the parent's reported `creationTime` on local tmpfs and Btrfs. The
+file key and permissions stayed stable. Packaged cleanup reproduced the
+refusal on `051cc8f4` and `45d8d76b`. See the
+link:../../.refactorkit/runs/strategic-realignment/integration/java-visibility-compiler-diagnostics-reuse-r001/java-standard-diagnosis/qualification-gap.json[previous regression and filesystem evidence].
+
+Rollback now holds the authorized directories open while removing their named
+children. It matches file identity, ownership and permissions before removal.
+When the provider reports modification time as creation time, the timestamp
+comparison allows for removal of a recorded direct child. Recovery verifies
+the recorded scope and can resume after some of those children are already
+absent. It upgrades a legacy receipt only after an exact match and records
+the upgrade before it removes any directories. An already-stale legacy
+receipt still needs explicit recovery attention. Older binaries have no
+reader for the new directory receipts of an in-progress transaction.
+
+The two existing source-built Stories pass 11 cases and 38 steps, including
+exact workspace restoration and refusal for compiled output, symlinks,
+unexpected directories, non-directory outputs and modified tracked content.
+The standard offline Java suite now reports 502 passes and 340 skips, with
+zero failures. The Core suite reports 138 passes.
+On the Linux runtime, separate bundled JVMs pass receipt restart checks on
+tmpfs and Btrfs after one or both recorded children were removed. The same
+checks accept a matching legacy receipt and refuse changed permissions.
+The restart tests exercise the directory cleanup boundary. The interrupted
+Maven Story separately exercises managed recovery of the original operation.
+Linux x86-64 candidate `e8f1a5b3` also passes public daemon preview, Apply
+and exact rollback on the 20-module Maven fixture on tmpfs. The Btrfs replay
+refuses an added file without changing the saved image, then restores the
+original image after that fixture file is removed. A separate CLI process
+also restores the fixture from a transaction applied by the packaged
+`45d8d76b` CLI. Only the Core JAR differs between the two archives. The
+four-host release matrix remains open.
+See the
+link:../../.refactorkit/runs/strategic-realignment/integration/maven-empty-output-rollback-identity-r001/qualification.json[scoped qualification].
+
+The IDE separately replayed this same provider ZIP with Linux AppImage
+`a06ff3fa`. X11 run `AgAGJo` and KWin Wayland run `vuiRfm` each pass
+all seven module-renaming scenarios with Maven 3.9.16, Gradle 9.6.1 and JDK
+21 project sources. Recovery refuses the external file under the generated
+output directory, then restores the original path and byte image when only
+the authorized empty output layout remains. Both runs close without surviving
+processes. This qualifies the GUI recovery sequence on that pair and the
+ordinary Gradle regressions exercised by those runs.
+
+On the same provider ZIP and Linux AppImage `e473c801`, X11 run `vEP7d8`
+and KWin Wayland run `sHljo6` each pass seven scenarios, including a new
+ordinary Undo control. After offline Maven verification produces ten files,
+Undo refuses and preserves the generated output. Removing the generated
+files and retaining only the two authorized empty class directories allows
+Undo to restore the original module, bytes and editor tab. Both runs also
+exercise interrupted recovery and exit without surviving processes.
 
 [[maven-nested-module-directory-move-2026-11-21]]
 === Move a Maven module directory while preserving its GAV
@@ -4916,9 +4972,9 @@ Visible absence, preflight rejection, engine refusal, lookup journal failure, an
 |Local implementation now includes the eight-family catalogue, compiler/JSONC-bound sibling migration, exact auxiliary inputs, public CLI/daemon/MCP routes and retained owning recipe gates. The latest TypeScript run passes 119 tests including 70 Cucumber cases/299 steps. Its final lifecycle boundary passes 209 tests across core process management, TypeScript, daemon and MCP; public migration additionally passes 3/12. Separate public coverage passes 26 TypeScript cases/95 steps plus the existing Java case; help adds 1 case/3 steps. A deterministic completed-child removal reproduces the size-one `Collection.toList()` race and `NoSuchElementException`; iterator-based collection fixes it without widening retries. Earlier generic Node failures lack exception-class telemetry, so their retrospective attribution is unproved. Public returned-action discovery is not supplied; explicit identities are re-queried and bound during preview. No general package move or managed LSP authority is claimed.
 |blocked independent/final-candidate review; historical probe attribution remains unknown; `RPK-V07-TS-*`, link:../releases/v0.7.0-t5-local-safety.md[bounded progress], no promotion from local GREEN alone
 
-|Authority-preserving model-changing recipe integration remains unproven
-|The existing RecipeEngine now retains one exact compiler-owned child plus projections through CLI/daemon/MCP, including the actual diagnostics gate. Public apply/rollback and rejection of an old child after session replacement pass locally; an internal checked-JavaScript child also passes. A migration lease independently binds its exact approved before/staged models. Independent/final-candidate recipe acceptance remains open; no generic multi-mutation reduction or recipe-wide authority is granted.
-|blocked final-candidate acceptance; `RPK-V07-RECIPE-AUTHORITY-001`; public owning-session implementation gap is stale
+|Final-candidate acceptance of model-changing recipes
+|The TypeScript recipe retains one compiler-owned child and its diagnostics gate through CLI, daemon and MCP. Local evidence covers Apply, rollback, stale-session refusal and an internal checked-JavaScript child. The Java Maven recipe retains the exact child plan and gate for the qualified Add Module, Rename Module and ownership migration cases. See link:#java-recipe-preserved-authority[Java Maven recipe evidence].
+|bounded local recipe evidence; final-candidate acceptance remains open under `RPK-V07-RECIPE-AUTHORITY-001`
 
 |Release evidence subjects are not yet joined
 |The clean revision, operation-family reports, native archives/extracted images, SBOMs, attestations, and independently downloaded final assets do not yet reconcile through one immutable manifest. A support matrix or intermediate Actions artifact cannot close this gap.
@@ -6243,6 +6299,59 @@ link:../../.refactorkit/runs/v080-elf-artifact-capture-r001/[the dated run]. Act
 loader/search/alias/environment resolution, resource/sysroot manifests, product
 admission and full C02 remain `actionable`. Capture is not an execution lease or
 live replacement-race guarantee. Every C01-C17 acceptance remains required.
+
+[[c-native-runtime-capture-allocation]]
+=== Bounded allocation during C native runtime verification
+
+Each runtime verification reuses one private buffer across its sequential
+artifact reads. Reads are bounded by the opened file size and the existing
+per-artifact limit. ELF parsing and the file digest consume exactly the
+bytes acquired for the current artifact. Every checkpoint still checks
+current file content, alias resolution, path identity and loader inputs
+before accepting the retained native runtime. Each concurrent check owns
+its buffer.
+
+On local Linux x86-64 with OpenJDK 21.0.11 and Clang 22.1.8, the
+`f9c2b7a5` archive gives the same toolchain identity as `868d5840`.
+The warm discovery median fell from 3.31 s to 3.14 s and thread allocations
+fell from 4.12 GB to 3.17 GB. The measurement uses six warm samples per
+archive from interleaved runs under shared host load. It measures library
+discovery and caller-thread allocations. Peak process memory and editor
+latency were outside the benchmark. Two concurrent calls through a shared
+discoverer also return the same identity and preserve the fixture.
+
+Five existing native Stories cover direct ELF capture, discovery, compiler
+evaluation, clangd and formatting in 30 cases and 120 steps. All 741 tests
+in the C module suite pass. The artifact test verifies exact size
+admission, oversized refusal and byte drift at the same file size and
+modification time. The extracted archive passes C11/C17 relocation recovery,
+TypeScript restart recovery and SPDX validation against all 200 files.
+The release-wide Linux gates remain open.
+See the
+link:../../.refactorkit/runs/strategic-realignment/integration/c-native-capture-allocation-r001/qualification.json[scoped qualification].
+
+The Linux follow-up `3403f6dd` extends the same buffer ownership to the
+initial acquisition of the Clang, clangd and formatter dependency graphs
+and to their final combined verification. Each acquisition still reads every
+selected object in full at the existing checkpoints. Each invocation owns
+its buffer, and the graph holds decoded facts.
+
+On Clang 22.1.8 and Temurin 21.0.13.1+2, four warm observations per archive
+in interleaved runs measured median caller-thread allocation of 3.20 GB
+on `b4b111b2` and 2.39 GB on `3403f6dd`, a 25.2% reduction. Both discovery
+medians were 3.54 s under shared host load. Two concurrent calls through a
+shared discoverer returned the same toolchain identity on both archives.
+The benchmark covers local library discovery. Peak memory and IDE latency
+remain unmeasured.
+
+The existing discovery Story passed all six cases and 24 steps, including
+executable and library drift after a version probe. The archive comparison
+verified 226 files and modes and isolated the change to the C adapter JAR.
+CLI, daemon, LSP and MCP discovery matched the earlier archive. The packaged
+daemon recovered interrupted C11 and C17 relocation, preserving a conflicting
+C11 edit until the operator could retry. The aggregate release gate remains
+open.
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-c-runtime-acquisition-buffer-r001/qualification.json[Scoped acquisition qualification].
 
 == C02 Complete Provenance Field Identity (2026-10-03)
 
@@ -9222,7 +9331,10 @@ an emoji, syntax diagnostics, and ten typed refusal controls. After a saved
 edit, reopening the workspace attested a new digest and script context.
 The absolute body sentinel, sources, and output inventory remained unchanged.
 The IDE agent confirmed the packaged Rust path and standalone dry run.
-Native AppImage acceptance remains pending due to the automatic-review usage limit.
+The later Linux archive `018859ee` passed the standalone AppImage replay
+under X11 and KWin Wayland, with nine steps on each display. The same
+AppImage exercised Gradle Kotlin DSL syntax diagnostics in separate runs.
+See <<kotlin-gradle-script-host-refusal>>.
 
 `REQ-KOTLIN-MATRIX-001#standalone-script-draft-attests-one-editor-buffer`
 qualifies the same route on an immutable overlay of the selected script.
@@ -9775,6 +9887,37 @@ the IDE's automatic open-call provider. The hash-bound receipt, inventories,
 exact-scenario JUnit/Cucumber reports and timing samples are retained under
 `.refactorkit/runs/strategic-realignment/integration/parallel-open-call-read/`.
 
+[[java-open-call-signature-packaged-parity-r001-2026-12-23]]
+==== Packaged Java MAIN signature help on Maven and Gradle — 2026-12-23
+
+The private Linux x86-64 archive `fba22d3f…268d7` passed the daemon NDJSON
+replay with the two existing feature selectors enabled together. The same
+two-document Java 21 MAIN fixture runs from a Maven project using the
+embedded JDK and from a project synchronized by Gradle 9.8.1 using an
+explicit full JDK 21. The Gradle fixture uses only the built-in Java plugin
+and starts with an empty isolated Gradle user home.
+
+The complete and open-call responses preserve exact signatures, UTF-16
+parameter spans and the same snapshot, index, Java context and overlay
+authority as serial requests. In each parallel run, a complete-call
+response overtook the earlier submitted open call twice. A control
+request waited for both reads before the daemon accepted a new capture.
+The old version and a malformed selector were refused. Cancelling one
+submitted request by its semantic ID returned `-32800` for that request.
+The other request completed with its own authority and a retry succeeded.
+The replay preserves saved sources and build descriptors and leaves no
+compiled output or transaction journal.
+
+With five warm pairs per mode and fixture, median serial/parallel pair
+times were 768/459 ms for Maven and 4,276/2,490 ms for Gradle. Samples include
+local stdio and JDT work under shared machine load. The [qualification
+record](../../.refactorkit/runs/strategic-realignment/integration/packaged-parallel-java-signatures-r001/qualification.json)
+binds both traces, timing samples and the archive. IDE automation, TEST
+source sets, other open-call shapes and platform packages remain open.
+The cancellation check establishes response correlation and session
+recovery. Interruption of JDT already running and a worker release deadline
+remain unqualified.
+
 [[JavaSemanticNavigationQueries]]
 === Compiler-bound Java type, call and implementation navigation
 
@@ -10129,6 +10272,21 @@ in-process execution, no timeout, no process provenance and no process limit; on
 the daemon's cancellable reads override cancellation to true. The LSP stdio route
 now also advertises and enforces a 2 MiB response payload ceiling, replacing an
 oversized response with a bounded JSON-RPC error that preserves the request ID.
+Stdio input consumes at most 8,192 bytes of ASCII header and 1,048,576 bytes of
+body per frame. A missing, invalid or duplicate byte count, an over-limit
+frame, or incomplete input produces one `-32600` and terminates the stream.
+Valid byte framing preserves JSON parsing and the ordinary session handshake.
+The Story is
+`REQ-JAVA-RUNTIME-BOUNDS-001#stdio-admits-only-unambiguous-bounded-input-frames`.
+Its qualification record also tracks the oversized diagnostics warning after
+the client's `initialized` notification.
+See link:../../.refactorkit/runs/strategic-realignment/integration/lsp-stdio-input-frame-bounds-r001/qualification.json[stdio bounds evidence].
+A saved Java fixture exercised `didOpen` after the handshake on both
+`0bb96e07` and `49a515f3`. A 1,048,575-byte JSON body opens the draft and
+allows the following request. A 1,048,577-byte body produces `-32600` and
+terminates the stream before the next request. The source text in both
+cases is about 512 KiB. Initialize capabilities are identical.
+See link:../../.refactorkit/runs/strategic-realignment/integration/lsp-stdio-input-frame-bounds-r001/ide-didopen-wire-budget/result.json[packaged didOpen compatibility evidence].
 Its synchronous JDT reads remain non-cancellable. Oversized notifications are
 replaced by a bounded `window/logMessage` warning without publishing partial
 diagnostics. This branch is accepted by
@@ -11421,11 +11579,316 @@ implementation, and no duplicate expressions or ambiguity. The hash-bound
 receipt, pre/post inventories, source manifest, and test output are retained in
 `.refactorkit/runs/ide-inline-constant-r001/`.
 
+The current Gradle inline runner restores the daemon/MCP Story alongside
+the two daemon-only inline Stories. It reuses their Maven fixture and adds
+qualified-read and same-spelled identifier controls. See
+link:#java-managed-inline-and-composition-registry-dispatch[current registry qualification].
+
 Runtime discovery registers `inlineConstant` as stable, managed-stable, with
 compiler evidence. This acceptance does not cover public/external reads,
 computed constant expressions, dirty editor buffers, LSP, or packaged/native
 IDE consumers. Those boundaries remain open in
 link:../integration-contracts.md[the Java integration backlog].
+
+[[java-managed-inline-and-composition-registry-dispatch]]
+=== Registered managed Java inline and composition operations
+
+The daemon dispatches `inlineVariable`, `inlineConstant`,
+`introduceParameterObject`, and `extractDelegate` through the registered
+compiler capabilities. MCP dispatches `inlineConstant` through its
+registered Java adapter with the existing SDK-bound context when provided.
+The daemon continues to resolve an exact saved method selection for
+Parameter Object and Extract Delegate before preparing the plan.
+
+The five source-built Stories cover 10 cases and 31 steps. The restored
+Inline Constant Story exercises read-only preview, Apply, diagnostics,
+typed refusals with the journal preserved, and exact rollback on daemon and
+MCP. The parameter object Story checks runtime argument evaluation order
+before Apply, after Apply and after rollback. Extract Delegate checks
+equivalent runtime results and refuses unsupported member closures.
+
+Linux x86-64 ZIP `b79e196e` and its predecessor produce identical source
+images and refusal codes across five packaged operation and transport
+combinations. Applied fixtures compile at Java release 8. The parameter
+object and delegate fixtures also return the original result, and every
+transaction rolls back to the exact saved image.
+See the
+link:../../.refactorkit/runs/strategic-realignment/integration/java-managed-inline-and-composition-registry-r001/qualification.json[scoped qualification].
+The IDE replayed this exact daemon on Linux AppImage `e473c801` with
+project JDK 21. X11 and KWin each passed 27 steps for Inline Variable,
+Constant and Method, eight for Introduce Parameter Object, and 16 for
+Extract Delegate across Maven and evaluated Gradle. The applied source
+copies built offline, rollback restored the original bytes, and all six runs
+exited with zero surviving processes.
+
+[[java-move-class-prepared-registry-admission]]
+=== Registered admission for prepared Java Move Class plans
+
+The Java dispatcher runs the existing binding-aware planner once. For its
+plan outcome, `LanguageAdapterRegistry.admitPreparedRefactoring` validates
+the registered capability, mutation authority, operation, captured snapshot
+and semantic evidence. Admission retains the original Java result and its
+Maven lease when those checks succeed. A registry refusal carries no lease
+from the rejected candidate. The existing immutable guidance and lexical
+review projections remain available for review. Managed Apply and rollback
+continue through the Patch Engine. The library method is additive and the
+wire contracts are unchanged.
+
+Six source-built Story selections pass 14 cases and 119 steps. They cover
+registry identity and evidence refusal, Maven Apply and byte-exact rollback,
+guidance and lexical-review projections, an explicit cross-module target,
+and four evaluated Gradle output conditions. All 138 Core tests pass.
+
+The extracted Linux x86-64 candidate `868d5840` and predecessor `b79e196e`
+produce identical postimages on the packaged Maven Move Class fixture.
+CLI, daemon and MCP pass read-only preview, managed Apply and exact rollback.
+The LSP proposal yields the same images when replayed by the test client.
+LSP leaves the workspace and journal untouched. All four postimages compile
+at Java release 8. The archive, SPDX inventory and C and TypeScript restart
+recovery checks also pass for the candidate. The IDE replayed this exact
+archive on AppImage `83347023`. X11 and KWin each passed 27 steps for
+Maven same-module and cross-module moves, read-only Maven-referenced
+Safe Delete, refusal on Java references, and a same-module package move
+on evaluated Gradle. Applied copies passed offline builds, rollback
+restored the originals, and both runs exited with zero surviving
+processes. The full CLI and remaining Linux release gates stay open.
+See the
+link:../../.refactorkit/runs/strategic-realignment/integration/java-move-class-registry-admission-r001/qualification.json[scoped qualification].
+The two
+link:../../.refactorkit/runs/strategic-realignment/integration/java-move-class-registry-admission-r001/ide-linux-consumer-qualification.json[IDE consumer reports]
+bind the native replay to the 200 verified archive files.
+
+[[java-maven-project-registry-admission]]
+=== Registered Maven project transformations
+
+The existing Java planners for Maven Add Module, Rename Module and source
+ownership migration select their capabilities through the language registry.
+The registry admits the requested operation before starting the planner and
+verifies the resulting operation identity, saved snapshot and evidence.
+Add Module requires structural evidence. Rename Module and ownership migration
+require compiler evidence. The internal project catalogue leaves the Java
+editor capability catalogue unchanged. CLI, daemon, MCP, LSP, recipe and
+library callers reach the same planners through the existing entry points for
+each operation. The operation-owned diagnostics gates and Patch Engine retain
+Apply, rollback and recovery authority.
+
+Twelve source-built Story selections pass 27 cases and 283 steps, including
+partial-context Add Module, unsafe destination refusal, Maven authority loss
+under lock, client-managed LSP projection, separate managed LSP Apply,
+empty-output rollback and interrupted recovery. The standard Core suite
+passes 138 tests, and the nine targeted Java and CLI ownership checks pass.
+
+The extracted Linux x86-64 candidate `88ba046f` and predecessor `f9c2b7a5`
+match on ten operation and launcher combinations per archive. Every managed
+transaction restores the original file bytes and paths. LSP client
+projections for Add and Rename match the images produced by explicit
+managed Apply. The daemon rejects rollback over a foreign output and
+restores the original after retry. Rename and ownership-move source copies
+compile at their respective Java 8 and Java 21 levels.
+
+The existing planner signatures and discovery responses match. The Core
+library adds an entry point for registered planning with typed inputs.
+The archive changes the Core and Java JARs and the embedded JDK image.
+Independent inspection of all 20,011 JDK image entries finds only one
+`SourceFile` debug attribute added to each of 19 generated classes.
+The rest of the bytes of those classes match exactly. C11/C17 relocation
+recovery, TypeScript restart recovery and SPDX validation also pass on the
+exact candidate. The IDE replay of Maven Rename and its regression profile
+passes 7 scenarios and 66 steps on both X11 and KWin with AppImage `9fb6fe45`.
+Ordinary Undo preserves ten compiled outputs on refusal and succeeds after
+the outputs are removed and only the authorized empty directories remain.
+The interrupted recovery succeeds and both runs leave zero processes.
+Add Module and ownership migration retain their separate provider evidence.
+The aggregate Linux release gate remains open.
+See the
+link:../../.refactorkit/runs/strategic-realignment/integration/java-maven-project-registry-admission-r001/qualification.json[scoped qualification].
+The two
+link:../../.refactorkit/runs/strategic-realignment/integration/java-maven-project-registry-admission-r001/ide-linux-module-rename-qualification.json[IDE consumer reports]
+name the exact provider and AppImage.
+
+[[java-gradle-project-registry-admission]]
+=== Registered Gradle project transformations
+
+The Java Add Module and Rename Module planners select their capability through
+the same project registry as Maven. The registry checks preview identity, the
+saved snapshot and structural evidence. The Gradle planners bind the selected
+build root and evaluated model. The daemon requires explicit Java project
+context and retains the structural diagnostics gate with the managed plan.
+Project-command discovery continues to advertise stable Add Module and
+experimental Rename Module. Rename keeps the existing physical directory and
+only rewrites admitted Gradle declarations.
+
+The original Gradle Add Module Story runs in the standard preview-command
+suite. Kotlin and Groovy examples create a nested module in an included
+build. They check read-only preview, the exact settings append and build
+script, offline build of the applied copy, expiration of the old evaluated
+model and restoration of the original workspace bytes and paths.
+
+The Linux x86-64 candidate `8d17f768` and predecessor `88ba046f` each pass
+2 creation cases and 6 rename cases on Gradle 9.6.1 and JDK 21 through
+their extracted daemon launchers. Literal inbound dependencies follow the
+renamed project. Conditional settings includes and dynamic dependency
+declarations are refused before writes. An external settings edit after
+preview yields `java.context.snapshotStale` for preview and Apply on both
+archives, with the edited bytes preserved and zero journal records.
+On the candidate, six additional application-consumer cases pass 24 steps.
+They verify that qualified Kotlin and Groovy application dependencies
+build and run after rename, unrelated declarations are preserved, and
+unqualified dependencies are refused.
+
+The public Java planner signatures and daemon discovery match. The
+200-file archive differs in the Java adapter JAR and JDK image. Comparing
+20,011 image entries proves only the removal of the same 19 `SourceFile`
+debug attributes identified in the predecessor's qualification. The archive
+verification, C11/C17 relocation recovery, TypeScript restart recovery
+and SPDX inventory pass on this candidate. AppImage `92f26e74` uses the
+same provider and passes 18 steps on X11 and KWin for Gradle application
+module rename with Kotlin and Groovy settings. Both clean replays
+exercise dirty-buffer refusal, Apply, an offline applied-copy build and run,
+and exact rollback with physical directory and source preservation.
+The aggregate Linux release gate remains open.
+See the
+link:../../.refactorkit/runs/strategic-realignment/integration/java-gradle-project-registry-admission-r001/qualification.json[scoped provider qualification].
+The
+link:../../.refactorkit/runs/strategic-realignment/integration/java-gradle-project-registry-admission-r001/ide-linux-gradle-application-rename-qualification.json[IDE evidence]
+binds both replays to the 200 verified extracted provider files.
+
+[[java-extract-method-shared-preview]]
+=== Shared Java Extract Method preview
+
+The CLI, daemon, MCP and LSP use the same Extract Method preview service.
+The service also serves library callers. The registry checks capability,
+operation and snapshot identity and returns the adapter result after a single
+planner invocation. The explicit review entry point accepts an existing
+lexical preview only when it carries no authority lease. Ordinary registry
+dispatch still requires the declared evidence. The Patch Engine keeps
+lexical previews review-only, and LSP retains its client-managed edit
+projection.
+
+The source-built Stories pass 3 scenarios and 17 steps, including the
+single-invocation check, lexical Apply refusal, compiler-backed
+extraction with a checked exception, and managed Apply and exact rollback.
+The extracted Linux x86-64 candidate `991ec8ee` and predecessor `8d17f768`
+match on eight combinations each across CLI, daemon, MCP and LSP.
+Both preserve source bytes on lexical Apply refusal. CLI, daemon and
+MCP produce the same compiler-backed result as the LSP edit and restore
+the original bytes on rollback. Both LSP postimages compile at Java
+release 8 and produce the expected output.
+The explicit LSP managed Apply command also rejects the lexical plan before
+creating a journal record. For the binding-backed plan it applies the
+projected edit and rolls it back exactly on both archives.
+
+In the lexical Maven fixture, 16 warm NDJSON replies per archive yielded
+median 19.49 ms and p95 26.89 ms for the predecessor, and median 13.93 ms
+and p95 16.83 ms for the candidate. The alternating four-process trial
+includes the local stdio round trip for this fixture.
+See the
+link:../../.refactorkit/runs/strategic-realignment/integration/java-extract-method-shared-preview-r001/qualification.json[scoped qualification].
+
+The IDE replay uses the same `991ec8ee` archive with Linux AppImage
+`bff3d108`. All 200 extracted runtime files matched the archive.
+With JDK 21, the Gradle 9.8.1 fixture passes one scenario and nine steps
+on X11 and KWin Wayland. Maven 3.9.16 passes 12 scenarios and 111 steps
+on each backend. The reports cover review, managed Apply, offline
+builds and tests on copies, exact rollback and cleanup with zero
+surviving processes. The IDE reused an existing AppDir with a rebuilt
+executable. See the
+link:../../.refactorkit/runs/strategic-realignment/integration/java-extract-method-shared-preview-r001/ide-extract-method-native-qualification.json[native replay receipt].
+
+[[cli-source-output-attestation]]
+=== Source-built CLI release checks on an isolated Gradle layout
+
+The CLI catalogue and Java module-preview result tests verify the loaded
+entry point against Gradle's declared production class directories. The
+child JVM tripwires allow reads from declared Gradle output directories
+present on its classpath and exact dependency JARs. The repository,
+fixture, installed runtime, mutation and process tripwires still apply.
+The absent parser probe uses a temporary path outside the repository.
+
+The capability oracle adds the seven previously qualified entries for Java
+ordered cleanup and Java, JavaScript and TypeScript symbol queries. Removing
+those entries reproduces the previous oracle with the existing row order.
+The two packaged candidates produce byte-identical capability discovery,
+help and versioned command catalogues. The catalogue tests keep their exact
+v1 and v2 command oracles and check the separately qualified cleanup help.
+The source-built v1, v2 and Maven rename result Stories pass 22, 31 and
+30 steps respectively with relocated Gradle outputs.
+
+The historical CLI recheck R001 finished with 65 failures on its isolated
+source snapshot. The three Story reruns resolve the corresponding catalogue
+and result failures on the working tree. The aggregate Linux gate retains
+the other reported failures and requires a complete recheck. See the
+link:../../.refactorkit/runs/strategic-realignment/integration/cli-source-output-attestation-r001/qualification.json[scoped CLI qualification].
+
+[[java-recipe-preserved-authority]]
+=== Java recipes retain Maven project authority
+
+The original packaged recipe reduction dropped auxiliary POM edits.
+In an isolated reactor, Add Module reported success with zero
+transactions. Adding formatting wrote only the Java formatting change.
+The Java recipe engine now retains the exact child plan when a sole
+mutation supplies an authority lease or owns a project diagnostics gate.
+The JVM Apply selector and the recipe engine select the same Java
+diagnostics gates. Maven Add, Rename and ownership migration keep their
+operation identities, auxiliary edits and transaction evidence.
+
+A recipe refuses a second mutation before WAL when the first mutation
+owns authority. A Maven project step after staged edits refuses before
+planning against the changed snapshot. Other Java recipes still stage
+compatible edits, retain auxiliary files, and preserve lexical and
+incomplete-reference ineligibility. Extract Method uses the shared
+registered preview service.
+
+The source-built Story passes six cases and 24 steps. It checks exact
+Add and Rename child plans and journal entries, rollback, and formatting
+before and after each Maven step. Existing recipe tests, JVM gate selector
+tests, the cross-surface source-root case and the lexical Move Class case
+also pass. Linux x86-64 candidate `db248fdc` preserves the old direct
+CLI, daemon, MCP and LSP behaviors in ten comparisons per archive. Its
+recipe Add and Rename cases produce the same applied images as their
+direct operations, pass Maven 3.9.16 offline verification on copied
+reactors, and restore the original images after a rollback refusal and retry.
+Four compound recipe cells refuse without a journal. The packaged
+ownership recipe retains `java.moveAcrossMavenModules`, compiles at Java
+release 8 and rolls back exactly. Extract Method with lexical evidence
+remains review-only when followed by formatting.
+
+The 200-file ZIP changes the Java and JVM JARs. C11/C17 relocation
+recovery, TypeScript restart recovery and SPDX inventory checks pass
+on this candidate. Aggregate Linux release qualification remains open.
+See the
+link:../../.refactorkit/runs/strategic-realignment/integration/java-recipe-preserved-authority-r001/qualification.json[scoped qualification].
+
+[[java-maven-output-topology-context]]
+=== Maven output directories and saved Java context
+
+The saved Java snapshot includes the effective Maven classpath and evidence
+for declared output paths. The appearance of an empty output directory
+changes its evidence from absent to present and can add the path to the
+effective classpath. `project.context` v2 refuses the previous snapshot
+with `java.context.snapshotStale`.
+
+On the four-source IDE field-review Maven fixture, packaged daemon versions
+`45d8d76b` and `f9c2b7a5` give identical responses to seven isolated
+filesystem transitions. Adding an unrelated empty directory under `target`
+preserves the snapshot and context. Creating `target/classes` and
+`target/test-classes` separately, adding a genuine Java 8 class file, and
+reversing each change retire the previous authority. Explicit reacquisition
+returns the current context each time, and removing the outputs restores
+the initial snapshot. Saved sources and POM remain exact with no journal
+entries. The replay verifies the provider's reaction to these changes.
+The origin of the directories in the IDE run remains open.
+See the
+link:../../.refactorkit/runs/strategic-realignment/integration/ide-maven-output-topology-r001/assessment.json[comparison and refusal evidence].
+The IDE also verifies explicit synchronization recovery on Linux AppImage
+`9fb6fe45` with the pinned `45d8d76b` daemon and LSP. X11 and KWin each
+pass 22 steps with JDT LS 1.62 active and another 22 steps with only
+RefactorKit LSP. The combined profile observes retirement after saved input
+drift and resumes draft review after explicit synchronization. The
+separate POM-drift check preserves the external edit and all four drafts.
+All runs compile the applied Java 8 copies and exit with no survivors.
+See the
+link:../../.refactorkit/runs/strategic-realignment/integration/ide-maven-output-topology-r001/consumer-recovery-qualification.json[IDE consumer replay records].
 
 [[java-inline-method-managed-saved-cursor]]
 === Java Inline Method from a saved cursor — 2026-11-21
@@ -11451,6 +11914,40 @@ verification compares all 225 runtime files with the candidate ZIP. Evidence is
 retained under `.refactorkit/runs/v080-ide-java-inline-method-20261121-r001/`.
 The exact Story is
 link:../../features/java-inline-method-refusal.feature[`REQ-JAVA-INLINE-METHOD-REFUSAL-001#saved-private-static-method-inlines-its-one-same-class-call`].
+
+On 2026-12-23, AppImage `98755682…4d04` ran the same saved-cursor Inline
+Method shape against all 225 verified files of the historical daemon ZIP
+`3801989a…24c76`. Evaluated Gradle 9.6.1 and JDK 21 passed nine steps on
+X11 and KWin Wayland in a six-module project. The applied copy ran the
+offline JUnit regression `preservesInlinedValue`. Rollback restored the
+saved file and clean editor buffer. Maven Inline Method, Inline Variable
+and Inline Constant passed 27 steps on each display backend. All four
+runs exited without surviving processes.
+
+Separately, the current Linux ZIP `a6a243bb…0c0e` passed direct daemon
+replay on Maven and evaluated Gradle 9.6.1 with JDK 21. The replay verifies
+stable managed discovery, the saved JDT selection, preview without
+writes, compilation and execution of the applied copy, then restoration
+of the original snapshot and bytes through rollback. The exact existing
+source-built Story also passes. See the [revalidation record](../../.refactorkit/runs/strategic-realignment/integration/java-inline-method-consumer-regression-r001/qualification.json).
+
+The daemon now passes that exact saved selection through the registered
+Java `inlineMethod` capability. The registry checks compiler evidence,
+operation and snapshot identity before existing SDK attestation and
+managed Apply. The Story passes after adding an assertion on the
+production route. Linux ZIP `acfa6e56…04ea` passes the Maven and evaluated
+Gradle 9.6.1/JDK 21 replay. Missing selection and mismatched selected
+symbol refuse without a journal. The successful preview remains
+read-only and Apply produces a copy that compiles and returns the
+expected value. Rollback restores the original snapshot and bytes.
+See the [registry qualification](../../.refactorkit/runs/strategic-realignment/integration/java-daemon-inline-method-registry-r001/qualification.json).
+
+The freshly built Linux IDE AppImage `57b02d80…5f9715c` consumed that same ZIP.
+Maven 3.9.16/JDK 21 passed the three Inline stories on X11 and KWin Wayland,
+27 steps per backend. Evaluated Gradle 9.6.1/JDK 21 passed the Inline Method
+story on both backends, nine steps each. The runs checked offline tests on
+the applied copy, exact rollback and process cleanup. See the [IDE evidence
+matrix](../../.refactorkit/runs/strategic-realignment/integration/java-daemon-inline-method-registry-r001/ide-acfa-consumer-matrix.json).
 
 [[java-extract-interface-bounded-operation]]
 === Java extractInterface bounded operation — 2026-10-24
@@ -11609,6 +12106,38 @@ receipts, inventories and reports are under
 checks do not qualify installed/native IDE consumption or release promotion.
 
 [[java-pull-up-member-bounded-operation]]
+[[java-managed-member-moves-registry-dispatch]]
+=== Registered managed Java member moves
+
+The daemon routes `pullUpMember`, `pushDownMember`, and `moveMember`
+through the registered Java compiler capabilities. The saved source selection
+and target checks supply the same planner arguments, including the exact JDT
+target binding for a cross-type Move Member. Managed Apply and rollback use
+the plan retained by the daemon session.
+
+The active CLI Story runner and its default filter now include the two bounded
+hierarchy proposals. They reuse one scenario-scoped fixture and the original
+Gherkin. The third Story uses the existing JVM runner for cross-type Move
+Member. Before and after the migration, the three exact Stories each pass four
+steps. They verify hierarchy or target binding, a read-only preview,
+compilation at Java release 8, and exact rollback. The hierarchy cases also
+check typed refusal for an invalid target with no journal or workspace edit.
+The extracted daemon from Linux x86-64 ZIP `62bee8d2` matches `1ccb8096`
+for all three moves. It produces the same file bytes, compiles the applied
+sources at Java release 8, and restores them exactly on rollback. A stale
+Move Member target binding returns `java.moveMember.targetStale` before any
+workspace write. The package check exercises the public daemon over stdio on
+isolated Maven fixtures.
+
+The IDE qualified ZIP `62bee8d2` with Linux AppImage `e473c801`.
+X11 run `iwhJqs` and KWin Wayland run `p2pEjB` each pass seven scenarios.
+They exercise static Move Member Apply and rollback, typed instance-member
+refusal, both hierarchy moves, and the retained type-extraction and field
+controls. The applied move copies verify offline with Maven, and both
+sessions exit without surviving processes.
+See the
+link:../../.refactorkit/runs/strategic-realignment/integration/java-managed-member-moves-registry-r001/qualification.json[scoped qualification].
+
 === Java pullUpMember bounded operation — 2026-10-24
 
 The first managed `pullUpMember` cell moves one exact JDT-bound final method
@@ -11681,11 +12210,32 @@ IDE consumption and general hierarchy or type-repair operations remain
 actionable in
 link:../integration-contracts.md[the Java integration backlog].
 
+==== Registry dispatch and packaged compatibility — 2026-12-23
+
+Daemon and MCP submit the existing saved visibility request to the registered
+Java compiler capability. The custom LSP command dispatches its bound editor
+overlay through the same registry. The Java planner still owns method
+selection, visibility and override restrictions, and the post-edit compiler
+check. The daemon and MCP retain managed Apply and rollback, while LSP returns
+a versioned client-managed edit.
+
+The combined Story passes all seven steps, and the separately selected
+final-owner and dirty-buffer controls pass. Linux ZIP `e68ac89b…31a5a` passes
+the same packaged replay as its predecessor `f10a5918…6161ea3`. The Maven daemon,
+Maven MCP and evaluated Gradle 9.6.1 daemon compile and run the applied Java 8
+source with JDK 21 and restore the original bytes on rollback. Both daemon
+cases also refuse an unsafe non-final method. In Maven, LSP returns the visibility token
+edit for dirty document versions 11 and 12 without retaining a managed plan.
+In one local run the median of five warm LSP requests was 433 ms, compared with
+461 ms on the predecessor. IDE GUI and other platforms remain unqualified for
+this archive.
+See the link:../../.refactorkit/runs/strategic-realignment/integration/java-change-visibility-registry-r001/qualification.json[scoped compatibility record].
+
 === Java changeVisibility dirty-buffer LSP preview — 2026-10-26
 
 The experimental `refactorkit.changeVisibility` command selects a method at the
-cursor in the current Java editor buffer and delegates to the existing bounded
-JDT `JavaChangeVisibilityPlanner`. It requires a saved, open Java document, an
+cursor in the current Java editor buffer and uses the Java capability backed by
+the bounded JDT `JavaChangeVisibilityPlanner`. It requires a saved, open Java document, an
 explicit SDK and versioned `workspaceEdit.documentChanges`. For one private
 final helper method it returns a client-managed edit replacing only the
 visibility token, tagged with the open document's current version. The preview
@@ -11702,10 +12252,79 @@ required steps with no ambiguity; post-edit all three resolve exactly in the
 existing preview glue root. Receipt, inventories, source manifest and reports
 are in `.refactorkit/runs/java-change-visibility-lsp-dirty-r001/`.
 
-This qualifies one source-built custom LSP preview only. Other visibility
-targets, managed LSP Apply/rollback, standard `textDocument/rename`,
-packaged/native IDE consumption and overall 0.8.0 release qualification remain
-separate.
+The original source-built Story qualifies one custom client-managed LSP preview
+shape. Other visibility targets and overall release qualification remain open.
+
+[[java-visibility-dirty-peer-bindings]]
+==== Visibility binding across dirty peer documents — 2026-12-23
+
+Editor selection already materialized the captured Java documents for JDT.
+The visibility planner subsequently parsed draft source text with the original
+source roots. A reader draft could therefore bind against the saved version of
+its peer class, where the generated getter was absent. The planner now uses the
+existing Java compiler overlay for its initial full binding analysis, its
+selected compilation unit, and the staged post-edit bound check. The proposal
+remains tied to the logical captured snapshot and to the selected document
+version. Real unresolved or recovered bindings still refuse.
+
+The exact
+`REQ-JAVA-CHANGE-VISIBILITY-001#lsp-proves-visibility-against-complete-dirty-peer-sources`
+Story went from a false binding refusal to five passed steps, including a real
+missing-getter refusal. The framed replay reproduced the false refusal on Linux
+archives `e68ac89b` and `b98fd3f6`. On `051cc8f4`, the Maven Java 8 source/JDK 21
+fixture accepts the base, type-repair-only, field-encapsulation-only, and
+combined captures. Each returns the same version-14 visibility edit, and every
+accepted Java post-image compiles. The deliberately broken draft still refuses
+with `java.changeVisibility.bindingIncomplete`. Saved bytes and the patch
+journal are untouched. See the link:../../.refactorkit/runs/strategic-realignment/integration/java-lsp-visibility-dirty-peers-r001/qualification.json[scoped compatibility record].
+
+The IDE validated the original command order on `b98fd3f6` with AppImage
+`2cb0b1ad` (X11 run `4fYRq3`, KWin Wayland run `Khh6ZX`, ten steps each).
+The final AppImage `78d520e6`, pinned to the exact `051cc8f4` provider, passed
+the composed workflow on X11 (run `36XHFZ`) and KWin Wayland (run `BaPx1E`),
+with two scenarios and 21 steps per backend. Both runs checked the missing-getter
+refusal, saved-input and draft preservation, successful visibility after
+restoring the reader, and Java 8 compilation of copied post-images. The
+modal suppressed the background shortcut and restored it on close in both
+light and dark appearance checks. The same AppImage passed the independent
+dependency-cycle replay on X11 with provider `f10a5918` (run `6dBZ7M`, 20 steps).
+
+Five warm requests on each archive in consecutive local runs gave medians of
+550 ms on `b98fd3f6` and 677 ms on `051cc8f4` for the base Maven LSP fixture.
+Aggregate suites were active during the measurement. Larger projects and
+interactive deadlines remain open.
+
+[[java-visibility-compiler-diagnostics-reuse]]
+==== Shared compiler captures for visibility diagnostics — 2026-12-23
+
+`JavaChangeVisibilityPlanner` now lives in its own Java adapter file with the
+same public library signature. Baseline diagnostics use the JDT analysis that
+established the selected method. The post-edit binding proof and diagnostics use
+one materialized candidate snapshot. The diagnostics projection verifies the
+compiler snapshot identity and uses the existing compiler and structural
+diagnostic rules. A promotion that makes a peer call ambiguous still refuses
+with `java.changeVisibility.diagnosticsFailed` and leaves the saved project
+unchanged.
+
+The exact
+`REQ-JAVA-CHANGE-VISIBILITY-001#visibility-reuses-compiler-views-and-refuses-a-new-ambiguous-call`
+Story and four related Stories passed 26 steps. The Java adapter and three
+surface session suites passed 103 tests. ZIP `45d8d76b` matched `051cc8f4` on
+the five dirty-document controls, the precise ambiguity refusal, and the saved
+Maven and evaluated Gradle visibility previews and transactions. The Java JAR
+is the only changed archive member. The Maven type extraction and C11/C17 and
+TypeScript recovery replays also passed. All 200 files and 50 runtime
+components passed the local SPDX inventory check.
+
+Alternating twelve warm request pairs on each fixture gave median LSP times of
+451 to 401 ms with four sources and 729 to 630 ms with twenty-eight sources.
+The candidate was faster in twelve and eleven pairs respectively. A separate
+grouped sequence measured 561 to 438 ms with four sources and 759 to 782 ms with
+twenty-eight sources. Both measurements used an effective Maven model, Java 8
+source on JDK 21, four dirty documents, and a host running the frozen aggregate
+suites. See the link:../../.refactorkit/runs/strategic-realignment/integration/java-visibility-compiler-diagnostics-reuse-r001/qualification.json[scoped compatibility and performance record].
+Native IDE replay with this exact candidate and the aggregate release gates
+remain open.
 
 [[java-explicit-field-type-repair]]
 === Java explicit field type repair — 2026-10-26
@@ -11899,9 +12518,37 @@ unchanged. The existing Java preview-surface runner is reused; the receipt,
 pre/post inventories, and selected test report are under
 `.refactorkit/runs/java-encapsulate-field-lsp-dirty-r001/`.
 
-This qualifies only one bounded client-managed LSP preview shape. It does not
-qualify managed LSP mutation, reflection or framework-string consumers,
-packaged/native distribution, C01-C17, or the overall 0.8.0 release gates.
+The original source-built Story qualifies one bounded client-managed LSP preview
+shape. Reflection, framework-string consumers, and the overall release gates
+remain open.
+
+[[java-editor-member-preview-authority]]
+==== Shared Java editor member preview and Linux provider qualification
+
+`JavaEditorMemberPreview` owns the immutable overlay, exact JDT selection,
+adapter registry dispatch, and revalidation of the saved project inputs and
+document versions. LSP uses it for the existing `changeType`,
+`changeVisibility`, and `encapsulateField` commands and projects the result
+into versioned, client-managed edits. The daemon uses explicit Java registry
+selection for saved `changeType` and `encapsulateField`, and MCP does the same
+for saved `encapsulateField`. The latter surfaces retain their existing managed
+Apply and rollback paths. Method names, response shapes, and advertised
+capabilities remain compatible.
+
+The exact shared-authority Story and five individually selected regressions
+passed 51 steps across 11 cases. On Linux x86-64, runtime ZIP `b98fd3f6` and
+predecessor `e68ac89b` produced equivalent results against the same Maven
+reactor with Java 8 source and JDK 21. The packaged LSP replay checked versioned
+edits to two dirty documents, preservation of unsaved text, and refusal after
+saved POM drift. The daemon and MCP replay compiled and executed the managed
+post-images and rolled back to the original bytes. The exact archive digests,
+receipts and transport results are recorded in
+`.refactorkit/runs/strategic-realignment/integration/java-editor-member-preview-authority-r001/qualification.json`.
+The same ZIP passed C11/C17 relocation and TypeScript restart recovery from
+durable Apply intent. The C11 replay preserved an external edit on conflict and
+restored the originals after retry. The SPDX check matched 200 archive entries
+and 50 runtime components. Native IDE consumption of this ZIP, broader
+build-model cases, other systems and the aggregate release gates remain open.
 
 [[java-extractparameter-bounded-operation]]
 === Java extractParameter bounded operation — 2026-10-22
@@ -11984,10 +12631,33 @@ source/POM, and absence of transaction state. The focused `LspSessionTest`
 passes 23/23. Receipt, inventories, source manifest, and reports are in
 `.refactorkit/runs/java-extract-superclass-lsp-dirty-r001/`.
 
-This qualifies one source-built client-managed LSP preview shape only. The
-managed daemon/MCP operation remains separately qualified; broader extraction
-shapes, packaged/native IDE acceptance, and overall 0.8.0 qualification remain
-open.
+The original Story qualifies one source-built client-managed LSP preview shape.
+
+[[java-type-extraction-shared-preview-authority]]
+==== Shared registry dispatch for Java type extraction — 2026-12-23
+
+The bounded `extractSuperclass` and
+link:appendix-requirements.adoc#java-extract-interface-bounded-operation[`extractInterface`]
+operations use the existing registry-backed editor preview service for JDT
+selection, snapshot validation, and document version revalidation. Both
+commands still require client support for versioned document changes and
+`CreateFile`. They project a client-owned resource creation and a versioned
+source edit. The daemon and MCP dispatch the existing saved forms through
+registered Java capabilities and retain their managed Apply and rollback
+contracts.
+
+The exact
+`REQ-JAVA-EXTRACT-SUPERCLASS-001#type-extraction-uses-shared-editor-preview-authority`
+Story passed six steps with the shared runner. Linux ZIP `051cc8f4` and
+predecessor `b98fd3f6` agree on both shapes through framed LSP, daemon, and MCP
+in the Maven Java 8 source/JDK 21 fixture. The editor replay checks the file creation, versioned
+declaration edit, preserved draft text and saved-build-model
+drift refusal. The managed replay compiles and executes the applied sources,
+checks that rollback preserves an external edit to a created type when it
+refuses, and verifies byte-exact rollback after retry. See the
+link:../../.refactorkit/runs/strategic-realignment/integration/java-editor-type-extraction-authority-r001/qualification.json[scoped compatibility record].
+Broader extraction shapes, other platforms, native IDE consumption and the
+aggregate release gates remain open.
 
 [[c-semantic-rename-exact-selection]]
 === C06 exact-selection rename preview — 2026-10-22
@@ -12698,6 +13368,19 @@ source-view manifests are in
 `.refactorkit/runs/pending-plan-store-lifecycle-current-jdk-r001/`. Other C16
 operation/surface combinations and C17 release qualification remain
 `actionable`.
+
+=== LSP pending-plan lifecycle after single initialization
+
+The C17 local aggregate run for Linux ZIP `25ab44a4` reached the pending-plan
+Story with a fixture that attempted to initialize the same LSP session twice.
+The second initialize returned the established JSON-RPC `-32600`.
+The updated Story retains the first session's plan, proves a separately
+initialized session cannot apply it, then applies and rolls it back in the
+original workspace. It checks both workspaces and continues through the
+existing document open, change, save, and close controls. Production LSP
+behavior and the packaged runtime remain as qualified.
+
+See link:../../.refactorkit/runs/strategic-realignment/integration/pending-plan-lsp-initialize-policy-r001/qualification.json[scoped Gherkin and snapshot evidence].
 
 === C17 full-worktree check attempt — 2026-10-23
 
@@ -20827,6 +21510,16 @@ packaged-lsp-refusal-matrix.json, wire-manifest.json and runtime-reuse-proof.jso
 Full original C02-C17/release remains actionable, with no install/adoption/version/
 publication or independent-review claim.
 
+The Linux x86-64 candidate `928b75dd` repeats the four packaged navigation
+outlines for C04 and C16 with Clang 22.1.8. All 24 cases pass 96 steps. The
+12 LSP cases use the extracted launcher and its embedded Java. They verify
+exact function, typedef, and field bindings, typed refusals, and the empty
+result for a number cursor. Each case verifies saved inputs and process cleanup.
+The CLI, daemon, and MCP cases exercise the corresponding captured-family
+reads and refusal boundaries. See
+link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-package-recipe-c04-c16-r001/story-qualification.json[the candidate replay].
+Final clean-revision and hosted release qualification remain open.
+
 [[c04-original-contract-review-2026-11-15]]
 === Original C04 evidence review and next context prerequisite
 
@@ -22389,6 +23082,17 @@ assembly. The canonical Linux archive verified all 225 files and 50 resolved
 JARs. Evidence is under
 `.refactorkit/runs/v080-c17-jna-publisher-declaration-20261120-r001/`.
 
+The Woodstox 7.1.1 SHA-256 binds four shaded packages to the distributed
+parent JAR. The qualifier retains the upstream ISO RELAX and XSDLib
+package records and adds MSV Core and the RELAX NG Datatype Library.
+The four-case Story
+`REQ-C17-SPDX-COMPONENT-IDENTITY-001#spdx-records-woodstox-shaded-runtime-components`
+passed all 16 steps. It covers both scanner inventories, mismatched
+parent bytes and post-assembly omission. The exact candidate SPDX records
+60 packages and verifies all 226 archive members. The distribution
+license review remains pending.
+link:07-deployment-view.adoc#linux-724c-woodstox-spdx-identities[Archive identity, publisher provenance and refusal evidence].
+
 
 [[c17-spdx-source-owned-replay-2026-11-19]]
 === Source-owned component replay for v0.8 release binding
@@ -22469,6 +23173,31 @@ reads symbols through the public LSP dispatcher and verifies the two saved
 sources byte for byte. The link:../integration-contracts.md#lsp-server-baseline[LSP integration contract]
 documents the client boundary.
 
+The same requirement rejects a second `initialize` with JSON-RPC
+`-32600` before any session state changes. The five examples include
+an explicit root, a workspace folder, a rootless session, and a duplicate
+that requests the same root. Earlier source and package replays accepted
+duplicates. Linux ZIP `c557f3b9` refuses them and keeps the original
+authority. Its real stdio replay also preserved a C17 format preview
+across a refused duplicate. Explicit Apply in the original workspace
+compiled with Clang 22.1.8 and exact rollback restored the saved bytes.
+The alternate workspace retained its files and had no journal.
+See link:../../.refactorkit/runs/strategic-realignment/integration/lsp-initialize-session-authority-r001/qualification.json[scoped LSP qualification].
+
+The stdio launcher now responds to `initialize` before publishing
+diagnostics. It publishes the initial diagnostics after the client's
+`initialized` notification and omits the JSON-RPC `id` member from
+notifications. The library's in-process initialization callback still
+publishes diagnostics during the direct call. Three Story examples
+verify framed output with an explicit root, a workspace folder and no
+root. Linux ZIP `0bb96e07` preserves the JDT diagnostic payload and
+the C17 managed format and rollback on the original workspace. The
+twelve C16 packaged navigation examples passed after the missing
+toolchain fixture omitted toolchain configuration on its first
+handshake. The initial fixture's second `initialize` was correctly
+refused. The test-only correction used the same ZIP.
+See link:../../.refactorkit/runs/strategic-realignment/integration/lsp-stdio-initialization-diagnostics-r001/qualification.json[stdio lifecycle and C16 evidence].
+
 [[java-import-leading-source-comments]]
 === Managed Java import preserves leading source comments
 
@@ -22528,22 +23257,64 @@ were visible. Its first assertion attempt (`run-6JMyt1`) timed out because the
 test did not normalize rendered non-breaking spaces; the normalized replay
 passed. The final release/no-bundle X11 replay (`run-z0sjeC`) also passed
 15/15; the AppImage and release/no-bundle executions retain separate
-provenance. This does not extend the Maven or GUI Undo scope.
+provenance. These earlier replays covered Apply and close, not GUI Undo.
 The AppImage was assembled from a pre-existing AppDir, rebuilt binary, and
 local runtime, not a clean release build. Four earlier attempts completed Apply
 but timed out during WebDriver close (`run-iR66PS`, `run-XRmS83`, `run-oDiYkY`,
 `run-BNgSCq`). An intermediate WM_DELETE attempt (`run-opZtET`) also timed out
 when WebDriver was closed immediately. The cause of those timeouts is not
 established, so no general shutdown guarantee is claimed. Maven was not
-invoked. Those GUI runs predate the IDE consumer's current Undo control, so they
-qualify Apply and window close only; rollback and `javac` remain qualified only
-at the native bridge boundary. The newer GUI Undo flow blocks unsaved buffers and
-distinguishes confirmed conflict from uncertain outcome, but its lease/staleness
-replay is still pending. No GUI Undo qualification is claimed yet. The
+invoked. Rollback and `javac` were separately qualified at the native bridge
+boundary. The subsequent GUI Undo replay with the real `449b60f9` daemon passed
+23/23 steps in X11 release/no-bundle (`run-Pc18cm`) and in AppImage
+(`run-0M82Lc`). It blocked and preserved a dirty buffer, required explicit
+restore, preserved an externally changed imported file on a confirmed rollback
+conflict, retried rollback after restoring the post-image, deleted the created
+file, closed the tab, and exited without surviving processes. The AppImage SHA-256
+was `55dc58a10cf02e31f42cfb4c3fc52cede7506ce3afd51dd3fbbcbd1b910e07e`; it was
+assembled from a pre-existing AppDir, rebuilt binary, and local runtime, not a
+clean release build. Maven was not invoked. Wayland and the interleaved race
+remain unqualified; no broader build or concurrency claim follows from these
+runs. The
 release/no-bundle binary SHA-256 is
 `d4048baf017658e862624546ebf40814bebea81d0fe728f30f361fb2d6b6f509`; its
 launcher ZIP SHA-256 is
 `174b20f9d998cf6fd1da77ed7e261616a7a35507d35cef4e0eee2c62cb042355`.
+
+A later consumer build moved the blocking Apply call to the IDE's blocking
+worker and serialized it against workspace activation. With the real
+`449b60f9` daemon behind a controlled response proxy, X11 release/no-bundle
+(`run-8hwRTE`) and AppImage (`run-4qIU35`) each passed 34/34 steps. Closing the
+review while a successful Apply response was held still allowed explicit Undo
+using the provider's exact transaction ID after release. In a separate case,
+the proxy interrupted the response after commit: the imported file remained,
+the IDE retained an outcome-uncertain warning, and it offered no invented Undo
+handle. This was controlled response interleaving, not a naturally observed GUI
+race. The AppImage SHA-256 was
+`231a209b04c70441d22b624aeca5ce245491c21dfca262c440f3acd2dd65f69b`; it used a
+pre-existing AppDir with a rebuilt binary and local runtime, not a clean
+release build. X11 only; Wayland, Maven invocation, and other operating systems
+remain unqualified. The provider API and wire are unchanged.
+
+A subsequent consumer build also moved preview, discard, and rollback onto the
+blocking worker, retaining workspace-activation serialization. With the same
+real daemon and a controlled response proxy, X11 release/no-bundle
+(`run-KBf9Hx`) and AppImage (`run-Yiad4v`) each passed 39/39 steps. The replay
+covered a cancellable pending preview, discarding a late plan while the UI
+remained responsive, reconciling a completed rollback after its review closed,
+and the delayed Apply/Undo and uncertain-outcome cases above. The AppImage
+SHA-256 was
+`c4903d9f43312b622e834f14c07996ef24d115a1a962b7eab7884e56148d9292`; it used a
+pre-existing AppDir, rebuilt binary, and local runtime, not a clean release
+build. The response interleavings were proxy-controlled, not natural GUI races.
+Only X11 is qualified; Wayland and concurrent workspace switching remain open.
+No provider contract or wire change is claimed.
+
+The final replay repeated that matrix as X11 release/no-bundle
+(`run-GBzs8T`) and AppImage (`run-PpwSSj`), again 39/39 each with the same
+AppImage SHA. Its controlled proxy also compared the ID of the late preview
+with the ID discarded by the real daemon. This strengthens the specific
+delayed-plan check, without extending the platform, race, or release scope.
 
 The IDE consumer also qualified plan-ID collision rejection at its native
 boundary: its process-lifetime history is capped at 65,536 IDs, collision
@@ -22554,9 +23325,9 @@ import transaction created one source file and reported a `delete` change for
 that path on rollback. After an external edit to the created file, rollback
 returned JSON-RPC `-32005` / `rollback.conflict` without writing; the external
 bytes, POM, and pre-existing source remained intact. Restoring the post-image
-allowed the same transaction to roll back. GUI Undo with editor-buffer leases
-and staleness guards remains in progress and is not qualified by these native
-boundary tests.
+allowed the same transaction to roll back. The two GUI Undo runs above exercise
+the editor-buffer lease and conflict-retry path in X11; they do not qualify
+Wayland, an interleaved GUI race, Maven execution, or a clean-release AppImage.
 
 One unrelated targeted `DaemonSessionTest.serverCapabilitiesDescribesMethodsAndSafetyWithoutOpenProject`
 assertion remains stale: its expected TypeScript method list omits the already
@@ -22623,7 +23394,1476 @@ The IDE consumer separately verified import rollback at its native boundary:
 rolling back a transaction that created one source reports a `delete` entry in
 `patch.rollback.changedFiles` for that path. If the created file has been
 externally changed since Apply, rollback refuses with a conflict and preserves
-the external bytes, POM, and pre-existing source. This does not qualify the
-consumer's in-progress GUI Undo workflow. Its adjacent import AppImage evidence
-still does not invoke Maven or expose GUI Undo, and the AppImage was built from a
-pre-existing AppDir rather than a clean release build.
+the external bytes, POM, and pre-existing source. The GUI Undo replay is recorded
+under `java-import-leading-source-comments` above; it does not qualify the
+consumer's Maven execution or Wayland workflow. Its AppImage used a pre-existing
+AppDir rather than a clean release build.
+
+A later consumer build added a buffer lease around import Apply. Its real-daemon
+Linux X11 release/no-bundle replay (`run-xASNuI`) and AppImage replay
+(`run-j1URki`) each passed 26/26 steps: a dirty open buffer blocked Apply while
+preserving the draft and disk bytes; after explicit restoration, a new preview,
+Apply, and Undo succeeded. The AppImage SHA-256 was
+`ddcaf84be06607c2ce63226b8eb70b1c62716c4db7fdd977138811b541f46d93`; it was
+assembled from a pre-existing AppDir, rebuilt executable, and local runtime,
+not a clean release. Retry of the same preview and edits during Apply were
+tested at the controller boundary with the real `EditorViewModel`, not as GUI
+races. Wayland, Maven invocation, and other platforms remain unqualified. The
+provider contract and wire are unchanged.
+
+[[java-cli-member-registry-dispatch-2026-12-13]]
+=== CLI Java member rename uses registered semantic authority
+
+`REQ-JAVA-CLI-MEMBER-REGISTRY-DISPATCH-001` routes the public CLI
+`rename-member` preview through the registered Java `renameMember` capability.
+That descriptor is stable, compiler-evidence-backed, and grants managed
+mutation authority. Registry refusals other than
+`language.evidenceInsufficient` are returned directly. On that exact evidence
+refusal only, the previously qualified `JavaRenameMemberPlanner` fallback may
+produce a preview when its evidence is explicitly `LEXICAL_FALLBACK`; other
+legacy results do not replace the registry refusal.
+
+The existing Java preview Cucumber runner selects the exact one-scenario Story
+with two expanded cases. Both exercise the public CLI and verify the source
+snapshot is unchanged: a binding-clean `calculate(int)` method uses JDT binding
+evidence, while a field in a fixture with an unresolved type retains the
+qualified lexical fallback. Under Gradle 9.6.1 and JDK 21, the focused runner
+passed 2/2 examples and 8/8 expanded steps. The pre-edit inventory classified
+four steps as new with no selected-scenario ambiguity; the post-edit inventory
+classifies them as exact reuse and introduces no duplicate expressions. The
+repository analyzer still reports 200 runner ambiguities and 104 duplicate
+expression groups globally, unchanged by this slice; no repository-wide BDD
+cleanliness claim is made. The hash-bound receipt and pre/post inventories are
+preserved under
+`.refactorkit/runs/strategic-realignment/integration/java-cli-member-registry-dispatch-*`.
+
+This changes only CLI dispatch for the existing member-rename operation. It
+does not change JSON-RPC or other surfaces, add a semantic engine, or qualify
+managed Apply/rollback for this new dispatch path. Registry adoption remains
+incremental; no whole-surface migration or performance claim follows.
+
+[[java-cli-safe-delete-registry-dispatch-2026-12-13]]
+=== CLI Java safe delete uses registered semantic authority
+
+`REQ-JAVA-CLI-SAFE-DELETE-REGISTRY-DISPATCH-001` routes the public CLI
+`safe-delete` preview through the registered Java `safeDelete` capability. Its
+descriptor is stable, compiler-evidence-backed, and grants managed mutation
+authority. The CLI passes its explicit `--force` choice as the operation's
+boolean argument. The registry-backed adapter delegates to the existing
+`JavaSafeDeletePlanner`; the CLI no longer calls that planner directly.
+
+The exact Story uses three cases through the existing Java preview Cucumber
+runner: an unused type previews a deletion, a referenced type is refused with
+the JDT-derived reference explanation, and the same referenced type produces
+the existing high-risk preview only with `--force`. Each case checks the
+rendered evidence and verifies Java/POM bytes and the transaction journal are
+unchanged. The focused JDK 21 / Gradle 9.6.1 run passed 3/3 examples and 12/12
+steps. Pre-edit effective glue had four new expressions and zero selected
+ambiguity; post-edit inventory finds the four exact definitions without adding
+duplicate expressions. Existing whole-project counts of 200 runner
+ambiguities and 104 duplicate expression groups remain unchanged. The
+hash-bound receipt, inventories, focused report, and build log are retained at
+`.refactorkit/runs/strategic-realignment/integration/java-cli-safe-delete-registry-dispatch-*`.
+
+The source-built Linux runtime ZIP at the time of this safe-delete
+qualification had SHA-256
+`e7ac3506b82a86f41418b54641b2dfe647f1b9aa7f1cc9c5f0fe66f0776218b1`.
+The repository archive verifier accepted its Linux x86-64 layout, embedded
+runtime modules, executable permissions, and CLI/MCP launcher behavior; MCP
+initialize, `tools/list`, and EOF shutdown exited successfully. This verifies
+the runtime archive, not a published release asset or another platform
+package. The verifier log and hash-bound record are retained as
+`java-cli-registry-dispatch-runtime-archive-verification.*` and
+`java-cli-safe-delete-registry-dispatch-runtime-archive-verification.json` in
+the evidence directory.
+The extracted ZIP was exercised through its bundled CLI launcher: unused
+safe-delete preview, referenced refusal, forced safe-delete preview,
+format-file preview, and single-file organize-imports preview returned the
+expected results without changing fixture source/POM bytes or creating a
+transaction journal. No Maven lifecycle was run. This historical five-case
+smoke record is `java-cli-runtime-zip-cli-smoke-v2.json`; the six-case smoke
+from the extract-method slice is also historical. The current eleven-case
+smoke and seven-command-family matrix are recorded with the change-signature
+qualification below.
+
+This qualifies CLI preview dispatch and its no-write refusal/force behavior; it
+does not add Apply/rollback coverage for this dispatch path or alter other
+surfaces. Registry adoption is still progressive, and no performance claim is
+made.
+
+[[java-cli-format-file-registry-dispatch-2026-12-13]]
+=== CLI Java format-file uses registered managed authority
+
+`REQ-JAVA-CLI-FORMAT-FILE-REGISTRY-DISPATCH-001` routes the public CLI
+`format-file` preview through the registered Java `formatFile` capability. It
+passes the resolved workspace-relative file path to the adapter; the existing
+formatter planner and managed Apply path are unchanged. The capability is
+stable, declares `STRUCTURAL_PARSE` evidence, and has managed mutation
+authority. The individual preview currently renders its plan evidence as
+`STRUCTURAL`.
+
+The one-scenario Story verifies the descriptor, invokes the public command on a
+Maven fixture, checks the formatted diff and evidence, and confirms that source
+bytes and the transaction journal remain unchanged during preview. The
+JDK 21/Gradle 9.6.1 focused run passed the scenario; a source-built packaged CLI
+smoke also returned `PREVIEW` with structural evidence and a visible formatter
+diff while preserving source bytes. Effective-glue analysis reports four exact
+reuses, zero selected ambiguity, and no new step definitions. The Linux runtime
+ZIP was rebuilt after this dispatch and verified with
+`scripts/verify-runtime-archive.py`; see the safe-delete requirement immediately
+above for the archive digest and verifier scope.
+
+This qualifies preview dispatch only. The existing managed Apply route remains
+in place, but this slice does not add Apply/rollback or cross-surface dispatch
+coverage. Registry adoption remains progressive.
+
+[[java-cli-organize-imports-registry-dispatch-2026-12-13]]
+=== CLI Java single-file organize-imports uses registered managed authority
+
+`REQ-JAVA-CLI-ORGANIZE-IMPORTS-REGISTRY-DISPATCH-001` routes the public CLI
+`organize-imports` preview through the registered Java `organizeImports`
+capability when exactly one source file is selected. The existing adapter
+delegates to the qualified import planner and returns its JDT binding evidence;
+the preview remains read-only. Requests containing multiple files retain the
+existing `JavaOrganizeImportsPlanner` path because the registered operation
+currently accepts one file path. This is a bounded compatibility seam, not a
+second semantic implementation.
+
+The one-scenario Story invokes the public CLI against a Maven fixture, verifies
+the registered stable managed descriptor, and checks that an unused `Map`
+import is removed while the used `List` import remains. Source bytes and the
+transaction journal are unchanged. The focused JDK 21/Gradle 9.6.1 run passes
+1/1 example and 4/4 steps. Pre-edit effective glue had four new expressions
+and no selected ambiguity; post-edit inventory finds four exact reuses, with
+no duplicate expressions added. The repository analyzer's pre-existing 200
+runner ambiguities and 104 duplicate expression groups remain outside this
+slice. Receipt, inventories, focused report, and build log are retained under
+`.refactorkit/runs/strategic-realignment/integration/java-cli-organize-imports-registry-dispatch-*`.
+
+The source-built Linux runtime ZIP was rebuilt after this route and verified by
+`scripts/verify-runtime-archive.py`; its digest and extracted CLI smoke are
+historical to this qualification. The archive and six-case smoke recorded with this route were current at that
+qualification. The latest eleven-case archive smoke and seven-command-family
+matrix are recorded with the change-signature requirement below. Multi-file compatibility is qualified separately under
+`REQ-JAVA-IMPORT-PATH-001`: its exact-tagged existing Story runs through the
+public CLI and retains absolute/relative selection, duplicate-path
+deduplication, and fail-closed invalid-path behavior. Six examples and 24 steps
+passed; source bytes and the saved snapshot remain unchanged. The compatibility
+receipt and report are retained at
+`.refactorkit/runs/strategic-realignment/integration/java-cli-organize-imports-multifile-compatibility-*`.
+This does not extend the registered `organizeImports` request beyond one file.
+The archive is local Linux x86-64 evidence, not a published release artifact
+or another-platform qualification.
+
+This qualifies single-file CLI preview dispatch only. It adds no Apply or
+rollback route, changes no other public surface, and makes no performance
+claim. Registry adoption remains progressive.
+
+[[java-cli-extract-method-registry-dispatch-2026-12-13]]
+=== CLI Java extract-method preview uses registered semantic authority
+
+`REQ-JAVA-CLI-EXTRACT-METHOD-REGISTRY-DISPATCH-001` routes the public CLI
+`extract-method` preview through the Java `LanguageAdapterRegistry` and its
+stable, compiler-evidence-backed, managed `extractMethod` capability. When the
+registry returns `language.evidenceInsufficient`, the CLI may use the existing
+`JavaExtractMethodPlanner` compatibility behavior only if it returns a preview
+explicitly marked `LEXICAL_FALLBACK`. Other registry refusals remain visible;
+this does not broaden the lexical planner's eligibility or grant it managed
+mutation authority. CLI arguments, output contract, and Apply route are
+unchanged.
+
+The exact one-scenario Story verifies the registered descriptor and routes the
+public CLI against a temporary Maven fixture selecting two complete Java
+statements. It checks the helper declaration and call in the preview and
+verifies that the source and POM remain unchanged. The JDK 21 / Gradle 9.6.1
+offline run passed 1/1 example and 4/4 steps. The pre-edit effective-glue
+inventory classified four steps as new with zero selected ambiguity; the
+post-edit inventory classifies all four as exact matches and adds no duplicate
+expressions. The existing project-wide baseline of 200 runner ambiguities and
+104 duplicate expression groups is outside this slice. The fresh analyzer
+inventories, receipt, focused test report, and build log are retained under
+`.refactorkit/runs/strategic-realignment/integration/java-cli-extract-method-registry-dispatch-*`.
+
+After the source change, the locally built Linux runtime ZIP was rebuilt with
+SHA-256
+`4d55bab74c61d276c34c164c724969003f04535d51791060d682371942ed80e7`. The
+repository verifier passed for Linux x86-64, including its archive layout,
+embedded runtime, executable permissions, and CLI/MCP launcher checks. The
+extracted runtime smoke passed six public CLI cases: three safe-delete
+preview/refusal paths, format-file, single-file organize-imports, and
+registry-backed extract-method preview. Every command preserved fixture/POM
+bytes and created no transaction journal. It invokes no Maven lifecycle. The
+hash-bound runtime verification and six-case smoke records are retained as
+`java-cli-extract-method-registry-dispatch-runtime-archive-verification.json`
+and `java-cli-runtime-zip-cli-smoke-v3.json` in the same evidence directory.
+
+This qualifies CLI preview dispatch only. It adds no Apply/rollback or
+cross-surface qualification. The runtime evidence is local Linux x86-64, not
+a published release asset or another-platform package. Registry adoption
+remains progressive; daemon, LSP, MCP, library and other CLI operations are
+not covered by this Story.
+
+[[java-cli-change-signature-registry-dispatch-2026-12-13]]
+=== CLI Java change-signature uses registered semantic authority
+
+`REQ-JAVA-CLI-CHANGE-SIGNATURE-REGISTRY-DISPATCH-001` routes the five public
+CLI change-signature variants through the existing Java
+`LanguageAdapterRegistry`: parameter rename, parameter type change, parameter
+addition, parameter reorder, and parameter removal. The CLI keeps its current
+command aliases, option parsing and rendered preview shape; each route maps
+the parsed values and flags to its canonical registered `changeSignature.*`
+operation. The Java `JavaChangeSignaturePlanner` remains called by the Java
+adapter. No second planner or semantic engine was added.
+
+The first registry run exposed that the JDT-bound parameter-rename planner had
+left `PatchPlan.evidence` at its structural default. The stable capability
+correctly refused that plan because it requires compiler evidence. The planner
+now labels the result `JDT_BINDING`, consistent with its exact JDT parameter
+and use bindings plus staged binding validation. The parameter-type test
+fixture also returns `long`, so changing one input parameter from `int` to
+`long` does not introduce an unrelated narrowing-return error.
+
+The one-scenario five-example Story invokes the public CLI for each registered
+variant and asserts the exact operation name, representative edits, byte-for-
+byte source/POM preservation, and absence of a transaction journal. The
+focused Gradle 9.6.1 / JDK 21 offline run passed five examples and 20 expanded
+steps. Pre-edit effective glue classified four definitions as new with zero
+selected ambiguity; post-edit inventory finds the same four exact expressions,
+with no selected ambiguity or duplicate added. The project-wide baseline of
+200 runner ambiguities and 104 duplicate expression groups is unchanged. The
+first RED log is retained separately from the final green run. Inventories,
+receipt, report and logs are under
+`.refactorkit/runs/strategic-realignment/integration/java-cli-change-signature-registry-dispatch-*`.
+
+The current self-contained Linux runtime ZIP has SHA-256
+`abb40bed55970c1bad61554aaa7b2dc7e749ac3b579ae58e2c3b61f51c55260c`. The
+repository archive verifier passed for Linux x86-64 and exercised the CLI/MCP
+launchers. Its extracted CLI smoke passed eleven no-write previews/refusals:
+three safe-delete cases, format-file, single-file organize-imports,
+extract-method, and all five change-signature variants. Each command preserved
+fixture/POM bytes and created no transaction journal. The smoke did not run a
+Maven lifecycle. Hash-bound records are
+`java-cli-change-signature-runtime-archive-verification.json` and
+`java-cli-runtime-zip-cli-smoke-v4.json`; the current cumulative route matrix
+is `java-cli-registry-dispatch-final-runner-matrix.json`.
+
+This qualifies preview dispatch and the evidence gate only. It does not add
+new Apply/rollback or daemon/LSP/MCP/library qualification. Runtime evidence
+is local Linux x86-64 and is not a published release artifact. Registry
+adoption remains progressive.
+
+[[ide-workspace-identity-assessment-2026-12-13]]
+=== IDE bridge workspace identity assessment (open)
+
+On 2026-12-13 the IDE agent reproduced that `ensure_workspace_at` preserves a
+valid registry-issued workspace identifier that can differ from a hash of the
+workspace path, while the consumer's `validate_workspace` accepted the
+unregistered path hash. The scoped candidate replaces those checks with the
+active registry binding (`currentWorkspaceId` plus canonical root) and retains
+the existing generation checks; missing or mismatched bindings refuse.
+
+The IDE reports focused native RED/GREEN coverage and packaged daemon
+qualification for the managed capability/session and import preview/apply/
+discard/rollback paths. X11 AppImage runs `run-nc07oF` and `run-cMYcHg` passed
+41/41 steps each against the real comment-preserving daemon with a persistent
+non-path registry ID; the latter artifact SHA-256 is
+`0f9c923bb95e61bfb33decf49d9ee17ad5546e65a956e96d21b110e355612696`. A
+separate generated-ID controlled-daemon story passed 2/2 scenarios and 58/58
+steps. The IDE's native regression suite reports 395 passed/151 ignored and
+focused LSP tests 10 passed/1 ignored.
+
+A follow-up native saved-symbol navigation test also passes with the persistent
+ID and real packaged daemon, using Node 22.23 and
+`typescript-language-server` 5.1.3/TypeScript 5.9.3 to start and stop TypeScript
+and JavaScript sessions, search symbols, and resolve definitions without
+changing workspace bytes. This is native-boundary evidence, not GUI
+qualification.
+
+Saved-snapshot semantic queries remain unqualified with a real provider or GUI;
+Java client-managed LSP identity is still covered only by controlled tests.
+The IDE also reports a desktop XCOM setup-monitor correction: it now resolves
+the registered workspace ID/root, advances monitor generation on native
+reactivation, and holds workspace activation across prepare/apply. The
+standalone `xcom2-setup` deliberately retains path-based identity to preserve
+its CLI behavior. Native tests now pass 40 cases (3 ignored), including
+controlled Prepare/Apply activation-lock contention and synthetic Steam
+desktop plus standalone Apply/rollback; a separately selected read-only live
+Steam monitor test passes with a persisted workspace ID. UI/controller/adapter/
+planner tests pass 50 cases. X11 release/no-bundle run `run-zcK7pf` passed the
+default and persistent-ID missing-Steam scenarios (2/2 scenarios, 39 steps)
+with a clean process scan. Cross-mode prepared transactions can still refuse
+when their workspace IDs differ, and activation generation is process-local.
+The IDE additionally reports the standalone `xcom2-setup` executable passing
+prepare, apply, and restore-vanilla as three separate processes against an
+isolated synthetic Steam installation, with source bytes restored and its
+journal reloaded; this path deliberately uses no workspace registry. The
+focused Story policy and runner-profile tests pass after including the partial
+scenario. A controlled RED also reproduced stale monitor authority when
+snapshots completed out of order; the candidate keeps the newest request and
+advances a monotonic native monitor generation. The old-binary X11 Settings
+timeout used an incorrect dialog selector and is inconclusive, not evidence
+that import locking blocked the GUI.
+
+The IDE reports that monitor get/refresh/poll now run on blocking workers while
+transaction commands remain synchronous. X11 release/no-bundle run `run-X0gTDH`
+and AppImage run `run-nlMVsm` each passed 41/41 with a real RefactorKit import
+preview held by a controlled proxy: Settings remained responsive, then import
+and Undo completed. The AppImage SHA-256 is
+`f321ca348a206e21c5c65d1d6ab47af1760b10cfe1c7c6918b79ea7fbd693c23`; it uses
+an existing AppDir, rebuilt executable and retained runtime, not a clean
+release build. IDE native tests report 40 passed/3 ignored, and UI/controller/
+adapter/planner tests 73 passed. The monitor ordering race remains controlled
+provider evidence, not a naturally observed GUI race. Strong deadlines,
+transaction-command responsiveness, AppImage clean-release reproducibility,
+and other platform/compositor coverage remain unqualified. No RefactorKit
+provider or wire change is reported.
+
+A later IDE update reports a controlled RED where out-of-order setup-monitor
+snapshots could restore stale adapter authority; the candidate now retains the
+newest request and advances a monotonic native monitor generation. The earlier
+old-binary X11 Settings timeout used an incorrect dialog selector and is
+inconclusive, so it is not evidence that RefactorKit import locking blocked the
+GUI. The candidate moves monitor get/refresh/poll work to blocking workers;
+transaction commands remain synchronous pending separate concurrency analysis.
+That candidate's GUI qualification is still in progress.
+
+A later IDE assessment found controlled ordering and staleness cases in XCOM
+transaction-history and Apply handling. The candidate serializes operations per
+transaction, drops stale or malformed list results, and rechecks authority for
+Apply. Desktop prepare is being changed to require the monitor's workspace ID
+and generation before creating a journal; standalone CLI behavior remains
+separate. The correct-selector X11 replay `run-CtcA8H` against the previous
+synchronous binary timed out while Prepare waited behind a held import preview,
+with process cleanup complete. The candidate's native/package qualification
+is still in progress. This is IDE integration evidence, not a RefactorKit
+provider or wire change; do not treat the timeout as qualification of the
+candidate behavior.
+
+A later IDE update reports a Settings-controller correction: transaction
+refusals are no longer lost when history reloads or progress arrives before the
+action response. The controller keeps action and history errors distinct,
+defers progress-triggered history reads during the current action, refreshes
+again for progress arriving during a read, and allows explicit later requests
+to retire the current read. X11 no-bundle run `run-PDo8NR` passed 2/2 scenarios
+(41 steps); AppImage run `run-ccjwym` passed 43/43 with real RefactorKit and
+native missing-Steam Prepare. The AppImage uses an existing AppDir plus rebuilt
+binary and is not a clean release. These GUI scenarios do not reproduce the
+controlled progress races.
+
+For `REQ-JAVA-DAEMON-MCP-EXTRACT-METHOD-REGISTRY-DISPATCH-001`, the shared JVM
+surface helper now invokes the Java `LanguageAdapterRegistry` for Extract Method
+and enforces the registered stable capability's evidence threshold. Daemon and
+MCP retain the previous line-based preview only after an
+`language.evidenceInsufficient` refusal; Kotlin remains on its separately
+owned planner/authority route. The exact reusable-glue Story passed on JDK 21:
+one scenario, 8/8 steps, zero skips/failures/errors; test XML is
+`.refactorkit/runs/strategic-realignment/integration/java-daemon-mcp-extract-method-registry-dispatch-cucumber-final.xml`,
+whose SHA-256 is recorded in the accompanying receipt. The analyzer selected
+eight exact-reuse steps and no ambiguity; its repository baseline still reports
+200 runner ambiguities and 104 duplicate-expression groups outside this slice.
+This verifies binding-backed daemon/MCP preview, managed apply/rollback, exact
+restoration, stable capability advertisement, and the existing lexical
+fallback refusal. It is source-built/in-process evidence only; it does not
+qualify a packaged daemon, external transport, every Java operation, or the
+other surfaces. No JSON-RPC/MCP wire change is introduced.
+
+For `REQ-JAVA-DAEMON-MCP-CHANGE-SIGNATURE-REGISTRY-DISPATCH-001`, daemon and
+MCP Java routes now submit all five stable Change Signature operations through
+the shared JVM helper that invokes `LanguageAdapterRegistry`; the Kotlin
+rename and mixed Java/Kotlin add-parameter routes remain separately owned. The
+five-example Story passed on JDK 21 with five executed cases, 20/20 steps, and
+no skips/failures/errors. Its hash-bound receipt, Cucumber JSON report, runner
+log, and analyzer pre/post inventories are in
+`.refactorkit/runs/strategic-realignment/integration/`.
+Every case verifies compiler-backed preview, managed Apply, diagnostics,
+rollback, and exact source/POM restoration through both surfaces. A separate
+attempt to select older change-signature cases in this runner exposed existing
+undefined Gherkin steps; it is retained as a harness gap, not counted as a
+product regression or qualification. The new Story is source-built and
+in-process; it does not qualify packaged daemon execution or external
+JSON-RPC/MCP transports. No wire change is introduced.
+
+For `REQ-JAVA-DAEMON-MCP-MAKE-STATIC-REGISTRY-DISPATCH-001`, the daemon's
+existing `makeStatic` branch and the newly aligned MCP preview route call the
+shared JVM registry helper. The helper enforces the declared stable
+compiler-evidence capability before the plan is retained; both surfaces use an
+exact JDT method identity and managed preview/Apply/diagnostics/rollback. The
+one-scenario Story passed on JDK 21 with 4/4 steps and exact source/POM byte
+restoration. Its receipt, Cucumber report, runner log, and hash-bound
+pre/post glue inventories are in
+`.refactorkit/runs/strategic-realignment/integration/`. The pre/post analyzer
+reports zero ambiguity and no change to the project baseline of 200 runner
+ambiguities and 104 duplicate-expression groups. This is source-built and
+in-process evidence; no Maven lifecycle, packaged daemon, external transport,
+or IDE behavior is qualified, and no wire/schema change is introduced.
+
+A later IDE XCOM journal update reports that native history loading stages and
+validates all journals before publication, refusing malformed/missing journals,
+transaction-ID mismatches and static links, and allowing retry after failure.
+The IDE records production RED/GREEN evidence and 47 native tests passed (3
+ignored); X11 no-bundle run `run-2zNpd9` and AppImage run `run-BGbi9Z` each
+passed 44/44 with a real RefactorKit import preview and isolated synthetic
+Steam fixture. The standalone CLI refused Apply twice on corruption, then
+applied and rolled back after fixture repair. The AppImage reuses AppDir/runtime
+and is not a clean release; filesystem substitution races, real Steam,
+Wayland, and clean-release packaging remain unqualified. This is IDE-owned
+integration evidence only; it makes no RefactorKit implementation or wire
+claim.
+
+A subsequent XCOM journal update reports controlled RED/GREEN coverage for
+replacing a journal or its directory with a symlink after inspection, a
+regular-file replacement, and a transaction added after enumeration. The
+candidate stages history and validates all entries before publication, uses
+descriptor-relative no-follow opens on Unix, and checks file/directory identity
+and metadata. Focused native tests are reported passing. AppImage/GUI regression
+is still in progress; A→B→A, edits after load, retention races, non-Unix
+concurrent replacement, real Steam, and clean-release qualification remain
+open. This is IDE-owned evidence and changes no RefactorKit code or wire.
+
+The IDE later reports the XCOM journal correction qualified: 55 native tests
+passed (3 ignored), including controlled symlink and regular-file replacement
+before/after open, directory/root replacement, post-enumeration insertion, and
+production-listing refusal/retry. Shared rooted-file extraction also passed 9
+editor-disk and 3 Java code-action native tests. X11 no-bundle run `run-xkjrob`
+and AppImage run `run-Rxy5B6` passed 44/44 with real RefactorKit and a synthetic
+corrupt Steam history; standalone CLI corrupt/refuse/recover/Apply/rollback
+smoke passed. An earlier no-bundle run timed out at a later disconnected Apply
+response with unknown cause. The AppImage reuses AppDir/runtime and is not a
+clean release. ABA, indistinguishable in-place edits, retention races, non-Unix
+concurrency, GUI race reproduction, real Steam, and clean-release packaging
+remain unqualified. This remains IDE-owned integration evidence without a
+RefactorKit change or wire claim.
+
+A further IDE XCOM journal qualification reports a 16 MiB bound for journal
+serialization and reading, including file growth after open. When a retention
+delete fails, the in-memory history entry is preserved and the cache is
+invalidated until a fresh load succeeds. The IDE reports 60 native tests passed
+(3 ignored), including exact-boundary, oversized-write-preservation, and failed
+retention/reload cases; X11 no-bundle run `run-fd6tNA` and AppImage run
+`run-wU8X2w` passed 45/45 with real RefactorKit and synthetic corrupt/oversized
+journals. The standalone CLI refused corrupt and oversized journals, then
+completed Apply/rollback after recovery. An earlier GUI run stopped in File
+Explorer with unknown cause. The AppImage reuses AppDir/runtime and is not a
+clean release; retention concurrency, real Steam, Wayland, non-Unix, and clean
+release remain unqualified. This is IDE-owned evidence with no RefactorKit
+implementation or wire change.
+
+[[java-daemon-mcp-move-package-registry-dispatch-2026-12-13]]
+=== Java `movePackage` Registry Dispatch Across Daemon and MCP
+
+For `REQ-JAVA-PACKAGE-MIGRATION-003`, daemon and MCP now dispatch the typed
+`movePackage` operation through `JvmLanguageAdapters.applyJavaRefactoring`, so
+the registered stable managed capability validates its operation authority and
+plan evidence before preview retention. MCP advertises the operation in its
+preview schema and available-refactorings response. Java recipe execution
+remains refused; this does not add arbitrary recipe execution or change the
+JSON-RPC operation payload.
+
+The one-scenario Story verifies read-only preview on both surfaces, stale-plan
+refusal on the daemon, equivalent managed edits, two distinct PatchEngine
+transactions, post-Apply diagnostics, generated-source exclusion, and exact
+rollback of original paths and bytes. The source-built JDK 21 Cucumber result,
+feature receipt, report, runner log, and pre/post glue inventories are recorded
+under `.refactorkit/runs/strategic-realignment/integration/`. This evidence is
+in-process only. Packaged daemon, external JSON-RPC/MCP transport, Maven
+lifecycle execution, LSP, and cross-platform behavior remain unqualified.
+
+
+[[java-daemon-mcp-format-file-registry-dispatch-2026-12-13]]
+=== Java `formatFile` Registry Dispatch Across Daemon and MCP
+
+For `REQ-JAVA-DAEMON-MCP-FORMAT-FILE-REGISTRY-DISPATCH-001`, Java
+`formatFile` previews on daemon and MCP now call
+`JvmLanguageAdapters.applyJavaRefactoring`. The request binds the exact
+workspace-relative source path and snapshot to the stable managed capability.
+Daemon forwards its existing selected formatter-profile arguments unchanged;
+MCP retains its existing default-profile input shape. The registry branch is limited to Java; the earlier Kotlin saved-document
+route and other language behavior remain unchanged.
+
+The one-scenario Story verifies stable/structural/managed capability metadata,
+read-only previews, equivalent default-profile plans, managed apply through
+both surfaces, and exact byte restoration through rollback. The route and
+qualification receipt are recorded under
+`.refactorkit/runs/strategic-realignment/integration/`. This is source-built,
+in-process evidence only. Formatter-profile approval through MCP, packaged
+daemon, external transports, LSP, Maven lifecycle, and cross-platform behavior
+remain unqualified.
+
+
+[[java-daemon-mcp-safe-delete-registry-dispatch-2026-12-13]]
+=== Java `safeDelete` Registry Dispatch Across Daemon and MCP
+
+For `REQ-JAVA-DAEMON-MCP-SAFE-DELETE-REGISTRY-DISPATCH-001`, Java safe-delete
+previews on daemon and MCP now use `JvmLanguageAdapters.applyJavaRefactoring`.
+The daemon retains its existing managed-Apply gate: only a complete,
+snapshot-bound Maven-reactor reference closure may be applied. MCP retains its
+documented preview-only policy and refuses managed Apply for Java safe-delete;
+this slice does not broaden MCP mutation authority or change either wire.
+
+The one-scenario Story verifies stable compiler-backed managed capability,
+daemon apply/diagnostics/rollback with exact project path and byte restoration,
+and the MCP preview plus no-write Apply refusal. The source-built JDK 21 result,
+feature receipt, report, runner log, and pre/post glue inventories are recorded
+under `.refactorkit/runs/strategic-realignment/integration/`. This evidence is
+in-process only. Packaged daemon, external JSON-RPC/MCP transport, Maven
+lifecycle execution, LSP, cross-platform behavior, and managed Java safe-delete
+through MCP remain unqualified.
+
+The daemon also preserves the established review for a type with clean Java
+binding evidence and references only in captured Maven POMs. After the registry
+refuses the plan for insufficient compiler authority, the existing planner can
+return that narrower preview with `LEXICAL_FALLBACK` and
+`managedWriteEligibility=INELIGIBLE`. Managed Apply still requires its
+snapshot-bound reference closure. A Java source reference continues to refuse
+the preview.
+
+Linux ZIP `f10a5918…6161ea3` reproduced the review on a Maven reactor, refused
+Apply with `java.safeDelete.referenceClosureIncomplete`, and discarded a
+second review. The captured files and transaction state were preserved.
+The source-built Story covers both the ineligible review and the Java
+reference refusal. The existing managed daemon Apply/rollback and MCP
+Apply refusal also passed. See the link:../../.refactorkit/runs/strategic-realignment/integration/java-daemon-safe-delete-pom-review-r001/qualification.json[scoped review qualification].
+The same ZIP passed the existing three-story Java class refactoring profile on
+Linux AppImage `2c876ad3…71617`. X11 and KWin Wayland each passed 27 steps,
+including Maven moves and rollback, the bound Java-reference refusal, the
+POM-only review with Apply disabled, and Gradle move/build/rollback. Both runs
+preserved the expected workspace and left no processes.
+See the link:../../.refactorkit/runs/strategic-realignment/integration/java-daemon-safe-delete-pom-review-r001/ide-f10-consumer-matrix.json[IDE evidence matrix].
+The later Linux candidate `018859ee` restored the same advisory on the
+existing MCP preview route through the shared registered planner. Its stdio
+replay covers module and aggregator POMs, SDK-bound refusal of stale input,
+and the existing preview-only Apply policy. The daemon control verifies
+managed apply and exact rollback for the compiler-proven package-private
+case. See the link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-ci-followup-r001/qualification.json[follow-up qualification].
+
+
+[[java-daemon-mcp-organize-imports-registry-dispatch-2026-12-13]]
+=== Java Single-File `organizeImports` Registry Dispatch Across Daemon and MCP
+
+For `REQ-JAVA-DAEMON-MCP-ORGANIZE-IMPORTS-REGISTRY-DISPATCH-001`, daemon and
+MCP Java `organizeImports` requests for one source file now call
+`JvmLanguageAdapters.applyJavaRefactoring`. The request binds the exact
+workspace-relative path and project snapshot to the registered stable
+`STRUCTURAL_PARSE` managed capability. Existing Kotlin and non-Java routes
+remain unchanged; multi-file organize-imports continues through its prior
+planner. No JSON-RPC or MCP payload changed.
+
+The one-scenario Story verifies read-only preview, canonical import ordering,
+registered capability metadata, managed Apply on both surfaces, post-Apply
+diagnostics, and rollback to the exact original path and bytes. The source-built
+JDK 21 Cucumber report, runner log, receipt, and pre/post effective-glue
+inventories are recorded under
+`.refactorkit/runs/strategic-realignment/integration/`. This qualifies
+in-process sessions only. Packaged daemon, external JSON-RPC/MCP transport,
+Maven lifecycle execution, LSP, cross-platform behavior, broader import-style
+configurations, and multi-file handling remain unqualified. The
+[bounded requirement record](../requirements/java-daemon-mcp-organize-imports-registry-dispatch.md)
+and [hash-bound Story receipt](../../.refactorkit/runs/strategic-realignment/integration/java-daemon-mcp-organize-imports-registry-dispatch-gherkin-receipt.json)
+are the evidence for this slice.
+
+
+[[java-daemon-mcp-rename-registry-dispatch-2026-12-13]]
+=== Java `renameClass` and `renameMember` Registry Dispatch Across Daemon and MCP
+
+Daemon and MCP now route Java `renameClass` and `renameMember` requests
+through the shared JVM registry-first service. It checks the registered stable
+compiler-evidence capability before returning a managed-eligible plan. The
+pre-existing lexical rename compatibility path is considered only after the
+registry returns `language.evidenceInsufficient`, and lexical plans remain
+ineligible for managed Apply. Public request payloads and transaction routes
+are unchanged.
+
+The one-scenario outline passes two expanded examples: a nested Java class
+rename and an exact signed-method rename. Each exercises daemon and MCP
+preview, managed Apply, diagnostics, reference updates, and exact path/byte
+rollback. The first unsigned-method attempt correctly produced a lexical
+preview that managed Apply refused; the final managed-Apply Story therefore
+uses the compiler-qualified signed selector. The source-built JDK 21 report,
+runner log, pre/post glue inventories, retained nonqualifying attempts, and
+receipt are recorded under
+`.refactorkit/runs/strategic-realignment/integration/`. This does not qualify
+all overload/fallback shapes, packaged or external transport, LSP, Maven
+lifecycle execution, or cross-platform behavior. See the [bounded requirement](../requirements/java-daemon-mcp-rename-registry-dispatch.md)
+and [hash-bound receipt](../../.refactorkit/runs/strategic-realignment/integration/java-daemon-mcp-rename-registry-dispatch-gherkin-receipt.json).
+
+
+[[java-lsp-rename-registry-dispatch-2026-12-13]]
+=== Java LSP Rename Registry Dispatch — 2026-12-13
+
+The standard cursor-based `textDocument/rename` route now dispatches Java
+`renameClass` and `renameMember` through the same composed language adapter
+registry used by the LSP session. Compiler-evidence plans retain the existing
+client-managed workspace-edit response: the LSP does not apply the edit or
+create a managed PatchEngine transaction. The existing lexical compatibility
+planner is considered only after the registry returns
+`language.evidenceInsufficient`; lexical fallback plans are not transaction
+authority. The two custom `workspace/executeCommand` rename handlers also use
+the shared registry-first helper, but are not exercised by this Story.
+
+The source-built JDK 21 Story passes two expanded examples and all 8 steps for
+a nested class and a signed Java method. It checks JDT evidence, returned edit
+content, client ownership, unchanged saved bytes, and absence of a managed
+transaction. The pre-edit inventory found four required glue steps with no
+ambiguous matches; after implementation all four resolve to the added shared
+runner glue without increasing the repository's existing duplicate-expression
+or runner-ambiguity counts. The receipt, pre/post inventories, selected XML,
+and Gradle log are retained under
+`.refactorkit/runs/strategic-realignment/integration/`.
+
+The focused existing `LspSessionTest` regression also passes 23/23. A broader
+`:modules:refactorkit-lsp:test` run is not a pass: 250 tests completed, 214
+failed and 10 were skipped. Visible C LSP failures require the absent
+`REFACTORKIT_C_QUALIFICATION_TOOLCHAIN`; the broader run is retained as a
+nonqualifying attempt and its remaining failures are not attributed to this
+Java change.
+
+This does not qualify every rename target, the lexical fallback, client-side
+edit application, `workspace/executeCommand`, packaged/external LSP transport,
+or cross-platform behavior. The repository-wide release gate remains
+incomplete. See the [bounded requirement](../requirements/java-lsp-rename-registry-dispatch.md)
+and [hash-bound Story receipt](../../.refactorkit/runs/strategic-realignment/integration/java-lsp-rename-registry-dispatch-gherkin-receipt.json).
+
+
+[[java-lsp-make-static-registry-dispatch-2026-12-23]]
+=== Java LSP `makeStatic` Code Action Uses Registered Authority — 2026-12-23
+
+The standard Java LSP make-static code action now invokes the shared JVM
+refactoring boundary with the `LanguageAdapterRegistry` already composed into
+the LSP session. This removes its direct call to `JavaMakeStaticPlanner` while
+preserving the existing code-action contract: a qualified plan is returned as
+a client-managed workspace edit, and a registry refusal remains a disabled
+action with its reason. The LSP does not apply the edit or create a managed
+PatchEngine transaction. No wire payload changed.
+
+The source-built JDK 21 Story passes two examples and all 8 steps. An isolated
+method receives the registered compiler-backed proposal; an
+instance-dependent method remains disabled. Both examples verify that source
+bytes are unchanged and no managed transaction is created. The selected
+effective-glue inventory found four new required steps and no ambiguity before
+the slice; after implementation all four resolve to the added glue. The
+repository baseline remains 104 duplicate-expression groups and 200 runner
+ambiguities; the slice added no duplicate expression or runner ambiguity. The
+focused existing `LspSessionTest` also passes 23/23. A previous broad LSP
+module attempt was not rerun for this slice and is not claimed as a pass: it
+had 250 tests, 214 failures, and 10 skipped, including visible C LSP failures
+requiring the unavailable `REFACTORKIT_C_QUALIFICATION_TOOLCHAIN`; the
+remaining failures are not attributed to this change.
+
+The receipt, pre/post inventories, selected XML, focused regression XML, and
+runner logs are retained under
+`.refactorkit/runs/strategic-realignment/integration/`. This qualifies only
+the selected source-built/in-process standard code-action route and the two
+tested method shapes. Other LSP actions, custom commands, client-side edit
+application, packaged or external transport, Maven lifecycle, cross-platform
+behavior, and the repository-wide release gate remain unqualified. See the
+[hash-bound Story receipt](../../.refactorkit/runs/strategic-realignment/integration/java-lsp-make-static-registry-dispatch-gherkin-receipt.json).
+
+
+[[java-lsp-format-file-registry-dispatch-2026-12-23]]
+=== Java LSP `formatFile` Registry Dispatch — 2026-12-23
+
+The standard Java `textDocument/formatting` route now submits the existing
+source path and session snapshot to `JvmLanguageAdapters.applyJavaRefactoring`
+using the registry composed into the LSP session. The registered
+`formatFile` capability remains responsible for formatting and evidence
+validation. The LSP continues to project the normalized modification into
+text edits for the client; it does not write the file or create a managed
+PatchEngine transaction. No wire payload changed. The custom
+`refactorkit.formatFile` execute-command route is not included in this slice.
+
+The source-built JDK 21 Story passes one scenario and all 4 steps. It compares
+the returned LSP edits with a separate registered `formatFile` result on the
+same deliberately compact Java source and verifies the on-disk bytes and
+managed transaction state remain unchanged. The pre-edit inventory found four
+required glue steps with no ambiguous matches; after implementation all four
+resolve exactly. The repository baseline remains 104 duplicate-expression
+groups and 200 runner ambiguities; this slice added no duplicate or ambiguity.
+The focused `LspSessionTest` also passes 23/23.
+
+The feature receipt, pre/post inventories, selected report, and runner logs
+are retained under
+`.refactorkit/runs/strategic-realignment/integration/`. This qualifies only
+standard Java document formatting in a source-built/in-process LspSession.
+The custom execute command, formatter-profile selection, other language
+routes, packaged or external transport, cross-platform behavior, and
+repository-wide release gate remain unqualified. See the [hash-bound Story
+receipt](../../.refactorkit/runs/strategic-realignment/integration/java-lsp-format-file-registry-dispatch-gherkin-receipt.json).
+
+
+[[java-lsp-organize-imports-registry-dispatch-2026-12-23]]
+=== Java LSP `organizeImports` Registry Dispatch — 2026-12-23
+
+The explicit single-file `refactorkit.organizeImports` command now submits its
+source path and session snapshot through the LSP session's composed
+`LanguageAdapterRegistry`. It projects the registered plan into the existing
+client-managed workspace edit; the LSP does not write the file or create a
+managed transaction. Multi-file handling and the standard formatting route
+are separate operations. No wire payload changed.
+
+The source-built JDK 21 Story passes one scenario and all 4 steps. It checks
+that sorting and unused-import removal in the returned edit match a separate
+registered `organizeImports` plan, while saved bytes remain unchanged and no
+managed transaction is recorded. The selected pre-edit glue inventory found
+four new required steps with no ambiguity; after implementation all four
+resolve exactly. Repository-wide analyzer counts remain at 104 duplicate
+expression groups and 200 runner ambiguities. The focused `LspSessionTest`
+passes 23/23.
+
+This qualifies only the explicit one-file Java command in a source-built /
+in-process `LspSession`. Client-side edit application, multi-file handling,
+other LSP handlers, packaged or external transport, cross-platform behavior,
+and the repository-wide release gate remain unqualified. Evidence is retained
+under `.refactorkit/runs/strategic-realignment/integration/`; see the
+[hash-bound Story receipt](../../.refactorkit/runs/strategic-realignment/integration/java-lsp-organize-imports-registry-dispatch-gherkin-receipt.json).
+
+
+[[java-lsp-format-file-command-registry-dispatch-2026-12-23]]
+=== Java LSP `formatFile` Execute-Command Registry Dispatch — 2026-12-23
+
+The explicit one-file `refactorkit.formatFile` execute command now sends the
+selected Java path and session snapshot through the LSP session's composed
+`LanguageAdapterRegistry`. It projects the registered plan through the
+existing client-managed workspace-edit response; the LSP does not write the
+file or create a managed PatchEngine transaction. This is separate from
+standard `textDocument/formatting`. No wire payload changed.
+
+The source-built JDK 21 Story passes one scenario and all 4 steps. It compares
+the command's returned edits with a separate registered `formatFile` plan and
+verifies that saved bytes remain unchanged and no managed transaction is
+recorded. The pre-edit inventory found four new required steps with no
+ambiguous matches; after implementation all four resolve exactly. Repository
+analyzer counts remain at 104 duplicate-expression groups and 200 runner
+ambiguities. The focused `LspSessionTest` passes 23/23.
+
+This qualifies only the explicit one-file Java command in a source-built /
+in-process `LspSession`. Client-side edit application, formatter-profile
+selection, packaged or external transport, other language routes,
+cross-platform behavior, and the repository-wide release gate remain
+unqualified. Evidence is retained under
+`.refactorkit/runs/strategic-realignment/integration/`; see the
+[hash-bound Story receipt](../../.refactorkit/runs/strategic-realignment/integration/java-lsp-format-file-command-registry-dispatch-gherkin-receipt.json).
+
+
+[[java-lsp-extract-method-registry-dispatch-2026-12-23]]
+=== Java LSP `extractMethod` Registry Dispatch — 2026-12-23
+
+The explicit one-file `refactorkit.extractMethod` command now sends its source
+path, line selection, method name, and session snapshot through the LSP
+session's composed `LanguageAdapterRegistry`. For this bounded compiler-backed
+shape, the LSP returns the registered plan through its existing client-managed
+workspace-edit response. If the registry reports `language.evidenceInsufficient`,
+the prior lexical compatibility planner is retained only when it returns a
+preview explicitly marked `LEXICAL_FALLBACK`; other registry refusals remain
+refusals. No wire payload or managed transaction contract changed.
+
+The source-built JDK 21 Story passes one scenario and all 4 steps for a single
+live-out local declaration. It asserts `JDT_BINDING` evidence and compares the
+returned LSP edits with an independently obtained registered plan; the saved
+source bytes remain unchanged and no managed transaction is recorded. The
+pre-edit inventory found four new required glue steps with no ambiguity; after
+implementation all four resolve exactly. Global analyzer counts remain at 104
+duplicate-expression groups and 200 runner ambiguities. The focused
+`LspSessionTest` passes 23/23.
+
+This qualifies only the tested single-live-out compiler-bound preview in a
+source-built/in-process `LspSession`. It does not grant managed Apply to the
+LSP client, qualify the lexical fallback for mutation, or qualify other input,
+output, control-flow, packaged, transport, or platform shapes. Evidence is
+retained under `.refactorkit/runs/strategic-realignment/integration/`; see the
+[hash-bound Story receipt](../../.refactorkit/runs/strategic-realignment/integration/java-lsp-extract-method-registry-dispatch-gherkin-receipt.json).
+
+
+[[java-lsp-change-signature-registry-dispatch-2026-12-23]]
+=== Java LSP Change Signature Registry Dispatch — 2026-12-23
+
+The four existing `refactorkit.changeSignature.*` commands for parameter
+rename, addition, reordering, and removal now dispatch their Java requests
+through the registry composed into the `LspSession`. The commands preserve
+their existing LSP workspace-edit response and plan-retention behavior; this
+change adds no managed Apply route or wire field.
+
+The source-built JDK 21 Story runs one scenario outline with four expanded
+cases and all 16 steps. For each operation it verifies that the response
+edits equal an independently computed registered plan with `JDT_BINDING`
+evidence. The workspace files remain byte-identical and no managed transaction
+is created during the preview. The selected pre-edit inventory found four new
+required steps with no ambiguity; after implementation all four resolve
+exactly. Global analyzer counts remain at 104 duplicate-expression groups and
+200 runner ambiguities. The focused `LspSessionTest` passes 23/23.
+
+This qualifies only these four existing one-file Java command branches in a
+source-built/in-process `LspSession`. The legacy `refactorkit.renameParameter`
+alias is not separately exercised; `changeParameterType`, client-side edit
+application, packaged or external transport, other language routes,
+cross-platform behavior, and the repository-wide release gate remain
+unqualified. Evidence is retained under
+`.refactorkit/runs/strategic-realignment/integration/`; see the
+[hash-bound Story receipt](../../.refactorkit/runs/strategic-realignment/integration/java-lsp-change-signature-registry-dispatch-gherkin-receipt.json).
+
+
+[[java-lsp-safe-delete-registry-dispatch-2026-12-23]]
+=== Java LSP Safe Delete Registry Dispatch — 2026-12-23
+
+The existing `refactorkit.safeDelete` execute command now obtains its Java
+plan through the `LanguageAdapterRegistry` composed into the `LspSession`.
+The surface retains its established refusal for a refused plan or
+`LEXICAL_FALLBACK` evidence. No wire field or deletion authority was added.
+
+The source-built JDK 21 Story passes one scenario and all 4 steps. On a Maven
+Java fixture with a real in-workspace type reference, it compares the LSP
+`PLAN_REFUSED` code and message to an independent registered-plan refusal and
+checks that the target, caller, and POM bytes remain unchanged with no managed
+transaction. The pre-edit inventory found four new required steps without
+ambiguity; all four resolve after implementation. Global analyzer counts
+remain at 104 duplicate-expression groups and 200 runner ambiguities. The
+focused `LspSessionTest` passes 23/23.
+
+This qualifies only the tested JDT-bound reference refusal in a
+source-built/in-process `LspSession`. Successful deletion, a lexical-fallback
+refusal, client-side resource-operation handling, packaged or external
+transport, and cross-platform behavior remain unqualified. Evidence is under
+`.refactorkit/runs/strategic-realignment/integration/`; see the
+[hash-bound Story receipt](../../.refactorkit/runs/strategic-realignment/integration/java-lsp-safe-delete-registry-dispatch-gherkin-receipt.json).
+
+
+[[java-lsp-move-source-root-registry-dispatch-2026-12-23]]
+=== Java LSP Move Source Root Registry Dispatch — 2026-12-23
+
+The existing `refactorkit.moveSourceRoot` execute command now obtains its Java
+plan through the `LanguageAdapterRegistry` composed into the `LspSession`.
+The response retains its client-managed workspace-edit shape and plan identity;
+no wire payload or managed Apply authority was added.
+
+The source-built JDK 21 Story compares the returned resource rename operations
+with an independent registered `moveSourceRoot` plan for one Maven reactor
+source root. It confirms structural evidence, unchanged source/POM bytes, and
+no managed transaction. The pre-edit inventory found four required steps with
+no selected ambiguity; all four resolve after implementation. The focused
+`LspSessionTest` passes 23/23.
+
+This qualifies one source-built/in-process LSP source-root move proposal only.
+Client application, managed Apply/rollback, cross-module diagnostics beyond the
+fixture, external transport, and cross-platform behavior remain unqualified.
+Evidence is under `.refactorkit/runs/strategic-realignment/integration/`; see
+the [hash-bound Story receipt](../../.refactorkit/runs/strategic-realignment/integration/java-lsp-move-source-root-registry-dispatch-gherkin-receipt.json).
+
+
+[[java-managed-extraction-registry-dispatch-r001]]
+=== Registered managed Java extraction
+
+The daemon and MCP dispatch `extractVariable`, `extractConstant`,
+`extractField`, and `extractParameter` through the Java adapter's registered
+compiler capabilities. The routing language comes from the operation's
+existing transport admission. It is passed separately from planner arguments.
+MCP retains the SDK-bound adapter when it previously supplied one to a
+planner. The registry checks preview, snapshot and compiler evidence before
+the transport retains a plan. The same planner, diagnostics and journal
+remain authoritative for each managed Apply and rollback.
+
+Five existing source-built Stories pass 11 expanded cases and 37 steps.
+The standard daemon suite passes 70 tests and MCP passes 32. The Linux x86-64
+ZIP `1ccb8096…51ea4` differs from `e8f1a5b3` in the daemon and MCP JARs.
+Extracted baseline and candidate launchers each pass eight cells across
+the four operations and both transports. They prove read-only preview,
+identical applied Java source, Java 8 compilation with JDK 21, typed refusal
+without writes, and exact rollback. Archive checks, C11/C17 and TypeScript
+restart recovery, and SPDX schema and file inventory verification also pass.
+The recorded provider scope is saved Maven source and local Linux transport.
+The cross-host release qualification remains open.
+See the
+link:../../.refactorkit/runs/strategic-realignment/integration/java-managed-extraction-registry-r001/qualification.json[scoped qualification].
+
+The IDE subsequently qualified ZIP `1ccb8096` with Linux AppImage
+`a06ff3fa`. X11 run `E6YDJv` and KWin Wayland run `3c2AY0` each pass
+five saved Maven scenarios covering Constant, Variable from a return or an
+initializer, Field, and Parameter. Both runs apply and verify a source copy
+offline, restore the original workspace through GUI rollback, and exit
+without surviving processes.
+
+[[java-lsp-extract-variable-registry-dispatch-2026-12-23]]
+=== Java LSP Extract Variable Registry Dispatch — 2026-12-23
+
+The `refactorkit.extractVariable` execute command now obtains the Java
+extract-variable plan through the `LanguageAdapterRegistry` composed into the
+`LspSession`. Its existing editor-overlay read, context validation,
+versioned-document edit projection, and client-managed ownership remain in
+place; no wire payload or managed Apply authority was added.
+
+The source-built JDK 21 Story opens one Java document, selects one arithmetic
+expression, and compares the returned edits with an independent registered
+`extractVariable` plan. It checks the document version, unchanged source bytes,
+and absence of managed transaction state. The pre-edit inventory found four
+new required steps with no selected ambiguity; all four resolve after
+implementation. The focused `LspSessionTest` passes 23/23.
+
+This qualifies only the bounded source-built/in-process expression case.
+Other expression shapes, client application, managed Apply/rollback, packaged
+or external transport, and cross-platform behavior remain unqualified.
+Evidence is under `.refactorkit/runs/strategic-realignment/integration/`; see
+the [hash-bound Story receipt](../../.refactorkit/runs/strategic-realignment/integration/java-lsp-extract-variable-registry-dispatch-gherkin-receipt.json).
+
+
+[[java-lsp-extract-field-registry-dispatch-2026-12-23]]
+=== Java LSP Extract Field Registry Dispatch — 2026-12-23
+
+The explicit `refactorkit.extractField` command now obtains the Java
+registered plan through the `LanguageAdapterRegistry` composed into its
+`LspSession`. Its existing open-buffer selection, snapshot and SDK authority
+checks, versioned workspace-edit projection, and client-managed ownership
+remain in place; no wire payload or managed Apply authority was added.
+
+The source-built JDK 21 Story selects one JDT-bound integer expression and
+compares the returned edit with an independent registered `extractField`
+plan. It checks the document version, unchanged saved source bytes, and
+absence of managed transaction state. The pre-edit inventory found four new
+required steps with no selected ambiguity; all four resolve after
+implementation. The focused `LspSessionTest` passes 23/23.
+
+This qualifies only the bounded source-built/in-process expression case.
+Other expression shapes, client application, managed Apply/rollback, packaged
+or external transport, and cross-platform behavior remain unqualified.
+Evidence is under `.refactorkit/runs/strategic-realignment/integration/`; see
+the [hash-bound Story receipt](../../.refactorkit/runs/strategic-realignment/integration/java-lsp-extract-field-registry-dispatch-gherkin-receipt.json).
+
+
+[[java-lsp-extract-constant-registry-dispatch-2026-12-23]]
+=== Java LSP Extract Constant Registry Dispatch — 2026-12-23
+
+The explicit `refactorkit.extractConstant` command now obtains its Java
+registered plan through the `LanguageAdapterRegistry` composed into its
+`LspSession`. Existing open-buffer selection, snapshot and SDK authority
+checks, versioned workspace-edit projection, and client-managed ownership
+remain in place; no wire payload or managed Apply authority was added.
+
+The source-built JDK 21 Story selects one bound integer expression and
+compares the returned edit with an independent registered `extractConstant`
+plan. It checks the document version, unchanged source bytes, and absence of
+managed transaction state. The pre-edit inventory found four new required
+steps with no selected ambiguity; all four resolve after implementation.
+The focused `LspSessionTest` passes 23/23.
+
+This qualifies only the bounded source-built/in-process expression case.
+Other expression shapes, client application, managed Apply/rollback, packaged
+or external transport, and cross-platform behavior remain unqualified.
+Evidence is under `.refactorkit/runs/strategic-realignment/integration/`; see
+the [hash-bound Story receipt](../../.refactorkit/runs/strategic-realignment/integration/java-lsp-extract-constant-registry-dispatch-gherkin-receipt.json).
+
+
+[[java-lsp-extract-parameter-registry-dispatch-2026-12-23]]
+=== Java LSP Extract Parameter Registry Dispatch — 2026-12-23
+
+The explicit `refactorkit.extractParameter` command now obtains its Java
+registered plan through the `LanguageAdapterRegistry` composed into its
+`LspSession`. Existing open-buffer selection, snapshot and SDK authority
+checks, versioned workspace-edit projection, and client-managed ownership
+remain in place; no wire payload or managed Apply authority was added.
+
+The source-built JDK 21 Story selects one bound integer return expression and
+compares the returned edit with an independent registered `extractParameter`
+plan. It checks the document version, unchanged source bytes, and absence of
+managed transaction state. The pre-edit inventory found four new required
+steps with no selected ambiguity; all four resolve after implementation.
+The focused `LspSessionTest` passes 23/23.
+
+This qualifies only the bounded source-built/in-process expression and
+same-file call-site case. Other expression shapes, client application,
+managed Apply/rollback, packaged or external transport, and cross-platform
+behavior remain unqualified. Evidence is under
+`.refactorkit/runs/strategic-realignment/integration/`; see the
+[hash-bound Story receipt](../../.refactorkit/runs/strategic-realignment/integration/java-lsp-extract-parameter-registry-dispatch-gherkin-receipt.json).
+
+=== Current-source Java LSP Registry Regression — 2026-12-23
+
+After the `extractParameter` route joined the registry-dispatch suite, the
+source-built LSP registry Stories were rerun together against the current
+shared `LspSession` and Cucumber runner. Thirteen exact requirement/scenario
+identities expanded to eighteen cases; all 72 steps passed. The focused
+`LspSessionTest` also passes 23/23. This is a regression check of those
+bounded source-built/in-process routes. It does not qualify client application,
+managed transactions for LSP edits, packaged/external transport, or other
+platforms. The repository-wide release gate remains incomplete. Hash-bound
+summary: `.refactorkit/runs/strategic-realignment/integration/java-lsp-registry-dispatch-current-source-regression-all-summary.json`.
+
+[[packaged-registry-parity-r001-2026-12-23]]
+=== Linux packaged registry parity and transaction recovery — 2026-12-23
+
+The private Linux x86-64 ZIP assembled from the realignment worktree ran
+all four launchers with its embedded JDK 21. The replay used a dependency-free
+Maven fixture, a temporary home and a PATH with no Java. For single-file
+Java Organize Imports, the CLI, daemon and MCP previews preserve project bytes
+and leave the existing journal records intact. Their managed Apply produces the same file bytes,
+including removal of an unused import with JDT binding evidence. Each rollback
+restores the original source and POM and records `ROLLED_BACK`. The client-managed
+LSP edit produces the same result when simulated against the fixture and does
+not change the workspace or journal.
+
+The packaged LSP Extract Parameter command also passes for a versioned unsaved
+Java buffer. The proposal updates the declaration, selected expression and
+same-file call site using the draft text. The saved source and existing journals
+are unchanged. Both LSP checks use Content-Length framing and the packaged
+server process.
+
+On the same ZIP, the existing TypeScript crash recovery smoke stops the daemon
+after the first file of a 256-file rename commits under a durable `APPLYING`
+journal. A replacement daemon restores the original sources through
+`patch.recover` and records `ROLLED_BACK`. This recovery check uses the retained
+Node.js and TypeScript language server fixtures. The separate current-source
+`goldenTest` task completed with 33 passing tests.
+
+The [qualification record](../../.refactorkit/runs/strategic-realignment/integration/packaged-registry-parity-r001/qualification.json)
+binds the archive, module JARs, transport transcript, recovery log and golden
+reports. The replay scope is one local archive and the listed operations.
+Maven lifecycle, cross-platform packages, IDE replay and aggregate release
+qualification remain open.
+
+The separate offline `pmdAll spotbugsAll` run used an isolated copy of the
+retained dependency cache and completed. PMD reported 285 rule violations in
+the Kotlin module's Java sources, and SpotBugs reported findings across
+modules. The Gradle tasks report success because the build permits findings.
+
+The existing effective Gradle context Story passed all six examples with
+Gradle 9.8.1 and SDK 25.0.3. It covers the selected main and test dependency
+scopes, explicit SDK 25, denied sync, stale build inputs and SDK mismatch.
+The [selected report](../../.refactorkit/runs/strategic-realignment/integration/packaged-registry-parity-r001/gradle-context-recheck-final.xml)
+records this Story against the restored installations.
+
+The pinned Gradle 8.11.1 archive was also restored and checksum verified.
+The existing JPMS Story passed with that executable and verified exact module
+identity, fingerprints and unchanged inputs. In the wider surface regression,
+the daemon's capability inventory test had omitted the already declared
+TypeScript `documentSymbols` operation. The corrected test retains an exact
+inventory, and the daemon and MCP suites pass 70/70 and 32/32 respectively.
+The same ZIP advertises distinct experimental, read-only `documentSymbols`
+and `workspaceSymbols` on daemon and MCP for TypeScript and JavaScript.
+This replay verifies discovery without starting an external language server.
+
+[[java-gradle-cleanup-packaged-ide-fixture-r001-2026-12-23]]
+==== Packaged Gradle batch cleanup on the IDE reference fixture — 2026-12-23
+
+The private Linux archive `fba22d3f…268d7` completed the daemon `batchCleanup`
+workflow on the IDE's six-module Java reference fixture using Gradle 9.6.1
+and JDK 21. An isolated copy of the retained Gradle `caches/modules-2` supplied
+the JUnit 4.13.2 and Hamcrest 1.3 artifacts and resolution metadata for the
+offline build. The build produced the fixture's annotation processor output.
+The packaged provider then synchronized offline and returned available v3
+authority through `project.context.aggregate`.
+
+The daemon refused duplicate targets and kept the accepted preview read-only.
+One managed Apply removed the unused import from `Runner.java` and formatted
+`BaseGreeting.java`. Tests passed offline on a separate copy of the applied
+sources. Rollback refused a later edit with `rollback.conflict`, preserving all
+inputs. Restoring the post-apply bytes and retrying restored the original
+inputs, snapshot and context, with a `ROLLED_BACK` journal. The original build's
+generated source and compiled Runner bytes remained intact.
+
+The [provider and cache evidence](../../.refactorkit/runs/strategic-realignment/integration/ide-gradle-cleanup-fixture-r001/qualification.json)
+binds the Gradle inputs, two dependency JARs, build reports and daemon trace.
+The IDE agent received the tested cache path and provider evidence. The
+qualification covers the managed provider and fixture. Native GUI, selected
+formatter XML and other platforms have their own acceptance boundaries.
+
+The IDE subsequently qualified the saved Maven and Gradle cleanup workflows
+with AppImage `5caff905…5320` and the same extracted provider. Its X11
+`run-ghSZJ4` and KWin Wayland `run-eLmUPk` each passed three scenarios and
+27 steps, including offline tests on applied copies, refusal of a conflicting
+rollback and exact restoration on retry. Both cleanup reports list zero
+surviving processes. The [consumer evidence
+record](../../.refactorkit/runs/strategic-realignment/integration/ide-gradle-cleanup-fixture-r001/consumer-qualification.json)
+binds the IDE reports and compares every file in the provider directory the IDE
+actually used against the extracted `fba22d3f` ZIP.
+
+[[java-public-static-source-completion-packaged-r001-2026-12-23]]
+==== Packaged Java public static source member completion — 2026-12-23
+
+The extracted `fba22d3f` daemon advertises
+`javaImmutableEditorOverlayPublicStaticSourceMemberCompletion`. Its
+Maven release 8 MAIN replay uses the embedded JDK 21, a dirty peer declaration,
+CRLF lines and an emoji before the completion prefix. Five NDJSON requests
+return the same compiler-backed `pending` method and the exact UTF-16
+`pen` replacement range. The result remains `incomplete: true`. A mismatched
+selected-buffer digest returns `java.overlay.documentStale` without items.
+Saved inputs, build outputs and journal state are unchanged.
+
+The [packaged completion
+evidence](../../.refactorkit/runs/strategic-realignment/integration/packaged-java-static-completion-r001/qualification.json)
+qualifies one local daemon Maven MAIN case. TEST, other completion forms,
+other platforms and automatic IDE admission remain open.
+
+The IDE qualified its explicit Complete Java Static Method command on the
+same provider version. AppImage `08824a55…dc5d` passed the Maven release 8
+MAIN scenario on X11 (`run-nJF6L0`) and KWin Wayland (`run-Jdxn8k`), nine
+steps each. The command retires the result when the caret moves, inserts only
+the chosen method name into the draft and supports editor Undo. Both runs
+preserved the saved files and left zero surviving processes. General IDE
+completion stays with JDT LS. The [consumer evidence
+record](../../.refactorkit/runs/strategic-realignment/integration/packaged-java-static-completion-r001/consumer-qualification.json)
+binds the GUI reports separately from the provider replay.
+
+An independent daemon replay on the same extracted package qualified one
+evaluated Gradle 9.6.1 MAIN release 8 fixture with JDK 21. Explicit
+`project.sync` acquired an offline Gradle model from an initially empty
+isolated user home. The v3 Java context returned the same completion item and
+UTF-16 range across six requests, with exact base, context and overlay hashes
+and both document digests. Selected version or content drift returned
+`java.overlay.documentStale`. Peer content drift with a pinned overlay
+returned `java.overlay.hashStale`. Saved project inputs, build outputs
+and transaction state were preserved.
+The [Gradle replay record](../../.refactorkit/runs/strategic-realignment/integration/packaged-java-static-completion-gradle-r001/qualification.json)
+reports 711.806 ms for the first query and a 664.896 ms median over five warm
+daemon requests, measured locally over NDJSON. The same IDE AppImage and
+provider passed the corresponding Gradle draft, insertion and Undo Story
+on X11 (`run-ynUZbq`) and KWin Wayland (`run-lCRfl6`), nine steps each
+with zero surviving processes. The subsequent AppImage `41610052…a5d9`
+qualified switching from an open completion proposal to explicit
+Signature Help, keyboard acceptance, dismissal and editor Undo on X11 and
+KWin Wayland. Its final replay matrix also covers Maven and Gradle static
+completion and the existing JDT LS fallback. The RefactorKit-dependent runs
+use `fba22d3f`. See the [IDE replay matrix](../../.refactorkit/runs/strategic-realignment/integration/ide-java-assistance-switching-r001/final-matrix.json).
+
+[[java-batch-cleanup-registry-dispatch-r001-2026-12-23]]
+==== Registered authority for daemon and MCP saved Java cleanup batches — 2026-12-23
+
+The daemon and MCP now plan `batchCleanup` through the Java registry.
+The registry receives the language separately from the operation arguments.
+That preserves the batch planner's exact argument validation and gives the
+registered capability control over operation, snapshot and evidence admission.
+Daemon and MCP keep their existing Java context selection, diagnostics,
+preview and transaction boundaries.
+
+The added Story selects one mixed Maven batch. Both sessions return read-only
+previews, apply the exact import and formatting edits to two files, and restore
+every original source and POM byte on rollback. The cleanup regression covers
+12 cases and 48 steps, including the existing selected Eclipse formatter
+profile and refusal cases. Core, daemon and MCP module suites pass 138, 70
+and 32 tests respectively. A current-source regression across 23 distinct
+registry Stories covers 37 cases and 148 steps on CLI, daemon, MCP and LSP.
+The aggregate lists 24 qualification entries because two entries reference
+the same package migration Story. The focused LSP session suite passes
+23 tests and the golden and agent-simulation gate passes 33 tests.
+
+Private Linux archive `58526fee…9c07` passes the prior packaged Gradle cleanup
+replay with Gradle 9.6.1 and JDK 21, including the offline applied-copy test,
+external edit refusal and exact rollback on retry. Its packaged MCP replay
+checks the exact two-file Maven post-image, clean diagnostics and exact
+rollback. Duplicate targets and a nested routing field are refused.
+The same archive also passes the existing packaged single-file Organize
+Imports replay on CLI, daemon, MCP and LSP and the packaged versioned LSP
+Extract Parameter replay. The managed surfaces restore the original bytes
+after rollback. The LSP proposals leave the saved files and journal intact.
+The IDE GUI evidence above is for the earlier archive `fba22d3f…268d7`.
+The [batch registry qualification
+record](../../.refactorkit/runs/strategic-realignment/integration/java-batch-cleanup-registry-r001/qualification.json)
+binds the Story, module reports and candidate transport evidence.
+GUI replay of the new archive, other platforms and the aggregate release
+gate remain open.
+
+[[java-preview-boundary-registry-revalidation-r001-2026-12-23]]
+==== Java preview boundary regression after registry adoption — 2026-12-23
+
+Two default Story checks failed after the registered routes changed where
+Java previews entered the existing planners. The library check required every
+operation to construct a legacy command object, and the daemon/MCP check
+required five direct dispatcher calls per surface. The checks now exercise
+the public plan, snapshot, refusal and admission contracts. The library
+compares the complete canonical single-selection plans, excluding their
+generated identifiers. It also checks empty edits on refusals and verifies the
+fixture tree before and after the requests. Daemon and MCP verify their own
+responses, session identity and saved bytes. The move-source-root refusal
+continues to produce a structured daemon error and a read-only MCP refusal,
+with no applyable plan.
+
+Both scenarios passed independently on the current checkout. The
+[qualification record](../../.refactorkit/runs/strategic-realignment/integration/java-preview-boundary-registry-revalidation-r001/qualification.json)
+binds both original failures, scenario-scoped inventories and passing reports.
+
+[[java-move-source-root-registry-r001-2026-12-23]]
+==== Registered Java source-root moves through managed callers — 2026-12-23
+
+The CLI, daemon, MCP and Java recipe engine route source-root moves through
+the registered Java capability. The planner still evaluates recognized
+source-set ownership and diagnostics and produces one rename-only plan.
+The recipe sends its staged snapshot through the same admission path. LSP
+keeps client ownership of the returned workspace edit.
+
+The source-built Story opens one Maven reactor with two Java files and an
+empty destination module. CLI, daemon, MCP and the recipe each preview and
+apply the same rename set and roll it back with exact source and POM bytes
+restored. On Linux archive `66e14424…a05c`, the packaged transport replay
+also checks the daemon's typed overlap refusal, an external-edit rollback
+conflict and successful retry, and the LSP resource operations without disk
+writes. The [qualification record](../../.refactorkit/runs/strategic-realignment/integration/java-move-source-root-registry-r001/qualification.json)
+binds both the baseline behavior and the registered implementation.
+
+[[java-ordered-cleanup-r001-2026-12-23]]
+==== Ordered Java cleanup on one saved file — 2026-12-23
+
+The registered Java `cleanupFile` operation organizes imports and formats
+the resulting source in one saved-file plan. It uses the existing import and
+formatter planners against staged snapshots. The response and the managed
+patch refer to the same final post-image. The saved snapshot is required at
+preview; a selected Eclipse profile is bound by its exact approval digest
+at Apply. Both stages may make zero edits individually. If their final
+post-image is unchanged, the operation returns `java.cleanupFile.noChanges`.
+`batchCleanup` still refuses duplicate targets with
+`java.batchCleanup.targetsOverlap`. The protocol is documented under
+[ordered cleanup](../java-project-context-protocol.md#ordered-cleanup-of-one-saved-java-file).
+
+The source-built Story covers six cases through the daemon and verifies
+the same plan through the library registry. Three separate batch Stories
+replay twelve existing cases. Linux archive `0dd8b215…1382a` passes the
+saved Maven and evaluated Gradle 9.6.1 MAIN cells using JDK 21 and Java 8
+project release. The extracted daemon reports the exact full diff, refuses
+stale previews and missing or different profile approval without a write,
+and produces one transaction. A second replay changes the saved Eclipse
+preferences after preview. Both build models refuse Apply with
+`java.context.snapshotStale` and preserve the changed preferences without
+creating another transaction. The applied source copies compile with
+`javac --release 8`. An external edit survives rollback refusal and retry
+restores the original bytes. Five local warm preview requests per model
+give median NDJSON round trips of 457 ms for Maven and 1,210 ms for Gradle.
+These measurements cover the small fixtures and one sequential client.
+The IDE, MCP and CLI follow-ups are recorded below. Other operating systems
+remain open. See the [provider qualification record](../../.refactorkit/runs/strategic-realignment/integration/java-ordered-cleanup-r001/qualification.json).
+
+The [IDE consumer record](../../.refactorkit/runs/strategic-realignment/integration/java-move-source-root-registry-r001/ide-cleanup-and-source-root-consumer-matrix.json)
+binds the previous AppImage `b54216d9…3cba` to two distinct runtimes. Archive
+`2175bb5a…96bb` passes grouped cleanup (18 steps each) and the existing
+cleanup workflows (27 steps each) on X11 and KWin Wayland. Archive
+`66e14424…a05c` passes managed source-root movement (18 steps each) on both.
+The retained traces bind each daemon to 200 matching extracted files.
+The build logs attest that offline Maven and Gradle tested the applied
+copies, and the cleanup reports list zero surviving sandbox processes.
+
+==== Java LSP review-only safe-delete compatibility — 2026-12-23
+
+The registry still rejects a safe-delete plan with insufficient reference
+evidence. The LSP command expresses that refusal as a review-only proposal
+and returns `PLAN_REFUSED` without a client-managed edit. The previous full
+LSP run had 239 passes, ten skips and one failure checking that explanation.
+The existing four-step Story passes on the corrected source, including
+unchanged workspace bytes and no transaction metadata. See the
+[compatibility record](../../.refactorkit/runs/strategic-realignment/integration/java-lsp-safe-delete-review-boundary-r001/qualification.json).
+The full release gate remains open.
+
+
+[[java-mcp-ordered-cleanup-r001-2026-12-23]]
+==== Ordered saved Java cleanup through MCP — 2026-12-23
+
+MCP invokes the same registered `cleanupFile` operation as the daemon and
+returns the saved-file diff in text and as structured content for review.
+Both transports use one Java protocol codec for the selected formatter
+profile and the Apply approval digest. File selection and saved snapshot
+admission use the same Java rules. The existing managed transaction and
+rollback authorities still own writes.
+
+The source-built MCP Story passes six cases, including missing and
+different approval, stale saved input, inline profile parameters, and a
+workspace formatter change after preview. Linux archive `7b8eddf8…12a3e`
+passes packaged MCP on Maven MAIN release 8 with JDK 21. It returns the exact
+diff and CRLF post-image, refuses overlay and other-language requests,
+compiles the applied source at release 8 and preserves a later edit on
+rollback refusal. Restoring the post-image allows rollback of the exact
+transaction. The same ZIP replays daemon Maven and evaluated Gradle 9.6.1
+MAIN with the previous contract and preference-drift refusal. Expanded
+Further MCP build-provider and platform coverage and the aggregate release
+gate remain open. The CLI and LSP follow-ups are recorded below.
+
+See the [MCP wire contract](../integration-contracts.md#mcp-server-baseline)
+and [qualification record](../../.refactorkit/runs/strategic-realignment/integration/java-mcp-ordered-cleanup-r001/qualification.json).
+
+
+[[java-ide-ordered-cleanup-r001-2026-12-23]]
+==== IDE ordered saved Java cleanup — 2026-12-23
+
+AppImage `ab7419b3…803b` passed two ordered-cleanup cases on both X11 and
+KWin Wayland with pinned daemon ZIP `0dd8b215…1382a`. The two cases use
+SDK-bound Maven and evaluated Gradle 9.6.1 projects with JDK 21. The IDE
+sends one saved-file request and an explicit Eclipse XML profile.
+The traces correlate each review, profile approval, Apply and rollback by
+their identities. The IDE rejects an external-edit conflict before calling
+rollback. After the post-image is restored, the daemon rolls back the
+original transaction and the IDE verifies the restored bytes and buffer.
+
+On the same AppImage and daemon, distinct-file `batchCleanup` also passes
+18 steps per display backend. Maven and Gradle run offline on applied
+copies, and all four qualifying runs exit without surviving sandbox
+processes. All 200 files in the live provider directory match the extracted
+archive. See the [IDE consumer record](../../.refactorkit/runs/strategic-realignment/integration/java-ordered-cleanup-r001/ide-ordered-cleanup-consumer-matrix.json).
+
+AppImage `98755682…4d04` exercises the profile-free route on the same
+daemon. When module Eclipse preferences change after preview, the daemon
+returns `-32008` with `java.context.snapshotStale`. The IDE retires that
+context, preserves the saved bytes, and offers synchronization. After
+resynchronizing it displays the changed formatting, applies the new
+preview, compiles and tests the applied copy offline, and rolls back
+exactly. The Maven and Gradle cases pass 18 steps on each display backend.
+Explicit XML regressions pass 16 steps per backend on the same AppImage.
+See the [workspace style consumer record](../../.refactorkit/runs/strategic-realignment/integration/java-ordered-cleanup-r001/ide-ordered-cleanup-workspace-style-matrix.json).
+
+[[java-cli-ordered-cleanup-r001-2026-12-23]]
+==== Ordered saved Java cleanup through the CLI — 2026-12-23
+
+The public `cleanup-file` command sends one saved-file request through the
+Java registry. The exact diff comes from the captured snapshot. Selected
+profile approval reuses the Java formatter protocol used by daemon and
+MCP. The existing managed diagnostics gate, patch engine, journal and
+normal CLI rollback own the mutation and recovery.
+
+Six source-built cases cover matching approval, workspace style, missing
+approval, changed XML, stale workspace preferences and an outside profile
+path. Linux archive `39912fa8…201e` passes the Maven selected-profile and
+conventional Gradle workspace-style CLI fixtures. The applied source
+compiles at Java release 8. The Gradle applied copy also passes offline
+`compileJava` using Gradle 9.6.1. Exact CRLF post-images and rollback after
+a preserved later edit pass in both fixtures. The same ZIP replays daemon
+Maven, daemon evaluated Gradle and MCP Maven ordered cleanup.
+
+See the [CLI contract](../integration-contracts.md#ordered-java-cleanup-from-the-cli)
+and [qualification record](../../.refactorkit/runs/strategic-realignment/integration/java-cli-ordered-cleanup-r001/qualification.json).
+Further build and platform coverage and the aggregate release gate remain
+open. See the separate LSP qualification below.
+
+
+[[c-lsp-cmake-diagnostics-budget-r001-2026-12-23]]
+==== CMake diagnostic budgets in LSP previews — 2026-12-23
+
+Each current or staged C diagnostic projection admits at most 500 entries
+and 256 KiB of serialized diagnostics. Absolute document URIs contribute to
+the byte budget. The full LSP replay exposed a stale test expectation when
+it demanded 500 entries after the byte limit had already stopped projection.
+
+The existing three-case Story passes on short and long temporary paths.
+The fixture still checks both translation units, their exact current and
+staged URIs, warning identities and locations, unchanged source bytes, and
+the absence of a journal. The Linux launcher in `39912fa8…201e` returns
+500 diagnostics in both phases with short paths. The long-path replay returns
+447 current diagnostics at 261,872 bytes and 445 staged diagnostics at
+261,866 bytes. Both phases report truncation. The later `a6a243bb…0c0e`
+launcher replay again reaches 500 per phase on a short path. On its longer
+path it reaches 439 current and 437 staged diagnostics within the byte cap.
+The change is in the fixture assertion. See the [revalidation record](../../.refactorkit/runs/strategic-realignment/integration/c-lsp-cmake-diagnostics-budget-r001/qualification.json).
+
+
+[[current-linux-c16-spdx-controls-2026-12-23]]
+==== Linux candidate C crash recovery and SPDX inventory — 2026-12-23
+
+ZIP `a6a243bb…0c0e` passed the existing packaged C16 recovery probe with
+the verified Clang 22.1.8 toolchain. The runner interrupted the owned
+daemon after observing a real file replacement during component
+relocation. Both the C11 and C17 journals moved from `APPLYING` to
+`ROLLED_BACK` after explicit recovery. In C11, recovery first refused a
+conflicting edit and preserved it. Restoring the expected file allowed
+the same interrupted transaction to recover. Both runs restored the
+original workspace bytes and snapshot.
+
+Pinned Syft 1.42.3 produced the raw SPDX input for the same archive.
+The release verifier checked the SPDX 2.3 schema, all 200 packaged files
+and 50 Gradle-resolved runtime components against the archive bytes.
+License review, hosted qualification of the exact revision and
+downloaded-release verification remain open. See the [candidate
+qualification](../../.refactorkit/runs/strategic-realignment/integration/current-linux-release-native-controls-r001/qualification.json).
+
+Both controls pass again on ZIP `acfa6e56…04ea` after the Inline Method
+registry change. The archive comparison found changes in the daemon JAR
+and Java module image. The extracted image has the same 20,011 entries,
+with 19 changed `java.base/java/lang/invoke` class files. The same ZIP
+also passes versioned LSP cleanup and restores the exact TypeScript
+pre-images after an interrupted managed Apply. On a retained Ubuntu
+24.04 filesystem with glibc 2.39 and an isolated network namespace,
+the archive passes CLI startup, a daemon Java symbol query, MCP tool
+discovery and LSP initialization with cleanup discovery. The local
+startup proof does not run hosted CI or the Ubuntu operation matrix.
+
+The separate standard CLI regression is running on an isolated source
+copy. Its first TypeScript failures report missing package directories.
+With the pinned Node and language packages available, 12 selected
+Stories covering saved authority, restart, concurrent overlays,
+cancellation and public operations pass 23 cases and 76 steps. The
+offline package inputs are staged separately for the next CLI run.
+See the [exact-archive and regression
+record](../../.refactorkit/runs/strategic-realignment/integration/java-daemon-inline-method-registry-r001/qualification.json).
+
+The CLI run also lacked the historical evaluated Kotlin fixture. Gradle 8.10.2
+was restored against its published SHA-256, and the Kotlin 2.0.21 fixture was
+reconstructed from verified local artifacts and the retained compiler. The
+single- and multi-module fixtures compile and run offline with JDK 21. Six
+focused CLI cases pass, covering the two previously failing source-root
+ownership cases, saved diagnostics, and Java definitions with current, stale
+and ambiguous Kotlin outputs. These inputs are staged for the next CLI run.
+See the link:../../.refactorkit/runs/strategic-realignment/integration/kotlin-gradle-offline-fixture-recovery-r001/qualification.json[fixture recovery record].
+
+The subsequent ZIP `f10a5918…6161ea3` passes the Maven POM-only safe-delete
+review and the Maven/Gradle dependency-cycle regression. C11 and C17
+relocation recovery and TypeScript managed recovery pass on those exact bytes.
+The new SPDX 2.3 report verifies all 200 packaged files and reconciles the
+same 50 resolved Gradle runtime components. The full LSP run on the earlier
+source had one failure in the CMake diagnostics budget assertion. Its corrected
+fixture passes focused source and packaged replays, and a new full run is in
+progress. The CLI aggregate remains open.
+See the link:../../.refactorkit/runs/strategic-realignment/integration/java-daemon-safe-delete-pom-review-r001/qualification.json[scoped candidate record].
+
+The next Linux ZIP `e68ac89b…31a5a` differs from `f10a5918…6161ea3` in the
+daemon, MCP and LSP JARs. It passes the same C11/C17 and TypeScript recovery
+controls, the exact 200-file and 50-component SPDX verification, and the
+daemon's Maven POM-only safe-delete review and Apply refusal.
+See the link:../../.refactorkit/runs/strategic-realignment/integration/java-change-visibility-registry-r001/qualification.json[exact ZIP record].
+
+[[java-lsp-ordered-cleanup-r001-2026-12-23]]
+==== Versioned ordered Java cleanup through LSP — 2026-12-23
+
+Clients with `workspace.workspaceEdit.documentChanges` can discover
+`refactorkit.cleanupFile` in `executeCommandProvider.commands`. The Java
+entry in `experimental.refactorkitLanguageKernel` reports `cleanupFile`
+as `proposal-only` for these clients. Send one object in the
+`workspace/executeCommand.arguments` array with the canonical relative Java
+`file`, integer `expectedDocumentVersion`, and `expectedSnapshotHash` for
+the saved project. A client can obtain that hash through the shared project
+scanner or daemon `project.open`. The request may supply an absolute
+`sdkHome` for explicit Java project context and a `formatterProfile`
+object with `path`, `profileName` and `xml`. If supplied,
+`sourceAuthority` must be `{"kind":"saved-snapshot"}`. Omitting the formatter
+profile uses the saved project's Eclipse preferences.
+
+The command invokes the registered Java cleanup planner and returns its
+rendered diff and a single `documentChanges` edit using the open document's
+URI and version. The review includes the exact snapshot and any selected
+profile identity. The editor owns applying the approved edit and undo. LSP
+retains no plan ID, sends no `workspace/applyEdit`, and writes no journal.
+Closed, dirty or version-mismatched documents and stale saved snapshots
+receive a refusal. SDK-bound requests also revalidate project and SDK
+authority after planning. CLI, daemon and MCP retain their managed
+transaction authority for saved cleanup.
+
+The six-case Story and the packaged Linux transport replay pass. ZIP
+`a6a243bb…0c0e` verifies Maven MAIN workspace preferences and an explicit
+XML profile with JDK 21, plus conventional Gradle MAIN workspace
+preferences. The replay verifies UTF-16 ranges, CRLF bytes, client
+ownership, stale preferences followed by a fresh review, and refusal for
+an older client. Project files remain intact. Applying the proposed edit
+to a separate copy compiles with `javac --release 8`. The same ZIP passes
+the previously qualified CLI, daemon and MCP cleanup fixtures with managed
+Apply, rollback conflict and retry. Evaluated Gradle LSP context, IDE
+consumption of this command, other platforms and the aggregate release
+gate remain open.
+
+One real LSP process on a small Maven release 8 fixture took 130 ms for
+the first request and a median of 32 ms across five warm requests. Each
+returned the same versioned edit and preserved the saved bytes. The sample
+uses workspace style without an explicit SDK context. The 33 golden tests
+and 23 `LspSessionTest` cases pass. SpotBugs reports existing findings in
+the analyzed modules.
+
+See the [Story](../../features/java-lsp-ordered-cleanup.feature) and
+[qualification record](../../.refactorkit/runs/strategic-realignment/integration/java-lsp-ordered-cleanup-r001/qualification.json).
+
+=== Daemon and MCP NDJSON input bounds
+
+The two stdio launchers share a reader that retains at most 1,048,576 bytes per
+input line before decoding UTF-8. It consumes any further bytes through the
+line delimiter and returns one invalid-request response with a null ID.
+A subsequent valid line uses the same session and dispatcher. Blank lines
+within the budget remain ignored.
+
+The release Story is
+`REQ-C-RELEASE-EVIDENCE-001#native-ndjson-enforces-the-request-byte-ceiling`.
+See link:../../.refactorkit/runs/strategic-realignment/integration/ndjson-stdio-input-frame-bounds-r001/qualification.json[NDJSON qualification record].

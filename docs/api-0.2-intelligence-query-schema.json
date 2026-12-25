@@ -38,6 +38,9 @@
       "$ref": "#/$defs/references"
     },
     {
+      "$ref": "#/$defs/cSavedPositionNavigation"
+    },
+    {
       "$ref": "#/$defs/javaHover"
     },
     {
@@ -60,6 +63,70 @@
     }
   ],
   "$defs": {
+    "cSavedPositionNavigation": {
+      "$comment": "Saved C11/C17 translation-unit input, selected by exact source SHA-256 and zero-based UTF-16 position. Capture and completeness are limited to the compiler-bound declaration family in this workspace snapshot. An empty references list still attests the selected family.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/base"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schemaVersion", "requestId", "snapshotHash", "indexGeneration", "status", "kind",
+            "providerId", "evidence", "coverage", "symbolId", "compilationContextHash", "sourceAuthority", "items"
+          ],
+          "properties": {
+            "schemaVersion": {},
+            "requestId": {},
+            "snapshotHash": {},
+            "indexGeneration": {},
+            "status": { "const": "ready" },
+            "kind": { "enum": ["definition", "references"] },
+            "providerId": { "const": "clang.c-saved-position.v1" },
+            "evidence": { "const": "compiler" },
+            "coverage": { "const": "captured-family" },
+            "symbolId": { "type": "string", "pattern": "^c-decl:[0-9a-f]{64}$" },
+            "compilationContextHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "sourceAuthority": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "path", "sha256", "position"],
+              "properties": {
+                "kind": { "const": "saved-snapshot" },
+                "path": { "type": "string", "minLength": 1 },
+                "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                "position": { "$ref": "#/$defs/position" }
+              }
+            },
+            "items": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path", "range", "translationUnits"],
+                "properties": {
+                  "path": { "type": "string", "minLength": 1 },
+                  "range": { "$ref": "#/$defs/location/properties/range" },
+                  "translationUnits": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 16,
+                    "uniqueItems": true,
+                    "items": { "type": "string", "minLength": 1 }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "definition" } } },
+          "then": { "properties": { "items": { "minItems": 1, "maxItems": 1 } } }
+        }
+      ]
+    },
     "javaEditorCompilerDiagnostics": {
       "$comment": "Java-only immutable editor compiler errors. Completeness is for the providerSnapshot (saved Java sources plus exact draft replacements), not lint warnings or a build. analyzedSourceCount can exceed documents.length. The consumer must capture all open Java drafts and discard results if that draft set or its versions change; the server cannot attest editor buffers never communicated. Count/message limits refuse rather than silently truncate. Native queued cancellation retains JSON-RPC REQUEST_CANCELLED. ARC42: java-editor-compiler-diagnostics-2026-11-14.",
       "type": "object",
@@ -629,6 +696,10 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         },
+        "contentSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
         "location": {
           "$ref": "#/$defs/location"
         }
@@ -767,6 +838,17 @@
                 "type": "string",
                 "pattern": "^[a-f0-9]{64}$"
               }
+            }
+          },
+          "if": {
+            "required": ["sourceAuthority"],
+            "properties": {
+              "sourceAuthority": {"required": ["javaSavedWorkspaceSymbols"]}
+            }
+          },
+          "then": {
+            "properties": {
+              "items": {"items": {"required": ["contentSha256"]}}
             }
           },
           "dependentRequired": {

@@ -46,6 +46,21 @@ text remain out of scope and unchanged.
 The summary shall report moved type declarations by kind and package-info units
 separately, rather than reporting only a class count.
 
+For a captured named Java module with an available source-set owner, the move
+updates the owning descriptor's exact-package `exports` and `opens` names.
+The targets of qualified directives remain unchanged. The planner uses its
+normal compiler binding checks for service types in `uses` and `provides`.
+Refuse when the descriptor owner is unproven, when a directive edit would
+remove a comment, or when moving access would change the visibility of an
+existing destination package or a package split with retained sources.
+
+In a captured workspace with a Java module descriptor, compare saved and staged
+compiler diagnostics before retaining a package move plan. A new compiler
+error in a descriptor, moved source or other captured Java file refuses with
+`java.movePackage.jpmsCompilerRegression` and creates no transaction. A
+matching saved diagnostic can remain. Showing a new compiler error in a diff
+does not authorize writing that candidate.
+
 ### RPK-PKG-004 — Generated-source exclusion
 
 Generated sources, Maven `target/` outputs, Gradle build outputs, and generated
@@ -148,6 +163,33 @@ This addendum authorizes only the bounded direct provider route described above;
 generic recipe composition remains excluded. The provider has qualified locally;
 the IDE surface still requires independent consumer qualification.
 
+### Local CLI recipe with an explicit SDK
+
+`refactorkit recipe run <recipe.yml> --root <workspace> --jdk-home <sdk>`
+uses the saved Java project context for a recipe with one `movePackage` step.
+`runDiagnostics` and `summarizePatch` may accompany it. The CLI previews by
+default. `--apply` obtains and revalidates the context for that invocation,
+commits the same registered mutation through PatchEngine and prints the
+transaction ID. Other mutations in the SDK-bound recipe refuse before writing.
+
+Use `refactorkit patch rollback <transaction-id> --root <workspace> --jdk-home <sdk>`
+to restore the exact pre-image. Rollback checks the original SDK identity and
+the committed snapshot. A different SDK, a missing SDK, forced rollback, or
+changed post-Apply bytes refuses restoration. A successful retry uses the same
+transaction ID after the exact post-image has been restored.
+
+For the qualified named Maven Java 21 case with system module dependencies,
+select the SDK that owns the running RefactorKit JVM's module graph. In the
+self-contained Linux distribution this is the distribution's `runtime`
+directory. A different SDK remains subject to the existing JPMS context
+admission rules.
+
+The default Linux CLI regression selects the seven qualified scenarios in
+`features/java-package-migration-provider.feature` by their full scenario
+tags. Their 21 expanded cases run in the CI remainder partition. The
+interim workflow Story verifies that selection against the repository's
+partition script and the parsed Gherkin cases.
+
 ### RPK-PKG-003 text boundaries
 
 The scenario
@@ -188,3 +230,16 @@ apply, verifies the preview does not mutate files, applies only in that copy,
 runs Maven/layering/hygiene/diff checks, then rolls back and compares the complete
 pre-apply tree. Existing changes in the real working tree must never be reset,
 modified, staged, or committed by this work.
+
+## Daemon/MCP registered-route consistency — 2026-12-13
+
+The typed `movePackage` operation is routed through the shared
+`LanguageAdapterRegistry` authority in both daemon and MCP. MCP advertises the
+operation in `preview_refactoring` and `available_refactorings`; arbitrary Java
+recipe execution remains unavailable. A source-built Story verifies
+preview-only behavior, stale daemon-plan refusal, equivalent managed edits,
+diagnostics, generated-source exclusion, and exact rollback through both
+surfaces. The integrated evidence and boundaries are recorded in
+[ARC42](../arc42/appendix-requirements.adoc#java-daemon-mcp-move-package-registry-dispatch-2026-12-13).
+This does not qualify packaged execution, external transport, or Maven
+lifecycle execution.

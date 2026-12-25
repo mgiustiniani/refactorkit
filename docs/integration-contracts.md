@@ -115,6 +115,7 @@ sorts the retained uncommented contiguous block, preserves CRLF and shares the
 same lease/snapshot/index and transaction boundaries. Incomplete shapes still
 refuse without fallback. |
 | `refactorkit scan <path>` | `beta-contract` | Read-only project scan summary. |
+| `refactorkit dependency-cycles [path] --provider <id> [--expected-snapshot-hash <hash>]` | `experimental` | Read-only MAIN compile dependency cycles for one selected saved build model. Emits the JSON result used by `project.dependencyCycles`. |
 | `refactorkit index [path] [--json]` | `additive-api-0.2` | Builds the session-scoped whole-workspace source/declaration index and prints human or typed JSON status without workspace writes. |
 | `refactorkit intelligence search [path] ... [--json]` | `experimental` | Bounded workspace/document symbol search over the central index. Completion, hover and signature-help kinds return typed refusal until provider-qualified. |
 | `refactorkit symbols <path>` / `refactorkit java symbols <path>` | `beta-contract` | Symbol listing shape should remain scriptable. |
@@ -128,6 +129,7 @@ refuse without fallback. |
 | `refactorkit java move-across-maven-modules ... [--apply]` | `experimental` | Complete-root ownership migration between existing effective Maven modules. Requires exact `--dependency-pom`, source/destination group/artifact/version intent; Java and lexical POM edits share one staged-reactor diagnostics gate, WAL transaction and rollback. |
 | `refactorkit organize-imports <file...> [--apply] [--root <path>]` | `beta-contract` | Sort/deduplicate/remove same-package imports; clean JDT evidence also removes binding-proven unused exact imports, while wildcard/unresolved imports and unclean files remain conservative. Absolute and normalized workspace-relative selections target the same snapshot file; duplicates are collapsed. Missing/outside selections refuse the whole request with `java.sourceFileNotFound` / `java.pathOutsideWorkspace`. |
 | `refactorkit format-file <file> [--apply] [--root <path>]` | `beta-contract` | Formats one non-generated, syntactically valid Java compilation unit through Eclipse JDT using hash-bound project preferences or deterministic defaults; preview/apply/rollback remains mandatory. |
+| `refactorkit cleanup-file <file> [--apply] [--root <path>]` | `beta-contract` | Organizes imports and formats one saved Java file through the `cleanupFile` registry capability in one managed transaction. |
 | `refactorkit safe-delete --symbol <fqcn> [--force] [--apply] [path]` | `beta-contract` | Refuses referenced symbols by default; forced behavior requires explicit risk note. |
 | `refactorkit c <query> <root> ...` | `experimental` | Read-only compiler-backed symbol search, definitions and references in the captured C context. See the C CLI command group below. |
 | `refactorkit c <operation> <root> ...` | `experimental` | Compiler-backed C refactorings with scoped preview, approval, managed Apply and rollback when the selected operation proves authority. See the C CLI command group below. |
@@ -140,6 +142,42 @@ refuse without fallback. |
 | `refactorkit recipe run ...` | `experimental` | Recipe schema is not yet a beta contract. |
 | `refactorkit outline`, `search`, `local-rename` | `experimental` | Multi-language structural features, not semantic Java refactoring contracts. |
 | Any unlisted/debug subcommand | `internal` | Not supported for external automation. |
+
+### Saved module dependency cycles from the CLI
+
+`refactorkit dependency-cycles [path] --provider <id>` captures the saved
+workspace with network dependency resolution disabled. The path defaults
+to the current directory. Use `--expected-snapshot-hash <hash>` with a
+lowercase SHA-256 digest to require that exact capture. The command uses the
+same schema 1 as the daemon's `project.dependencyCycles`. It exits with
+`0` for a ready result, including one with cycles, and `1` for a typed
+refusal. Invalid arguments exit with `2` and write the error to stderr.
+Available Maven models support inspection. Declarative Gradle models remain
+partial. Evaluated Gradle uses separately authorized daemon synchronization.
+See [module dependency cycle inspection](arc42/04-solution-strategy.adoc#project-module-dependency-cycles)
+for the scope, refusal codes and qualification.
+
+### Ordered Java cleanup from the CLI
+
+`cleanup-file` takes one canonical workspace-relative Java path. The default
+invocation previews the merged change without writing sources or a journal.
+The preview reports its snapshot hash and the same saved-file diff as the
+registered operation behind daemon and MCP. `--apply` previews and applies
+one transaction. Supply the report's `--expected-snapshot-hash` on Apply to
+bind a separate invocation to the reviewed saved snapshot.
+
+Configuration defaults to the workspace Eclipse formatter preferences or
+versioned defaults, as in `format-file`. To select an XML profile, use
+`--formatter-profile <workspace-relative-xml> --formatter-profile-name <name>`.
+The CLI reads the owned input as bounded UTF-8. Apply with that selection
+requires the reported `--formatter-profile-sha256`, which binds the profile
+path, name and captured XML. Restore the transaction with
+`refactorkit patch rollback <transaction-id> --root <path>` under the normal
+post-image guard.
+
+The CLI command uses its local project scan. See
+[ARC42 qualification](arc42/appendix-requirements.adoc#java-cli-ordered-cleanup-r001-2026-12-23)
+for the Maven and Gradle replay boundaries.
 
 ### Experimental C CLI command group
 
@@ -306,9 +344,74 @@ it must still become a `PatchPlan` and pass snapshot, evidence, diagnostics,
 approval, `PatchEngine`, WAL, and rollback gates. These P4 types remain internal
 until capability/provenance DTO schema acceptance is complete.
 
+### Saved TypeScript and JavaScript document symbols
+
+For a saved Structure view, require
+`intelligence.query.features.documentSymbols` and the selected language's
+`documentSymbols` capability in `server.capabilities.languageKernel.adapters`.
+The TypeScript and JavaScript descriptors advertise `language-server`
+evidence, `experimental` stability, `mutationAuthority: none`, and backend
+`typescript-lsp-explicit-v1`. The external provider lifecycle uses
+`typescript.semantic.start` for both language IDs. Open the project and
+start the explicitly approved Node, TypeScript and language-server inputs.
+Use the returned `snapshotHash` and `index.generation` after
+`index.status: ready`.
+
+Send `intelligence.query` with a unique `requestId`, `kind: documentSymbols`,
+the selected `languageId`, a workspace-relative `path`,
+`expectedSnapshotHash`, `expectedIndexGeneration`, and
+`sourceAuthority: {"kind":"saved-snapshot"}`. The optional `limit` bounds
+the result. This saved route reads the declaration index and ignores the
+`semanticLease` field. Clients keep the active provider and workspace
+authority in their own session. The separate
+`immutableEditorOverlayDocumentSymbols` capability uses the overlay
+authority and checks the lease on that path.
+
+A ready response uses schema 1 and echoes the request, snapshot and generation.
+Check `coverage: declarations`, `missingProviderLanguages`, `total`,
+`returned` and `truncated` before presenting a complete document listing.
+The schema returns a flat list of declarations. Each item includes an opaque
+ID, name, symbol kind, language, provider ID
+(`typescript-lsp-symbols-v1` or `javascript-lsp-symbols-v1`), backend,
+`evidence: language-server`, `completeness: declarations`, provenance hash
+and a workspace-relative location with zero-based UTF-16 positions. A
+non-started or retired provider can return `ready`, `coverage: partial`,
+the language in `missingProviderLanguages`, and an empty item list.
+
+An obsolete snapshot or generation returns a correlated `status: refused`
+result with `intelligence.snapshotStale` or `intelligence.indexStale`.
+The result records the observed snapshot and generation and omits the items.
+A saved change reconciled by `workspace.refresh` retires the affected provider
+session. Start a fresh approved session and capture its generation. Recheck
+saved document authority before navigating from a previously returned result.
+In a mixed workspace, each provider publishes or removes its own partition
+and advances the workspace index generation. After starting or stopping a
+provider, read `index.status` and use its current snapshot and generation
+for both languages. Filter provider entries by language and backend. The
+index also reports lexical partitions without declarations, such as the
+empty Java contribution in the mixed TS/JS fixture.
+
+When `intelligence.query.features.parallelSavedIndexQueries` is true,
+matching saved queries can opt in with `parallelIndexRead: true`, an
+explicit positive `expectedIndexGeneration`, and the saved authority
+above. Omit `semanticLease` in this form. A provider stop acts as a
+barrier. The replay's queued read before stop returned the captured
+declarations. The queued read after stop returned `intelligence.indexStale`
+for the old generation.
+
+See [ARC42 deployment evidence](arc42/07-deployment-view.adoc#linux-928b-final-source-rehearsal)
+for standalone `.ts` and `.js` replay and the mixed `.ts`, `.tsx`, `.js`,
+and `.jsx` qualification.
+
 ## Daemon JSON-RPC compatibility baseline
 
 `modules/refactorkit-daemon` exposes JSON-RPC 2.0 over newline-delimited stdio.
+
+The daemon and MCP share a 1,048,576-byte limit on each UTF-8 input line,
+excluding its line delimiter. They apply the limit before decoding. When a
+line exceeds the limit, the process drains that line, returns one JSON-RPC
+`-32600` response with a null ID and accepts the next line. Blank lines within
+the limit are ignored.
 Request/response envelopes, method names, and the error categories above are part
 of the beta baseline for documented methods.
 
@@ -332,7 +435,8 @@ of the beta baseline for documented methods.
 | `typescript.semantic.start` / `typescript.semantic.restart` / `typescript.semantic.stop` | `experimental` | Starts, refreshes or removes the snapshot-bound TypeScript/JavaScript declaration partition. Projection reports structured status, path-free provenance and truncation; 256-file, 50,000-symbol and 30-second aggregate limits fail closed. |
 | `kotlin.semantic.start` / `kotlin.semantic.stop` | `experimental` | Configure or clear explicit JDK 21 and Kotlin 2.0.21 compiler evidence, attach or remove the Kotlin/JVM projection, and rotate the semantic lease. Startup runs without launching a compiler. Projection refusals return JSON-RPC `-32602` with the provider's diagnostic codes in `error.data.diagnosticCodes`, including `kotlin.scriptSemanticsUnsupported` for unqualified script inputs. |
 | `kotlin.diagnostics` | `experimental` | Requires exact startup lease and snapshot; returns structured compiler diagnostics, explicit location precision, toolchain/build hashes, bounded runtime and process attestation. |
-| `kotlin.symbols` | `experimental` | Requires exact startup lease and snapshot; returns a structured ready/refused/error envelope, opaque JVM type/callable IDs, exact zero-based UTF-16 declaration selections, toolchain/build hashes, process attestation and explicit truncation. |
+| `kotlin.symbols` | `experimental` | Requires exact startup lease and snapshot. Declaration reads return opaque JVM type/callable IDs and UTF-16 selections. With `evaluatedWorkspaceSymbols`, search binds the evaluated source sets and returns their ownership, saved content digests and coverage. |
+| `kotlin.entryPoints` | `experimental` | Requires the same saved authority plus the base MAIN source set from the evaluated module. With `verifiedJvmLauncher`, returns a verified JVM binary name and launcher descriptor for the selected saved source, with partial coverage. A Maven candidate may report a custom Kotlin owner within the admitted MAIN scope. |
 | `kotlin.definition` | `experimental` | Requires the same authority plus an opaque ID returned by `kotlin.symbols`; resolves only against a newly attested saved snapshot and returns `kotlin.symbolNotFound` rather than guessing. |
 | `refactor.preview` | `beta-contract` | Patch-plan preview/refusal behavior for admitted operations. Java `moveClass` additionally returns plan-free `REVIEW_ONLY_GUIDANCE` for bounded enumerable authority defects, schema-v1 `LEXICAL_FALLBACK_REVIEW` for broad lexical uncertainty, or typed structural refusal for missing active reactor authority. |
 | `refactor.apply` | `beta-contract` | Requires exactly one non-blank `planId` or non-capability `operationId`. A `planId` applies the exact retained managed plan. A still-retained lexical-review `operationId` always returns typed `evidence.insufficient`; unknown/evicted identities are invalid. No operation ID can authorize a write. |
@@ -677,6 +781,19 @@ Transport exposure of additive detail fields remains capability-specific. Daemon
 JSON includes the established evidence/category fields; LSP carries them in
 diagnostic `data`.
 
+### Java compilation-scope type diagnostics
+
+With an attested project SDK and a successful compiler evaluation, saved
+Java diagnostics on CLI, daemon, MCP and the authoritative library entry
+point check duplicate binary type names within the provider, module and
+source set. A type declared in both MAIN and TEST can belong to distinct
+compilations. A duplicate within one compilation produces a compiler
+`java.jdt.typeResolution` error at each declaration. The structural
+library entry point keeps its legacy module-level `java.duplicateSymbol`
+check. When compiler authority is unavailable, the saved diagnostic
+routes report the typed authority failure.
+[Architecture and exact-package replay](arc42/07-deployment-view.adoc#linux-java-compilation-scope-diagnostics).
+
 ## Refactoring evidence contract
 
 Every plan exposes one stable evidence category:
@@ -687,15 +804,53 @@ Every plan exposes one stable evidence category:
 - `STRUCTURAL`: deterministic local transformation without semantic identity claims;
 - `LEXICAL_FALLBACK`: review-only preview when semantic evidence is unavailable.
 
-`PatchEngine` refuses an internal compatibility `LEXICAL_FALLBACK` plan before
-lock or WAL creation with `evidence.insufficient`. First-party Java `moveClass`
-admission surfaces project that evidence as the edit-free lexical-review envelope
-instead of registering, aggregating, or rendering the internal plan. Recipes stop
+The managed-write preflight reports `referenceAnalysis.incomplete` before lock
+or WAL creation when a plan is explicitly ineligible or carries incomplete
+typed reference analysis. A `LEXICAL_FALLBACK` plan that reaches the evidence
+check receives `evidence.insufficient`. The POM-only Java Safe Delete review is
+an explicitly ineligible plan. Daemon and MCP can present that review and
+return `java.safeDelete.referenceClosureIncomplete` on Apply. First-party Java
+`moveClass` admission surfaces project lexical evidence as an edit-free review
+envelope. Recipes stop
 at that step, discard the staged image, and return no aggregate plan. Eligible
 target-scoped Maven plans may additionally bind non-managed workspace files in
 `OperationAuthorityFileEvidence`; `PatchEngine` revalidates them against one
 under-lock engine-owned snapshot observation before WAL and returns primary
 `authorityLease.evidenceDrift` on mismatch.
+
+### Managed Java Safe Delete for a saved Maven source
+
+The daemon advertises `conditional-snapshot-bound` in
+`javaContextRefactoring.operationCapabilities` under the `safeDelete`
+operation's `referenceAnalysis`. The discovery value `completeProject: false`
+describes the default. Apply authority comes from the specific preview.
+
+The qualified Maven preview uses `status: PREVIEW` and `evidence: JDT_BINDING`.
+Its nested `referenceAnalysis` uses schema `java-safe-delete-reference-analysis-v1`,
+scope `workspace-text-v1` and operation `safeDelete`. It reports
+`status: complete`, `completeProject: true`, `referenceClosure: maven-reactor-complete`
+and `managedApplyAuthority: snapshot-bound` for the expected saved snapshot.
+Consumers also verify the original Java context and the single target file
+deletion in the reviewed diff. The qualified response carries this authority
+in `referenceAnalysis`.
+
+Apply returns a `changedFiles` entry with `change: delete` and the
+workspace-relative Java path. Rollback uses the transaction ID, the snapshot
+hash returned by Apply and the original `javaContext`. It returns
+`change: create` at the same path. A file recreated at that path causes
+`-32005` with `rollback.conflict` and preserves the replacement.
+
+On a two-module evaluated Gradle 9.6.1 project, `project.sync` and
+`project.context.aggregate` v3 admitted the saved `:app/main` scope.
+A request for an unused package-private class returned `JDT_BINDING` and a
+single deletion for review. Its `referenceAnalysis` reported
+`referenceClosure: incomplete`, `completeProject: false` and
+`managedApplyAuthority: none`. Apply refused with `-32008` and
+`java.safeDelete.referenceClosureIncomplete`. After changing only
+`build.gradle`, preview with the old capture refused with `-32001` and
+`java.context.snapshotStale`. Both refusals preserved project inputs and
+left the transaction journal absent.
+See the [ARC42 packaged replay](arc42/04-solution-strategy.adoc#single-authority-java-symbol-previews).
 
 ## LSP server baseline
 
@@ -706,12 +861,34 @@ under-lock engine-owned snapshot observation before WAL and returns primary
 when that capability is absent. Structural or open-document edits require
 `documentChanges` support and otherwise refuse.
 
+The launcher accepts an ASCII header of up to 8,192 bytes including its
+terminator, followed by up to 1,048,576 bytes of UTF-8 content. It requires
+exactly one case-insensitive `Content-Length` field with a decimal byte count.
+A missing, invalid or duplicate length, an oversized frame, or EOF partway
+through a header or body produces one JSON-RPC `-32600` response with a null ID
+and closes stdio. The body ceiling applies throughout the session, including
+full-document notifications such as `textDocument/didOpen`. Use the byte length
+of the serialized UTF-8 JSON. LSP initialization does not advertise this
+transport ceiling. Clean EOF between frames ends the session quietly. Invalid
+JSON in a fully framed body still receives `-32700` and allows the next frame.
+See [LSP 3.17 base protocol](https://raw.githubusercontent.com/microsoft/language-server-protocol/gh-pages/_specifications/lsp/3.17/specification.md#base-protocol).
+
 The LSP initialize response `serverInfo.version` is read-only metadata and uses
 the centralized implementation version.
 
 An explicit file `rootUri` takes precedence over `workspaceFolders`. A null or
 omitted `rootUri` selects the first workspace folder when supplied. A session
-with neither initializes without scanning a workspace.
+with neither initializes without scanning a workspace. Each LSP session accepts a
+single `initialize` request. A duplicate returns JSON-RPC `-32600` before
+changing the existing workspace or retained plans. Open a new LSP session
+to initialize another workspace.
+See [LSP 3.17 initialization](https://raw.githubusercontent.com/microsoft/language-server-protocol/gh-pages/_specifications/lsp/3.17/general/initialize.md).
+
+The stdio launcher publishes the initial diagnostics after the client sends
+`initialized`. Each `textDocument/publishDiagnostics` notification omits the
+JSON-RPC `id` member. The in-process `LspSession.dispatch` API retains its
+diagnostics callback during initialization. See the [JSON-RPC notification
+contract](https://www.jsonrpc.org/specification#notification).
 
 TypeScript/JavaScript native semantic LSP operations remain owned by the editor's
 language client. The initialize response reports this explicitly through
@@ -965,6 +1142,13 @@ the centralized implementation version. In `v0.3.0`, it reports `0.3.0`.
 | `import_external_java_class` | `experimental` | Import preview with stable provenance/license warning fields in output text. |
 | `generate_context_bundle` | `experimental` | Bundle shape may change with agent needs. |
 
+The Java context bundle uses the saved snapshot for symbols, references and build
+descriptors. Its diagnostics use the standalone Java SDK policy. For source and
+target without an explicit project SDK, the bundle reports the same authority
+limit as `diagnostics://latest`. A new `project_scan` refreshes the build descriptor
+inventory shown in the bundle and `project://dependencies`.
+[ARC42 snapshot authority](arc42/08-crosscutting-concepts.adoc)
+
 Language-scoped read tools and experimental `renameSymbol` route to an explicitly
 started TypeScript/JavaScript session. Semantic plans retain their owning language;
 apply uses the exact diagnostics gate, authorization, PatchEngine and WAL, then
@@ -989,6 +1173,20 @@ Experimental
 `java.moveAcrossMavenModules` uses the same flat
 arguments as daemon `refactor.preview`; MCP apply selects its operation-specific
 staged-reactor diagnostics gate.
+
+MCP discovers Java `cleanupFile` through `tools/list` for `preview_refactoring`.
+Send `languageId: "java"`, one saved `arguments.file` and the exact
+`expectedSnapshotHash` returned by `project_scan`. Use the `javaContext` returned
+by `java_project_context` when binding the preview to an explicit SDK. A
+selected Eclipse profile uses the top-level `formatterProfile` object with
+`path`, `profileName` and `xml`. The review includes the exact rendered diff
+in text and `structuredContent`, together with the plan ID, affected file,
+snapshot, diff truncation indicator and any selected profile identity.
+`apply_refactoring` requires the plan ID plus the returned
+`formatterProfileSha256` for a selected profile. SDK-bound Apply and rollback
+use the original `javaContext`. The ordered import and formatter stages share
+one managed transaction. The [ARC42 evidence](arc42/appendix-requirements.adoc#java-mcp-ordered-cleanup-r001-2026-12-23)
+records the Linux MCP qualification.
 
 `import_external_java_class` requires `code` and `targetPackage`. It accepts
 optional `sourceUrl` and `licensePolicy` (`warn`, `block-unknown`, or `allow`),
@@ -1093,6 +1291,13 @@ expansion of the 0.8.0 C01-C17 catalogue is made. The historical release metadat
 earlier in this document is `stale` for current-version discovery; use `server.version`.
 
 ### Java query-session continuity after context acquisition
+
+For `intelligence.query` kind `implementations`, the Java provider returns the
+selected declaration as `root` and lists the concrete descendants or overriding
+declarations reached through the workspace binding graph as `implementations`.
+The traversal starts with the root already visited. A resolved concrete
+method can therefore have zero overriding declarations with complete workspace
+coverage.
 
 This is tracked under the existing `REQ-JAVA-QUERY-CONTEXT-001` requirement and
 its [query-context feature](../features/java-query-context-authority.feature);
@@ -1791,6 +1996,97 @@ The two acceptance scenarios and dirty transaction/restart evidence are document
 receipt under `.refactorkit/runs/java-formatter-profile-editor-r001/`. IDE consumer
 deployment remains separate from this workspace-local provider implementation.
 
+
+## Saved C symbol query discovery
+
+Read the feature flags on each method in the daemon's `server.capabilities`
+response. The `cSavedCompilerSnapshotV1` flag identifies the C compiler route
+for that method on API `0.2`. A capable method also reports `cUtf16Columns`
+and declares `requiresProject: true` and `writesWorkspace: false`.
+
+| Method | Scope feature | Result |
+| --- | --- | --- |
+| `symbol.search` | `cCapturedDeclarations` | Array of declarations from the captured translation units. |
+| `symbol.definition` | `cCapturedFamily` | One compiler-bound definition or a typed refusal. |
+| `symbol.references` | `cCapturedFamily` | Array of locations from the captured declaration family. |
+
+Open the project and send `languageId: "c"`, `expectedSnapshotHash` and the
+explicit `clang`, `clangd` and `clangFormat` paths. The qualified native
+profile uses Clang 22.1.8 on bounded saved C11/C17 translation units from
+a captured compilation database. Source admission requires ASCII along
+with the provider's other input constraints. Definition and reference
+requests take the opaque `symbol` from search under the same authority.
+Workspace locations have relative `file` paths, one-based `line` and
+`endLine` values, zero-based UTF-16 `character` and `endCharacter` values
+and end-exclusive ranges.
+
+Nonempty rows carry compiler, snapshot and compilation context evidence.
+Reference rows carry family evidence and repeat `queryTotal` and
+`queryTruncated`. Omit declarations by default or request them explicitly
+with `includeDeclaration: true`. An empty reference array contains no
+scope attestation. Stale and unknown symbol requests have typed refusals.
+[Architecture boundary](arc42/04-solution-strategy.adoc#saved-c-query-discovery).
+
+## Saved C cursor navigation
+
+The daemon advertises `cSavedCompilerPositionNavigationV1: true` in
+`intelligence.query.features` when the registered C compiler admits both
+definition and references. Use the existing `intelligence.query` method
+with `languageId: "c"`, a unique active `requestId`, `kind: "definition"` or
+`"references"`, and the saved authority:
+
+- `expectedSnapshotHash` from the opened project and optionally the positive
+  `expectedIndexGeneration` from the synchronized index.
+- `sourceAuthority: {"kind":"saved-snapshot"}`, a workspace-relative
+  `path` to a captured `.c` translation unit, and a zero-based UTF-16
+  `position` with integer `line` and `character`.
+- `cSavedPosition: {"expectedSourceSha256":"…"}` with the lowercase
+  SHA-256 digest of the saved source bytes and explicit `clang`, `clangd`
+  and `clangFormat` paths.
+
+The profile admits bounded ASCII C11/C17 translation units from an explicit
+captured compilation database with the selected Clang toolchain. It
+confirms the exact source occurrence in the selected compiler declaration
+family. A mixed workspace can include unrelated TypeScript files. The
+saved C read captures the owned C source and header inventory for compiler
+analysis. It checks the full snapshot identity and revalidates the bytes
+of captured files, including other-language files. A C header added during
+a read invalidates the C inventory. An unrelated TypeScript file created
+during a read can leave the result ready at its original snapshot and
+generation. A workspace refresh records the new file and retires the
+previous authority. Includes that resolve to an unrelated workspace file
+are refused. Mixed-language managed refactoring requires its own admitted
+closure.
+Results are read-only and use `providerId: "clang.c-saved-position.v1"`,
+`evidence: "compiler"` and `coverage: "captured-family"`. They echo the
+request, snapshot and index generation, attest the selected `symbolId`,
+`compilationContextHash` and source path, digest and position, and return
+workspace-relative ranges with exclusive ends and observed translation
+units. Both the line and character of each range endpoint are zero-based.
+
+References may include declarations with `includeDeclaration: true`.
+A ready response with an empty `items` array still identifies the selected
+family. The `limit` defaults to 200 and has a range of 1–200. Incomplete,
+ambiguous, stale or over-limit authority returns a typed refusal. Cancel
+an active stdio request with `intelligence.cancel` and its semantic
+`requestId`. The cancelled query returns JSON-RPC `-32800` after the
+owned native work retires. Consumers must recheck their editor and
+workspace authority before presenting or opening a result.
+
+When `intelligence.query.features.parallelCSavedPosition` is true,
+clients may send `parallelCSavedPosition: true` together with an
+explicit positive integer `expectedIndexGeneration`. The option applies
+to saved C cursor definition and references. Requests omit the option
+or send false for serial dispatch. When the saved snapshot and index
+generation match, the daemon can execute two captured reads concurrently.
+A dirty watcher while another read is active defers admission to the
+serial path. The compiler still verifies the exact saved inputs and
+toolchain for each query. Replies can arrive out of order and retain
+the same schema and request correlation. Serial control and mutation
+requests wait for the in-flight reads. Cancellation affects the
+selected request.
+[Response schema](api-0.2-intelligence-query-schema.json).
+[Architecture boundary](arc42/04-solution-strategy.adoc#saved-c-cursor-navigation).
 
 ## C readonly SDK query result paths
 

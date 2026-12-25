@@ -264,11 +264,11 @@ def packaged_c_recovery(root, receipt_path, started_ns, source, archive_sha, too
     return {resolved.relative_to(root).as_posix(): digest(path)}
 
 
-def runtime_members(verifier, archive):
+def runtime_members(verifier, archive, version):
     try:
         with zipfile.ZipFile(archive) as payload:
             entries = verifier.safe_entries(payload)
-            verifier.require_layout(entries, 'linux-x86_64')
+            verifier.require_layout(entries, 'linux-x86_64', expected_version=version)
             verifier.verify_modules(payload)
             verifier.verify_architecture(payload, 'linux-x86_64')
             members = {}
@@ -396,7 +396,7 @@ class ReleaseEvidenceBinding:
             verifier.verify_checksum(archive, checksum)
         except AssertionError:
             raise Refused('ASSET_CHECKSUM_MISMATCH') from None
-        members = runtime_members(verifier, archive)
+        members = runtime_members(verifier, archive, start['version'])
         require('refactorkit/lib/refactorkit-core-' + start['version'] + '.jar' in members, 'ASSET_VERSION_MISMATCH')
         source = source_inventory(root, {archive, checksum, spdx_path}, members)
         require(source == start['sourceSha256'], 'SOURCE_CHANGED')

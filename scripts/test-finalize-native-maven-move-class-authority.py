@@ -13,6 +13,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from qualification_temurin import verified_embedded_identity
+
 
 FEATURE = Path("features/java-maven-move-class-apply-authority.feature")
 HISTORICAL_FEATURE_SHA256 = "3c42982c9d792c78162b680ff195fab361551f7392574f43c7247812bcb50696"
@@ -99,9 +101,12 @@ class NativeMavenMoveClassFinalizerTest(unittest.TestCase):
         if os.name == "nt":
             shutil.copy2(shutil.which("java") or self.fail("java executable unavailable"), binary)
         else:
-            binary.write_text("#!/bin/sh\necho 'openjdk version \\\"21.0.11\\\"' >&2\n", encoding="utf-8")
+            binary.write_text(
+                "#!/bin/sh\necho 'OpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)' >&2\n",
+                encoding="utf-8",
+            )
             binary.chmod(0o755)
-        (runtime / "release").write_text('JAVA_VERSION="21.0.11"\n', encoding="utf-8")
+        (runtime / "release").write_text('JAVA_VERSION="21.0.13.1"\n', encoding="utf-8")
 
     def _run(self, revision: str | None = None) -> tuple[subprocess.CompletedProcess[str], dict[str, object]]:
         script = Path(__file__).with_name("finalize-native-maven-move-class-authority.py")
@@ -130,6 +135,26 @@ class NativeMavenMoveClassFinalizerTest(unittest.TestCase):
         self.assertEqual(self.revision, receipt["sourceRevision"])
         self.assertEqual(sha256(self.feature.read_bytes()).hexdigest(), receipt["featureSha256"])
         self.assertEqual(31, receipt["completeMatrix"]["totals"]["scenarios"])
+        self.assertEqual("temurin/21.0.13.1+2", receipt["jdk"]["setupJavaIdentity"])
+
+    def test_stale_embedded_release_writes_failed_receipt(self) -> None:
+        release = self.build / "package/refactorkit/runtime/release"
+        release.write_text('JAVA_VERSION="21.0.11"\n', encoding="utf-8")
+        self._git("add", release.relative_to(self.repository).as_posix())
+        self._git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
+                  "commit", "-qm", "wrong embedded runtime")
+        self.revision = self._git("rev-parse", "HEAD").stdout.strip()
+        result, receipt = self._run()
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual("FAILED", receipt["status"])
+        self.assertIn("embedded runtime release must identify Java 21.0.13.1", receipt["failure"])
+
+    def test_runtime_cannot_claim_the_pin_from_release_metadata_alone(self) -> None:
+        with self.assertRaisesRegex(ValueError, "must report the Temurin-21.0.13.1"):
+            verified_embedded_identity(
+                'JAVA_VERSION="21.0.13.1"\n',
+                "OpenJDK Runtime Environment Temurin-21.0.13.1+1 (build 21.0.13.1+1-LTS)",
+            )
 
     def _record_feature_or_matrix_change(self) -> None:
         self._git("add", FEATURE.as_posix(), self.matrix.relative_to(self.repository).as_posix())
