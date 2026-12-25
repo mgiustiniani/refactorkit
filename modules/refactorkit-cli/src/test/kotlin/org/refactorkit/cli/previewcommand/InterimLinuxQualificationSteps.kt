@@ -98,13 +98,77 @@ class InterimLinuxQualificationSteps {
         }
 
         val filter = Path.of("modules/refactorkit-cli/src/test/resources/cucumber-filter-tags.txt")
+        val expressions = cliRegressionExpressions(filter, partitions)
+        val default = TagExpressionParser.parse(Files.readString(repository.resolve(filter)).trim())
+        val parser = GherkinParser.builder().includeSource(false).includeGherkinDocument(false).includePickles(true).build()
+        val covered = mutableSetOf<String>()
+        Files.list(repository.resolve("features")).use { features ->
+            features.filter { it.fileName.toString().endsWith(".feature") }.forEach { feature ->
+                val expectedPartition = when (feature.fileName.toString()) {
+                    "c-semantic-rename-exact-selection.feature" -> "ci-c-rename"
+                    "c-compiler-symbol-search.feature" -> "ci-c-search"
+                    else -> "remainder"
+                }
+                parser.parse(feature).use { envelopes ->
+                    envelopes.forEach { envelope ->
+                        require(envelope.parseError.isEmpty) { envelope.parseError.toString() }
+                        envelope.pickle.ifPresent { pickle ->
+                            val tags = pickle.tags.map { it.name }
+                            val matches = expressions.filterValues { it.evaluate(tags) }.keys
+                            val expectedMatches = if (default.evaluate(tags)) setOf(expectedPartition) else emptySet()
+                            assertEquals(expectedMatches, matches, "${feature.fileName}: ${pickle.name}")
+                            covered += matches
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals(expressions.keys, covered)
+    }
+
+    @Then("CI routes each qualified Java package-migration case to the remainder")
+    fun cliRegressionIncludesQualifiedPackageMigrations() {
+        val filter = Path.of("modules/refactorkit-cli/src/test/resources/cucumber-filter-tags.txt")
+        val expressions = cliRegressionExpressions(filter, setOf("ci-c-rename", "ci-c-search"))
+        val casesByScenario = mapOf(
+            "direct-java-package-migration-is-managed-through-daemon-and-mcp" to 1,
+            "move-package-preserves-unrelated-java-source-text" to 1,
+            "move-package-preserves-qualified-value-bindings" to 1,
+            "java-moves-validate-the-destination-package-before-retaining-a-plan" to 6,
+            "move-package-preserves-named-module-directives" to 3,
+            "move-package-refuses-new-compiler-errors-in-named-modules" to 4,
+            "cli-recipe-binds-named-package-move-to-the-project-sdk" to 5,
+        ).mapKeys { (scenario, _) -> "@REQ-JAVA-PACKAGE-MIGRATION-003#$scenario" }
+        val checked = mutableMapOf<String, Int>()
+        val parser = GherkinParser.builder().includeSource(false).includeGherkinDocument(false).includePickles(true).build()
+        val feature = repository.resolve("features/java-package-migration-provider.feature")
+        parser.parse(feature).use { envelopes ->
+            envelopes.forEach { envelope ->
+                require(envelope.parseError.isEmpty) { envelope.parseError.toString() }
+                envelope.pickle.ifPresent { pickle ->
+                    val tags = pickle.tags.map { it.name }
+                    val qualified = tags.filter { it in casesByScenario }.singleOrNull()
+                    val matches = expressions.filterValues { it.evaluate(tags) }.keys
+                    val expected = if (qualified == null) emptySet() else setOf("remainder")
+                    assertEquals(expected, matches, "${pickle.name} (${qualified ?: "without a qualified scenario tag"})")
+                    if (qualified != null) checked.merge(qualified, 1, Int::plus)
+                }
+            }
+        }
+        assertEquals(casesByScenario, checked, "Qualified package-migration case inventory")
+    }
+
+    private fun cliRegressionExpressions(
+        filter: Path,
+        partitions: Set<String>,
+    ): Map<String, io.cucumber.tagexpressions.Expression> {
         val root = Files.createTempDirectory("rk-ci-cli-partitions-")
         try {
             Files.createDirectories(root.resolve(filter).parent)
             Files.copy(repository.resolve(filter), root.resolve(filter))
             Files.writeString(root.resolve("gradlew"), "#!/bin/sh\nprintf '%s\\n' \"\$@\"\n")
             assertTrue(root.resolve("gradlew").toFile().setExecutable(true))
-            val expressions = (listOf("remainder") + partitions).associateWith { partition ->
+            return (listOf("remainder") + partitions).associateWith { partition ->
                 val process = ProcessBuilder("bash", repository.resolve("scripts/ci-cli-regression.sh").toString(), partition)
                     .directory(root.toFile()).redirectOutput(root.resolve("arguments").toFile()).start()
                 try {
@@ -129,31 +193,6 @@ class InterimLinuxQualificationSteps {
                     args.single { it.startsWith("-Drefactorkit.cli.cucumber.filter.tags=") }.substringAfter('='),
                 )
             }
-            val default = TagExpressionParser.parse(Files.readString(root.resolve(filter)).trim())
-            val parser = GherkinParser.builder().includeSource(false).includeGherkinDocument(false).includePickles(true).build()
-            val covered = mutableSetOf<String>()
-            Files.list(repository.resolve("features")).use { features ->
-                features.filter { it.fileName.toString().endsWith(".feature") }.forEach { feature ->
-                    val expectedPartition = when (feature.fileName.toString()) {
-                        "c-semantic-rename-exact-selection.feature" -> "ci-c-rename"
-                        "c-compiler-symbol-search.feature" -> "ci-c-search"
-                        else -> "remainder"
-                    }
-                    parser.parse(feature).use { envelopes ->
-                        envelopes.forEach { envelope ->
-                            require(envelope.parseError.isEmpty) { envelope.parseError.toString() }
-                            envelope.pickle.ifPresent { pickle ->
-                                val tags = pickle.tags.map { it.name }
-                                val matches = expressions.filterValues { it.evaluate(tags) }.keys
-                                val expectedMatches = if (default.evaluate(tags)) setOf(expectedPartition) else emptySet()
-                                assertEquals(expectedMatches, matches, "${feature.fileName}: ${pickle.name}")
-                                covered += matches
-                            }
-                        }
-                    }
-                }
-            }
-            assertEquals(expressions.keys, covered)
         } finally {
             root.toFile().deleteRecursively()
         }
@@ -354,6 +393,7 @@ class InterimLinuxQualificationSteps {
         assertTrue(steps(mapping(jobs["cross-platform-runtime"])).any { it["name"] == "Verify native runtime archive" })
         val runtime = mapping(mapping(release["jobs"])["build-runtime"])
         val releaseSteps = steps(runtime)
+        if (event == "release") verifyReleaseBuildJdk(jobs, releaseSteps)
         listOf("Verify 0.7.0 source version before building", "Requalify 0.7.0 through existing source and packaged gates").forEach { name ->
             assertEquals("github.ref_name == 'v0.7.0'", releaseSteps.single { it["name"] == name }["if"])
         }
@@ -362,6 +402,22 @@ class InterimLinuxQualificationSteps {
         val publication = steps(mapping(mapping(release["jobs"])["publish"]))
             .single { it["uses"] == "softprops/action-gh-release@v2" }
         assertEquals("\${{ github.ref_name == 'v0.7.0' || startsWith(github.ref_name, 'v0.8.') }}", mapping(publication["with"])["draft"])
+    }
+
+    private fun verifyReleaseBuildJdk(ciJobs: Map<*, *>, releaseSteps: List<Map<*, *>>) {
+        val releaseJdk = mapping(releaseSteps.single { it["name"] == "Set up JDK 21 build runtime" }["with"])
+        assertEquals("temurin", releaseJdk["distribution"])
+        val expectedVersion = when {
+            target.startsWith("v0.8.") -> {
+                val ciJdk = steps(mapping(ciJobs["cross-platform-runtime"]))
+                    .single { it["name"] == "Set up exact JDK 21 build runtime" }
+                requireNotNull(mapping(ciJdk["with"])["java-version"]).toString()
+            }
+            target == "v0.7.0" -> "21.0.11+10.0.LTS"
+            else -> "21"
+        }
+        val actualVersion = Expression(requireNotNull(releaseJdk["java-version"]).toString()).evaluate()
+        assertEquals(expectedVersion, actualVersion, "Release build JDK for $target")
     }
 
     @Then("the {string} evidence binds the checked out package version")

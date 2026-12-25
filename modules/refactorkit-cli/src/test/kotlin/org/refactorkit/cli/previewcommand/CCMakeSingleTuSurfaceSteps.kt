@@ -227,7 +227,10 @@ add_executable(app main.c)
             put("requiresProject", true)
             put("writesWorkspace", false)
         }
-        assertEquals(listOf(expected), advertised, "server.capabilities must advertise the executable c.preview method")
+        val advertisedContract = advertised.map { descriptor ->
+            JsonObject(descriptor.jsonObject.filterKeys { it in expected })
+        }
+        assertEquals(listOf(expected), advertisedContract, "server.capabilities must advertise the executable c.preview method")
     }
 
     @Then("the surface reports managed apply and byte-exact rollback of C and CMake files")

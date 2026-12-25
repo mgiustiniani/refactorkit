@@ -11,11 +11,14 @@ import org.junit.platform.suite.api.Suite
 @Suite
 @IncludeEngines("cucumber")
 @SelectClasspathResource("java-inline-variable-daemon-preview.feature")
+@SelectClasspathResource("java-inline-constant.feature")
 @ConfigurationParameter(
     key = FILTER_TAGS_PROPERTY_NAME,
-    value = "@REQ-JAVA-INLINE-VARIABLE-LITERAL-001#daemon-inline-variable-preview-apply-and-rollback or @REQ-JAVA-INLINE-CONSTANT-001#daemon-inline-constant-preview-apply-and-rollback",
+    value = "@REQ-JAVA-INLINE-VARIABLE-LITERAL-001#daemon-inline-variable-preview-apply-and-rollback or " +
+        "@REQ-JAVA-INLINE-CONSTANT-001#daemon-inline-constant-preview-apply-and-rollback or " +
+        "@REQ-JAVA-INLINE-CONSTANT-001#inline-a-private-static-final-integer-literal-through-managed-java-surfaces",
 )
 @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "org.refactorkit.cli.previewcommand")
-@ConfigurationParameter(key = PLUGIN_PROPERTY_NAME, value = "pretty")
+@ConfigurationParameter(key = PLUGIN_PROPERTY_NAME, value = "pretty, json:build/reports/cucumber/java-inline-operations-daemon.json")
 class JavaInlineOperationsDaemonCucumberTest
 

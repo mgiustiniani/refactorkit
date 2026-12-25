@@ -125,6 +125,7 @@ private class ReleaseBindingFixture(private val condition: String) : AutoCloseab
             "runtime/release" to "JAVA_VERSION=\"21\"\nMODULES=\"java.base java.compiler java.logging java.xml jdk.unsupported jdk.zipfs\"\n".toByteArray(),
             "bin/refactorkit" to "#!/bin/sh\nexit 99\n".toByteArray(),
             "bin/refactorkit-daemon" to "#!/bin/sh\nexit 99\n".toByteArray(),
+            "bin/refactorkit-lsp" to "#!/bin/sh\nexit 99\n".toByteArray(),
             "bin/refactorkit-mcp" to "#!/bin/sh\nexit 99\n".toByteArray(),
             "lib/refactorkit-core-0.8.0.jar" to metadataJar(),
         )
@@ -360,7 +361,7 @@ private class ReleaseBindingFixture(private val condition: String) : AutoCloseab
             val spdxBinding = receipt.getValue("spdx").jsonObject
             assertEquals("FULL_SCHEMA_AND_EXACT_FILE_INVENTORY_NOT_LICENSE_REVIEW", spdxBinding.getValue("validation").jsonPrimitive.content)
             assertEquals(sha(spdxReceipt), spdxBinding.getValue("qualificationSha256").jsonPrimitive.content)
-            assertEquals(if (resolvedComponents) 7 else 6, spdxBinding.getValue("fileCount").jsonPrimitive.int)
+            assertEquals(if (resolvedComponents) 8 else 7, spdxBinding.getValue("fileCount").jsonPrimitive.int)
             if (resolvedComponents) {
                 val components = spdxBinding.getValue("runtimeComponents").jsonObject
                 assertEquals("SOURCE_OWNED_GRADLE_REPLAY", components.getValue("basis").jsonPrimitive.content)

@@ -10,14 +10,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.refactorkit.core.JsonRpcErrorCodes
+import org.refactorkit.core.JsonRpcInputLine
+import org.refactorkit.core.JsonRpcNdjsonInput
 import org.refactorkit.core.JsonRpcRequest
 import org.refactorkit.core.JsonRpcResponse
 import org.refactorkit.core.ProtocolLimits
 import org.refactorkit.core.errorResponse
 import org.refactorkit.core.isNotification
 import org.refactorkit.core.successResponse
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.io.PrintStream
 
 /**
@@ -31,7 +31,7 @@ import java.io.PrintStream
 fun main() {
     val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     val session = DaemonSession()
-    val reader = BufferedReader(InputStreamReader(System.`in`, Charsets.UTF_8))
+    val reader = JsonRpcNdjsonInput(System.`in`)
     val out = PrintStream(System.out, true, Charsets.UTF_8)
     val writeResponse: (org.refactorkit.core.JsonRpcResponse) -> Unit = { response ->
         synchronized(out) { out.println(DaemonResponseEncoder.encode(response, json)) }
@@ -41,40 +41,44 @@ fun main() {
     System.err.println("RefactorKit daemon ready (JSON-RPC / NDJSON)")
 
     try {
-        reader.forEachLine { line ->
-            if (line.isBlank()) return@forEachLine
-            if (line.toByteArray(Charsets.UTF_8).size > ProtocolLimits.MAX_REQUEST_BYTES) {
-                out.println(json.encodeToString(errorResponse(
-                    JsonNull,
-                    JsonRpcErrorCodes.INVALID_REQUEST,
-                    "Request exceeds ${ProtocolLimits.MAX_REQUEST_BYTES} bytes",
-                )))
-                return@forEachLine
-            }
-
-            val request = try {
-                json.decodeFromString<JsonRpcRequest>(line)
-            } catch (_: Exception) {
-                out.println(json.encodeToString(errorResponse(JsonNull, JsonRpcErrorCodes.PARSE_ERROR, "Parse error")))
-                return@forEachLine
-            }
-
-            if (request.method == "intelligence.cancel") {
-                val params = request.params as? JsonObject
-                val requestId = (params?.get("requestId") as? JsonPrimitive)?.content
-                if (requestId.isNullOrBlank()) {
-                    if (!isNotification(request)) writeResponse(errorResponse(
-                        request.id, JsonRpcErrorCodes.INVALID_PARAMS, "intelligence.cancel requires requestId",
-                    ))
-                } else {
-                    val cancelled = scheduler.cancel(requestId)
-                    if (!isNotification(request)) writeResponse(successResponse(request.id, buildJsonObject {
-                        put("requestId", requestId); put("status", if (cancelled) "cancelled" else "not-found")
-                    }))
+        reader.use {
+            generateSequence(reader::readLine).forEach { frame ->
+                val line = when (frame) {
+                    is JsonRpcInputLine.Payload -> frame.text
+                    JsonRpcInputLine.OverLimit -> {
+                        writeResponse(errorResponse(
+                            JsonNull, JsonRpcErrorCodes.INVALID_REQUEST,
+                            "Request exceeds ${ProtocolLimits.MAX_REQUEST_BYTES} bytes",
+                        ))
+                        return@forEach
+                    }
                 }
-                return@forEachLine
+                if (line.isBlank()) return@forEach
+
+                val request = try {
+                    json.decodeFromString<JsonRpcRequest>(line)
+                } catch (_: Exception) {
+                    out.println(json.encodeToString(errorResponse(JsonNull, JsonRpcErrorCodes.PARSE_ERROR, "Parse error")))
+                    return@forEach
+                }
+
+                if (request.method == "intelligence.cancel") {
+                    val params = request.params as? JsonObject
+                    val requestId = (params?.get("requestId") as? JsonPrimitive)?.content
+                    if (requestId.isNullOrBlank()) {
+                        if (!isNotification(request)) writeResponse(errorResponse(
+                            request.id, JsonRpcErrorCodes.INVALID_PARAMS, "intelligence.cancel requires requestId",
+                        ))
+                    } else {
+                        val cancelled = scheduler.cancel(requestId)
+                        if (!isNotification(request)) writeResponse(successResponse(request.id, buildJsonObject {
+                            put("requestId", requestId); put("status", if (cancelled) "cancelled" else "not-found")
+                        }))
+                    }
+                    return@forEach
+                }
+                scheduler.submit(request)
             }
-            scheduler.submit(request)
         }
     } finally {
         scheduler.close()

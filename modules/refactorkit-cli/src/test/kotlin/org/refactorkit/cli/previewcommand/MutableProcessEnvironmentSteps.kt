@@ -11,6 +11,7 @@ import org.refactorkit.core.SemanticProcessLimits
 import org.refactorkit.core.SemanticProcessSpec
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -142,7 +143,10 @@ private class EnvironmentGateArguments(private val values: List<String>) : Abstr
 object EnvironmentCaptureProvider {
     @JvmStatic fun main(args: Array<String>) {
         val observed = "${System.getenv("LANG")}:${System.getenv().containsKey("ACCESS_TOKEN")}"
-        Files.writeString(Path.of(args.single()), observed)
+        val marker = Path.of(args.single())
+        val pending = marker.resolveSibling("${marker.fileName}.pending")
+        Files.writeString(pending, observed)
+        Files.move(pending, marker, StandardCopyOption.ATOMIC_MOVE)
         while (System.`in`.read() != -1) Unit
     }
 }

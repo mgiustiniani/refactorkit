@@ -94,13 +94,10 @@ class JavaCliRegistryDispatchSteps {
         val repository = generateSequence(Path.of("").toAbsolutePath().normalize()) { it.parent }
             .first { Files.exists(it.resolve("settings.gradle.kts")) }
         val source = Files.readString(repository.resolve("modules/refactorkit-cli/src/main/kotlin/org/refactorkit/cli/RefactorKitCli.kt"))
-        val route = source.substringAfter("private fun previewClassRename").substringBefore("private fun cmdRename")
-        val registryDispatch = route.indexOf("languageAdapters.applyRefactoring")
-        val evidenceGate = route.indexOf("registeredPlan.refusalCode != \"language.evidenceInsufficient\"")
-        val legacyFallback = route.indexOf("JavaRenameClassPlanner(javaAdapter).preview(snapshot, symbol, newName)")
-        assertTrue(registryDispatch >= 0, "CLI must dispatch class rename through the registry")
-        assertTrue(evidenceGate > registryDispatch, "legacy fallback must only follow the registry's evidence refusal")
-        assertTrue(legacyFallback > evidenceGate, "the existing planner must remain behind the evidence gate")
-        assertTrue(route.contains("RefactoringEvidence.LEXICAL_FALLBACK"), "only the qualified lexical fallback may be returned")
+        val route = source.substringAfter("private fun previewClassRename").substringBefore("private fun previewMemberRename")
+        assertTrue(route.contains("JvmLanguageAdapters.applyJavaRenamePreservingLexicalFallback("))
+        assertTrue(route.contains("languageAdapters,"))
+        assertTrue(route.contains("operation = \"renameClass\""))
+        assertTrue(!route.contains("JavaRenameClassPlanner"), "CLI must delegate the entire preview")
     }
 }

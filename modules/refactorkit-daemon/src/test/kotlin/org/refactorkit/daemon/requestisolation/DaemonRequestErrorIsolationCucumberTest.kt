@@ -17,8 +17,11 @@ import org.junit.platform.suite.api.Suite
         "@REQ-DAEMON-REQUEST-ISOLATION-001#snapshot-reads-overlap-and-drain-before-control or " +
         "@REQ-DAEMON-REQUEST-ISOLATION-001#parallel-java-signature-help-preserves-editor-authority or " +
         "@REQ-DAEMON-REQUEST-ISOLATION-001#parallel-java-open-call-signature-help-preserves-editor-authority or " +
+        "@REQ-DAEMON-REQUEST-ISOLATION-001#parallel-saved-c-reads-preserve-snapshot-and-mutation-order or " +
         "@REQ-DAEMON-REQUEST-ISOLATION-001#cancellation-cannot-overtake-a-committed-lifecycle or " +
-        "@REQ-DAEMON-REQUEST-ISOLATION-001#cancelled-typescript-start-does-not-publish-a-lease",
+        "@REQ-DAEMON-REQUEST-ISOLATION-001#cancelled-typescript-start-does-not-publish-a-lease" +
+        " or @REQ-DAEMON-REQUEST-ISOLATION-001#accepted-cancellation-wins-before-the-query-response" +
+        " or @REQ-DAEMON-REQUEST-ISOLATION-001#dependency-cycle-inspection-cancels-during-saved-capture",
 )
 @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "org.refactorkit.daemon.requestisolation")
 @ConfigurationParameter(

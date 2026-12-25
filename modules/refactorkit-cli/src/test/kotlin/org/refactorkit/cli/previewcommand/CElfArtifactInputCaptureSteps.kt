@@ -165,7 +165,28 @@ class CElfArtifactInputCaptureSteps {
     fun capture() {
         captured = service.capture(selected, role)
         if (condition == "captured artifact changed") {
-            Files.write(selected, byteArrayOf(1), StandardOpenOption.APPEND); expectedHash = hashOracle(selected)
+            val retained = assertIs<ClangArtifactCaptureResult.Captured>(captured)
+            val exactLimit = ClangArtifactInputCapture(originalSize.toInt())
+            assertEquals(retained, exactLimit.capture(selected, role))
+            val modified = Files.getLastModifiedTime(selected)
+            Files.write(selected, byteArrayOf(1), StandardOpenOption.APPEND)
+            val overLimit = assertIs<ClangArtifactCaptureResult.Unavailable>(exactLimit.capture(selected, role))
+            assertEquals("clang.artifact.inputLimit", overLimit.diagnostic.code)
+            assertIs<ClangArtifactCurrency.NotCurrent>(service.checkCurrent(retained))
+            Files.newByteChannel(selected, StandardOpenOption.READ, StandardOpenOption.WRITE).use { channel ->
+                channel.truncate(originalSize)
+                channel.position(originalSize - 1)
+                val tail = java.nio.ByteBuffer.allocate(1)
+                assertEquals(1, channel.read(tail))
+                tail.put(0, (tail.get(0).toInt() xor 1).toByte())
+                channel.position(originalSize - 1)
+                tail.flip()
+                assertEquals(1, channel.write(tail))
+            }
+            Files.setLastModifiedTime(selected, modified)
+            assertEquals(originalSize, Files.size(selected))
+            assertEquals(modified, Files.getLastModifiedTime(selected))
+            expectedHash = hashOracle(selected)
         }
         (captured as? ClangArtifactCaptureResult.Captured)?.let { current = service.checkCurrent(it) }
     }

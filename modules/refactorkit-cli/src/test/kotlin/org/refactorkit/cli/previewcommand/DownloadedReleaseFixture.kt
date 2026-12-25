@@ -47,7 +47,7 @@ internal class DownloadedReleaseFixture(private val condition: String) : AutoClo
         assertEquals("VERIFIED_DOWNLOADED_ASSET_SET", verified.getValue("status").jsonPrimitive.content)
         assertEquals(revision, verified.getValue("sourceCommit").jsonPrimitive.content)
         assertEquals("CLI_VERSION_AND_MCP_STDIO", verified.getValue("runtimeSmoke").jsonPrimitive.content)
-        assertEquals(6, verified.getValue("runtimeFilesVerified").jsonPrimitive.int)
+        assertEquals(7, verified.getValue("runtimeFilesVerified").jsonPrimitive.int)
         assertEquals(images, verified.getValue("sha256").jsonObject.mapValues { it.value.jsonPrimitive.content })
         assertFalse(verified.getValue("wholeReleaseQualified").jsonPrimitive.boolean)
     }
@@ -176,10 +176,14 @@ internal class DownloadedReleaseFixture(private val condition: String) : AutoClo
                 'runtime/bin/java': bytes(elf),
                 'runtime/release': b'MODULES="java.base java.compiler java.logging java.xml jdk.unsupported jdk.zipfs"\n',
             }
+            lsp = 'bin/refactorkit-lsp'
+            if mode != 'LSP launcher is missing':
+                members[lsp] = b'#!/bin/sh\nexit 1\n'
             with zipfile.ZipFile(archive, 'w') as package:
                 for path, data in members.items():
                     entry = zipfile.ZipInfo('refactorkit/' + path, (1980, 2, 1, 0, 0, 0))
-                    entry.external_attr = (stat.S_IFREG | (0o755 if 'bin/' in path else 0o644)) << 16
+                    executable = 'bin/' in path and not (path == lsp and mode == 'LSP launcher is not executable')
+                    entry.external_attr = (stat.S_IFREG | (0o755 if executable else 0o644)) << 16
                     package.writestr(entry, data)
             sha = hashlib.sha256(archive.read_bytes()).hexdigest()
             published_checksum = '0' * 64 if mode == 'wrong archive checksum' else sha

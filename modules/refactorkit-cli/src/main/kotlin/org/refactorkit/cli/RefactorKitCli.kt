@@ -18,13 +18,13 @@ import org.refactorkit.core.DiagnosticsGate
 import org.refactorkit.core.LanguageCapabilityProtocol
 import org.refactorkit.core.ManagedRollbackExecutor
 import org.refactorkit.core.ManagedRollbackOutcome
+import org.refactorkit.core.OwnedSourceCaptureException
 import org.refactorkit.core.PatchEngine
 import org.refactorkit.core.PatchFaultInjector
 import org.refactorkit.core.PatchPreviewRenderer
 import org.refactorkit.core.PatchStatus
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.RefactorKitVersion
-import org.refactorkit.core.RefactoringEvidence
 import org.refactorkit.core.RefactoringRequest
 import org.refactorkit.core.RollbackLookupVisibility
 import org.refactorkit.core.RollbackMode
@@ -34,25 +34,24 @@ import org.refactorkit.core.SnapshotDefinitionResult
 import org.refactorkit.core.SymbolId
 import org.refactorkit.core.TransactionLog
 import org.refactorkit.daemon.DaemonSession
+import org.refactorkit.java.JavaBoundContext
 import org.refactorkit.java.JavaChangeSignaturePlanner
-import org.refactorkit.java.JavaExtractMethodPlanner
-import org.refactorkit.java.JavaFormatFilePlanner
+import org.refactorkit.java.JavaExtractMethodPreview
+import org.refactorkit.java.JavaFormatterProfile
+import org.refactorkit.java.JavaFormatterProfileProtocol
 import org.refactorkit.java.JavaLanguageAdapter
+import org.refactorkit.java.JavaDiagnosticsPlatformSelection
 import org.refactorkit.java.JavaCreateMavenModulePlanner
 import org.refactorkit.java.JavaMoveAcrossMavenModulesPlanner
 import org.refactorkit.java.JavaMoveClassLexicalFallbackReviewJsonProjection
 import org.refactorkit.java.JavaMoveClassOperationDispatcher
 import org.refactorkit.java.JavaMoveClassOperationOutcome
 import org.refactorkit.java.JavaMoveClassPromotionAttemptMetadata
-import org.refactorkit.java.JavaMoveSourceRootPlanner
 import org.refactorkit.java.JavaRenameMavenModulePlanner
 import org.refactorkit.java.MavenDependencyIdentity
 import org.refactorkit.java.MavenDependencyRewrite
-import org.refactorkit.java.JavaOrganizeImportsPlanner
+import org.refactorkit.java.JavaOrderedCleanupProtocol
 import org.refactorkit.java.JavaProjectScanner
-import org.refactorkit.java.JavaRenameClassPlanner
-import org.refactorkit.java.JavaRenameMemberPlanner
-import org.refactorkit.java.JavaSafeDeletePlanner
 import org.refactorkit.java.recipe.RecipeEngine
 import org.refactorkit.java.recipe.RecipeLoader
 import org.refactorkit.java.recipe.RecipeResult
@@ -218,6 +217,7 @@ class RefactorKitCli(
             "capabilities"    -> cmdCapabilities()
             "commands"        -> cmdCommands(args.drop(1))
             "scan"            -> cmdScan(args.drop(1))
+            "dependency-cycles" -> cmdDependencyCycles(args.drop(1))
             "index"           -> cmdIndex(args.drop(1))
             "intelligence"    -> cmdIntelligence(args.drop(1))
             "symbols"         -> cmdSymbols(args.drop(1))
@@ -231,6 +231,7 @@ class RefactorKitCli(
             "move-class"      -> cmdMoveClass(args.drop(1))
             "organize-imports"-> cmdOrganizeImports(args.drop(1))
             "format-file"     -> cmdFormatFile(args.drop(1))
+            "cleanup-file"    -> cmdCleanupFile(args.drop(1))
             "safe-delete"     -> cmdSafeDelete(args.drop(1))
             "patch"           -> cmdPatch(args.drop(1))
             "java"            -> cmdJava(args.drop(1))
@@ -259,6 +260,36 @@ class RefactorKitCli(
         cliOut().println("Modules : ${snap.modules.size}")
         cliOut().println("Snapshot: ${snap.hash}")
         return 0
+    }
+
+    private fun cmdDependencyCycles(args: List<String>): Int {
+        val parsed = parseOptions(args)
+        val provider = parsed.options["provider"]
+        if (provider == null || parsed.flags.isNotEmpty() || parsed.positionals.size > 1 ||
+            parsed.options.keys.any { it != "provider" && it != "expected-snapshot-hash" }
+        ) {
+            cliErr().println("Usage: refactorkit dependency-cycles [<path>] --provider <id> [--expected-snapshot-hash <hash>]")
+            return 2
+        }
+        val root = parsed.positionals.firstOrNull() ?: "."
+        return try {
+            semanticSessionFactory().use { session ->
+                val opened = session.dispatch("project.open", buildJsonObject {
+                    put("root", root)
+                    put("resolveDependencies", false)
+                }).jsonObject
+                val result = session.dispatch("project.dependencyCycles", buildJsonObject {
+                    put("providerId", provider)
+                    put("expectedSnapshotHash", parsed.options["expected-snapshot-hash"]
+                        ?: opened.getValue("snapshotHash").jsonPrimitive.content)
+                }).jsonObject
+                cliOut().println(semanticJson.encodeToString(result))
+                if (result.getValue("status").jsonPrimitive.content == "ready") 0 else 1
+            }
+        } catch (failure: JsonRpcException) {
+            cliErr().println(failure.message)
+            if (failure.code == JsonRpcErrorCodes.INVALID_PARAMS) 2 else 1
+        }
     }
 
     // ── centralized workspace index and intelligence query ───────────────────
@@ -361,10 +392,8 @@ class RefactorKitCli(
     private fun cmdDiagnostics(args: List<String>): Int {
         val parsed = parseOptions(args)
         val snap = scanFrom(parsed.positionals.firstOrNull() ?: ".", parsed.flags) ?: return 1
-        val platformSelection = org.refactorkit.java.JavaDiagnosticsPlatformSelection(
-            projectSdkHome = parsed.options["jdk-home"]?.let(Paths::get),
-            releaseFallbackHome = (System.getProperty("refactorkit.java.platform.home")
-                ?: System.getenv("REFACTORKIT_JAVA_PLATFORM_HOME"))?.let(Paths::get),
+        val platformSelection = JavaDiagnosticsPlatformSelection.withConfiguredReleaseFallback(
+            parsed.options["jdk-home"]?.let(Paths::get),
         )
         val allDiagnostics = javaAdapter.authoritativeDiagnosticsWithPlatformSelection(
             snap,
@@ -444,20 +473,57 @@ class RefactorKitCli(
     }
 
     private fun previewClassRename(snapshot: ProjectSnapshot, symbol: String, newName: String) =
-        languageAdapters.applyRefactoring(
+        JvmLanguageAdapters.applyJavaRenamePreservingLexicalFallback(
+            languageAdapters,
             RefactoringRequest(
                 operation = "renameClass",
                 symbolId = SymbolId(symbol),
                 arguments = mapOf("languageId" to "java", "newName" to newName),
                 snapshot = snapshot,
             ),
-        ).let { registeredPlan ->
-            if (registeredPlan.refusalCode != "language.evidenceInsufficient") return@let registeredPlan
-            val legacyPlan = JavaRenameClassPlanner(javaAdapter).preview(snapshot, symbol, newName)
-            legacyPlan.takeIf {
-                it.status == PatchStatus.PREVIEW && it.evidence == RefactoringEvidence.LEXICAL_FALLBACK
-            } ?: registeredPlan
-        }
+        )
+
+    private fun previewMemberRename(snapshot: ProjectSnapshot, symbol: String, newName: String) =
+        JvmLanguageAdapters.applyJavaRenamePreservingLexicalFallback(
+            languageAdapters,
+            RefactoringRequest(
+                operation = "renameMember",
+                symbolId = SymbolId(symbol),
+                arguments = mapOf("languageId" to "java", "newName" to newName),
+                snapshot = snapshot,
+            ),
+        )
+
+    private fun previewSafeDelete(snapshot: ProjectSnapshot, symbol: String, force: Boolean) =
+        languageAdapters.applyRefactoring(
+            RefactoringRequest(
+                operation = "safeDelete",
+                symbolId = SymbolId(symbol),
+                arguments = mapOf("languageId" to "java", "force" to force.toString()),
+                snapshot = snapshot,
+            ),
+        )
+
+    private fun previewFormatFile(snapshot: ProjectSnapshot, file: Path) =
+        languageAdapters.applyRefactoring(
+            RefactoringRequest(
+                operation = "formatFile",
+                arguments = mapOf("languageId" to "java", "file" to file.toString()),
+                snapshot = snapshot,
+            ),
+        )
+
+    private fun previewOrganizeImports(snapshot: ProjectSnapshot, files: List<Path>) =
+        languageAdapters.applyRefactoring(
+            languageId = "java",
+            request = RefactoringRequest(
+                operation = "organizeImports",
+                arguments = mapOf("files" to buildJsonArray {
+                    files.forEach { add(JsonPrimitive(it.toString())) }
+                }.toString()),
+                snapshot = snapshot,
+            ),
+        )
 
     // ── rename-member ─────────────────────────────────────────────────────────
 
@@ -467,7 +533,7 @@ class RefactorKitCli(
         val newName = parsed.options["to"] ?: run { cliErr().println("rename-member requires --to <newName>"); return 2 }
         val root = parsed.positionals.firstOrNull() ?: "."
         val snap = scanFrom(root) ?: return 1
-        val plan = JavaRenameMemberPlanner(javaAdapter).preview(snap, symbol, newName)
+        val plan = previewMemberRename(snap, symbol, newName)
         cliOut().println(PatchPreviewRenderer(snap.workspace.root).render(plan))
         if (plan.status == PatchStatus.REFUSED) return 1
         if ("apply" in parsed.flags) return applyPlanAndLog(plan, snap, root)
@@ -495,7 +561,7 @@ class RefactorKitCli(
         val relativeFile = if (filePath.isAbsolute) {
             try { rootPath.relativize(filePath.toAbsolutePath().normalize()) } catch (_: Exception) { filePath }
         } else filePath
-        val plan = JavaExtractMethodPlanner().preview(snap, relativeFile, startLine, endLine, methodName)
+        val plan = JavaExtractMethodPreview.preview(languageAdapters, snap, relativeFile, startLine, endLine, methodName)
         cliOut().println(PatchPreviewRenderer(rootPath).render(plan))
         if (plan.status == PatchStatus.REFUSED) return 1
         if ("apply" in parsed.flags) return applyPlanAndLog(plan, snap, root)
@@ -512,8 +578,9 @@ class RefactorKitCli(
             ?: run { cliErr().println("change-signature requires --symbol <FQN#method>"); return 2 }
         val root = parsed.positionals.firstOrNull() ?: parsed.options["root"] ?: "."
         val snap = scanFrom(root) ?: return 1
-        val planner = JavaChangeSignaturePlanner(javaAdapter)
-        val plan = when (operation) {
+        val registryOperation: String
+        val arguments = linkedMapOf("languageId" to "java")
+        when (operation) {
             "rename-parameter", "renameParameter", "changeSignature.renameParameter" -> {
                 val oldName = parsed.options["old-name"]
                     ?: parsed.options["old-param"]
@@ -522,10 +589,10 @@ class RefactorKitCli(
                     ?: parsed.options["new-param"]
                     ?: parsed.options["to"]
                     ?: run { cliErr().println("change-signature rename-parameter requires --new-name <param>"); return 2 }
-                planner.previewRenameParameter(
-                    snap, symbol, oldName, newName,
-                    acceptExternalConsumerRisk = "accept-external-consumer-risk" in parsed.flags,
-                )
+                registryOperation = "changeSignature.renameParameter"
+                arguments["oldName"] = oldName
+                arguments["newName"] = newName
+                arguments["acceptExternalConsumerRisk"] = ("accept-external-consumer-risk" in parsed.flags).toString()
             }
             "change-parameter-type", "changeParameterType", "changeSignature.changeParameterType" -> {
                 val name = parsed.options["name"]
@@ -534,11 +601,11 @@ class RefactorKitCli(
                 val type = parsed.options["type"]
                     ?: parsed.options["new-type"]
                     ?: run { cliErr().println("change-signature change-parameter-type requires --type <javaType>"); return 2 }
-                planner.previewChangeParameterType(
-                    snap, symbol, name, type,
-                    includeHierarchy = "include-hierarchy" in parsed.flags,
-                    acceptExternalConsumerRisk = "accept-external-consumer-risk" in parsed.flags,
-                )
+                registryOperation = "changeSignature.changeParameterType"
+                arguments["name"] = name
+                arguments["type"] = type
+                arguments["includeHierarchy"] = ("include-hierarchy" in parsed.flags).toString()
+                arguments["acceptExternalConsumerRisk"] = ("accept-external-consumer-risk" in parsed.flags).toString()
             }
             "add-parameter", "addParameter", "changeSignature.addParameter" -> {
                 val type = parsed.options["type"]
@@ -551,39 +618,46 @@ class RefactorKitCli(
                 val defaultExpression = parsed.options["default"]
                     ?: parsed.options["default-expression"]
                     ?: run { cliErr().println("change-signature add-parameter requires --default <expression>"); return 2 }
-                planner.previewAddParameter(
-                    snap, symbol, type, name, defaultExpression,
-                    includeHierarchy = "include-hierarchy" in parsed.flags,
-                    acceptExternalConsumerRisk = "accept-external-consumer-risk" in parsed.flags,
-                    migrateFunctionalReferences = "migrate-functional-references" in parsed.flags,
-                )
+                registryOperation = "changeSignature.addParameter"
+                arguments["type"] = type
+                arguments["name"] = name
+                arguments["default"] = defaultExpression
+                arguments["includeHierarchy"] = ("include-hierarchy" in parsed.flags).toString()
+                arguments["acceptExternalConsumerRisk"] = ("accept-external-consumer-risk" in parsed.flags).toString()
+                arguments["migrateFunctionalReferences"] = ("migrate-functional-references" in parsed.flags).toString()
             }
             "reorder-parameters", "reorderParameters", "changeSignature.reorderParameters" -> {
                 val order = parsed.options["order"]
                     ?: parsed.options["new-order"]
                     ?: run { cliErr().println("change-signature reorder-parameters requires --order <param1,param2,...>"); return 2 }
-                planner.previewReorderParameters(
-                    snap, symbol, order.split(','),
-                    includeHierarchy = "include-hierarchy" in parsed.flags,
-                    acceptExternalConsumerRisk = "accept-external-consumer-risk" in parsed.flags,
-                )
+                registryOperation = "changeSignature.reorderParameters"
+                arguments["order"] = order
+                arguments["includeHierarchy"] = ("include-hierarchy" in parsed.flags).toString()
+                arguments["acceptExternalConsumerRisk"] = ("accept-external-consumer-risk" in parsed.flags).toString()
             }
             "remove-parameter", "removeParameter", "changeSignature.removeParameter" -> {
                 val name = parsed.options["name"]
                     ?: parsed.options["param-name"]
                     ?: parsed.options["parameter-name"]
                     ?: run { cliErr().println("change-signature remove-parameter requires --name <param>"); return 2 }
-                planner.previewRemoveParameter(
-                    snap, symbol, name,
-                    includeHierarchy = "include-hierarchy" in parsed.flags,
-                    acceptExternalConsumerRisk = "accept-external-consumer-risk" in parsed.flags,
-                )
+                registryOperation = "changeSignature.removeParameter"
+                arguments["name"] = name
+                arguments["includeHierarchy"] = ("include-hierarchy" in parsed.flags).toString()
+                arguments["acceptExternalConsumerRisk"] = ("accept-external-consumer-risk" in parsed.flags).toString()
             }
             else -> {
                 cliErr().println("change-signature supports --operation rename-parameter, change-parameter-type, add-parameter, reorder-parameters, or remove-parameter")
                 return 2
             }
         }
+        val plan = languageAdapters.applyRefactoring(
+            RefactoringRequest(
+                operation = registryOperation,
+                symbolId = SymbolId(symbol),
+                arguments = arguments,
+                snapshot = snap,
+            ),
+        )
         cliOut().println(PatchPreviewRenderer(snap.workspace.root).render(plan))
         if (plan.status == PatchStatus.REFUSED) return 1
         if ("apply" in parsed.flags) return applyPlanAndLog(plan, snap, root)
@@ -652,7 +726,7 @@ class RefactorKitCli(
         if (filePaths.isEmpty()) { cliErr().println("organize-imports requires one or more file paths"); return 2 }
         val root = parsed.options["root"] ?: "."
         val snap = scanFrom(root) ?: return 1
-        val plan = JavaOrganizeImportsPlanner().preview(snap, filePaths)
+        val plan = previewOrganizeImports(snap, filePaths)
         cliOut().println(PatchPreviewRenderer(snap.workspace.root).render(plan))
         if (plan.status == PatchStatus.REFUSED) return 1
         if ("apply" in parsed.flags) return applyPlanAndLog(plan, snap, root)
@@ -675,12 +749,78 @@ class RefactorKitCli(
         val relative = if (absolute.startsWith(snap.workspace.root)) {
             snap.workspace.root.relativize(absolute)
         } else requestedPath.normalize()
-        val plan = JavaFormatFilePlanner(javaAdapter).preview(snap, relative)
+        val plan = previewFormatFile(snap, relative)
         cliOut().println(PatchPreviewRenderer(snap.workspace.root).render(plan))
         if (plan.status == PatchStatus.REFUSED) return 1
         if ("apply" in parsed.flags) return applyPlanAndLog(plan, snap, root)
         cliOut().println("Use --apply to apply this change.")
         return 0
+    }
+
+    // ── cleanup-file ──────────────────────────────────────────────────────────
+
+    private fun cmdCleanupFile(args: List<String>): Int {
+        val parsed = parseOptions(args)
+        val file = parsed.positionals.singleOrNull()
+        val apply = "apply" in parsed.flags
+        val root = parsed.options["root"] ?: "."
+        val expectedSnapshot = parsed.options["expected-snapshot-hash"]
+        val profilePath = parsed.options["formatter-profile"]
+        val profileName = parsed.options["formatter-profile-name"]
+        val approval = parsed.options["formatter-profile-sha256"]
+        val options = setOf("root", "expected-snapshot-hash", "formatter-profile", "formatter-profile-name", "formatter-profile-sha256")
+        if (file == null || parsed.options.keys.any { it !in options } ||
+            parsed.flags.any { it != "apply" && it != "preview" } || (apply && "preview" in parsed.flags)
+        ) {
+            cliErr().println("cleanup-file requires one saved Java file and one preview or apply mode. See refactorkit --help.")
+            return 2
+        }
+        if ((profilePath == null) != (profileName == null) || (approval != null && (!apply || profilePath == null))) {
+            cliErr().println("Use --formatter-profile with --formatter-profile-name. Supply its approval digest only with --apply.")
+            return 2
+        }
+
+        return try {
+            val snapshot = scanFrom(root) ?: return 1
+            if (expectedSnapshot != null) JavaOrderedCleanupProtocol.requireSnapshot(snapshot, expectedSnapshot)
+            val profile = profilePath?.let {
+                JavaFormatterProfile.captureWorkspaceProfile(snapshot.workspace.root, it, requireNotNull(profileName))
+            }
+            val plan = languageAdapters.applyRefactoring(
+                languageId = "java",
+                request = RefactoringRequest(
+                    operation = JavaOrderedCleanupProtocol.OPERATION,
+                    arguments = mapOf("file" to file) + profile?.arguments().orEmpty(),
+                    snapshot = snapshot,
+                ),
+            )
+            val review = JavaOrderedCleanupProtocol.review(plan, snapshot, profile)
+            cliOut().println("Operation: ${plan.operation}")
+            cliOut().println("Status: ${plan.status}")
+            cliOut().println("Evidence: ${plan.evidence}")
+            cliOut().println("Snapshot: ${plan.snapshotHash}")
+            profile?.let { cliOut().println("Formatter profile SHA-256: ${it.sha256}") }
+            cliOut().print(review.getValue("renderedDiff").jsonPrimitive.content)
+            plan.warnings.forEach(cliOut()::println)
+            CliDiagnosticLineRenderer.renderSelected(plan.diagnosticsAfterPreview).forEach(cliOut()::println)
+            if (!apply) {
+                cliOut().println("Use --apply to apply this change.")
+                0
+            } else {
+                JavaFormatterProfileProtocol.approvalError(profile?.sha256, approval)?.let { throw it }
+                applyPlanAndLog(plan, snapshot, root)
+            }
+        } catch (failure: JsonRpcException) {
+            val code = (failure.data as? JsonObject)?.get("refusalCode")?.jsonPrimitive?.content
+            cliErr().println("Cleanup refused${code?.let { " [$it]" }.orEmpty()}: ${failure.message}")
+            1
+        } catch (failure: OwnedSourceCaptureException) {
+            cliErr().println("Cleanup input refused [${failure.code}]: ${failure.message}")
+            2
+        } catch (failure: IllegalArgumentException) {
+            cliErr().println("Cleanup input refused: ${failure.message}")
+            2
+        }
     }
 
     // ── safe-delete ───────────────────────────────────────────────────────────
@@ -691,7 +831,7 @@ class RefactorKitCli(
         val force = "force" in parsed.flags
         val root = parsed.positionals.firstOrNull() ?: "."
         val snap = scanFrom(root) ?: return 1
-        val plan = JavaSafeDeletePlanner(javaAdapter).preview(snap, symbol, force)
+        val plan = previewSafeDelete(snap, symbol, force)
         cliOut().println(PatchPreviewRenderer(snap.workspace.root).render(plan))
         if (plan.status == PatchStatus.REFUSED) return 1
         if ("apply" in parsed.flags) return applyPlanAndLog(plan, snap, root)
@@ -726,6 +866,8 @@ class RefactorKitCli(
 
     private fun cmdRollback(args: List<String>): Int {
         val parsed = parseOptions(args)
+        if ("jdk-home" in parsed.flags) { cliErr().println("--jdk-home requires a Java SDK path"); return 2 }
+        val sdkHome = parsed.options["jdk-home"]?.let { Paths.get(it).toAbsolutePath().normalize() }
         val txId = parsed.positionals.firstOrNull()
             ?: parsed.options["transaction"]
             ?: run { cliErr().println("patch rollback requires a transaction ID"); return 2 }
@@ -733,7 +875,12 @@ class RefactorKitCli(
         val workspaceRoot = Paths.get(root).toAbsolutePath().normalize()
         val mode = if ("force" in parsed.flags) RollbackMode.FORCE else RollbackMode.NORMAL
         val log = TransactionLog(workspaceRoot.resolve(".refactorkit/transactions"))
-        val outcome = ManagedRollbackExecutor(log, patchEngineFor(workspaceRoot)).execute(
+        val outcome = ManagedRollbackExecutor(log, patchEngineFor(workspaceRoot), rollbackCall = { engine, transaction, rollbackMode ->
+            if (sdkHome == null) engine.rollback(transaction, rollbackMode)
+            else engine.rollback(transaction, rollbackMode) { record ->
+                JavaBoundContext.rollbackAuthorityFromSdkHome(record, sdkHome) { scanner.scan(workspaceRoot) }
+            }
+        }).execute(
             txId,
             RollbackLookupVisibility.APPLIED_ONLY,
             mode,
@@ -761,7 +908,11 @@ class RefactorKitCli(
             }
             is ManagedRollbackOutcome.Refused -> {
                 cliErr().println("Rollback refused:")
-                outcome.diagnostics.forEach { cliErr().println("  ${it.severity}: ${it.message}") }
+                outcome.diagnostics.forEach { diagnostic ->
+                    val line = if (sdkHome != null) CliDiagnosticLineRenderer.render(diagnostic)
+                    else "  ${diagnostic.severity}: ${diagnostic.message}"
+                    cliErr().println(line)
+                }
                 1
             }
         }
@@ -1395,7 +1546,14 @@ class RefactorKitCli(
         val to = parsed.options["to"] ?: run { cliErr().println("move-source-root requires --to"); return 2 }
         val root = parsed.options["root"] ?: parsed.positionals.firstOrNull() ?: "."
         val snapshot = scanFrom(root, parsed.flags) ?: return 1
-        val plan = JavaMoveSourceRootPlanner(javaAdapter).preview(snapshot, Paths.get(from), Paths.get(to))
+        val plan = languageAdapters.applyRefactoring(
+            languageId = "java",
+            request = RefactoringRequest(
+                operation = "moveSourceRoot",
+                arguments = mapOf("from" to from, "to" to to),
+                snapshot = snapshot,
+            ),
+        )
         cliOut().println(PatchPreviewRenderer(snapshot.workspace.root).render(plan))
         if (plan.status == PatchStatus.REFUSED) {
             plan.refusalCode?.let { cliErr().println("Refusal code: $it") }
@@ -1537,6 +1695,8 @@ class RefactorKitCli(
 
     private fun cmdRecipeRun(args: List<String>): Int {
         val parsed = parseOptions(args)
+        if ("jdk-home" in parsed.flags) { cliErr().println("--jdk-home requires a Java SDK path"); return 2 }
+        val sdkHome = parsed.options["jdk-home"]?.let { Paths.get(it).toAbsolutePath().normalize() }
         val recipePath = parsed.positionals.firstOrNull() ?: run { cliErr().println("recipe run requires <recipe.yml>"); return 2 }
         val root = parsed.options["root"] ?: "."
         val dryRun = "apply" !in parsed.flags
@@ -1544,7 +1704,7 @@ class RefactorKitCli(
         val recipe = try { RecipeLoader.load(Paths.get(recipePath)) } catch (e: Exception) {
             cliErr().println("Failed to load recipe: ${e.message}"); return 1
         }
-        if (recipe.language in setOf("typescript", "javascript")) {
+        if (sdkHome == null && recipe.language in setOf("typescript", "javascript")) {
             val arguments = buildJsonObject {
                 put("recipeYaml", Files.readString(Paths.get(recipePath)))
                 params.forEach { (name, value) -> put("param.$name", value) }
@@ -1556,7 +1716,8 @@ class RefactorKitCli(
                 toolOptions + parsed.flags.filter { it in setOf("apply", "allow-workspace-local-toolchain") }.map { "--$it" })
         }
         cliOut().println("Recipe: ${recipe.name} (${recipe.id})\nMode  : ${if (dryRun) "preview" else "apply"}\n")
-        val result = RecipeEngine().run(recipe, params, Paths.get(root), dryRun)
+        val result = if (sdkHome == null) RecipeEngine().run(recipe, params, Paths.get(root), dryRun)
+        else RecipeEngine(scanner = scanner).runWithJavaSdk(recipe, params, Paths.get(root), sdkHome, dryRun)
         result.stepPlans.forEach { step ->
             cliOut().println("Step [${step.stepType}]: ${step.message.ifBlank { step.plan?.summary ?: "ok" }}")
             step.plan?.warnings?.forEach { cliOut().println("  Warning: $it") }
@@ -1567,7 +1728,11 @@ class RefactorKitCli(
                 cliOut().println("${result.summary}\nUse --apply to apply.")
                 0
             }
-            is RecipeResult.Applied -> { cliOut().println("\n${result.summary}"); 0 }
+            is RecipeResult.Applied -> {
+                cliOut().println("\n${result.summary}")
+                if (sdkHome != null) result.transactionIds.forEach { cliOut().println("Transaction ID: $it") }
+                0
+            }
             is RecipeResult.Failed  -> { cliErr().println("Recipe failed: ${result.reason}"); 1 }
             is RecipeResult.NonManaged -> {
                 cliOut().println(JavaMoveClassLexicalFallbackReviewJsonProjection.render(result.envelope))
@@ -1727,6 +1892,7 @@ class RefactorKitCli(
           refactorkit capabilities
           refactorkit commands --json [--schema-version 1]
           refactorkit scan              <path>
+          refactorkit dependency-cycles [<path>] --provider <id> [--expected-snapshot-hash <hash>]
           refactorkit index             [<path>] [--json]
           refactorkit intelligence search [<path>] [--kind workspace-symbols|document-symbols|completion|hover|signature-help] [--query <text>] [--language <id>] [--file <relative-path>] [--limit <n>] [--json]
           refactorkit symbols           <path>
@@ -1745,9 +1911,12 @@ class RefactorKitCli(
           refactorkit move-class        --symbol <fqcn> --to-package <pkg>        [--apply] [<path>]
           refactorkit organize-imports  <file...>                               [--apply] [--root <path>]
           refactorkit format-file       <file>                                  [--apply] [--root <path>]
+          refactorkit cleanup-file      <file> [--preview|--apply] [--root <path>] [--expected-snapshot-hash <sha256>]
+                                             [--formatter-profile <relative.xml> --formatter-profile-name <name>]
+                                             [--formatter-profile-sha256 <sha256>]
           refactorkit safe-delete       --symbol <fqcn>                        [--apply] [--force] [<path>]
           refactorkit patch recover     [--root <path>]
-          refactorkit patch rollback    <transaction-id> [--force]              [--root <path>]
+          refactorkit patch rollback    <transaction-id> [--force]              [--root <path>] [--jdk-home <path>]
           refactorkit java symbols      <path>                                  (alias for symbols)
           refactorkit java diagnostics  <path>                                  (alias for diagnostics)
           refactorkit java import-class --target-package <pkg> (--stdin|--file <path>) [--apply] [<root>]
@@ -1779,7 +1948,7 @@ class RefactorKitCli(
           refactorkit c change-signature <root> --operation add-parameter --file <path.c> --symbol <function> --name <parameter> --position <ordinal> --argument-expression <expr> [--apply] --clang <exe> --clangd <exe> --clang-format <exe>
           refactorkit c extract <root> --file <path.c> --start-line <zero-based-line> --start-char <UTF-16-column> --end-line <zero-based-line> --end-char <UTF-16-column> [--temp-name <name>] [--operation extract-expression] [--apply] --clang <exe> --clangd <exe> --clang-format <exe>
           refactorkit c extract <root> --operation extract-statements --file <path.c> --symbol <function> --helper-name <name> --start-byte <offset> --end-byte <exclusive-offset> [--apply] --clang <exe> --clangd <exe> --clang-format <exe>
-          refactorkit recipe run        <recipe.yml> [--param.<name> <value>]   [--apply] [--root <path>]
+          refactorkit recipe run        <recipe.yml> [--param.<name> <value>]   [--apply] [--root <path>] [--jdk-home <path>]
           refactorkit outline           <file>                                  [--language <lang>]
           refactorkit search            <file> --pattern <pattern>              [--language <lang>] [--whole-word] [--case-insensitive]
           refactorkit local-rename      <file> --from <name> --to <name>       [--apply] [--root <path>]

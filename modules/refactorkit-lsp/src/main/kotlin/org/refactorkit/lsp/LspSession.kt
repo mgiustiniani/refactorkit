@@ -25,6 +25,7 @@ import org.refactorkit.core.JsonRpcException
 import org.refactorkit.core.LanguageCapabilityProtocol
 import org.refactorkit.core.ManagedRollbackExecutor
 import org.refactorkit.core.ManagedRollbackOutcome
+import org.refactorkit.core.MutationAuthority
 import org.refactorkit.core.PatchEngine
 import org.refactorkit.core.PatchPlan
 import org.refactorkit.core.PatchDiffRenderer
@@ -36,6 +37,7 @@ import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.RefactorKitVersion
 import org.refactorkit.core.RefactoringApplyIdentity
 import org.refactorkit.core.RefactoringEvidence
+import org.refactorkit.core.RefactoringRequest
 import org.refactorkit.core.RollbackLookupVisibility
 import org.refactorkit.core.RollbackMode
 import org.refactorkit.core.RollbackPreflightDecision
@@ -50,37 +52,26 @@ import org.refactorkit.core.TransactionLog
 import org.refactorkit.core.WorkspaceEditSimulator
 import org.refactorkit.core.WorkspaceRefreshCoordinator
 import org.refactorkit.core.WorkspaceRefreshResult
-import org.refactorkit.c.CCompilerEditorQueries
 import org.refactorkit.c.CCompilerEditorQuery
 import org.refactorkit.c.CProjectScanner
 import org.refactorkit.c.CProjectScanException
 import org.refactorkit.c.CRefactoringFacade
+import org.refactorkit.c.CSavedCompilerQuerySession
+import org.refactorkit.c.CToolchainRequestJson
 import org.refactorkit.c.ClangSemanticToolchain
-import org.refactorkit.c.ClangToolchainDiscoverer
-import org.refactorkit.c.ClangToolchainDiscovery
-import org.refactorkit.c.CReadOnlySdkRequestJson
-import org.refactorkit.c.ClangToolchainRequest
-import org.refactorkit.java.JavaChangeSignaturePlanner
-import org.refactorkit.java.JavaChangeVisibilityPlanner
-import org.refactorkit.java.JavaExtractInterfacePlanner
-import org.refactorkit.java.JavaExtractInterfaceRequest
-import org.refactorkit.java.JavaExtractSuperclassPlanner
-import org.refactorkit.java.JavaExtractSuperclassRequest
-import org.refactorkit.java.JavaExtractMethodPlanner
+import org.refactorkit.java.JavaContextAuthorityException
+import org.refactorkit.java.JavaExtractMethodPreview
 import org.refactorkit.java.JavaExtractParameterPlanner
 import org.refactorkit.java.JavaExtractParameterRequest
-import org.refactorkit.java.JavaFormatFilePlanner
+import org.refactorkit.java.JavaEditorMemberOperation
+import org.refactorkit.java.JavaEditorMemberPreview
+import org.refactorkit.java.JavaEditorMemberPreviewRequest
 import org.refactorkit.java.JavaEditorOverlaySession
 import org.refactorkit.java.JavaEditorQueryKind
 import org.refactorkit.java.JavaEditorQueryPayload
 import org.refactorkit.java.JavaEditorQueryRequest
 import org.refactorkit.java.JavaEditorQueryResult
 import org.refactorkit.java.JavaEditorReadResult
-import org.refactorkit.java.JavaExtractVariablePlanner
-import org.refactorkit.java.JavaExtractVariableRequest
-import org.refactorkit.java.JavaEncapsulateFieldPlanner
-import org.refactorkit.java.JavaMutationSelectionService
-import org.refactorkit.java.JavaMakeStaticPlanner
 import org.refactorkit.java.JavaJdtNavigationKind
 import org.refactorkit.java.JavaJdtNavigationProjection
 import org.refactorkit.java.JavaLanguageAdapter
@@ -92,17 +83,14 @@ import org.refactorkit.java.JavaMoveClassLexicalFallbackReviewJsonProjection
 import org.refactorkit.java.JavaMoveClassOperationDispatcher
 import org.refactorkit.java.JavaMoveClassOperationOutcome
 import org.refactorkit.java.JavaMoveClassPromotionAttemptMetadata
-import org.refactorkit.java.JavaOrganizeImportsPlanner
+import org.refactorkit.java.JavaOrderedCleanupProtocol
 import org.refactorkit.java.JavaPackageUtil
 import org.refactorkit.java.JavaProjectScanner
 import org.refactorkit.java.JavaProjectContextRequest
-import org.refactorkit.java.JavaRenameClassPlanner
+import org.refactorkit.java.JavaSavedCleanupPreview
 import org.refactorkit.java.JavaCreateMavenModulePlanner
 import org.refactorkit.java.JavaMoveAcrossMavenModulesPlanner
-import org.refactorkit.java.JavaMoveSourceRootPlanner
 import org.refactorkit.java.JavaRenameMavenModulePlanner
-import org.refactorkit.java.JavaRenameMemberPlanner
-import org.refactorkit.java.JavaSafeDeletePlanner
 import org.refactorkit.jvm.ManagedApplyDiagnosticsGateSelector
 import org.refactorkit.jvm.JvmLanguageAdapters
 import org.refactorkit.kotlin.KotlinLanguageAdapter
@@ -110,6 +98,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
 /**
@@ -123,17 +112,21 @@ class LspSession {
     private val adapter = JavaLanguageAdapter()
     private val kotlinAdapter = KotlinLanguageAdapter()
     private val languageAdapters = JvmLanguageAdapters.registry(adapter, kotlinAdapter)
+    private val savedCleanup = JavaSavedCleanupPreview(languageAdapters)
     private val moveClassDispatcher = JavaMoveClassOperationDispatcher(adapter)
     private val scanner = JavaProjectScanner()
     private val structuralAdapter = TreeSitterAdapter()
 
+    private val initializationReceived = AtomicBoolean()
     @Volatile private var rootUri: String? = null
     @Volatile private var snapshot: ProjectSnapshot? = null
     @Volatile private var supportsDocumentChanges: Boolean = false
     @Volatile private var supportsCreateFile: Boolean = false
     private val openDocuments = linkedMapOf<String, OpenDocument>()
     private var cQueryConfiguration: JsonObject? = null
+    private val cSavedQueries = CSavedCompilerQuerySession()
     private val javaEditorOverlaySession = JavaEditorOverlaySession()
+    private val javaMemberPreview = JavaEditorMemberPreview(javaEditorOverlaySession, languageAdapters)
     private val pendingPlans = PendingPlanStore<PatchPlan>()
     private val pendingCPlans = PendingPlanStore<PendingCPlan>()
 
@@ -178,7 +171,10 @@ class LspSession {
 
     // ── LSP methods ───────────────────────────────────────────────────────────
 
-    private fun initialize(params: JsonObject?): JsonElement {
+    internal fun initialize(params: JsonObject?, publishInitialDiagnostics: Boolean = true): JsonElement {
+        if (!initializationReceived.compareAndSet(false, true)) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_REQUEST, "LSP session already received initialize")
+        }
         cQueryConfiguration = params?.obj("initializationOptions")?.obj("c")
         supportsDocumentChanges = params?.obj("capabilities")?.obj("workspace")
             ?.obj("workspaceEdit")?.get("documentChanges")?.jsonPrimitive?.content?.toBooleanStrictOrNull() == true
@@ -201,7 +197,7 @@ class LspSession {
                     "Workspace recovery required; run explicit patch recovery before LSP initialization: ${recoveryErrors.joinToString("; ") { it.message }}",
                 )
             }
-            refreshSnapshotFromUri(uri)
+            refreshSnapshotFromUri(uri, publishDiagnosticsOnRefresh = publishInitialDiagnostics)
         }
         return buildJsonObject {
             put("capabilities", buildJsonObject {
@@ -273,6 +269,7 @@ class LspSession {
                         add(JsonPrimitive("refactorkit.encapsulateField"))
                         add(JsonPrimitive("refactorkit.organizeImports"))
                         add(JsonPrimitive("refactorkit.formatFile"))
+                        if (supportsDocumentChanges) add(JsonPrimitive(LspJavaOrderedCleanupRequest.COMMAND))
                         add(JsonPrimitive("refactorkit.safeDelete"))
                         add(JsonPrimitive("refactorkit.moveSourceRoot"))
                         add(JsonPrimitive("refactorkit.moveAcrossMavenModules"))
@@ -303,9 +300,16 @@ class LspSession {
         )
         return descriptor.copy(
             runtime = lspRuntime(descriptor.runtime),
-            capabilities = descriptor.capabilities.map { capability ->
-                capability.copy(runtime = lspRuntime(capability.runtime ?: descriptor.runtime))
-            },
+            capabilities = descriptor.capabilities
+                .filter { supportsDocumentChanges || it.operation != JavaOrderedCleanupProtocol.OPERATION }
+                .map { capability ->
+                    capability.copy(
+                        runtime = lspRuntime(capability.runtime ?: descriptor.runtime),
+                        mutationAuthority = if (capability.operation == JavaOrderedCleanupProtocol.OPERATION) {
+                            MutationAuthority.PROPOSAL_ONLY
+                        } else capability.mutationAuthority,
+                    )
+                },
         )
     }
 
@@ -392,7 +396,7 @@ class LspSession {
             }
         }
         val documents = openDocuments.values.map { ImmutableEditorOverlayDocument(it.path, it.version.toLong(), it.content) }
-        val result = CCompilerEditorQueries.execute(root, operation, arguments, documents) { discoverCToolchain(root, configuration) }
+        val result = cSavedQueries.editorQuery(root, operation, arguments, documents)
         if (result == JsonNull) return JsonNull
         return when (operation) {
             CCompilerEditorQuery.DEFINITION -> cQueryLocation(root, result.jsonObject)
@@ -547,14 +551,14 @@ class LspSession {
         val queries = checkNotNull(languageAdapters.compilerPositionQueries("java", "definition"))
         val symbol = queries.resolveCompilerPosition(snap, pointLocation(file.path, line, char))?.symbol
             ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Java rename requires a compiler-proven cursor binding")
-        val plan = when (symbol.kind) {
+        val operation = when (symbol.kind) {
             org.refactorkit.core.Symbol.Kind.METHOD,
             org.refactorkit.core.Symbol.Kind.FIELD,
             org.refactorkit.core.Symbol.Kind.RECORD_COMPONENT ->
-                JavaRenameMemberPlanner(adapter).preview(snap, symbol.id.value, newName)
-            else ->
-                JavaRenameClassPlanner(adapter).preview(snap, symbol.id.value, newName)
+                "renameMember"
+            else -> "renameClass"
         }
+        val plan = registeredJavaRename(snap, operation, symbol.id.value, newName)
         if (plan.status == PatchStatus.REFUSED) {
             throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, plan.summary)
         }
@@ -616,7 +620,15 @@ class LspSession {
                 if (symbol.kind == org.refactorkit.core.Symbol.Kind.METHOD) {
                     // Signature commands need explicit arguments. Clients with an input flow can
                     // invoke workspace/executeCommand; do not offer placeholder code actions.
-                    val makeStatic = JavaMakeStaticPlanner(adapter).preview(snap, symbol.id.value)
+                    val makeStatic = JvmLanguageAdapters.applyJavaRefactoring(
+                        languageAdapters,
+                        RefactoringRequest(
+                            operation = "makeStatic",
+                            symbolId = symbol.id,
+                            arguments = emptyMap(),
+                            snapshot = snap,
+                        ),
+                    )
                     actions += buildJsonObject {
                         val title = "RefactorKit: Make ${symbol.name} static"
                         put("title", title)
@@ -758,7 +770,14 @@ class LspSession {
             "C formatting is a managed RefactorKit command; the LSP does not offer editor-applied C formatting",
         )
         if (file.languageId != "java") return JsonArray(emptyList())
-        val plan = JavaFormatFilePlanner(adapter).preview(snap, file.path)
+        val plan = JvmLanguageAdapters.applyJavaRefactoring(
+            languageAdapters,
+            RefactoringRequest(
+                operation = "formatFile",
+                arguments = mapOf("file" to file.path.toString()),
+                snapshot = snap,
+            ),
+        )
         if (plan.status == PatchStatus.REFUSED) {
             throw JsonRpcException(JsonRpcErrorCodes.PLAN_REFUSED, plan.summary)
         }
@@ -787,10 +806,11 @@ class LspSession {
         val snap = snapshot ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
         val root = snap.workspace.root
         return when (command) {
+            LspJavaOrderedCleanupRequest.COMMAND -> orderedCleanup(params["arguments"], snap)
             "refactorkit.renameClass" -> {
                 val symbol = args?.string("symbol") ?: missing("symbol")
                 val newName = args?.string("newName") ?: missing("newName")
-                val plan = JavaRenameClassPlanner(adapter).preview(snap, symbol, newName)
+                val plan = registeredJavaRename(snap, "renameClass", symbol, newName)
                 planToLspWorkspaceEdit(plan, snap)
             }
             "refactorkit.extractMethod" -> {
@@ -798,7 +818,9 @@ class LspSession {
                 val startLine = args.string("startLine")?.toIntOrNull() ?: missing("startLine")
                 val endLine = args.string("endLine")?.toIntOrNull() ?: missing("endLine")
                 val methodName = args.string("methodName") ?: missing("methodName")
-                val plan = JavaExtractMethodPlanner().preview(snap, Paths.get(file), startLine, endLine, methodName)
+                val plan = JavaExtractMethodPreview.preview(
+                    languageAdapters, snap, Paths.get(file), startLine, endLine, methodName,
+                )
                 if (plan.status == PatchStatus.REFUSED) throw JsonRpcException(JsonRpcErrorCodes.PLAN_REFUSED, plan.summary)
                 planToLspWorkspaceEdit(plan, snap)
             }
@@ -806,7 +828,12 @@ class LspSession {
                 val symbol = args?.string("symbol") ?: missing("symbol")
                 val oldName = args.string("oldName") ?: args.string("oldParameterName") ?: missing("oldName")
                 val newName = args.string("newName") ?: args.string("newParameterName") ?: missing("newName")
-                val plan = JavaChangeSignaturePlanner(adapter).previewRenameParameter(snap, symbol, oldName, newName)
+                val plan = registeredJavaChangeSignature(
+                    snap,
+                    "changeSignature.renameParameter",
+                    symbol,
+                    mapOf("oldName" to oldName, "newName" to newName),
+                )
                 if (plan.status == PatchStatus.REFUSED) throw JsonRpcException(JsonRpcErrorCodes.PLAN_REFUSED, plan.summary)
                 val proposal = planToLspWorkspaceEdit(plan, snap, retainPlan = false)
                 JsonObject(proposal - "refactorkitPlanId" + ("refactorkitManagedApplyAvailable" to JsonPrimitive(false)))
@@ -816,33 +843,48 @@ class LspSession {
                 val type = args.string("type") ?: args.string("parameterType") ?: missing("type")
                 val name = args.string("name") ?: args.string("parameterName") ?: missing("name")
                 val default = args.string("default") ?: args.string("defaultExpression") ?: missing("default")
-                val plan = JavaChangeSignaturePlanner(adapter).previewAddParameter(snap, symbol, type, name, default)
+                val plan = registeredJavaChangeSignature(
+                    snap,
+                    "changeSignature.addParameter",
+                    symbol,
+                    mapOf("type" to type, "name" to name, "default" to default),
+                )
                 if (plan.status == PatchStatus.REFUSED) throw JsonRpcException(JsonRpcErrorCodes.PLAN_REFUSED, plan.summary)
                 planToLspWorkspaceEdit(plan, snap)
             }
             "refactorkit.changeSignature.reorderParameters" -> {
                 val symbol = args?.string("symbol") ?: missing("symbol")
                 val order = args.string("order") ?: missing("order")
-                val plan = JavaChangeSignaturePlanner(adapter).previewReorderParameters(snap, symbol, order.split(','))
+                val plan = registeredJavaChangeSignature(
+                    snap,
+                    "changeSignature.reorderParameters",
+                    symbol,
+                    mapOf("order" to order),
+                )
                 if (plan.status == PatchStatus.REFUSED) throw JsonRpcException(JsonRpcErrorCodes.PLAN_REFUSED, plan.summary)
                 planToLspWorkspaceEdit(plan, snap)
             }
             "refactorkit.changeSignature.removeParameter" -> {
                 val symbol = args?.string("symbol") ?: missing("symbol")
                 val name = args.string("name") ?: args.string("parameterName") ?: missing("name")
-                val plan = JavaChangeSignaturePlanner(adapter).previewRemoveParameter(snap, symbol, name)
+                val plan = registeredJavaChangeSignature(
+                    snap,
+                    "changeSignature.removeParameter",
+                    symbol,
+                    mapOf("name" to name),
+                )
                 if (plan.status == PatchStatus.REFUSED) throw JsonRpcException(JsonRpcErrorCodes.PLAN_REFUSED, plan.summary)
                 planToLspWorkspaceEdit(plan, snap)
             }
-            "refactorkit.changeType" -> executeChangeType(args, snap)
-            "refactorkit.changeVisibility" -> executeChangeVisibility(args, snap)
+            "refactorkit.changeType" -> executeJavaMemberPreview(args, snap, JavaEditorMemberOperation.CHANGE_TYPE)
+            "refactorkit.changeVisibility" -> executeJavaMemberPreview(args, snap, JavaEditorMemberOperation.CHANGE_VISIBILITY)
             "refactorkit.extractVariable" -> executeExtractVariable(args, snap)
             "refactorkit.extractField" -> executeExtractField(args, snap)
             "refactorkit.extractConstant" -> executeExtractConstant(args, snap)
-            "refactorkit.extractInterface" -> executeExtractInterface(args, snap)
+            "refactorkit.extractInterface" -> executeJavaMemberPreview(args, snap, JavaEditorMemberOperation.EXTRACT_INTERFACE)
             "refactorkit.extractParameter" -> executeExtractParameter(args, snap)
-            "refactorkit.extractSuperclass" -> executeExtractSuperclass(args, snap)
-            "refactorkit.encapsulateField" -> executeEncapsulateField(args, snap)
+            "refactorkit.extractSuperclass" -> executeJavaMemberPreview(args, snap, JavaEditorMemberOperation.EXTRACT_SUPERCLASS)
+            "refactorkit.encapsulateField" -> executeJavaMemberPreview(args, snap, JavaEditorMemberOperation.ENCAPSULATE_FIELD)
             "refactorkit.moveClass" -> {
                 val symbol = args?.string("symbol") ?: missing("symbol")
                 val pkg = args?.string("targetPackage") ?: missing("targetPackage")
@@ -865,24 +907,51 @@ class LspSession {
             }
             "refactorkit.organizeImports" -> {
                 val file = args?.string("file") ?: missing("file")
-                val plan = JavaOrganizeImportsPlanner().previewSingleFile(snap, Paths.get(file))
+                val plan = JvmLanguageAdapters.applyJavaRefactoring(
+                    languageAdapters,
+                    RefactoringRequest(
+                        operation = "organizeImports",
+                        arguments = mapOf("file" to file),
+                        snapshot = snap,
+                    ),
+                )
                 planToLspWorkspaceEdit(plan, snap)
             }
             "refactorkit.formatFile" -> {
                 val file = args?.string("file") ?: missing("file")
-                val plan = JavaFormatFilePlanner(adapter).preview(snap, Paths.get(file))
+                val plan = JvmLanguageAdapters.applyJavaRefactoring(
+                    languageAdapters,
+                    RefactoringRequest(
+                        operation = "formatFile",
+                        arguments = mapOf("file" to file),
+                        snapshot = snap,
+                    ),
+                )
                 planToLspWorkspaceEdit(plan, snap)
             }
             "refactorkit.renameMember" -> {
                 val symbol = args?.string("symbol") ?: missing("symbol")
                 val newName = args?.string("newName") ?: missing("newName")
-                val plan = JavaRenameMemberPlanner(adapter).preview(snap, symbol, newName)
+                val plan = registeredJavaRename(snap, "renameMember", symbol, newName)
                 if (plan.status == PatchStatus.REFUSED) throw JsonRpcException(JsonRpcErrorCodes.PLAN_REFUSED, plan.summary)
                 planToLspWorkspaceEdit(plan, snap)
             }
             "refactorkit.safeDelete" -> {
                 val symbol = args?.string("symbol") ?: missing("symbol")
-                val plan = JavaSafeDeletePlanner(adapter).preview(snap, symbol)
+                val plan = JvmLanguageAdapters.applyJavaRefactoring(
+                    languageAdapters,
+                    RefactoringRequest(
+                        operation = "safeDelete",
+                        symbolId = SymbolId(symbol),
+                        snapshot = snap,
+                    ),
+                )
+                if (plan.refusalCode == "language.evidenceInsufficient") {
+                    throw JsonRpcException(
+                        JsonRpcErrorCodes.PLAN_REFUSED,
+                        "Review-only proposal: safeDelete requires compiler-backed evidence for a client-managed edit.",
+                    )
+                }
                 if (plan.status == PatchStatus.REFUSED || plan.evidence == RefactoringEvidence.LEXICAL_FALLBACK) {
                     throw JsonRpcException(JsonRpcErrorCodes.PLAN_REFUSED, plan.summary)
                 }
@@ -891,7 +960,14 @@ class LspSession {
             "refactorkit.moveSourceRoot" -> {
                 val from = args?.string("from") ?: missing("from")
                 val to = args?.string("to") ?: missing("to")
-                val plan = JavaMoveSourceRootPlanner(adapter).preview(snap, Paths.get(from), Paths.get(to))
+                val plan = JvmLanguageAdapters.applyJavaRefactoring(
+                    languageAdapters,
+                    RefactoringRequest(
+                        operation = "moveSourceRoot",
+                        arguments = mapOf("from" to from, "to" to to),
+                        snapshot = snap,
+                    ),
+                )
                 if (plan.status == PatchStatus.REFUSED) throw JsonRpcException(JsonRpcErrorCodes.PLAN_REFUSED, plan.summary)
                 planToLspWorkspaceEdit(plan, snap)
             }
@@ -1032,36 +1108,65 @@ class LspSession {
         }
     }
 
-    private fun executeChangeType(args: JsonObject?, sessionSnapshot: ProjectSnapshot): JsonObject {
-        val commandArgs = args ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "changeType arguments are required")
-        if (!supportsDocumentChanges) throw JsonRpcException(
-            JsonRpcErrorCodes.DOCUMENT_VERSION_MISMATCH,
-            "Java changeType requires versioned documentChanges support",
-        )
+    private fun executeJavaMemberPreview(
+        args: JsonObject?,
+        sessionSnapshot: ProjectSnapshot,
+        operation: JavaEditorMemberOperation,
+    ): JsonObject {
+        val command = operation.id
+        val commandArgs = args ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "$command arguments are required")
+        val createdType = operation.createdType
+        if (!supportsDocumentChanges || createdType != null && !supportsCreateFile) {
+            val requirement = if (createdType != null) "versioned documentChanges and CreateFile resource-operation support"
+                else "versioned documentChanges support"
+            throw JsonRpcException(JsonRpcErrorCodes.DOCUMENT_VERSION_MISMATCH, "Java $command requires $requirement")
+        }
         val root = sessionSnapshot.workspace.root.toAbsolutePath().normalize()
         val rawPath = commandArgs.string("file") ?: missing("file")
         val requestedPath = try { Paths.get(rawPath) } catch (_: Exception) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "changeType file must be a workspace-relative Java path")
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "$command file must be a workspace-relative Java path")
         }
         val path = requestedPath.normalize()
         if (requestedPath.isAbsolute || path.toString().isBlank() || path.startsWith(Paths.get(".."))) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "changeType file must stay inside the workspace")
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "$command file must stay inside the workspace")
         }
         val target = root.resolve(path).normalize()
         if (!target.startsWith(root) || !Files.isRegularFile(target)) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "changeType source is not a saved workspace file")
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "$command source is not a saved workspace file")
         }
         if (!target.toRealPath().startsWith(root.toRealPath())) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "changeType source resolves outside the workspace")
+            val message = if (operation == JavaEditorMemberOperation.CHANGE_TYPE) "$command source resolves outside the workspace"
+                else "$command source is not a saved workspace file"
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, message)
         }
-        openDocuments.values.singleOrNull { it.path.normalize() == path }
-            ?: throw typeRepairRefusal("java.typeRepair.documentNotOpen", "changeType requires one open, versioned Java document")
-        val savedSnapshot = scanner.scan(root)
+        if (openDocuments.values.singleOrNull { it.path.normalize() == path } == null) {
+            val message = when (operation) {
+                JavaEditorMemberOperation.CHANGE_TYPE -> "$command requires one open, versioned Java document"
+                JavaEditorMemberOperation.CHANGE_VISIBILITY,
+                JavaEditorMemberOperation.EXTRACT_INTERFACE,
+                JavaEditorMemberOperation.EXTRACT_SUPERCLASS -> "$command requires one open, versioned Java declaration document"
+                JavaEditorMemberOperation.ENCAPSULATE_FIELD -> "$command requires an open, versioned Java declaration document"
+            }
+            throw typeRepairRefusal("${operation.diagnosticPrefix}.documentNotOpen", message)
+        }
+
+        val scan = { scanner.scan(root) }
+        val savedSnapshot = scan()
         if (overlayOpenDocuments(savedSnapshot).hash != sessionSnapshot.hash) {
-            throw typeRepairRefusal("java.typeRepair.snapshotStale", "Workspace inputs changed; refresh the Java project before requesting type repair")
+            val intent = when (operation) {
+                JavaEditorMemberOperation.CHANGE_TYPE -> "requesting type repair"
+                JavaEditorMemberOperation.CHANGE_VISIBILITY -> "changing method visibility"
+                JavaEditorMemberOperation.ENCAPSULATE_FIELD -> "requesting field encapsulation"
+                JavaEditorMemberOperation.EXTRACT_INTERFACE,
+                JavaEditorMemberOperation.EXTRACT_SUPERCLASS -> "requesting $createdType extraction"
+            }
+            throw typeRepairRefusal("${operation.diagnosticPrefix}.snapshotStale",
+                "Workspace inputs changed; refresh the Java project before $intent")
         }
-        savedSnapshot.files.singleOrNull { it.path.normalize() == path && it.languageId == "java" }
-            ?: throw typeRepairRefusal("java.typeRepair.selectionUnavailable", "The selected source is not a saved Java file")
+        if (savedSnapshot.files.singleOrNull { it.path.normalize() == path && it.languageId == "java" } == null) {
+            throw typeRepairRefusal("${operation.diagnosticPrefix}.selectionUnavailable", "The selected source is not a saved Java file")
+        }
+
         val sdkHome = try { Paths.get(commandArgs.string("sdkHome") ?: missing("sdkHome")) } catch (_: Exception) {
             throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "sdkHome must be an absolute configured JDK path")
         }
@@ -1069,486 +1174,102 @@ class LspSession {
         val line = commandArgs.obj("position")?.int("line") ?: missing("position.line")
         val character = commandArgs.obj("position")?.int("character") ?: missing("position.character")
         if (line < 0 || character < 0) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Selection position must be non-negative")
-        val newType = commandArgs.string("newType")?.takeIf { it.isNotBlank() && it.length <= 64 }
-            ?: missing("newType")
-
-        val editorDocuments = openDocuments.values
-            .filter { it.path.fileName.toString().endsWith(".java", ignoreCase = true) }
-            .map { ImmutableEditorOverlayDocument(it.path.normalize(), it.version.toLong(), it.content) }
-            .sortedBy { ProtocolPath.serialize(it.path) }
-        val scan = { scanner.scan(root) }
-        val overlayFactory: (ProjectSnapshot) -> ImmutableEditorOverlay = { base ->
-            try {
-                ImmutableEditorOverlay.create(base, editorDocuments, expectedLanguageId = "java")
-            } catch (failure: Exception) {
-                throw org.refactorkit.java.JavaContextAuthorityException(
-                    "java.typeRepair.overlayUnavailable",
-                    failure.message ?: "Open Java documents do not form a valid immutable editor overlay",
+        val arguments = when (operation) {
+            JavaEditorMemberOperation.CHANGE_TYPE -> mapOf("newType" to (
+                commandArgs.string("newType")?.takeIf { it.isNotBlank() && it.length <= 64 } ?: missing("newType")
+            ))
+            JavaEditorMemberOperation.CHANGE_VISIBILITY -> mapOf("visibility" to (commandArgs.string("visibility") ?: missing("visibility")))
+            JavaEditorMemberOperation.ENCAPSULATE_FIELD -> emptyMap()
+            JavaEditorMemberOperation.EXTRACT_INTERFACE,
+            JavaEditorMemberOperation.EXTRACT_SUPERCLASS -> {
+                val nameArgument = "${createdType}Name"
+                mapOf(
+                    nameArgument to (commandArgs.string(nameArgument) ?: missing(nameArgument)),
+                    "methodName" to (commandArgs.string("methodName") ?: missing("methodName")),
                 )
             }
         }
-        val contextRequest = JavaProjectContextRequest(savedSnapshot.hash, sdkHome)
-        val selectionResult = javaEditorOverlaySession.query(
-            contextRequest,
-            JavaEditorQueryRequest(JavaEditorQueryKind.MUTATION_SELECTION, path, SourcePosition(line, character), 1),
-            scan,
-            overlayFactory,
-        )
-        if (selectionResult is JavaEditorQueryResult.Refused) {
-            throw typeRepairRefusal(selectionResult.code, selectionResult.message)
-        }
-        val available = selectionResult as JavaEditorQueryResult.Available
-        val selected = available.payload as? JavaEditorQueryPayload.MutationSelection
-            ?: throw typeRepairRefusal("java.typeRepair.selectionUnavailable", "JDT did not return an exact Java field selection")
-        val selection = try {
-            JavaMutationSelectionService.validate(
-                selected.boundContext,
-                selected.value.selection,
-                "changeType",
-                selected.value.selection.symbolId,
-                mapOf("file" to path.toString(), "newType" to newType),
-            )
-        } catch (failure: org.refactorkit.java.JavaContextAuthorityException) {
-            throw typeRepairRefusal(failure.code, failure.message.orEmpty())
-        }
-        val plan = org.refactorkit.java.JavaTypeRepairPlanner(adapter).preview(
-            selected.boundContext.snapshot,
-            selection.symbolId,
-            selection.path,
-            selection.bindingKey,
-            newType,
-        )
-        if (plan.status == PatchStatus.REFUSED) {
-            throw typeRepairRefusal(plan.refusalCode ?: "java.typeRepair.previewRefused", plan.summary)
-        }
-        available.context.verifyAfterQuery(scan)?.let { throw typeRepairRefusal(it.code, it.message) }
-        val currentJavaDocuments = openDocuments.values
-            .filter { it.path.fileName.toString().endsWith(".java", ignoreCase = true) }
-            .map { ImmutableEditorOverlayDocument(it.path.normalize(), it.version.toLong(), it.content) }
-            .sortedBy { ProtocolPath.serialize(it.path) }
-        if (currentJavaDocuments != editorDocuments || snapshot?.hash != sessionSnapshot.hash) {
-            throw typeRepairRefusal("java.overlay.versionStale", "An editor document changed while the type-repair proposal was being planned")
-        }
-        val edit = WorkspaceEditSimulator.normalize(plan.workspaceEdit).edits.singleOrNull() as? FileEdit.Modify
-        if (edit == null || edit.path.normalize() != path || edit.textEdits.size != 1) {
-            throw typeRepairRefusal(
-                "java.typeRepair.workspaceEditShapeUnsupported",
-                "The bounded field repair must produce exactly one text edit in the selected open document",
-            )
-        }
-        val overlaySource = available.overlay.document(path)?.content
-            ?: throw typeRepairRefusal("java.overlay.selectionMissing", "The selected Java document is absent from the immutable editor overlay")
-        try {
-            TextEdits.apply(overlaySource, edit.textEdits)
-        } catch (_: RuntimeException) {
-            throw typeRepairRefusal("java.overlay.editInvalid", "The proposed type edit is not valid against the current editor buffer")
-        }
-        val proposal = planToLspWorkspaceEdit(plan, savedSnapshot, retainPlan = false)
-        return JsonObject(proposal - "refactorkitPlanId" + ("refactorkitManagedApplyAvailable" to JsonPrimitive(false)))
-    }
-
-    private fun executeChangeVisibility(args: JsonObject?, sessionSnapshot: ProjectSnapshot): JsonObject {
-        val commandArgs = args ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "changeVisibility arguments are required")
-        if (!supportsDocumentChanges) throw JsonRpcException(
-            JsonRpcErrorCodes.DOCUMENT_VERSION_MISMATCH,
-            "Java changeVisibility requires versioned documentChanges support",
-        )
-        val root = sessionSnapshot.workspace.root.toAbsolutePath().normalize()
-        val rawPath = commandArgs.string("file") ?: missing("file")
-        val requestedPath = try { Paths.get(rawPath) } catch (_: Exception) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "changeVisibility file must be a workspace-relative Java path")
-        }
-        val path = requestedPath.normalize()
-        if (requestedPath.isAbsolute || path.toString().isBlank() || path.startsWith(Paths.get(".."))) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "changeVisibility file must stay inside the workspace")
-        }
-        val target = root.resolve(path).normalize()
-        if (!target.startsWith(root) || !Files.isRegularFile(target) || !target.toRealPath().startsWith(root.toRealPath())) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "changeVisibility source is not a saved workspace file")
-        }
-        openDocuments.values.singleOrNull { it.path.normalize() == path }
-            ?: throw typeRepairRefusal("java.changeVisibility.documentNotOpen", "changeVisibility requires one open, versioned Java declaration document")
-        val savedSnapshot = scanner.scan(root)
-        if (overlayOpenDocuments(savedSnapshot).hash != sessionSnapshot.hash) {
-            throw typeRepairRefusal("java.changeVisibility.snapshotStale", "Workspace inputs changed; refresh the Java project before changing method visibility")
-        }
-        savedSnapshot.files.singleOrNull { it.path.normalize() == path && it.languageId == "java" }
-            ?: throw typeRepairRefusal("java.changeVisibility.selectionUnavailable", "The selected source is not a saved Java file")
-        val sdkHome = try { Paths.get(commandArgs.string("sdkHome") ?: missing("sdkHome")) } catch (_: Exception) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "sdkHome must be an absolute configured JDK path")
-        }
-        if (!sdkHome.isAbsolute) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "sdkHome must be an absolute configured JDK path")
-        val line = commandArgs.obj("position")?.int("line") ?: missing("position.line")
-        val character = commandArgs.obj("position")?.int("character") ?: missing("position.character")
-        if (line < 0 || character < 0) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Selection position must be non-negative")
-        val visibility = commandArgs.string("visibility") ?: missing("visibility")
-
-        val editorDocuments = openDocuments.values
-            .filter { it.path.fileName.toString().endsWith(".java", ignoreCase = true) }
-            .map { ImmutableEditorOverlayDocument(it.path.normalize(), it.version.toLong(), it.content) }
-            .sortedBy { ProtocolPath.serialize(it.path) }
-        val scan = { scanner.scan(root) }
-        val overlayFactory: (ProjectSnapshot) -> ImmutableEditorOverlay = { base ->
-            try {
-                ImmutableEditorOverlay.create(base, editorDocuments, expectedLanguageId = "java")
-            } catch (failure: Exception) {
-                throw org.refactorkit.java.JavaContextAuthorityException(
-                    "java.changeVisibility.overlayUnavailable",
-                    failure.message ?: "Open Java documents do not form a valid immutable editor overlay",
-                )
-            }
-        }
-        val selectionResult = javaEditorOverlaySession.query(
+        val documents = versionedMemberPreviewDocuments()
+        val request = JavaEditorMemberPreviewRequest(
+            operation,
             JavaProjectContextRequest(savedSnapshot.hash, sdkHome),
-            JavaEditorQueryRequest(JavaEditorQueryKind.MUTATION_SELECTION, path, SourcePosition(line, character), 1),
-            scan,
-            overlayFactory,
+            path,
+            SourcePosition(line, character),
+            documents,
+            arguments,
         )
-        if (selectionResult is JavaEditorQueryResult.Refused) {
-            throw typeRepairRefusal(selectionResult.code, selectionResult.message)
-        }
-        val available = selectionResult as JavaEditorQueryResult.Available
-        val selected = available.payload as? JavaEditorQueryPayload.MutationSelection
-            ?: throw typeRepairRefusal("java.changeVisibility.selectionUnavailable", "JDT did not return an exact Java method selection")
-        val selection = try {
-            JavaMutationSelectionService.validate(
-                selected.boundContext,
-                selected.value.selection,
-                "changeVisibility",
-                selected.value.selection.symbolId,
-                mapOf("file" to path.toString()),
-            )
-        } catch (failure: org.refactorkit.java.JavaContextAuthorityException) {
-            throw typeRepairRefusal(failure.code, failure.message.orEmpty())
-        }
-        val overlaySnapshot = selected.boundContext.snapshot
-        val plan = JavaChangeVisibilityPlanner(adapter).preview(overlaySnapshot, selection.symbolId, visibility)
-        if (plan.status == PatchStatus.REFUSED) {
-            throw typeRepairRefusal(plan.refusalCode ?: "java.changeVisibility.previewRefused", plan.summary)
-        }
-        if (plan.snapshotHash != overlaySnapshot.hash) {
-            throw typeRepairRefusal("java.changeVisibility.snapshotMismatch", "The visibility proposal is not bound to the current editor overlay")
-        }
-        available.context.verifyAfterQuery(scan)?.let { throw typeRepairRefusal(it.code, it.message) }
-        val currentJavaDocuments = openDocuments.values
-            .filter { it.path.fileName.toString().endsWith(".java", ignoreCase = true) }
-            .map { ImmutableEditorOverlayDocument(it.path.normalize(), it.version.toLong(), it.content) }
-            .sortedBy { ProtocolPath.serialize(it.path) }
-        if (currentJavaDocuments != editorDocuments || snapshot?.hash != sessionSnapshot.hash) {
-            throw typeRepairRefusal("java.overlay.versionStale", "An editor document changed while the changeVisibility proposal was being planned")
-        }
-        val proposal = planToLspWorkspaceEdit(plan, overlaySnapshot, retainPlan = false)
-        return JsonObject(proposal - "refactorkitPlanId" + ("refactorkitManagedApplyAvailable" to JsonPrimitive(false)))
-    }
-
-    private fun executeExtractSuperclass(args: JsonObject?, sessionSnapshot: ProjectSnapshot): JsonObject {
-        val commandArgs = args ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "extractSuperclass arguments are required")
-        if (!supportsDocumentChanges || !supportsCreateFile) throw JsonRpcException(
-            JsonRpcErrorCodes.DOCUMENT_VERSION_MISMATCH,
-            "Java extractSuperclass requires versioned documentChanges and CreateFile resource-operation support",
-        )
-        val root = sessionSnapshot.workspace.root.toAbsolutePath().normalize()
-        val rawPath = commandArgs.string("file") ?: missing("file")
-        val requestedPath = try { Paths.get(rawPath) } catch (_: Exception) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "extractSuperclass file must be a workspace-relative Java path")
-        }
-        val path = requestedPath.normalize()
-        if (requestedPath.isAbsolute || path.toString().isBlank() || path.startsWith(Paths.get(".."))) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "extractSuperclass file must stay inside the workspace")
-        }
-        val target = root.resolve(path).normalize()
-        if (!target.startsWith(root) || !Files.isRegularFile(target) || !target.toRealPath().startsWith(root.toRealPath())) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "extractSuperclass source is not a saved workspace file")
-        }
-        openDocuments.values.singleOrNull { it.path.normalize() == path }
-            ?: throw typeRepairRefusal("java.extractSuperclass.documentNotOpen", "extractSuperclass requires one open, versioned Java declaration document")
-        val savedSnapshot = scanner.scan(root)
-        if (overlayOpenDocuments(savedSnapshot).hash != sessionSnapshot.hash) {
-            throw typeRepairRefusal("java.extractSuperclass.snapshotStale", "Workspace inputs changed; refresh the Java project before requesting superclass extraction")
-        }
-        savedSnapshot.files.singleOrNull { it.path.normalize() == path && it.languageId == "java" }
-            ?: throw typeRepairRefusal("java.extractSuperclass.selectionUnavailable", "The selected source is not a saved Java file")
-        val sdkHome = try { Paths.get(commandArgs.string("sdkHome") ?: missing("sdkHome")) } catch (_: Exception) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "sdkHome must be an absolute configured JDK path")
-        }
-        if (!sdkHome.isAbsolute) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "sdkHome must be an absolute configured JDK path")
-        val line = commandArgs.obj("position")?.int("line") ?: missing("position.line")
-        val character = commandArgs.obj("position")?.int("character") ?: missing("position.character")
-        if (line < 0 || character < 0) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Selection position must be non-negative")
-        val superclassName = commandArgs.string("superclassName") ?: missing("superclassName")
-        val methodName = commandArgs.string("methodName") ?: missing("methodName")
-
-        val editorDocuments = openDocuments.values
-            .filter { it.path.fileName.toString().endsWith(".java", ignoreCase = true) }
-            .map { ImmutableEditorOverlayDocument(it.path.normalize(), it.version.toLong(), it.content) }
-            .sortedBy { ProtocolPath.serialize(it.path) }
-        val scan = { scanner.scan(root) }
-        val overlayFactory: (ProjectSnapshot) -> ImmutableEditorOverlay = { base ->
-            try {
-                ImmutableEditorOverlay.create(base, editorDocuments, expectedLanguageId = "java")
-            } catch (failure: Exception) {
-                throw org.refactorkit.java.JavaContextAuthorityException(
-                    "java.extractSuperclass.overlayUnavailable",
-                    failure.message ?: "Open Java documents do not form a valid immutable editor overlay",
-                )
+        val preview = try {
+            javaMemberPreview.preview(request, scan) {
+                versionedMemberPreviewDocuments() == documents && snapshot?.hash == sessionSnapshot.hash
             }
-        }
-        val selectionResult = javaEditorOverlaySession.query(
-            JavaProjectContextRequest(savedSnapshot.hash, sdkHome),
-            JavaEditorQueryRequest(JavaEditorQueryKind.MUTATION_SELECTION, path, SourcePosition(line, character), 1),
-            scan,
-            overlayFactory,
-        )
-        if (selectionResult is JavaEditorQueryResult.Refused) {
-            throw typeRepairRefusal(selectionResult.code, selectionResult.message)
-        }
-        val available = selectionResult as JavaEditorQueryResult.Available
-        val selected = available.payload as? JavaEditorQueryPayload.MutationSelection
-            ?: throw typeRepairRefusal("java.extractSuperclass.selectionUnavailable", "JDT did not return an exact Java type selection")
-        val selection = try {
-            JavaMutationSelectionService.validate(
-                selected.boundContext,
-                selected.value.selection,
-                "extractSuperclass",
-                selected.value.selection.symbolId,
-                mapOf("file" to path.toString()),
-            )
-        } catch (failure: org.refactorkit.java.JavaContextAuthorityException) {
+        } catch (failure: JavaContextAuthorityException) {
             throw typeRepairRefusal(failure.code, failure.message.orEmpty())
         }
-        val overlaySnapshot = selected.boundContext.snapshot
-        val plan = JavaExtractSuperclassPlanner(adapter).preview(
-            overlaySnapshot,
-            JavaExtractSuperclassRequest(path, selection.symbolId, superclassName, methodName),
-        )
-        if (plan.status == PatchStatus.REFUSED) {
-            throw typeRepairRefusal(plan.refusalCode ?: "java.extractSuperclass.previewRefused", plan.summary)
-        }
-        if (plan.snapshotHash != overlaySnapshot.hash) {
-            throw typeRepairRefusal("java.extractSuperclass.snapshotMismatch", "The superclass proposal is not bound to the current editor overlay")
-        }
-        available.context.verifyAfterQuery(scan)?.let { throw typeRepairRefusal(it.code, it.message) }
-        val currentJavaDocuments = openDocuments.values
-            .filter { it.path.fileName.toString().endsWith(".java", ignoreCase = true) }
-            .map { ImmutableEditorOverlayDocument(it.path.normalize(), it.version.toLong(), it.content) }
-            .sortedBy { ProtocolPath.serialize(it.path) }
-        if (currentJavaDocuments != editorDocuments || snapshot?.hash != sessionSnapshot.hash) {
-            throw typeRepairRefusal("java.overlay.versionStale", "An editor document changed while the extractSuperclass proposal was being planned")
-        }
-        val proposal = planToLspWorkspaceEdit(plan, overlaySnapshot, retainPlan = false)
+        val projectionSnapshot = if (createdType != null || operation == JavaEditorMemberOperation.CHANGE_VISIBILITY)
+            preview.snapshot else savedSnapshot
+        val proposal = planToLspWorkspaceEdit(preview.plan, projectionSnapshot, retainPlan = false)
         return JsonObject(proposal - "refactorkitPlanId" + ("refactorkitManagedApplyAvailable" to JsonPrimitive(false)))
     }
 
-    private fun executeExtractInterface(args: JsonObject?, sessionSnapshot: ProjectSnapshot): JsonObject {
-        val commandArgs = args ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "extractInterface arguments are required")
-        if (!supportsDocumentChanges || !supportsCreateFile) throw JsonRpcException(
-            JsonRpcErrorCodes.DOCUMENT_VERSION_MISMATCH,
-            "Java extractInterface requires versioned documentChanges and CreateFile resource-operation support",
-        )
-        val root = sessionSnapshot.workspace.root.toAbsolutePath().normalize()
-        val rawPath = commandArgs.string("file") ?: missing("file")
-        val requestedPath = try { Paths.get(rawPath) } catch (_: Exception) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "extractInterface file must be a workspace-relative Java path")
-        }
-        val path = requestedPath.normalize()
-        if (requestedPath.isAbsolute || path.toString().isBlank() || path.startsWith(Paths.get(".."))) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "extractInterface file must stay inside the workspace")
-        }
-        val target = root.resolve(path).normalize()
-        if (!target.startsWith(root) || !Files.isRegularFile(target) || !target.toRealPath().startsWith(root.toRealPath())) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "extractInterface source is not a saved workspace file")
-        }
-        openDocuments.values.singleOrNull { it.path.normalize() == path }
-            ?: throw typeRepairRefusal("java.extractInterface.documentNotOpen", "extractInterface requires one open, versioned Java declaration document")
-        val savedSnapshot = scanner.scan(root)
-        if (overlayOpenDocuments(savedSnapshot).hash != sessionSnapshot.hash) {
-            throw typeRepairRefusal("java.extractInterface.snapshotStale", "Workspace inputs changed; refresh the Java project before requesting interface extraction")
-        }
-        savedSnapshot.files.singleOrNull { it.path.normalize() == path && it.languageId == "java" }
-            ?: throw typeRepairRefusal("java.extractInterface.selectionUnavailable", "The selected source is not a saved Java file")
-        val sdkHome = try { Paths.get(commandArgs.string("sdkHome") ?: missing("sdkHome")) } catch (_: Exception) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "sdkHome must be an absolute configured JDK path")
-        }
-        if (!sdkHome.isAbsolute) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "sdkHome must be an absolute configured JDK path")
-        val line = commandArgs.obj("position")?.int("line") ?: missing("position.line")
-        val character = commandArgs.obj("position")?.int("character") ?: missing("position.character")
-        if (line < 0 || character < 0) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Selection position must be non-negative")
-        val interfaceName = commandArgs.string("interfaceName") ?: missing("interfaceName")
-        val methodName = commandArgs.string("methodName") ?: missing("methodName")
-
-        val editorDocuments = openDocuments.values
-            .filter { it.path.fileName.toString().endsWith(".java", ignoreCase = true) }
+    private fun versionedMemberPreviewDocuments(): List<ImmutableEditorOverlayDocument> =
+        openDocuments.values.filter { it.path.fileName.toString().endsWith(".java", ignoreCase = true) }
             .map { ImmutableEditorOverlayDocument(it.path.normalize(), it.version.toLong(), it.content) }
             .sortedBy { ProtocolPath.serialize(it.path) }
-        val scan = { scanner.scan(root) }
-        val overlayFactory: (ProjectSnapshot) -> ImmutableEditorOverlay = { base ->
-            try {
-                ImmutableEditorOverlay.create(base, editorDocuments, expectedLanguageId = "java")
-            } catch (failure: Exception) {
-                throw org.refactorkit.java.JavaContextAuthorityException(
-                    "java.extractInterface.overlayUnavailable",
-                    failure.message ?: "Open Java documents do not form a valid immutable editor overlay",
-                )
-            }
-        }
-        val selectionResult = javaEditorOverlaySession.query(
-            JavaProjectContextRequest(savedSnapshot.hash, sdkHome),
-            JavaEditorQueryRequest(JavaEditorQueryKind.MUTATION_SELECTION, path, SourcePosition(line, character), 1),
-            scan,
-            overlayFactory,
-        )
-        if (selectionResult is JavaEditorQueryResult.Refused) {
-            throw typeRepairRefusal(selectionResult.code, selectionResult.message)
-        }
-        val available = selectionResult as JavaEditorQueryResult.Available
-        val selected = available.payload as? JavaEditorQueryPayload.MutationSelection
-            ?: throw typeRepairRefusal("java.extractInterface.selectionUnavailable", "JDT did not return an exact Java type selection")
-        val selection = try {
-            JavaMutationSelectionService.validate(
-                selected.boundContext,
-                selected.value.selection,
-                "extractInterface",
-                selected.value.selection.symbolId,
-                mapOf("file" to path.toString()),
-            )
-        } catch (failure: org.refactorkit.java.JavaContextAuthorityException) {
-            throw typeRepairRefusal(failure.code, failure.message.orEmpty())
-        }
-        val overlaySnapshot = selected.boundContext.snapshot
-        val plan = JavaExtractInterfacePlanner(adapter).preview(
-            overlaySnapshot,
-            JavaExtractInterfaceRequest(path, selection.symbolId, interfaceName, methodName),
-        )
-        if (plan.status == PatchStatus.REFUSED) {
-            throw typeRepairRefusal(plan.refusalCode ?: "java.extractInterface.previewRefused", plan.summary)
-        }
-        if (plan.snapshotHash != overlaySnapshot.hash) {
-            throw typeRepairRefusal("java.extractInterface.snapshotMismatch", "The interface proposal is not bound to the current editor overlay")
-        }
-        available.context.verifyAfterQuery(scan)?.let { throw typeRepairRefusal(it.code, it.message) }
-        val currentJavaDocuments = openDocuments.values
-            .filter { it.path.fileName.toString().endsWith(".java", ignoreCase = true) }
-            .map { ImmutableEditorOverlayDocument(it.path.normalize(), it.version.toLong(), it.content) }
-            .sortedBy { ProtocolPath.serialize(it.path) }
-        if (currentJavaDocuments != editorDocuments || snapshot?.hash != sessionSnapshot.hash) {
-            throw typeRepairRefusal("java.overlay.versionStale", "An editor document changed while the extractInterface proposal was being planned")
-        }
-        val proposal = planToLspWorkspaceEdit(plan, overlaySnapshot, retainPlan = false)
-        return JsonObject(proposal - "refactorkitPlanId" + ("refactorkitManagedApplyAvailable" to JsonPrimitive(false)))
-    }
-
-    private fun executeEncapsulateField(args: JsonObject?, sessionSnapshot: ProjectSnapshot): JsonObject {
-        val commandArgs = args ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "encapsulateField arguments are required")
-        if (!supportsDocumentChanges) throw JsonRpcException(
-            JsonRpcErrorCodes.DOCUMENT_VERSION_MISMATCH,
-            "Java encapsulateField requires versioned documentChanges support",
-        )
-        val root = sessionSnapshot.workspace.root.toAbsolutePath().normalize()
-        val rawPath = commandArgs.string("file") ?: missing("file")
-        val requestedPath = try { Paths.get(rawPath) } catch (_: Exception) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "encapsulateField file must be a workspace-relative Java path")
-        }
-        val path = requestedPath.normalize()
-        if (requestedPath.isAbsolute || path.toString().isBlank() || path.startsWith(Paths.get(".."))) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "encapsulateField file must stay inside the workspace")
-        }
-        val target = root.resolve(path).normalize()
-        if (!target.startsWith(root) || !Files.isRegularFile(target) || !target.toRealPath().startsWith(root.toRealPath())) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "encapsulateField source is not a saved workspace file")
-        }
-        openDocuments.values.singleOrNull { it.path.normalize() == path }
-            ?: throw typeRepairRefusal("java.encapsulateField.documentNotOpen", "encapsulateField requires an open, versioned Java declaration document")
-        val savedSnapshot = scanner.scan(root)
-        if (overlayOpenDocuments(savedSnapshot).hash != sessionSnapshot.hash) {
-            throw typeRepairRefusal("java.encapsulateField.snapshotStale", "Workspace inputs changed; refresh the Java project before requesting field encapsulation")
-        }
-        savedSnapshot.files.singleOrNull { it.path.normalize() == path && it.languageId == "java" }
-            ?: throw typeRepairRefusal("java.encapsulateField.selectionUnavailable", "The selected source is not a saved Java file")
-        val sdkHome = try { Paths.get(commandArgs.string("sdkHome") ?: missing("sdkHome")) } catch (_: Exception) {
-            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "sdkHome must be an absolute configured JDK path")
-        }
-        if (!sdkHome.isAbsolute) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "sdkHome must be an absolute configured JDK path")
-        val line = commandArgs.obj("position")?.int("line") ?: missing("position.line")
-        val character = commandArgs.obj("position")?.int("character") ?: missing("position.character")
-        if (line < 0 || character < 0) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Selection position must be non-negative")
-
-        val editorDocuments = openDocuments.values
-            .filter { it.path.fileName.toString().endsWith(".java", ignoreCase = true) }
-            .map { ImmutableEditorOverlayDocument(it.path.normalize(), it.version.toLong(), it.content) }
-            .sortedBy { ProtocolPath.serialize(it.path) }
-        val scan = { scanner.scan(root) }
-        val overlayFactory: (ProjectSnapshot) -> ImmutableEditorOverlay = { base ->
-            try {
-                ImmutableEditorOverlay.create(base, editorDocuments, expectedLanguageId = "java")
-            } catch (failure: Exception) {
-                throw org.refactorkit.java.JavaContextAuthorityException(
-                    "java.encapsulateField.overlayUnavailable",
-                    failure.message ?: "Open Java documents do not form a valid immutable editor overlay",
-                )
-            }
-        }
-        val contextRequest = JavaProjectContextRequest(savedSnapshot.hash, sdkHome)
-        val selectionResult = javaEditorOverlaySession.query(
-            contextRequest,
-            JavaEditorQueryRequest(JavaEditorQueryKind.MUTATION_SELECTION, path, SourcePosition(line, character), 1),
-            scan,
-            overlayFactory,
-        )
-        if (selectionResult is JavaEditorQueryResult.Refused) {
-            throw typeRepairRefusal(selectionResult.code, selectionResult.message)
-        }
-        val available = selectionResult as JavaEditorQueryResult.Available
-        val selected = available.payload as? JavaEditorQueryPayload.MutationSelection
-            ?: throw typeRepairRefusal("java.encapsulateField.selectionUnavailable", "JDT did not return an exact Java field selection")
-        val selection = try {
-            JavaMutationSelectionService.validate(
-                selected.boundContext,
-                selected.value.selection,
-                "encapsulateField",
-                selected.value.selection.symbolId,
-                mapOf("file" to path.toString()),
-            )
-        } catch (failure: org.refactorkit.java.JavaContextAuthorityException) {
-            throw typeRepairRefusal(failure.code, failure.message.orEmpty())
-        }
-        val overlaySnapshot = selected.boundContext.snapshot
-        val plan = JavaEncapsulateFieldPlanner(adapter).preview(overlaySnapshot, SymbolId(selection.symbolId))
-        if (plan.status == PatchStatus.REFUSED) {
-            throw typeRepairRefusal(plan.refusalCode ?: "java.encapsulateField.previewRefused", plan.summary)
-        }
-        if (plan.snapshotHash != overlaySnapshot.hash) {
-            throw typeRepairRefusal("java.encapsulateField.snapshotMismatch", "The encapsulation proposal is not bound to the current editor overlay")
-        }
-        available.context.verifyAfterQuery(scan)?.let { throw typeRepairRefusal(it.code, it.message) }
-        val currentJavaDocuments = openDocuments.values
-            .filter { it.path.fileName.toString().endsWith(".java", ignoreCase = true) }
-            .map { ImmutableEditorOverlayDocument(it.path.normalize(), it.version.toLong(), it.content) }
-            .sortedBy { ProtocolPath.serialize(it.path) }
-        if (currentJavaDocuments != editorDocuments || snapshot?.hash != sessionSnapshot.hash) {
-            throw typeRepairRefusal("java.overlay.versionStale", "An editor document changed while the encapsulateField proposal was being planned")
-        }
-        val proposal = planToLspWorkspaceEdit(plan, savedSnapshot, retainPlan = false)
-        return JsonObject(proposal - "refactorkitPlanId" + ("refactorkitManagedApplyAvailable" to JsonPrimitive(false)))
-    }
 
     private fun executeExtractVariable(args: JsonObject?, sessionSnapshot: ProjectSnapshot): JsonObject =
         executeJavaExpressionExtraction(args, sessionSnapshot, "extractVariable") { staged, path, selection, name ->
-            JavaExtractVariablePlanner(adapter).preview(staged, JavaExtractVariableRequest(path, selection, name))
+            JvmLanguageAdapters.applyJavaRefactoring(
+                languageAdapters,
+                RefactoringRequest(
+                    operation = "extractVariable",
+                    arguments = mapOf(
+                        "file" to path.toString(),
+                        "startLine" to selection.start.line.toString(),
+                        "startCharacter" to selection.start.character.toString(),
+                        "endLine" to selection.end.line.toString(),
+                        "endCharacter" to selection.end.character.toString(),
+                        "name" to name,
+                    ),
+                    snapshot = staged,
+                ),
+            )
         }
 
     private fun executeExtractField(args: JsonObject?, sessionSnapshot: ProjectSnapshot): JsonObject =
         executeJavaExpressionExtraction(args, sessionSnapshot, "extractField") { staged, path, selection, name ->
-            org.refactorkit.java.JavaExtractConstantPlanner(adapter).previewInstanceField(
-                staged,
-                org.refactorkit.java.JavaExtractConstantRequest(path, selection, name),
+            JvmLanguageAdapters.applyJavaRefactoring(
+                languageAdapters,
+                RefactoringRequest(
+                    operation = "extractField",
+                    arguments = mapOf(
+                        "file" to path.toString(),
+                        "startLine" to selection.start.line.toString(),
+                        "startCharacter" to selection.start.character.toString(),
+                        "endLine" to selection.end.line.toString(),
+                        "endCharacter" to selection.end.character.toString(),
+                        "name" to name,
+                    ),
+                    snapshot = staged,
+                ),
             )
         }
 
     private fun executeExtractConstant(args: JsonObject?, sessionSnapshot: ProjectSnapshot): JsonObject =
         executeJavaExpressionExtraction(args, sessionSnapshot, "extractConstant") { staged, path, selection, name ->
-            org.refactorkit.java.JavaExtractConstantPlanner(adapter).preview(
-                staged,
-                org.refactorkit.java.JavaExtractConstantRequest(path, selection, name),
+            JvmLanguageAdapters.applyJavaRefactoring(
+                languageAdapters,
+                RefactoringRequest(
+                    operation = "extractConstant",
+                    arguments = mapOf(
+                        "file" to path.toString(),
+                        "startLine" to selection.start.line.toString(),
+                        "startCharacter" to selection.start.character.toString(),
+                        "endLine" to selection.end.line.toString(),
+                        "endCharacter" to selection.end.character.toString(),
+                        "name" to name,
+                    ),
+                    snapshot = staged,
+                ),
             )
         }
 
@@ -1559,9 +1280,20 @@ class LspSession {
             "extractParameter",
             expectedTextEditCount = 3,
         ) { staged, path, selection, name ->
-            JavaExtractParameterPlanner(adapter).preview(
-                staged,
-                JavaExtractParameterRequest(path, selection, name),
+            JvmLanguageAdapters.applyJavaRefactoring(
+                languageAdapters,
+                RefactoringRequest(
+                    operation = "extractParameter",
+                    arguments = mapOf(
+                        "file" to path.toString(),
+                        "startLine" to selection.start.line.toString(),
+                        "startCharacter" to selection.start.character.toString(),
+                        "endLine" to selection.end.line.toString(),
+                        "endCharacter" to selection.end.character.toString(),
+                        "name" to name,
+                    ),
+                    snapshot = staged,
+                ),
             )
         }
 
@@ -1673,6 +1405,46 @@ class LspSession {
         return JsonObject(proposal - "refactorkitPlanId" + ("refactorkitManagedApplyAvailable" to JsonPrimitive(false)))
     }
 
+    private fun orderedCleanup(arguments: JsonElement?, sessionSnapshot: ProjectSnapshot): JsonObject {
+        if (!supportsDocumentChanges) throw JsonRpcException(
+            JsonRpcErrorCodes.DOCUMENT_VERSION_MISMATCH,
+            "cleanupFile requires a client supporting versioned documentChanges",
+        )
+        val request = LspJavaOrderedCleanupRequest.decode(arguments)
+        val (uri, document) = openDocuments.entries.singleOrNull { it.value.path == request.path }
+            ?: throw JsonRpcException(
+                JsonRpcErrorCodes.PLAN_REFUSED, "cleanupFile requires one open, versioned Java document",
+                buildJsonObject { put("refusalCode", "java.cleanupFile.documentNotOpen") },
+            )
+        fun staleVersion(): Nothing = throw JsonRpcException(
+            JsonRpcErrorCodes.DOCUMENT_VERSION_MISMATCH, "The open document version changed before cleanup review",
+            buildJsonObject { put("refusalCode", "java.cleanupFile.documentVersionStale") },
+        )
+        if (document.version != request.documentVersion) staleVersion()
+
+        val preview = try {
+            savedCleanup.preview(JavaSavedCleanupPreview.Request(
+                request.path, document.content, request.snapshotHash, request.sdkHome, request.formatterProfile,
+            )) { scanner.scan(sessionSnapshot.workspace.root) }
+        } catch (failure: JavaContextAuthorityException) {
+            throw JsonRpcException(
+                JsonRpcErrorCodes.PLAN_REFUSED, failure.message.orEmpty(),
+                buildJsonObject { put("refusalCode", failure.code) },
+            )
+        }
+        if (snapshot !== sessionSnapshot || openDocuments[uri] !== document) staleVersion()
+        val review = JavaOrderedCleanupProtocol.review(preview.plan, preview.snapshot, request.formatterProfile)
+        val edit = planToLspWorkspaceEdit(
+            preview.plan, preview.snapshot, retainPlan = false, documentUris = mapOf(request.path to uri),
+        )
+        return buildJsonObject {
+            (review - "planId").forEach { (key, value) -> put(key, value) }
+            (edit - "refactorkitPlanId").forEach { (key, value) -> put(key, value) }
+            put("refactorkitManagedApplyAvailable", false)
+            preview.contextHash?.let { put("contextHash", it) }
+        }
+    }
+
     private fun typeRepairRefusal(code: String, message: String) = JsonRpcException(
         JsonRpcErrorCodes.PLAN_REFUSED,
         message,
@@ -1691,7 +1463,7 @@ class LspSession {
         }
         val baseSnapshot = snapshot ?: scanner.scan(root)
         val cSnapshot = cProjectSnapshot(baseSnapshot, root)
-        val toolchain = discoverCToolchain(root, values)
+        val toolchain = CToolchainRequestJson.discover(root, values)
         val facade = CRefactoringFacade(toolchain)
         try {
             val plan = facade.previewForManagedApply(cSnapshot, operation, operationArguments)
@@ -1739,23 +1511,6 @@ class LspSession {
             sourceExtensions = ProjectSnapshot.inferSourceExtensions(sources),
             auxiliaryFiles = auxiliary,
         )
-    }
-
-    private fun discoverCToolchain(root: Path, args: JsonObject): ClangSemanticToolchain {
-        val request = ClangToolchainRequest(
-            workspaceRoot = root,
-            clangExecutable = args.string("clang")?.let(Paths::get),
-            clangdExecutable = args.string("clangd")?.let(Paths::get),
-            clangFormatExecutable = args.string("clangFormat")?.let(Paths::get),
-            readOnlySdks = CReadOnlySdkRequestJson.decode(args["readOnlySdks"]),
-        )
-        return when (val discovery = ClangToolchainDiscoverer().discover(request)) {
-            is ClangToolchainDiscovery.Available -> discovery.toolchain
-            is ClangToolchainDiscovery.Refused -> throw JsonRpcException(
-                JsonRpcErrorCodes.INVALID_PARAMS,
-                discovery.diagnostics.joinToString("; ") { it.message },
-            )
-        }
     }
 
     private fun cPlanPreviewJson(plan: PatchPlan, snap: ProjectSnapshot): JsonObject {
@@ -1808,7 +1563,38 @@ class LspSession {
         rootUri?.let { refreshSnapshotFromUri(it) }
     }
 
-    private fun refreshSnapshotFromUri(uri: String) {
+    private fun registeredJavaRename(
+        snapshot: ProjectSnapshot,
+        operation: String,
+        symbol: String,
+        newName: String,
+    ): PatchPlan = JvmLanguageAdapters.applyJavaRenamePreservingLexicalFallback(
+        languageAdapters,
+        adapter,
+        RefactoringRequest(
+            operation = operation,
+            symbolId = SymbolId(symbol),
+            arguments = mapOf("newName" to newName),
+            snapshot = snapshot,
+        ),
+    )
+
+    private fun registeredJavaChangeSignature(
+        snapshot: ProjectSnapshot,
+        operation: String,
+        symbol: String,
+        arguments: Map<String, String>,
+    ): PatchPlan = JvmLanguageAdapters.applyJavaRefactoring(
+        languageAdapters,
+        RefactoringRequest(
+            operation = operation,
+            symbolId = SymbolId(symbol),
+            arguments = arguments,
+            snapshot = snapshot,
+        ),
+    )
+
+    private fun refreshSnapshotFromUri(uri: String, publishDiagnosticsOnRefresh: Boolean = true) {
         try {
             val path = Paths.get(URI(uri))
             val current = snapshot
@@ -1823,7 +1609,7 @@ class LspSession {
                     snapshot = refresh.snapshot
                 }
             }
-            publishDiagnostics()
+            if (publishDiagnosticsOnRefresh) publishDiagnostics()
         } catch (e: Exception) {
             System.err.println("RefactorKit LSP: failed to scan workspace: ${e.message}")
         }
@@ -1872,6 +1658,7 @@ class LspSession {
         plan: PatchPlan,
         snap: ProjectSnapshot,
         retainPlan: Boolean = true,
+        documentUris: Map<Path, String> = emptyMap(),
     ): JsonObject {
         if (plan.status == PatchStatus.REFUSED) {
             throw JsonRpcException(JsonRpcErrorCodes.PLAN_REFUSED, plan.summary)
@@ -1899,7 +1686,7 @@ class LspSession {
         for (edit in normalizedEdit.edits) {
             when (edit) {
                 is FileEdit.Modify -> {
-                    val uri = uriForPath(snap, edit.path)
+                    val uri = documentUris[edit.path] ?: uriForPath(snap, edit.path)
                     val edits = edit.textEdits.map { te ->
                         buildJsonObject {
                             put("range", rangeJson(te.range.start.line, te.range.start.character,

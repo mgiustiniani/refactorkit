@@ -114,10 +114,7 @@ class JavaCliCommandCatalogSteps {
         assertEquals(21, Runtime.version().feature())
         assertTrue(System.getProperty("os.arch").isNotBlank())
         assertTrue(sourceBuiltCodeLocation.startsWith(repositoryRoot), sourceBuiltCodeLocation.toString())
-        assertTrue(
-            sourceBuiltCodeLocation.toString().replace('\\', '/').contains("/modules/refactorkit-cli/build/"),
-            sourceBuiltCodeLocation.toString(),
-        )
+        GuardedChildJvm.assertSourceBuiltCliClassDirectory(sourceBuiltCodeLocation)
         assertFalse(sourceBuiltCodeLocation.startsWith(installedRoot), sourceBuiltCodeLocation.toString())
 
         pinnedCapabilities = resourceBytes(CAPABILITIES_FIXTURE)
@@ -229,10 +226,8 @@ class JavaCliCommandCatalogSteps {
             expectedPositionals = emptyList(),
         )
 
-        missingParserProbeRoot = Path.of(
-            System.getProperty("java.io.tmpdir"),
-            "refactorkit-command-catalog-parser-probe-${UUID.randomUUID()}",
-        ).toAbsolutePath().normalize()
+        missingParserProbeRoot = Path.of("/tmp").toRealPath()
+            .resolve("refactorkit-command-catalog-parser-probe-${UUID.randomUUID()}")
         assertFalse(missingParserProbeRoot.exists())
 
         routeProbes["java create-module"] = guardedInvoke(listOf("java", "create-module"))
@@ -418,6 +413,7 @@ class JavaCliCommandCatalogSteps {
             when (line) {
                 LEGACY_GOLDEN_USAGE -> listOf(line, C_GOLDEN_SELECTOR_NOTE)
                 LEGACY_TYPESCRIPT_USAGE -> listOf(TYPESCRIPT_CATALOGUE_USAGE, TYPESCRIPT_REFACTOR_USAGE)
+                LEGACY_RECIPE_USAGE, LEGACY_ROLLBACK_USAGE -> listOf("$line [--jdk-home <path>]")
                 "RefactorKit 0.7.0-SNAPSHOT  deterministic refactoring engine" ->
                     listOf("RefactorKit 0.8.0  deterministic refactoring engine")
                 else -> listOf(line)
@@ -743,10 +739,10 @@ class JavaCliCommandCatalogSteps {
     private companion object {
         const val CATALOGUE_SCHEMA = "refactorkit.cli-command-catalog/v1"
         const val CAPABILITIES_FIXTURE =
-            "org/refactorkit/cli/reqjavaclicatalog001/capabilities-v080-candidate-865da6c69947.json"
+            "org/refactorkit/cli/testharness/capabilities-v080-candidate-61c8fba5ae0b.json"
         const val HELP_FIXTURE =
             "org/refactorkit/cli/reqjavaclicatalog001/help-k5-candidate-56d503763b94.txt"
-        const val PINNED_CAPABILITIES_SHA256 = "865da6c699474761c4d2e637ba44597cbdc41a58058e6f6ebde38564245c2c07"
+        const val PINNED_CAPABILITIES_SHA256 = "61c8fba5ae0b7a2acd4775f8fc92ebc168c0a9cad0e938326813bb4ec450b0c7"
         const val PINNED_HELP_SHA256 = "56d503763b94b513cdfe370a117a48786a7b669312bb30f911e3308591fe5a54"
         const val HARNESS_PROTOCOL = "refactorkit.test.catalog-v1-guard/v1"
         const val PROBE_MODE = "probe"
@@ -754,6 +750,10 @@ class JavaCliCommandCatalogSteps {
         const val PROCESS_TIMEOUT_SECONDS = 30L
         const val LEGACY_GOLDEN_USAGE =
             "  refactorkit test-golden       [<case-name>]                          [--golden-dir <path>]"
+        const val LEGACY_RECIPE_USAGE =
+            "  refactorkit recipe run        <recipe.yml> [--param.<name> <value>]   [--apply] [--root <path>]"
+        const val LEGACY_ROLLBACK_USAGE =
+            "  refactorkit patch rollback    <transaction-id> [--force]              [--root <path>]"
         const val C_GOLDEN_SELECTOR_NOTE =
             "    C goldens require --clang <exe> --clangd <exe> --clang-format <exe> and an explicit fixture compilation database"
         const val LEGACY_TYPESCRIPT_USAGE =
@@ -803,6 +803,10 @@ class JavaCliCommandCatalogSteps {
             "refactorkit java rename-module --old-module-dir <dir> --new-module-dir <dir> [--new-artifact-id <id>] [--root <path>] [--apply]",
         )
         val CROSS_REQUIREMENT_HELP_LINES = setOf(
+            "refactorkit dependency-cycles [<path>] --provider <id> [--expected-snapshot-hash <hash>]",
+            "refactorkit cleanup-file      <file> [--preview|--apply] [--root <path>] [--expected-snapshot-hash <sha256>]",
+            "[--formatter-profile <relative.xml> --formatter-profile-name <name>]",
+            "[--formatter-profile-sha256 <sha256>]",
             "refactorkit c symbols <root> [--query <text>] [--limit <n>] [--expected-snapshot-hash <sha256>] --clang <exe> --clangd <exe> --clang-format <exe>",
             "refactorkit c definition <root> --symbol <c-decl:id> [--expected-snapshot-hash <sha256>] --clang <exe> --clangd <exe> --clang-format <exe>",
             "refactorkit c references <root> --symbol <c-decl:id> [--include-declaration] [--limit <n>] [--expected-snapshot-hash <sha256>] --clang <exe> --clangd <exe> --clang-format <exe>",

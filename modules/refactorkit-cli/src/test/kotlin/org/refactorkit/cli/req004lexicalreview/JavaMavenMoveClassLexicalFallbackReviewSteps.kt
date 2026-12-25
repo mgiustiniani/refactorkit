@@ -260,10 +260,7 @@ class JavaMavenMoveClassLexicalFallbackReviewSteps {
             daemonSession!!.dispatch("refactor.preview", daemonPreviewParams()).jsonObject
         }
 
-        lspSession = LspSession().also { session ->
-            session.onNotification = { _, _ -> }
-            session.dispatch("initialize", lspInitializeParams())
-        }
+        lspSession = openLspSession()
         previewProjections["managed LSP"] = List(2) {
             lspSession!!.dispatch("workspace/executeCommand", lspMoveClassParams()).jsonObject
         }
@@ -1060,9 +1057,9 @@ class JavaMavenMoveClassLexicalFallbackReviewSteps {
         assertEquals(JsonRpcErrorCodes.INVALID_PARAMS, assertFailsWith<JsonRpcException> {
             daemonSession!!.dispatch("refactor.apply", buildJsonObject { put("operationId", operationId) })
         }.code)
-        lspSession!!.dispatch("initialize", lspInitializeParams())
+        val freshLspSession = openLspSession()
         assertEquals(JsonRpcErrorCodes.INVALID_PARAMS, assertFailsWith<JsonRpcException> {
-            lspSession!!.dispatch("workspace/executeCommand", lspApplyParams("operationId" to operationId))
+            freshLspSession.dispatch("workspace/executeCommand", lspApplyParams("operationId" to operationId))
         }.code)
         mcpToolCall(mcpSession!!, "project_scan", buildJsonObject { put("root", workspaceRoot.toString()) })
         assertEquals(JsonRpcErrorCodes.INVALID_PARAMS, assertFailsWith<JsonRpcException> {
@@ -1160,6 +1157,11 @@ class JavaMavenMoveClassLexicalFallbackReviewSteps {
                 put("force", true)
             }
         })
+    }
+
+    private fun openLspSession(): LspSession = LspSession().apply {
+        onNotification = { _, _ -> }
+        dispatch("initialize", lspInitializeParams())
     }
 
     private fun lspInitializeParams(): JsonObject = buildJsonObject {

@@ -65,7 +65,8 @@ class CCompilerExitConsistencySteps {
     @Given("an isolated CMake compiler exit fixture in state {string}")
     fun project(state: String) {
         require(state in setOf("successful-warnings", "baseline-warning-exit", "staged-warning-exit",
-            "late-warning-exit", "unpaired-error-summary", "genuine-compiler-error"))
+            "late-warning-exit", "unpaired-error-summary", "genuine-compiler-error",
+            "baseline-warning-count", "staged-warning-count", "late-warning-count"))
         this.state = state
         val dir = Files.createTempDirectory("refactorkit-compiler-exit-")
         fixture = dir
@@ -109,7 +110,7 @@ int helper(void) { return 1; }
         val retainedRuntime = assertIs<ClangToolchainRuntimeCaptureResult.Captured>(real.runtime)
         val wrapper = dir.resolve("clang-exit-fixture")
         Files.writeString(wrapper, """#!/bin/sh
-# Test-only: run the real configured compiler, then inject a process-exit fault.
+# Test-only: run the real configured compiler, then inject an exit or report fault.
 if [ "${'$'}{1:-}" != '-fsyntax-only' ]; then exec ${quote(real.clangExecutable)} "${'$'}@"; fi
 source=''
 for arg in "${'$'}@"; do
@@ -118,8 +119,31 @@ for arg in "${'$'}@"; do
 done
 phase='baseline'
 [ -f src/app/moved/main.c ] && phase='staged'
-${quote(real.clangExecutable)} "${'$'}@"
-reference=${'$'}?
+summary='original'
+if [ "${'$'}{source##*/}" = 'helper.c' ]; then
+  case '$state' in
+    baseline-warning-count) summary='wrong-count' ;;
+    staged-warning-count) [ "${'$'}phase" = 'staged' ] && summary='wrong-count' ;;
+    late-warning-count) [ -f ${quote(trigger)} ] && summary='wrong-count' ;;
+  esac
+fi
+if [ "${'$'}summary" = 'wrong-count' ]; then
+  ${quote(real.clangExecutable)} "${'$'}@" 2>${quote(dir.resolve("control/actual-stderr"))}
+  reference=${'$'}?
+  replaced='no'
+  while IFS= read -r line; do
+    if [ "${'$'}line" = '1 warning generated.' ]; then
+      printf '2 warnings generated.\n' >&2
+      replaced='yes'
+    else
+      printf '%s\n' "${'$'}line" >&2
+    fi
+  done <${quote(dir.resolve("control/actual-stderr"))}
+  [ "${'$'}replaced" = 'yes' ] || exit 92
+else
+  ${quote(real.clangExecutable)} "${'$'}@"
+  reference=${'$'}?
+fi
 code="${'$'}reference"
 if [ "${'$'}reference" = 0 ] && [ "${'$'}{source##*/}" = 'helper.c' ]; then
   case '$state' in
@@ -129,7 +153,7 @@ if [ "${'$'}reference" = 0 ] && [ "${'$'}{source##*/}" = 'helper.c' ]; then
     unpaired-error-summary) printf '1 error generated.\n' >&2; code=89 ;;
   esac
 fi
-printf '%s|%s|reference=%s|exit=%s\n' "${'$'}{source##*/}" "${'$'}phase" "${'$'}reference" "${'$'}code" >> ${quote(trace)}
+printf '%s|%s|reference=%s|exit=%s|summary=%s\n' "${'$'}{source##*/}" "${'$'}phase" "${'$'}reference" "${'$'}code" "${'$'}summary" >> ${quote(trace)}
 exit "${'$'}code"
 """)
         Files.setPosixFilePermissions(wrapper, PosixFilePermissions.fromString("rwx------"))
@@ -283,6 +307,12 @@ exit "${'$'}code"
     }
 
     private fun assertUnavailableMessage(message: String) {
+        if (state.endsWith("-warning-count")) {
+            assertTrue(message.contains("Compiler diagnostic totals do not match the Clang summary"), message)
+            assertTrue(Files.readString(trace).contains("reference=0|exit=0|summary=wrong-count"),
+                "must preserve the real compiler exit and observe the altered summary")
+            return
+        }
         val code = when (state) {
             "baseline-warning-exit" -> 86
             "staged-warning-exit" -> 87

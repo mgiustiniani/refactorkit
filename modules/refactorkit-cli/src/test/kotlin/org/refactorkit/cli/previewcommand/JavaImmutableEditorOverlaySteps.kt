@@ -3,6 +3,7 @@ package org.refactorkit.cli.previewcommand
 import io.cucumber.java.After
 import io.cucumber.java.en.*
 import kotlinx.serialization.json.*
+import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.daemon.DaemonSession
 import java.nio.file.Files
 import java.nio.file.Path
@@ -38,6 +39,10 @@ class JavaImmutableEditorOverlaySteps {
         }
     """.trimIndent() + "\n"
     private lateinit var navigationFixtures: Map<String, Pair<JsonObject, JsonObject>>
+    private lateinit var firstDefinition: JsonObject
+    private val definitionCompilerInputs = mutableSetOf<String>()
+    private lateinit var cancelledDefinitionRequest: JsonObject
+    private lateinit var expectedCancellationCode: String
     private data class GuardObservation(
         val kind: String, val legacy: JsonObject, val matching: JsonObject, val documentOnly: JsonObject, val overlayOnly: JsonObject,
         val staleVersion: JsonObject, val staleDigest: JsonObject, val staleOverlay: JsonObject,
@@ -513,6 +518,256 @@ class JavaImmutableEditorOverlaySteps {
             }) }
         }.toString())
     }
+    @When("Java overlay {string} repeats after a saved source changes during navigation")
+    fun repeatNavigationWithSavedDrift(kind: String) {
+        val token = when (kind) {
+            "typeDefinition" -> "Runner"
+            "callHierarchy" -> "use"
+            else -> "Runner"
+        }
+        val onConsumer = kind == "typeDefinition" || kind == "callHierarchy"
+        val path = if (onConsumer) consumerPath else runnerPath
+        val draft = if (onConsumer) navigationConsumer else navigationRunner
+        val line = if (onConsumer) 2 else 1
+        val character = draft.lines()[line].indexOf(token) + 1
+        val direction = when (kind) {
+            "typeHierarchy" -> "both"
+            "callHierarchy" -> "outgoing"
+            else -> null
+        }
+        val initial = navigationQuery(kind, path, line, character, direction).second
+        assertEquals("ready", initial.getValue("status").jsonPrimitive.content, initial.toString())
+        assertEquals("java-jdt-bindings-v1", initial.getValue("providerId").jsonPrimitive.content)
+
+        var changed = false
+        val changeDuringNavigation = SemanticCancellationToken {
+            if (!changed && Thread.currentThread().stackTrace.any {
+                    it.className == "org.refactorkit.java.JavaLanguageAdapter" && it.methodName == "semanticNavigation"
+                }) {
+                write(childPath, baseline.getValue(childPath) + "// external change during navigation\n")
+                changed = true
+            }
+            false
+        }
+        response = navigationQuery(kind, path, line, character, direction, changeDuringNavigation).second
+        assertTrue(changed, "The compiler navigation boundary was not reached")
+    }
+
+    @Then("Java overlay navigation refuses the changed capture without publishing results or writing files")
+    fun navigationRefusesSavedDrift() {
+        assertEquals("refused", response.getValue("status").jsonPrimitive.content, response.toString())
+        assertEquals("java.context.snapshotStale", response.getValue("error").jsonObject.getValue("code").jsonPrimitive.content)
+        assertFalse("target" in response || "items" in response || "sourceAuthority" in response)
+        val externalEdit = childPath to (baseline.getValue(childPath) + "// external change during navigation\n")
+        assertEquals(baseline + externalEdit, contents())
+        assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+    }
+
+    @When("I cancel a Java draft definition during SDK evidence reading for {string}")
+    fun cancelDuringSdkEvidence(phase: String) {
+        val overlayAnalysis = when (phase) {
+            "context acquisition" -> false
+            "overlay analysis" -> true
+            else -> error("Unknown SDK evidence phase: $phase")
+        }
+        expectedCancellationCode = if (overlayAnalysis) "intelligence.cancelled" else "java.context.cancelled"
+        var digestChecks = 0
+        val cancellation = SemanticCancellationToken {
+            if (digestChecks >= 8) true else {
+                val stack = Thread.currentThread().stackTrace
+                val readingEvidence = stack.any {
+                    it.className == "org.refactorkit.java.JavaReleasePlatformAuthorityResolver" && it.methodName == "hashFile"
+                }
+                val checkingOverlayAnalysis = stack.any {
+                    it.className == "org.refactorkit.java.JdtJavaAnalysisCache" && it.methodName == "get"
+                }
+                if (readingEvidence && checkingOverlayAnalysis == overlayAnalysis) digestChecks++
+                digestChecks >= 8
+            }
+        }
+        val (request, result) = navigationQuery(
+            "definition", consumerPath, 2, navigationConsumer.lines()[2].indexOf("pending") + 1,
+            cancellation = cancellation,
+        )
+        assertEquals(8, digestChecks, "The request must observe cancellation while reading SDK evidence")
+        cancelledDefinitionRequest = request
+        response = result
+    }
+
+    @When("I cancel a Java draft definition during the compiler SDK check {string}")
+    fun cancelDuringCompilerSdkCheck(phase: String) {
+        val afterAnalysis = when (phase) {
+            "before analysis" -> false
+            "after analysis" -> true
+            else -> error("Unknown compiler SDK check: $phase")
+        }
+        val analyzerClass = "org.refactorkit.java.JdtJavaSemanticAnalyzer"
+        var compilerStarted = false
+        var digestChecks = 0
+        val cancellation = SemanticCancellationToken {
+            if (digestChecks >= 8) true else {
+                val stack = Thread.currentThread().stackTrace
+                val compilerFrames = stack.filter { it.className == analyzerClass }
+                val insideSavedContext = stack.any { it.className == "org.refactorkit.java.JavaEffectiveProjectContextProvider" }
+                if (!insideSavedContext && compilerFrames.any { it.methodName == "analyzeInternal" }) compilerStarted = true
+                val readingSdkEvidence = stack.any {
+                    it.className == "org.refactorkit.java.JavaReleasePlatformAuthorityResolver" && it.methodName == "hashFile"
+                }
+                if (!insideSavedContext && compilerFrames.isNotEmpty() && readingSdkEvidence &&
+                    compilerStarted == afterAnalysis) digestChecks++
+                digestChecks >= 8
+            }
+        }
+        val (request, result) = navigationQuery(
+            "definition", consumerPath, 2, navigationConsumer.lines()[2].indexOf("pending") + 1,
+            cancellation = cancellation,
+        )
+        assertEquals(8, digestChecks, "The compiler must observe cancellation during the SDK check $phase")
+        assertEquals(afterAnalysis, compilerStarted)
+        expectedCancellationCode = "intelligence.cancelled"
+        cancelledDefinitionRequest = request
+        response = result
+    }
+
+    @Then("the definition refuses cancellation without a target and the same overlay can be retried")
+    fun verifyCancelledDefinition() {
+        assertEquals("refused", response.getValue("status").jsonPrimitive.content, response.toString())
+        assertEquals(expectedCancellationCode, response.getValue("error").jsonObject.getValue("code").jsonPrimitive.content)
+        assertFalse("locations" in response || "sourceAuthority" in response)
+        val retry = session!!.dispatch("intelligence.query", cancelledDefinitionRequest).jsonObject
+        assertEquals("ready", retry.getValue("status").jsonPrimitive.content, retry.toString())
+        assertEquals(hash, retry.getValue("snapshotHash").jsonPrimitive.content)
+        assertEquals(authority.getValue("expectedContextHash"), retry.getValue("contextHash"))
+        val location = retry.getValue("locations").jsonArray.single().jsonObject
+        assertEquals(runnerPath, location.getValue("path").jsonPrimitive.content)
+        assertEquals(2, location.getValue("range").jsonObject.getValue("start").jsonObject.getValue("line").jsonPrimitive.int)
+    }
+
+    @When("I repeat an ordinary Java definition after {string}")
+    fun repeatDefinition(change: String) {
+        reopenSavedFixture()
+        val observeCompiler = observeDefinitionCompiler()
+        val (request, first) = navigationQuery(
+            "definition", consumerPath, 2, navigationConsumer.lines()[2].indexOf("pending") + 1,
+            cancellation = observeCompiler,
+        )
+        assertEquals("ready", first.getValue("status").jsonPrimitive.content, first.toString())
+        assertEquals(setOf("saved", "overlay"), definitionCompilerInputs)
+        firstDefinition = first
+        definitionCompilerInputs.clear()
+        fun repeat(input: JsonObject) = session!!.dispatch("intelligence.query", input, observeCompiler).jsonObject
+        response = when (change) {
+            "the same closed overlay" -> repeat(request)
+            "a newer draft" -> {
+                val captured = request.getValue("sourceAuthority").jsonObject
+                val documents = captured.getValue("documents").jsonArray.map { value ->
+                    val document = value.jsonObject
+                    val content = document.getValue("content").jsonPrimitive.content
+                    JsonObject(document + mapOf(
+                        "version" to JsonPrimitive(42),
+                        "content" to JsonPrimitive(if (document.getValue("path").jsonPrimitive.content == runnerPath) {
+                            content.replace("public class Runner {\n", "public class Runner {\n\n")
+                        } else content),
+                    ))
+                }
+                repeat(JsonObject(request + ("sourceAuthority" to JsonObject(captured + ("documents" to JsonArray(documents))))))
+            }
+            "a changed saved source" -> withChangedSavedPeer { repeat(request) }
+            else -> error("Unknown definition capture change: $change")
+        }
+    }
+
+    @Then("the repeated definition and the compiler work reflect {string}")
+    fun verifyRepeatedDefinition(change: String) {
+        when (change) {
+            "the same closed overlay" -> {
+                assertEquals(firstDefinition, response)
+                assertTrue(definitionCompilerInputs.isEmpty(), "Repeated definition compiled: $definitionCompilerInputs")
+            }
+            "a newer draft" -> {
+                assertEquals("ready", response.getValue("status").jsonPrimitive.content, response.toString())
+                assertEquals(firstDefinition["contextHash"], response["contextHash"])
+                assertEquals(firstDefinition["snapshotHash"], response["snapshotHash"])
+                assertNotEquals(firstDefinition["providerSnapshotHash"], response["providerSnapshotHash"])
+                val location = response.getValue("locations").jsonArray.single().jsonObject
+                assertEquals(runnerPath, location.getValue("path").jsonPrimitive.content)
+                assertEquals(3, location.getValue("range").jsonObject.getValue("start").jsonObject.getValue("line").jsonPrimitive.int)
+                assertEquals(setOf("overlay"), definitionCompilerInputs)
+            }
+            "a changed saved source" -> {
+                assertEquals("refused", response.getValue("status").jsonPrimitive.content)
+                assertEquals("java.context.snapshotStale", response.getValue("error").jsonObject.getValue("code").jsonPrimitive.content)
+                assertFalse("locations" in response || "sourceAuthority" in response)
+                assertTrue(definitionCompilerInputs.isEmpty())
+            }
+            else -> error("Unknown definition capture change: $change")
+        }
+    }
+
+    @When("I request the first ordinary Java definition {string}")
+    fun firstDefinitionAfterSynchronization(condition: String) {
+        fun definition() = navigationQuery(
+            "definition", consumerPath, 2, navigationConsumer.lines()[2].indexOf("pending") + 1,
+            cancellation = observeDefinitionCompiler(),
+        ).second
+        response = when (condition) {
+            "after project context acquisition" -> definition()
+            "after reopening the workspace" -> {
+                reopenSavedFixture()
+                definition()
+            }
+            "after changing a saved source" -> withChangedSavedPeer(::definition)
+            else -> error("Unknown synchronized context condition: $condition")
+        }
+    }
+
+    @Then("the first definition applies the saved authority for {string}")
+    fun verifyFirstDefinitionAfterSynchronization(condition: String) {
+        if (condition == "after changing a saved source") {
+            assertEquals("refused", response.getValue("status").jsonPrimitive.content, response.toString())
+            assertEquals("java.context.snapshotStale", response.getValue("error").jsonObject.getValue("code").jsonPrimitive.content)
+            assertFalse("locations" in response || "sourceAuthority" in response)
+            assertTrue(definitionCompilerInputs.isEmpty())
+        } else {
+            assertEquals("ready", response.getValue("status").jsonPrimitive.content, response.toString())
+            assertEquals(hash, response.getValue("snapshotHash").jsonPrimitive.content)
+            assertEquals(authority.getValue("expectedContextHash"), response.getValue("contextHash"))
+            val location = response.getValue("locations").jsonArray.single().jsonObject
+            assertEquals(runnerPath, location.getValue("path").jsonPrimitive.content)
+            assertEquals(2, location.getValue("range").jsonObject.getValue("start").jsonObject.getValue("line").jsonPrimitive.int)
+            val expectedWork = if (condition == "after reopening the workspace") setOf("saved", "overlay") else setOf("overlay")
+            assertEquals(expectedWork, definitionCompilerInputs)
+        }
+    }
+
+    private fun reopenSavedFixture() {
+        val reopened = session!!.dispatch("project.open", buildJsonObject { put("root", root.toString()) }).jsonObject
+        assertEquals(hash, reopened.getValue("snapshotHash").jsonPrimitive.content)
+    }
+
+    private fun observeDefinitionCompiler() = SemanticCancellationToken {
+        val stack = Thread.currentThread().stackTrace
+        if (stack.any { it.className == "org.refactorkit.java.JdtJavaSemanticAnalyzer" && it.methodName == "analyzeInternal" }) {
+            val saved = stack.any { it.className == "org.refactorkit.java.JavaEffectiveProjectContextProvider" }
+            definitionCompilerInputs += if (saved) "saved" else "overlay"
+        }
+        false
+    }
+
+    private fun <T> withChangedSavedPeer(request: () -> T): T {
+        val original = baseline.getValue(childPath)
+        val path = root.resolve(childPath)
+        val modified = Files.getLastModifiedTime(path)
+        return try {
+            write(childPath, original.replace("class Child", "class Other"))
+            Files.setLastModifiedTime(path, modified)
+            request()
+        } finally {
+            write(childPath, original)
+            Files.setLastModifiedTime(path, modified)
+        }
+    }
+
     @Then("Java overlay analysis leaves saved sources and transaction state unchanged") fun unchanged() {
         val refused = assertFailsWith<org.refactorkit.core.JsonRpcException> {
             session!!.dispatch("refactor.preview", buildJsonObject {
@@ -539,6 +794,7 @@ class JavaImmutableEditorOverlaySteps {
         line: Int,
         character: Int,
         direction: String? = null,
+        cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
     ): Pair<JsonObject, JsonObject> {
         val request = buildJsonObject {
             put("requestId", "overlay-navigation-$kind-$direction-$line")
@@ -551,7 +807,7 @@ class JavaImmutableEditorOverlaySteps {
                 add(buildJsonObject { put("path", consumerPath); put("version", 41); put("content", navigationConsumer) })
             }) })
         }
-        return request to session!!.dispatch("intelligence.query", request).jsonObject
+        return request to session!!.dispatch("intelligence.query", request, cancellation).jsonObject
     }
     private fun write(path: String, text: String) { val file = root.resolve(path);Files.createDirectories(file.parent);Files.writeString(file, text) }
     private fun contents() = Files.walk(root).use { p -> p.filter { Files.isRegularFile(it) && (it.toString().endsWith(".java") || it.fileName.toString() == "pom.xml") }.toList().associate { root.relativize(it).toString() to Files.readString(it) } }

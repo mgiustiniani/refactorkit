@@ -19,6 +19,7 @@ class CJlinkBuildInputSteps {
     private val scratch = Files.createTempDirectory("rk-jlink-build-inputs-")
     private lateinit var buildJdk: Path
     private lateinit var declaredInputs: Set<Path>
+    private lateinit var linkerCommand: List<String>
     private val windows = System.getProperty("os.name").startsWith("Windows")
 
     @Given("the packaging build runs on an installed JDK 21")
@@ -39,7 +40,8 @@ class CJlinkBuildInputSteps {
             gradle.projectsEvaluated {
                 def task = gradle.rootProject.project(':modules:refactorkit-cli').tasks.named('jlinkRuntime').get()
                 def inputFacts = [home: System.getProperty('java.home'),
-                                  files: task.inputs.files.files.collect { it.canonicalPath }.sort()]
+                                  files: task.inputs.files.files.collect { it.canonicalPath }.sort(),
+                                  command: task.commandLine]
                 println('JLINK_BUILD_INPUT_FACTS=' + JsonOutput.toJson(inputFacts))
             }
         """.trimIndent())
@@ -51,24 +53,13 @@ class CJlinkBuildInputSteps {
             "-Dorg.gradle.java.home=$buildJdk", "--init-script", init.toString(),
             ":modules:refactorkit-cli:jlinkRuntime", "--dry-run",
         )
-        val log = scratch.resolve("gradle.log")
-        val process = ProcessBuilder(command).directory(root.toFile()).redirectErrorStream(true)
-            .redirectOutput(log.toFile()).apply {
-                environment()["JAVA_HOME"] = buildJdk.toString()
-            }.start()
-        if (!process.waitFor(150, TimeUnit.SECONDS)) {
-            process.descendants().use { descendants -> descendants.forEach { it.destroyForcibly() } }
-            process.destroyForcibly()
-            process.waitFor(10, TimeUnit.SECONDS)
-            error("Gradle did not report the runtime image inputs")
-        }
-        val output = Files.readString(log)
-        assertEquals(0, process.exitValue(), output)
+        val output = run(command, root, "gradle", 150)
         val prefix = "JLINK_BUILD_INPUT_FACTS="
         val facts = Json.parseToJsonElement(output.lineSequence().single { it.startsWith(prefix) }.removePrefix(prefix))
             .jsonObject
         assertEquals(buildJdk, Path.of(facts.getValue("home").jsonPrimitive.content).toRealPath())
         declaredInputs = facts.getValue("files").jsonArray.map { Path.of(it.jsonPrimitive.content) }.toSet()
+        linkerCommand = facts.getValue("command").jsonArray.map { it.jsonPrimitive.content }
     }
 
     @Then("its file inputs include the selected JDK release metadata, linker, implementation and JMODs")
@@ -81,6 +72,62 @@ class CJlinkBuildInputSteps {
         val modules = Files.list(jmods).use { paths -> paths.filter { it.toString().endsWith(".jmod") }.toList() }
         assertTrue(modules.isNotEmpty(), "The build JDK has no JMODs")
         assertTrue(jmods in declaredInputs || declaredInputs.containsAll(modules), "Missing packaging JMOD inputs")
+    }
+
+    @Then("independent Linux links produce the same runnable image without pregenerating method handles")
+    fun checkRepeatableImage() {
+        assertTrue(System.getProperty("os.name").startsWith("Linux"), "This runtime Story requires Linux")
+        assertEquals(buildJdk.resolve("bin/jlink").toRealPath(), Path.of(linkerCommand.first()).toRealPath())
+        assertTrue(listOf("--disable-plugin", "generate-jli-classes") in linkerCommand.windowed(2),
+            "The Linux runtime task must disable optional method-handle pregeneration")
+        val outputFlag = linkerCommand.indexOf("--output")
+        assertTrue(outputFlag in 1 until linkerCommand.lastIndex, "Expected a distinct jlink output argument")
+        val images = listOf("first", "second").map { label ->
+            val image = scratch.resolve(label)
+            val args = linkerCommand.toMutableList()
+            args[outputFlag + 1] = image.toString()
+            run(args, scratch, "link-$label", 90)
+            assertTrue(run(listOf(image.resolve("bin/java").toString(), "-version"), scratch, "java-$label", 30)
+                .contains("21"), "Expected the linked Java 21 launcher")
+            image
+        }
+        val (first, second) = images
+        val entries = imagePaths(first)
+        assertEquals(entries, imagePaths(second))
+        assertTrue(Path.of("lib/modules") in entries)
+        for (path in entries) {
+            val left = first.resolve(path)
+            val right = second.resolve(path)
+            assertEquals(Files.isSymbolicLink(left), Files.isSymbolicLink(right), path.toString())
+            if (Files.isSymbolicLink(left)) {
+                assertEquals(Files.readSymbolicLink(left), Files.readSymbolicLink(right), path.toString())
+            } else {
+                assertEquals(Files.isDirectory(left), Files.isDirectory(right), path.toString())
+                assertEquals(Files.getPosixFilePermissions(left), Files.getPosixFilePermissions(right), path.toString())
+                if (Files.isRegularFile(left)) assertEquals(-1L, Files.mismatch(left, right), path.toString())
+            }
+        }
+    }
+
+    private fun imagePaths(root: Path): List<Path> = Files.walk(root).use { entries ->
+        entries.map(root::relativize).sorted().toList()
+    }
+
+    private fun run(command: List<String>, directory: Path, label: String, timeoutSeconds: Long): String {
+        val log = scratch.resolve("$label.log")
+        val process = ProcessBuilder(command).directory(directory.toFile()).redirectErrorStream(true)
+            .redirectOutput(log.toFile()).apply {
+                environment()["JAVA_HOME"] = buildJdk.toString()
+            }.start()
+        if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+            process.descendants().use { descendants -> descendants.forEach { it.destroyForcibly() } }
+            process.destroyForcibly()
+            process.waitFor(10, TimeUnit.SECONDS)
+            error("$label did not finish")
+        }
+        val output = Files.readString(log)
+        assertEquals(0, process.exitValue(), output)
+        return output
     }
 
     @After

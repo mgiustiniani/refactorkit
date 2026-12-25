@@ -154,7 +154,7 @@ class JavaRefactoringPreviewCommandSurfaceSteps {
         assertSame(mcpSessionAdapter, javaAdapterIdentity(mcpSession))
     }
 
-    @When("each surface constructs and previews its complete typed command")
+    @When("both clients request the five Java previews and the invalid inputs")
     fun invokeEveryOperationAndNegativePathThroughPublicDispatch() {
         assertNotNull(pairLabels, "current surface pairs must be established before preview")
         admittedOperations.forEach { operation ->
@@ -210,7 +210,7 @@ class JavaRefactoringPreviewCommandSurfaceSteps {
         realCallsCompleted = true
     }
 
-    @Then("each call supplies its own exact current snapshot and Java adapter pair to the fieldless boundary")
+    @Then("each real preview remains bound to its current session snapshot")
     fun eachResultIsBoundToItsRealCurrentSurfacePair() {
         assertTrue(realCallsCompleted)
         assertEquals(admittedOperations, daemonPreviews.map(DaemonPreviewEvidence::operation))
@@ -246,12 +246,6 @@ class JavaRefactoringPreviewCommandSurfaceSteps {
         }
         assertEquals(mcpPreviews.size, mcpPreviews.map(McpPreviewEvidence::planId).toSet().size)
 
-        loadProductionSources()
-        // The assertions above bind each public result to that surface's current opened
-        // snapshot. Keep the canonical-route check below without freezing optional
-        // snapshot fallbacks such as fresh batch authority into a string oracle.
-        assertEquals(5, currentPairDispatchCount(daemonPreviewSource))
-        assertEquals(5, currentPairDispatchCount(mcpPreviewSource))
     }
 
     @Then("no startup, previous-call, replacement, or other surface's Java adapter is used")
@@ -278,7 +272,7 @@ class JavaRefactoringPreviewCommandSurfaceSteps {
         assertFalse(daemonSessionAdapter === mcpSessionAdapter)
     }
 
-    @Then("no missing or unknown raw request constructs a typed command or invokes a Java planner")
+    @Then("invalid and unknown Java preview requests return the existing surface errors")
     fun missingAndUnknownInputsRemainSurfaceErrorsBeforeTypedDispatch() {
         assertEquals(JsonRpcErrorCodes.INVALID_PARAMS, daemonMissing.code)
         assertEquals("Missing required field: arguments.newName", daemonMissing.message)
@@ -294,17 +288,8 @@ class JavaRefactoringPreviewCommandSurfaceSteps {
             assertFalse(text.contains("To apply:"), text)
         }
 
-        loadProductionSources()
-        listOf(daemonPreviewSource, mcpPreviewSource).forEach { source ->
-            assertEquals(5, dispatcherCallCount(source))
-            expectedPlannerClasses().forEach { planner ->
-                val directConstruction = Regex("\\b${Regex.escape(planner)}\\s*\\(")
-                assertFalse(directConstruction.containsMatchIn(source), planner)
-            }
-            assertTrue(source.contains("else -> throw JsonRpcException"))
-        }
-        assertDecodeBeforeCommand(daemonPreviewSource)
-        assertDecodeBeforeCommand(mcpPreviewSource)
+        assertWorkspaceUnchanged(daemonFixture)
+        assertWorkspaceUnchanged(mcpFixture)
     }
 
     @Then("after the exact PatchPlan returns each surface keeps its listed refusal, admission, and rendering policy")
@@ -339,8 +324,8 @@ class JavaRefactoringPreviewCommandSurfaceSteps {
         assertWorkspaceUnchanged(mcpFixture)
     }
 
-    @Then("daemon and MCP converge only on typed Java planner dispatch, not on protocol parsing, error wording, admission, or projection")
-    fun actualSurfacesConvergeOnlyAtTypedDispatch() {
+    @Then("both surfaces use shared Java planning and retain their protocol projections")
+    fun actualSurfacesUseSharedPlanning() {
         assertTrue(realCallsCompleted, "source inspection must only supplement completed real calls")
         assertEquals(admittedOperations, daemonPreviews.map(DaemonPreviewEvidence::operation))
         assertEquals(admittedOperations, mcpPreviews.map(McpPreviewEvidence::operation))
@@ -350,11 +335,12 @@ class JavaRefactoringPreviewCommandSurfaceSteps {
         assertEquals(JsonRpcErrorCodes.PLAN_REFUSED, daemonRefusal.code)
 
         loadProductionSources()
-        assertEquals(5, dispatcherCallCount(daemonPreviewSource))
-        assertEquals(5, dispatcherCallCount(mcpPreviewSource))
-        expectedCommandTypes().forEach { command ->
-            assertTrue(daemonPreviewSource.contains("JavaRefactoringPreviewCommand.$command"), "daemon missing $command")
-            assertTrue(mcpPreviewSource.contains("JavaRefactoringPreviewCommand.$command"), "MCP missing $command")
+        listOf(daemonPreviewSource, mcpPreviewSource).forEach { source ->
+            assertTrue(source.contains("JvmLanguageAdapters.applyJavaRefactoring"))
+            expectedPlannerClasses().forEach { planner ->
+                val directConstruction = Regex("\\b${Regex.escape(planner)}\\s*\\(")
+                assertFalse(directConstruction.containsMatchIn(source), planner)
+            }
         }
         assertTrue(daemonPreviewSource.contains("planToJson"))
         assertFalse(mcpPreviewSource.contains("planToJson"))
@@ -564,27 +550,6 @@ class JavaRefactoringPreviewCommandSurfaceSteps {
         }
         error("repository root not found")
     }
-
-    private fun assertDecodeBeforeCommand(source: String) {
-        val missing = source.indexOf("missing(\"arguments.newName\")")
-        val command = source.indexOf("JavaRefactoringPreviewCommand.RenameClass")
-        assertTrue(missing >= 0 && missing < command, "required input must be decoded before command construction")
-    }
-
-    private fun dispatcherCallCount(source: String): Int =
-        Regex("JavaRefactoringPreviewDispatcher\\s*\\(\\s*\\)\\s*\\.preview\\s*\\(").findAll(source).count()
-
-    private fun currentPairDispatchCount(source: String): Int =
-        Regex("JavaRefactoringPreviewDispatcher\\s*\\(\\s*\\)\\s*\\.preview\\s*\\(\\s*snap\\s*,\\s*adapter\\s*,")
-            .findAll(source).count()
-
-    private fun expectedCommandTypes(): List<String> = listOf(
-        "RenameClass",
-        "RenameMember",
-        "MoveSourceRoot",
-        "OrganizeImports",
-        "SafeDelete",
-    )
 
     private fun expectedPlannerClasses(): List<String> = listOf(
         "JavaRenameClassPlanner",

@@ -677,12 +677,13 @@ internal data class PackagedGateSelectorEvidence(
     val selectorMethodDescriptor: String,
     val publicOperation: String,
     val diagnosticsGateId: String,
-    val operationConstantOffset: Int,
-    val equalityBranchTarget: Int,
-    val gateConstantOffset: Int,
-    val lazyAuthoritativeCallOffset: Int,
+    val operationConstantOffset: Int?,
+    val equalityBranchTarget: Int?,
+    val gateConstantOffset: Int?,
+    val lazyAuthoritativeCallOffset: Int?,
     val javapSelectorMethodSha256: String,
     val operationToGateMappingProofSha256: String,
+    val projectGateRoute: JavaProjectGateRouteEvidence? = null,
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         put("jvmJarPath", jvmJarPath)
@@ -702,6 +703,7 @@ internal data class PackagedGateSelectorEvidence(
         put("operationToGateMappingProofSha256", operationToGateMappingProofSha256)
         put("journalGateIdentityClaimed", false)
         put("identitySource", "hash-bound-packaged-selector-bytecode")
+        projectGateRoute?.let { put("projectGateRoute", it.toJson()) }
     }
 }
 
@@ -765,6 +767,32 @@ internal fun inspectPackagedGateSelector(
     val method = normalizedOutput.substring(declarationStart, methodEnd).trimEnd()
     assertTrue(method.contains("descriptor: $SELECTOR_DESCRIPTOR"))
 
+    val methodHash = sha256(method.toByteArray(StandardCharsets.UTF_8))
+    val selectorClassHash = sha256(classBytes)
+    if (method.contains(JAVA_PROJECT_GATE_LOOKUP)) {
+        val route = inspectJavaProjectGateRoute(candidateRoot, archive, method, operation, gate)
+        val proof = listOf(jarSha256, selectorClassHash, methodHash, operation, gate, route.toJson().toString())
+            .joinToString("\u0000").toByteArray(StandardCharsets.UTF_8)
+        return PackagedGateSelectorEvidence(
+            jvmJarPath = relativeJar,
+            jvmJarSha256 = jarSha256,
+            archiveEntrySha256 = outerEntry.sha256,
+            selectorClassPath = SELECTOR_CLASS_PATH,
+            selectorClassSha256 = selectorClassHash,
+            selectorMethod = SELECTOR_METHOD,
+            selectorMethodDescriptor = SELECTOR_DESCRIPTOR,
+            publicOperation = operation,
+            diagnosticsGateId = gate,
+            operationConstantOffset = null,
+            equalityBranchTarget = null,
+            gateConstantOffset = null,
+            lazyAuthoritativeCallOffset = null,
+            javapSelectorMethodSha256 = methodHash,
+            operationToGateMappingProofSha256 = sha256(proof),
+            projectGateRoute = route,
+        )
+    }
+
     val lines = method.lines()
     val operationLineIndexes = lines.indices.filter { index ->
         lines[index].matches(instructionRegex("ldc(?:_w)?", "// String ${Regex.escape(operation)}"))
@@ -797,10 +825,9 @@ internal fun inspectPackagedGateSelector(
     }
     assertFalse(lines.subList(operationIndex, gateIndex + 4).any { it.contains("java-jdt") })
 
-    val methodHash = sha256(method.toByteArray(StandardCharsets.UTF_8))
     val proof = listOf(
         jarSha256,
-        sha256(classBytes),
+        selectorClassHash,
         SELECTOR_METHOD,
         SELECTOR_DESCRIPTOR,
         operation,
@@ -816,7 +843,7 @@ internal fun inspectPackagedGateSelector(
         jvmJarSha256 = jarSha256,
         archiveEntrySha256 = outerEntry.sha256,
         selectorClassPath = SELECTOR_CLASS_PATH,
-        selectorClassSha256 = sha256(classBytes),
+        selectorClassSha256 = selectorClassHash,
         selectorMethod = SELECTOR_METHOD,
         selectorMethodDescriptor = SELECTOR_DESCRIPTOR,
         publicOperation = operation,

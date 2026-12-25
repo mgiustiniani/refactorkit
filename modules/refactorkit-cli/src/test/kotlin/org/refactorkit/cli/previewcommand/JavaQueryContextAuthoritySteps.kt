@@ -10,6 +10,7 @@ import kotlinx.serialization.json.*
 import org.refactorkit.daemon.DaemonSession
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -26,6 +27,10 @@ class JavaQueryContextAuthoritySteps {
     private lateinit var variant: String
     private var queryDaemon: JavaQueryDaemonRpcSession? = null
     private lateinit var sequenceResults: List<JsonObject>
+    private lateinit var savedSymbolRequest: JsonObject
+    private var savedSymbolProvider = "maven-effective-v1"
+    private var savedSymbolModule: String? = null
+    private var savedSymbolPathPrefix = ""
 
     @Given("a saved Java query fixture with an explicitly acquired SDK context")
     fun fixture() {
@@ -170,6 +175,270 @@ final class Caller {
         })
     }
 
+    @Given("a saved Maven symbol fixture with the same Java type in main and test")
+    fun savedSymbolFixture() {
+        root = Files.createTempDirectory("rk-java-saved-symbols-")
+        write("pom.xml", """
+            <project><modelVersion>4.0.0</modelVersion><groupId>example</groupId>
+            <artifactId>search-provider</artifactId><version>1</version>
+            <properties><maven.compiler.release>17</maven.compiler.release></properties>
+            <build><plugins><plugin><groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin></plugins></build>
+            </project>
+        """.trimIndent())
+        writeSavedSymbolSources()
+        openSavedSymbolFixture()
+        acquireSavedSymbolContext()
+    }
+
+    @Given("an evaluated Gradle symbol fixture with the same Java type in main and test")
+    fun savedGradleSymbolFixture() {
+        root = Files.createTempDirectory("rk-gradle-saved-symbols-")
+        savedSymbolProvider = "gradle-effective-v1"
+        savedSymbolModule = ":app"
+        savedSymbolPathPrefix = "app/"
+        write("settings.gradle", "rootProject.name = 'symbol-capture'\ninclude 'app', 'other'\n")
+        val javaBuild = "plugins { id 'java' }\ntasks.withType(JavaCompile).configureEach { options.release = 17 }\n"
+        write("app/build.gradle", javaBuild)
+        write("other/build.gradle", javaBuild)
+        write("other/src/main/java/other/Engine.java", "package other; class Engine { static double findExact(double x) { return x; } }")
+        writeSavedSymbolSources()
+        openSavedSymbolFixture()
+        val daemon = requireNotNull(session)
+        val synchronized = daemon.dispatch("project.sync", buildJsonObject {
+            put("buildSystem", "gradle")
+            put("expectedSnapshotHash", snapshotHash)
+            put("sdkHome", testJdkHome)
+            put("gradleExecutable", requireNotNull(System.getenv("REFACTORKIT_GRADLE_EXECUTABLE")))
+            put("gradleUserHome", root.resolve(".refactorkit/gradle-home").toString())
+            put("allowBuildExecution", true)
+        }).jsonObject
+        assertEquals(JsonPrimitive("synchronized"), synchronized["status"], synchronized.toString())
+        snapshotHash = synchronized.getValue("snapshotHash").jsonPrimitive.content
+        acquireSavedSymbolContext()
+        assertEquals(JsonPrimitive("java-project-context-v3"), context["schemaVersion"])
+    }
+
+    private fun writeSavedSymbolSources() {
+        write("${savedSymbolPathPrefix}src/main/java/example/Engine.java", """
+            package example;
+            class Engine {
+                /* 😀 */ static int findExact(int value) { return value; }
+                static String findExact(String text) { return text; }
+            }
+        """.trimIndent())
+        write("${savedSymbolPathPrefix}src/test/java/example/Engine.java", """
+            package example;
+            class Engine { static long findExact(long value) { return value; } }
+        """.trimIndent())
+        write("${savedSymbolPathPrefix}src/main/java/example/Peer.java",
+            "package example; class Peer { static int findExactPeer() { return Engine.findExact(1); } }")
+    }
+
+    private fun openSavedSymbolFixture() {
+        session = DaemonSession()
+        snapshotHash = session!!.dispatch("project.open", buildJsonObject { put("root", root.toString()) })
+            .jsonObject.getValue("snapshotHash").jsonPrimitive.content
+        baseline = contents()
+    }
+
+    private fun acquireSavedSymbolContext() {
+        context = session!!.dispatch("project.context", buildJsonObject {
+            put("sdkHome", testJdkHome)
+            put("expectedSnapshotHash", snapshotHash)
+            savedSymbolModule?.let { module ->
+                put("providerId", savedSymbolProvider)
+                put("moduleId", module)
+                put("sourceSetId", "main")
+            }
+        }).jsonObject
+        assertEquals(JsonPrimitive("available"), context["status"])
+    }
+
+    @When("the client queries saved Java declarations with current and stale scope authority")
+    fun savedSymbols() {
+        val daemon = requireNotNull(session)
+        val generation = daemon.dispatch("index.status", buildJsonObject {}).jsonObject.getValue("generation")
+        val module = context.getValue("modules").jsonArray.map(JsonElement::jsonObject).single {
+            savedSymbolModule == null || it["id"] == JsonPrimitive(savedSymbolModule)
+        }.getValue("id")
+        fun query(label: String, sourceSet: String, filter: String = "Engine#findExact",
+                  snapshot: String = snapshotHash, index: JsonElement = generation,
+                  contextHash: JsonElement = context.getValue("contextHash")) =
+            buildJsonObject {
+                put("requestId", label); put("kind", "workspaceSymbols"); put("languageId", "java")
+                put("query", filter); put("expectedSnapshotHash", snapshot); put("expectedIndexGeneration", index)
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+                put("javaContext", buildJsonObject {
+                    put("sdkHome", testJdkHome)
+                    put("expectedContextHash", contextHash)
+                    put("contextSchemaVersion", context.getValue("schemaVersion"))
+                })
+                put("javaSavedWorkspaceSymbols", buildJsonObject {
+                    put("providerId", savedSymbolProvider)
+                    put("moduleId", module)
+                    put("sourceSetId", sourceSet)
+                })
+            }.let {
+                if (label == "main") savedSymbolRequest = it
+                daemon.dispatch("intelligence.query", it).jsonObject
+            }
+        sequenceResults = listOf(
+            query("main", "main"), query("test", "test"), query("empty", "test", "unmatched"),
+            query("stale-context", "main", contextHash = JsonPrimitive("0".repeat(64))),
+            query("stale-index", "main", index = JsonPrimitive(generation.jsonPrimitive.long + 1)),
+            query("stale-snapshot", "main", snapshot = "0".repeat(64)),
+            query("unsupported-scope", "custom"),
+        )
+        assertEquals(generation, daemon.dispatch("index.status", buildJsonObject {}).jsonObject["generation"])
+    }
+
+    @Then("only compiler-proven declarations from the exact selected source set are returned")
+    fun savedSymbolsOutcome() {
+        val features = requireNotNull(session).dispatch("server.capabilities", buildJsonObject {}).jsonObject
+            .getValue("methods").jsonArray.map(JsonElement::jsonObject)
+            .single { it["name"] == JsonPrimitive("intelligence.query") }.getValue("features").jsonObject
+        assertEquals(JsonPrimitive(true), features["javaSavedWorkspaceSymbolsV1"])
+        assertEquals(JsonPrimitive(true), features["javaSavedWorkspaceSymbolsContentSha256"])
+        for ((index, scope) in listOf("main", "test", "test").withIndex()) {
+            val reply = sequenceResults[index]
+            assertEquals(JsonPrimitive("ready"), reply["status"], reply.toString())
+            assertEquals(JsonPrimitive(snapshotHash), reply["snapshotHash"])
+            assertEquals(context["contextHash"], reply["contextHash"])
+            assertEquals(JsonPrimitive("declarations"), reply["coverage"])
+            assertEquals(JsonPrimitive(false), reply["truncated"])
+            val authority = reply.getValue("sourceAuthority").jsonObject.getValue("javaSavedWorkspaceSymbols").jsonObject
+            assertEquals(JsonPrimitive(savedSymbolProvider), authority["providerId"])
+            savedSymbolModule?.let { assertEquals(JsonPrimitive(it), authority["moduleId"]) }
+            assertEquals(JsonPrimitive(scope), authority["sourceSetId"])
+            assertEquals(JsonPrimitive(scope), authority["sourceSetKind"])
+            assertEquals(JsonPrimitive(true), authority["scopeAnalysisComplete"])
+            val items = reply.getValue("items").jsonArray.map(JsonElement::jsonObject)
+            val signatures = when (index) {
+                0 -> setOf("example.Engine#findExact(int)", "example.Engine#findExact(java.lang.String)")
+                1 -> setOf("example.Engine#findExact(long)")
+                else -> emptySet()
+            }
+            assertEquals(signatures, items.map { it.getValue("id").jsonPrimitive.content }.toSet())
+            assertEquals(signatures.size, items.size)
+            for (item in items) {
+                assertEquals(JsonPrimitive("compiler"), item["evidence"])
+                assertEquals(JsonPrimitive("java-jdt-bindings-v1"), item["providerId"])
+                assertEquals(authority["provenanceHash"], item["provenanceHash"])
+                val location = item.getValue("location").jsonObject
+                val path = "${savedSymbolPathPrefix}src/$scope/java/example/Engine.java"
+                assertEquals(JsonPrimitive(path), location["path"])
+                val start = location.getValue("range").jsonObject.getValue("start").jsonObject
+                val line = baseline.getValue(path).lines()[start.getValue("line").jsonPrimitive.int]
+                assertEquals(line.indexOf("findExact"), start.getValue("character").jsonPrimitive.int)
+            }
+        }
+        val errors = listOf("java.context.contextStale", "intelligence.indexStale", "intelligence.snapshotStale", "java.context.sourceSetUnavailable")
+        for ((reply, error) in sequenceResults.drop(3).zip(errors)) {
+            assertEquals(JsonPrimitive("refused"), reply["status"], reply.toString())
+            assertEquals(JsonPrimitive(error), reply.getValue("error").jsonObject["code"])
+            assertNull(reply["items"])
+        }
+        assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+    }
+
+    @Then("the Gradle symbol read attests the document and refuses drift in the evaluated build")
+    fun savedGradleSymbolDrift() {
+        val daemon = requireNotNull(session)
+        val discovery = daemon.dispatch("server.capabilities", buildJsonObject {}).jsonObject
+        val method = discovery.getValue("methods").jsonArray.map(JsonElement::jsonObject)
+            .single { it["name"] == JsonPrimitive("intelligence.query") }
+        assertEquals(JsonPrimitive(true), method.getValue("features").jsonObject["javaSavedWorkspaceSymbolsEvaluatedGradleV1"])
+        val source = root.resolve("${savedSymbolPathPrefix}src/main/java/example/Engine.java")
+        val digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(source))
+            .joinToString("") { "%02x".format(it) }
+        val ready = sequenceResults.first()
+        assertEquals(setOf(JsonPrimitive(digest)), ready.getValue("items").jsonArray.map {
+            it.jsonObject.getValue("contentSha256")
+        }.toSet())
+        val build = root.resolve("app/build.gradle")
+        val original = Files.readAllBytes(build)
+        try {
+            Files.write(build, original + "// changed build input\n".toByteArray())
+            val stale = daemon.dispatch("intelligence.query", JsonObject(savedSymbolRequest +
+                ("requestId" to JsonPrimitive("stale-after-build-edit")))).jsonObject
+            assertEquals(JsonPrimitive("refused"), stale["status"], stale.toString())
+            when (val code = stale.getValue("error").jsonObject.getValue("code").jsonPrimitive.content) {
+                "intelligence.snapshotStale" -> assertNotEquals(ready["snapshotHash"], stale["snapshotHash"])
+                "java.context.snapshotStale" -> assertEquals(ready["snapshotHash"], stale["snapshotHash"])
+                else -> fail("Unexpected Gradle drift refusal: $code")
+            }
+            assertNull(stale["items"])
+            assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+        } finally {
+            Files.write(build, original)
+        }
+    }
+
+    @Then("saved Java symbol digests identify the exact document of the accepted snapshot")
+    fun savedSymbolDocumentIdentity() {
+        val daemon = requireNotNull(session)
+        val file = root.resolve("src/main/java/example/Engine.java")
+        val original = Files.readAllBytes(file)
+        val changed = original + "\r\n// external edit 😀\r\n".toByteArray(Charsets.UTF_8)
+        fun digest(bytes: ByteArray) = JsonPrimitive(MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) })
+        fun itemHashes(reply: JsonObject) = reply.getValue("items").jsonArray
+            .map { it.jsonObject.getValue("contentSha256") }.toSet()
+        val before = sequenceResults.first()
+        assertEquals(setOf(digest(original)), itemHashes(before))
+        assertEquals(JsonPrimitive(snapshotHash), before["snapshotHash"])
+
+        try {
+            Files.write(file, changed)
+            val stale = daemon.dispatch("intelligence.query", JsonObject(savedSymbolRequest +
+                ("requestId" to JsonPrimitive("stale-after-file-edit")))).jsonObject
+            assertEquals(JsonPrimitive("refused"), stale["status"])
+            assertEquals(JsonPrimitive("java.context.snapshotStale"), stale.getValue("error").jsonObject["code"])
+            assertNull(stale["items"])
+
+            val opened = daemon.dispatch("project.open", buildJsonObject { put("root", root.toString()) }).jsonObject
+            val newSnapshot = opened.getValue("snapshotHash")
+            assertNotEquals(before["snapshotHash"], newSnapshot)
+            val index = daemon.dispatch("index.status", buildJsonObject {}).jsonObject
+            val sdk = daemon.dispatch("project.context", buildJsonObject {
+                put("sdkHome", testJdkHome)
+                put("expectedSnapshotHash", newSnapshot)
+            }).jsonObject
+            assertEquals(JsonPrimitive("available"), sdk["status"])
+            val fresh = daemon.dispatch("intelligence.query", JsonObject(savedSymbolRequest + mapOf(
+                "requestId" to JsonPrimitive("fresh-after-file-edit"),
+                "expectedSnapshotHash" to newSnapshot,
+                "expectedIndexGeneration" to index.getValue("generation"),
+                "javaContext" to JsonObject(savedSymbolRequest.getValue("javaContext").jsonObject +
+                    ("expectedContextHash" to sdk.getValue("contextHash"))),
+            ))).jsonObject
+            assertEquals(JsonPrimitive("ready"), fresh["status"], fresh.toString())
+            assertEquals(newSnapshot, fresh["snapshotHash"])
+            assertEquals(setOf(digest(changed)), itemHashes(fresh))
+            assertEquals(setOf(digest(original)), itemHashes(before))
+            assertContentEquals(changed, Files.readAllBytes(file))
+            assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+        } finally {
+            Files.write(file, original)
+        }
+    }
+
+    @Then("the daemon advertises the registered compiler read for saved Java symbol search")
+    fun savedSymbolRegistration() {
+        val discovery = requireNotNull(session).dispatch("server.capabilities", buildJsonObject {}).jsonObject
+        val language = discovery.getValue("languageKernel").jsonObject.getValue("adapters").jsonArray
+            .map(JsonElement::jsonObject).single { it["languageId"] == JsonPrimitive("java") }
+        val capabilities = language.getValue("capabilities").jsonArray.map(JsonElement::jsonObject)
+        val saved = capabilities.single { it["operation"] == JsonPrimitive("savedWorkspaceSymbols") }
+        assertEquals(JsonPrimitive("compiler"), saved["evidence"])
+        assertEquals(JsonPrimitive("none"), saved["mutationAuthority"])
+        assertEquals(JsonPrimitive("experimental"), saved["stability"])
+        assertEquals(JsonPrimitive(true), saved.getValue("runtime").jsonObject["supportsCancellation"])
+        val legacy = capabilities.single { it["operation"] == JsonPrimitive("snapshotSymbolSearch") }
+        assertEquals(JsonPrimitive("lexical"), legacy["evidence"])
+    }
+
     @When("the IDE requests Java {string} with {string} context authority")
     fun query(kind: String, authority: String) {
         variant = authority
@@ -217,7 +486,9 @@ final class Caller {
     fun readOnly() { assertEquals(baseline, contents()) }
 
     private fun contents(): Map<String, String> = Files.walk(root).use { paths -> paths.filter {
-        Files.isRegularFile(it) && (it.toString().endsWith(".java") || it.fileName.toString() == "pom.xml")
+        Files.isRegularFile(it) && (it.toString().endsWith(".java") ||
+            it.fileName.toString() in setOf("pom.xml", "build.gradle", "settings.gradle") &&
+            root.relativize(it).none { segment -> segment.toString() in setOf(".gradle", ".refactorkit") })
     }.toList().associate { root.relativize(it).toString() to Files.readString(it) } }
 
     @After
@@ -932,6 +1203,8 @@ class JavaCompilerDiagnosticsSteps {
     fun evaluate() = fixture.evaluate()
     @Then("both Java diagnostics routes report {string} for the compiler API boundary")
     fun verify(outcome: String) = fixture.verify(outcome)
+    @Then("MCP diagnostics report {string} for the same compiler API boundary")
+    fun mcp(outcome: String) = fixture.verifyMcp(outcome)
     @Then("Java diagnostics preserve source build and report inputs without execution")
     fun intact() = fixture.verifyIntact()
     @After
@@ -1042,6 +1315,56 @@ private class JavaCompilerDiagnosticsFixture : AutoCloseable {
             put("condition", condition); put("daemonDiagnostics", diagnostics.size); put("cliExitCode", cli.first)
             put("selectedSdkHome", sdk.toString()); put("explicitProjectSdk", condition != "embedded SDK fallback")
         })
+    }
+
+    fun verifyMcp(outcome: String) {
+        val candidate = System.getenv("REFACTORKIT_ENTRYPOINT_CANDIDATE_ROOT")?.takeIf(String::isNotBlank)?.let(Path::of)
+        val classpath = if (candidate == null) requireNotNull(System.getProperty("refactorkit.mcp.test.classpath")) else null
+        TypeScriptPackagedSurface(
+            runtime = candidate ?: Path.of(System.getProperty("java.home")),
+            workspace = root,
+            sourceClasspath = classpath,
+            sourceMcp = candidate == null,
+            javaReleaseFallbackHome = sdk,
+        ).use { surface ->
+            surface.dispatch("mcp", "initialize", buildJsonObject {
+                put("protocolVersion", "2024-11-05")
+                put("capabilities", buildJsonObject {})
+                put("clientInfo", buildJsonObject { put("name", "java-diagnostics-story"); put("version", "1") })
+            })
+            surface.notifyInitialized()
+            fun tool(name: String, arguments: JsonObject): String {
+                val response = surface.dispatch("mcp", "tools/call", buildJsonObject {
+                    put("name", name)
+                    put("arguments", arguments)
+                }).jsonObject
+                assertFalse(response["isError"]?.jsonPrimitive?.booleanOrNull == true, response.toString())
+                return response.getValue("content").jsonArray.single().jsonObject.getValue("text").jsonPrimitive.content
+            }
+            tool("project_scan", buildJsonObject { put("root", root.toString()) })
+            fun compare(rows: JsonArray, module: String? = null) {
+                val actual = tool("diagnostics", buildJsonObject {
+                    put("languageId", "java")
+                    if (condition != "embedded SDK fallback") put("jdkHome", sdk.toString())
+                    module?.let { put("module", it) }
+                })
+                val expected = if (rows.isEmpty()) "No diagnostics." else rows.joinToString("\n") { element ->
+                    val row = element.jsonObject
+                    val severity = row.getValue("severity").jsonPrimitive.content
+                    val message = row.getValue("message").jsonPrimitive.content
+                    val location = row["file"]?.jsonPrimitive?.content?.let { file ->
+                        " at ${Path.of(file)}:${row.getValue("line").jsonPrimitive.int}"
+                    }.orEmpty()
+                    "[$severity] $message$location"
+                }
+                assertEquals(expected, actual, "MCP result for $condition and module $module")
+            }
+            compare(diagnostics)
+            if (outcome == "isolated module API error") {
+                compare(requireNotNull(nativeModule), "native-api")
+                compare(requireNotNull(restrictedModule), "restricted")
+            }
+        }
     }
 
     private fun restricted(rows: JsonArray) {

@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.refactorkit.cli.RefactorKitCli
+import org.refactorkit.cli.testharness.GuardedChildJvm
 import org.refactorkit.java.JavaProjectScanner
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
@@ -161,6 +162,7 @@ internal class ResultPreviewBoundarySecurityManager(
     private val engineDirectory = workspace.resolve(".refactorkit")
     // An absent directory may be probed for source-model discovery, never read as engine data.
     private val engineDirectoryWasAbsent = Files.notExists(engineDirectory, LinkOption.NOFOLLOW_LINKS)
+    private val runtimeReads = GuardedChildJvm.RuntimeReads()
     val violations = mutableListOf<String>()
 
     override fun checkPermission(permission: Permission?) = Unit
@@ -173,7 +175,8 @@ internal class ResultPreviewBoundarySecurityManager(
             path.startsWith(fixture) -> block("fixture-read", path)
             path.startsWith(engineDirectory) && !(path == engineDirectory && engineDirectoryWasAbsent) ->
                 block("engine-read", path)
-            path.startsWith(repositoryRoot) && !isBuildInfrastructure(path) -> block("repository-read", path)
+            path.startsWith(repositoryRoot) && !isBuildInfrastructure(path) && !runtimeReads.permits(path) ->
+                block("repository-read", path)
         }
     }
 

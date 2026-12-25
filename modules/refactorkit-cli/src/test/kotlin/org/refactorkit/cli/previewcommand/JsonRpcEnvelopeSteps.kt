@@ -25,6 +25,10 @@ class JsonRpcEnvelopeSteps {
     fun produce() = fixture.produce()
     @Then("every response publishes one outcome with exact payload and correlation")
     fun verify() = fixture.verify()
+    @When("its native process receives NDJSON frames around the request byte ceiling")
+    fun produceBoundedInput() = fixture.produceBoundedInput()
+    @Then("replies admit the exact UTF-8 limit, reject oversized frames and recover at the next line")
+    fun verifyBoundedInput() = fixture.verifyBoundedInput()
     @Then("envelope qualification preserves owned inputs and closes its native processes")
     fun intact() = fixture.verifyInputs()
     @After fun close() = fixture.close()
@@ -105,7 +109,7 @@ private class JsonRpcEnvelopeFixture : AutoCloseable {
         } catch (_: SerializationException) { true }
     }
 
-    private fun produceNative() {
+    private fun startNative() {
         val classpath = requireNotNull(System.getProperty("refactorkit.lsp.test.classpath"))
         val main = if (producer == "daemon stdio") "org.refactorkit.daemon.RefactorKitDaemonKt"
             else "org.refactorkit.mcp.RefactorKitMcpKt"
@@ -119,11 +123,20 @@ private class JsonRpcEnvelopeFixture : AutoCloseable {
                 lines.forEach { output.put(it) }
             } } finally { output.offer("\u0000EOF") }
         }
-        val successMethod = if (producer == "daemon stdio") "server.version" else "ping"
-        val expectedBody = if (producer == "daemon stdio") buildJsonObject {
-            put("name", RefactorKitVersion.NAME); put("version", RefactorKitVersion.VERSION)
-            put("apiVersion", RefactorKitVersion.API_VERSION)
-        } else buildJsonObject {}
+    }
+
+    private fun successMethod(): String = if (producer == "daemon stdio") "server.version" else "ping"
+
+    private fun expectedSuccess(): JsonObject = if (producer == "daemon stdio") buildJsonObject {
+        put("name", RefactorKitVersion.NAME)
+        put("version", RefactorKitVersion.VERSION)
+        put("apiVersion", RefactorKitVersion.API_VERSION)
+    } else buildJsonObject {}
+
+    private fun produceNative() {
+        startNative()
+        val successMethod = successMethod()
+        val expectedBody = expectedSuccess()
         request(JsonPrimitive("wire-💡"), successMethod)
         captureReply(Expected(JsonPrimitive("wire-💡"), expectedBody))
         request(JsonPrimitive(41), "refactorkit.__missing_envelope_method")
@@ -140,22 +153,55 @@ private class JsonRpcEnvelopeFixture : AutoCloseable {
         closeNative()
     }
 
-    private fun request(id: JsonElement?, method: String, params: JsonElement? = null) = write(buildJsonObject {
+    fun produceBoundedInput() {
+        startNative()
+        val limit = ProtocolLimits.MAX_REQUEST_BYTES
+        val method = successMethod()
+        val response = expectedSuccess()
+        write(" ", "\r\n")
+        val exact = requestLine(JsonPrimitive("boundary-💡"), method)
+        write(exact + " ".repeat(limit - exact.toByteArray(Charsets.UTF_8).size), "\r\n")
+        captureReply(Expected(JsonPrimitive("boundary-💡"), response))
+
+        val oversized = requestLine(JsonPrimitive("over-limit"), method)
+        write(oversized + " ".repeat(limit + 1 - oversized.toByteArray(Charsets.UTF_8).size))
+        val refusal = Expected(JsonNull, code = JsonRpcErrorCodes.INVALID_REQUEST, message = "Request exceeds $limit bytes")
+        captureReply(refusal)
+
+        write(" ".repeat(limit + 1))
+        request(JsonPrimitive("recovered"), method)
+        val reply = captureReply(refusal)
+        if (reply["id"] == JsonNull) captureReply(Expected(JsonPrimitive("recovered"), response))
+        closeNative()
+    }
+
+    fun verifyBoundedInput() = verify(4)
+
+    private fun request(id: JsonElement?, method: String, params: JsonElement? = null) =
+        write(requestLine(id, method, params))
+
+    private fun requestLine(id: JsonElement?, method: String, params: JsonElement? = null) = buildJsonObject {
         put("jsonrpc", "2.0"); if (id != null) put("id", id); put("method", method)
         if (params != null) put("params", params)
-    }.toString())
+    }.toString()
 
-    private fun write(line: String) { requireNotNull(writer).apply { write(line); newLine(); flush() } }
+    private fun write(line: String, delimiter: String = "\n") {
+        requireNotNull(writer).apply { write(line); write(delimiter); flush() }
+    }
 
-    private fun captureReply(expected: Expected) {
+    private fun captureReply(expected: Expected): JsonObject {
         val line = output.poll(60, TimeUnit.SECONDS) ?: error("Native response timed out")
         assertNotEquals("\u0000EOF", line, "Native producer closed before the reply")
         assertTrue(line.toByteArray(Charsets.UTF_8).size <= ProtocolLimits.MAX_DAEMON_RESPONSE_BYTES)
-        observations += Json.parseToJsonElement(line).jsonObject to expected
+        val response = Json.parseToJsonElement(line).jsonObject
+        observations += response to expected
+        return response
     }
 
-    fun verify() {
-        assertEquals(if (producer == "MCP stdio") 5 else if (producer.endsWith("stdio")) 4 else 7, observations.size)
+    fun verify() = verify(if (producer == "MCP stdio") 5 else if (producer.endsWith("stdio")) 4 else 7)
+
+    private fun verify(expectedReplies: Int) {
+        assertEquals(expectedReplies, observations.size, "Expected one response per admitted or oversized frame")
         for ((response, expected) in observations) {
             assertEquals("2.0", response.getValue("jsonrpc").jsonPrimitive.content, response.toString())
             assertEquals(expected.id, response.getValue("id"), response.toString())

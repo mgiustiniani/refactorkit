@@ -129,7 +129,14 @@ internal class CManagedFormattingSurfaceFixture(private val condition: String) :
         unchangedPreview()
         assertTrue(preview.contains("Status   : PREVIEW") && preview.contains("c.previewDiagnosticsVerified"), preview)
         val plan = assertNotNull(Regex("Plan ID\\s+: (\\S+)").find(preview)).groupValues[1]
+        if (condition == "changed") Files.writeString(root.resolve(nestedStyle), style(6))
         val applied = call("apply_refactoring", planId(plan))
+        if (condition == "changed") {
+            assertTrue(applied.startsWith("Apply refused [${JsonRpcErrorCodes.SNAPSHOT_CHANGED}]:"), applied)
+            detail = applied
+            outcome = "stale style refused"
+            return
+        }
         assertTrue("Applied successfully" in applied, applied)
         val id = assertNotNull(Regex("Transaction ID: (\\S+)").find(applied)).groupValues[1]
         verifyApplied(id)

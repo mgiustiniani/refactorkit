@@ -998,9 +998,17 @@ class ExternalLspBidirectionalSteps {
             put("query", "public-cancel-ack"); put("started", started.toString())
         }.toString(), 3_000) }
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-        while (!Files.exists(started) && System.nanoTime() < deadline) Thread.sleep(5)
-        assertTrue(Files.exists(started), "provider did not receive the active request")
-        provider.sendNotification("\$/cancelRequest", "{\"id\":${Files.readString(started)}}")
+        var publishedId: String? = null
+        while (publishedId == null && System.nanoTime() < deadline) {
+            if (Files.exists(started)) {
+                val marker = Files.readString(started)
+                // File creation can be visible before the peer finishes writing the ID.
+                if (marker.endsWith('\n')) publishedId = marker.dropLast(1)
+            }
+            if (publishedId == null) Thread.sleep(5)
+        }
+        val id = assertNotNull(publishedId, "provider did not publish the active request ID")
+        provider.sendNotification("\$/cancelRequest", "{\"id\":$id}")
         assertTrue("cancelled" in assertIs<ExternalLspRequestOutcome.Received>(pending.get(3, TimeUnit.SECONDS)).response)
         assertTrue(provider.isRunning)
         provider.stop()
@@ -1424,7 +1432,7 @@ object ExternalLspServerRequestFixture {
                     if (mode == "public-cancel-blocked" || mode == "public-cancel-ack") {
                         val params = frame.getValue("params").jsonObject
                         publicCancellationId = id!!
-                        Files.writeString(Path.of(params.getValue("started").jsonPrimitive.content), id.toString())
+                        Files.writeString(Path.of(params.getValue("started").jsonPrimitive.content), "$id\n")
                         if (mode == "public-cancel-blocked") {
                             val release = Path.of(params.getValue("release").jsonPrimitive.content)
                             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)

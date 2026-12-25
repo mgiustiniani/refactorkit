@@ -53,6 +53,7 @@ class JavaChangeVisibilitySteps {
     private var lspSourceBefore: String = ""
     private var lspPomBefore: String = ""
     private var lspBuffer: String = ""
+    private var savedVisibilityPeers: Map<Path, String> = emptyMap()
     private lateinit var extractFieldSource: String
     private lateinit var extractFieldExpression: String
     private lateinit var extractFieldDaemonPreview: JsonObject
@@ -1135,6 +1136,11 @@ class JavaChangeVisibilitySteps {
 
     @Given("a Java Maven LSP fixture with a dirty buffer and a private final helper method")
     fun openDirtyLspFixture() {
+        createVisibilityProject()
+        openVisibilityBuffer()
+    }
+
+    private fun createVisibilityProject() {
         root = Files.createTempDirectory("rk-java-change-visibility-lsp-")
         sdkHome = Path.of(System.getProperty("java.home")).toRealPath()
         Files.writeString(root.resolve("pom.xml"), """
@@ -1145,7 +1151,6 @@ class JavaChangeVisibilitySteps {
               </plugin></plugins></build>
             </project>
         """.trimIndent() + "\n")
-        lspPomBefore = Files.readString(root.resolve("pom.xml"))
         servicePath = root.resolve("src/main/java/com/acme/Service.java")
         Files.createDirectories(servicePath.parent)
         Files.writeString(servicePath, """
@@ -1155,11 +1160,118 @@ class JavaChangeVisibilitySteps {
                 private final Object helper(Object value) { return value; }
             }
         """.trimIndent() + "\n")
-        lspSourceBefore = Files.readString(servicePath)
-        lspBuffer = lspSourceBefore.replace(
-            "    private final Object helper(Object value)",
-            "    // unsaved editor marker\n    private final Object helper(Object value)",
+    }
+
+    @Given("a Java Maven LSP visibility fixture with a complete field-encapsulation draft in two peer documents")
+    fun openDirtyVisibilityWithEncapsulatedPeers() {
+        createVisibilityProject()
+        val owner = servicePath.resolveSibling("VisibilityCounter.java")
+        val reader = servicePath.resolveSibling("VisibilityReader.java")
+        savedVisibilityPeers = mapOf(
+            owner to "package com.acme; public class VisibilityCounter { public final int count = 7; }",
+            reader to "package com.acme; public class VisibilityReader { public int read(VisibilityCounter c) { return c.count; } }",
         )
+        for ((path, saved) in savedVisibilityPeers) Files.writeString(path, saved)
+        openVisibilityBuffer()
+        val peerDrafts = mapOf(
+            owner to "package com.acme; public class VisibilityCounter { private final int count = 7; public int getCount() { return this.count; } }",
+            reader to "package com.acme; public class VisibilityReader { public int read(VisibilityCounter c) { return c.getCount(); } }",
+        )
+        for ((path, draft) in peerDrafts) {
+            lspSession!!.dispatch("textDocument/didOpen", buildJsonObject {
+                put("textDocument", buildJsonObject {
+                    put("uri", path.toUri().toString())
+                    put("languageId", "java")
+                    put("version", 4)
+                    put("text", draft)
+                })
+            })
+        }
+    }
+
+    @When("the dirty peer reader is changed to call an unresolved getter")
+    fun changeDirtyPeerToCallUnresolvedGetter() {
+        val reader = servicePath.resolveSibling("VisibilityReader.java")
+        lspSession!!.dispatch("textDocument/didChange", buildJsonObject {
+            put("textDocument", buildJsonObject {
+                put("uri", reader.toUri().toString())
+                put("version", 5)
+            })
+            put("contentChanges", kotlinx.serialization.json.buildJsonArray {
+                add(buildJsonObject {
+                    put("text", "package com.acme; public class VisibilityReader { public int read(VisibilityCounter c) { return c.missingGetter(); } }")
+                })
+            })
+        })
+        previewDirtyLspVisibility()
+    }
+
+    @Then("visibility refuses incomplete bindings without writing any captured source")
+    fun verifyDirtyPeerBindingRefusal() {
+        assertEquals("REFUSED", lspStatus, lspResponse?.toString())
+        assertEquals("java.changeVisibility.bindingIncomplete", lspRefusal)
+        assertEquals(lspSourceBefore, Files.readString(servicePath))
+        assertEquals(lspPomBefore, Files.readString(root.resolve("pom.xml")))
+        for ((path, saved) in savedVisibilityPeers) assertEquals(saved, Files.readString(path))
+        assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+        assertFalse(Files.exists(root.resolve(".refactorkit/workspace.lock")))
+    }
+
+    @Given("a Java Maven LSP visibility fixture with a public overload called with null from a peer document")
+    fun openVisibilityWithPeerOverload() {
+        createVisibilityProject()
+        Files.writeString(servicePath, """
+            package com.acme;
+            public class Service {
+                private final Object helper(String value) { return value; }
+                public Object helper(Integer value) { return value; }
+            }
+        """.trimIndent() + "\n")
+        val peer = servicePath.resolveSibling("VisibilityCaller.java")
+        val caller = "package com.acme; public class VisibilityCaller { public Object call(Service service) { return service.helper(null); } }"
+        Files.writeString(peer, caller)
+        savedVisibilityPeers = mapOf(peer to caller)
+        openVisibilityBuffer()
+        lspSession!!.dispatch("textDocument/didOpen", buildJsonObject {
+            put("textDocument", buildJsonObject {
+                put("uri", peer.toUri().toString())
+                put("languageId", "java")
+                put("version", 4)
+                put("text", "// unsaved caller marker\n$caller")
+            })
+        })
+    }
+
+    @Then("visibility refuses the newly ambiguous Java call without writing any captured source")
+    fun verifyIntroducedAmbiguityRefusal() {
+        assertEquals("REFUSED", lspStatus, lspResponse?.toString())
+        assertEquals("java.changeVisibility.diagnosticsFailed", lspRefusal)
+        assertEquals(lspSourceBefore, Files.readString(servicePath))
+        assertEquals(lspPomBefore, Files.readString(root.resolve("pom.xml")))
+        for ((path, saved) in savedVisibilityPeers) assertEquals(saved, Files.readString(path))
+        assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+        assertFalse(Files.exists(root.resolve(".refactorkit/workspace.lock")))
+    }
+
+    @And("visibility reuses its compiler captures for diagnostics and binding checks")
+    fun verifyVisibilityCompilerReuse() {
+        val planner = runCatching { productionSource("java", "JavaChangeVisibilityPlanner") }.getOrElse {
+            productionSource("java", "JavaLanguageAdapter").substringAfter("class JavaChangeVisibilityPlanner")
+        }
+        assertTrue("adapter.diagnosticsFromCompilerView(snapshot, compilerSnapshot, analysis)" in planner,
+            "Visibility must project baseline diagnostics from the existing JDT analysis")
+        val candidate = planner.substringAfter("adapter.withDiagnosticsOverlay(staged)", "")
+            .substringBefore("val baselineErrors")
+        assertTrue("withBoundCompilationUnit(compilerSnapshot" in candidate &&
+            "adapter.diagnosticsFromCompilerView(staged, compilerSnapshot," in candidate,
+            "Visibility must use one staged compiler view for binding proof and diagnostics")
+    }
+
+    private fun openVisibilityBuffer() {
+        lspPomBefore = Files.readString(root.resolve("pom.xml"))
+        lspSourceBefore = Files.readString(servicePath)
+        val declaration = lspSourceBefore.lineSequence().single { it.startsWith("    private final Object helper(") }
+        lspBuffer = lspSourceBefore.replace(declaration, "    // unsaved editor marker\n$declaration")
         assertTrue(lspBuffer != lspSourceBefore)
 
         lspSession = LspSession()
@@ -1245,13 +1357,130 @@ class JavaChangeVisibilitySteps {
         assertEquals(1, edits.size)
         assertEquals("public", edits.single().newText)
         val projected = TextEdits.apply(lspBuffer, edits)
-        assertTrue("public final Object helper(Object value)" in projected, projected)
+        assertEquals(lspBuffer.replace("private final Object helper(", "public final Object helper("), projected)
         assertTrue("// unsaved editor marker" in projected, projected)
         assertEquals(lspSourceBefore, Files.readString(servicePath))
         assertEquals(lspPomBefore, Files.readString(root.resolve("pom.xml")))
         assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
         assertFalse(Files.exists(root.resolve(".refactorkit/workspace.lock")))
         assertEquals("none", lspRefusal)
+    }
+
+    @And("LSP proposes the same visibility edit against the dirty buffer before any managed write")
+    fun verifyVisibilityInBothEditorAuthorities() {
+        openVisibilityBuffer()
+        previewDirtyLspVisibility()
+        verifyDirtyLspVisibilityProposal()
+        lspSession!!.dispatch("textDocument/didClose", buildJsonObject {
+            put("textDocument", buildJsonObject { put("uri", servicePath.toUri().toString()) })
+        })
+    }
+
+    @And("MCP applies and rolls back the same visibility change on the restored source")
+    fun verifyMcpVisibilityChange() {
+        val expectedSource = sourceBefore.replace("private final Object helper(", "public final Object helper(")
+        McpSession().use { mcp ->
+            fun call(name: String, arguments: JsonObject): String {
+                val result = mcp.dispatch("tools/call", buildJsonObject {
+                    put("name", name)
+                    put("arguments", arguments)
+                }).jsonObject
+                assertFalse(result["isError"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() == true, result.toString())
+                return mcpToolText(result)
+            }
+            val authority = openMcpProjectContext(mcp)
+            val review = call("preview_refactoring", buildJsonObject {
+                put("operation", "changeVisibility")
+                put("languageId", "java")
+                put("symbol", helperSymbol)
+                put("expectedSnapshotHash", authority.getValue("expectedSnapshotHash"))
+                put("javaContext", authority)
+                put("arguments", buildJsonObject { put("visibility", "public") })
+            })
+            assertTrue("Status   : PREVIEW" in review && "Evidence : JDT_BINDING" in review, review)
+            assertEquals(sourceBefore, Files.readString(servicePath))
+            val planId = review.lineSequence().single { it.startsWith("Plan ID") }.substringAfter(':').trim()
+            val applied = call("apply_refactoring", buildJsonObject {
+                put("planId", planId)
+                put("javaContext", authority)
+            })
+            assertTrue(applied.startsWith("Applied successfully."), applied)
+            assertEquals(expectedSource, Files.readString(servicePath))
+            val transactionId = applied.lineSequence().single { it.startsWith("Transaction ID:") }.substringAfter(':').trim()
+            val postApply = openMcpProjectContext(mcp)
+            val rollback = call("rollback_refactoring", buildJsonObject {
+                put("transactionId", transactionId)
+                put("javaContext", buildJsonObject {
+                    put("expectedSnapshotHash", postApply.getValue("expectedSnapshotHash"))
+                    put("expectedContextHash", authority.getValue("expectedContextHash"))
+                    put("sdkHome", authority.getValue("sdkHome"))
+                })
+            })
+            assertTrue(rollback.startsWith("Rolled back transaction"), rollback)
+        }
+        assertEquals(sourceBefore, Files.readString(servicePath))
+        assertEquals(lspPomBefore, Files.readString(root.resolve("pom.xml")))
+        val records = TransactionLog(root.resolve(".refactorkit/transactions")).listRecordsReadOnly()
+        assertEquals(2, records.size)
+        assertTrue(records.all { it.operation == "changeVisibility" && it.state == JournalState.ROLLED_BACK }, records.toString())
+    }
+
+    @And("the visibility preview entry points use the registered Java capability")
+    fun verifyRegisteredVisibilityEntryPoints() {
+        val daemonRoute = productionSource("daemon", "DaemonSession")
+            .substringAfter("\"changeVisibility\" ->").substringBefore("\"changeType\" ->")
+        val mcpRoute = productionSource("mcp", "McpSession")
+            .substringAfter("\"changeVisibility\" -> {").substringBefore("\"extractConstant\", \"extractField\"")
+        verifyRegisteredSavedRoutes(daemonRoute, mcpRoute)
+        verifySharedEditorMemberPreview("changeVisibility")
+    }
+
+    @And("the field preview entry points use registered Java authority and share the editor member workflow")
+    fun verifyRegisteredFieldEntryPoints() {
+        val daemon = productionSource("daemon", "DaemonSession")
+        val daemonRoute = daemon.substringAfter("\"encapsulateField\" -> {").substringBefore("\"extractMethod\" ->")
+        val mcpRoute = productionSource("mcp", "McpSession")
+            .substringAfter("\"encapsulateField\" -> {").substringBefore("\"extractMethod\" ->")
+        verifyRegisteredSavedRoutes(daemonRoute, mcpRoute)
+        val changeType = daemon.substringAfter("\"changeType\" ->").substringBefore("\"safeDelete\" ->")
+        assertTrue("JvmLanguageAdapters.javaRegistry(" in changeType && "languageId = \"java\"" in changeType)
+        for (operation in listOf("changeType", "encapsulateField", "changeVisibility")) {
+            verifySharedEditorMemberPreview(operation)
+        }
+    }
+
+    @And("the saved and editor type extraction routes use registered Java authority")
+    fun verifyRegisteredTypeExtractionEntryPoints() {
+        val dispatch = "\"extractInterface\", \"extractSuperclass\" -> {"
+        val daemonRoute = productionSource("daemon", "DaemonSession")
+            .substringAfter(dispatch, "").substringBefore("\"pullUpMember\"")
+        val mcpRoute = productionSource("mcp", "McpSession")
+            .substringAfter(dispatch, "").substringBefore("\"changeVisibility\" ->")
+        verifyRegisteredSavedRoutes(daemonRoute, mcpRoute)
+        verifySharedEditorMemberPreview("extractInterface")
+        verifySharedEditorMemberPreview("extractSuperclass")
+    }
+
+    private fun productionSource(module: String, className: String): String {
+        val repository = generateSequence(Path.of("").toAbsolutePath(), Path::getParent)
+            .first { Files.isRegularFile(it.resolve("settings.gradle.kts")) && Files.isDirectory(it.resolve("modules")) }
+        return Files.readString(repository.resolve("modules/refactorkit-$module/src/main/kotlin/org/refactorkit/$module/$className.kt"))
+    }
+
+    private fun verifyRegisteredSavedRoutes(daemon: String, mcp: String) {
+        for ((surface, route) in listOf("daemon" to daemon, "MCP" to mcp)) {
+            assertTrue("JvmLanguageAdapters.javaRegistry(" in route && ".applyRefactoring(" in route && "languageId = \"java\"" in route,
+                "$surface saved member preview must dispatch explicitly through the Java registry")
+        }
+    }
+
+    private fun verifySharedEditorMemberPreview(operation: String) {
+        val lsp = productionSource("lsp", "LspSession")
+        assertTrue("\"refactorkit.$operation\" -> executeJavaMemberPreview(" in lsp,
+            "$operation must use the shared editor member preview")
+        assertTrue("javaMemberPreview.preview(" in lsp)
+        val application = productionSource("java", "JavaEditorMemberPreview")
+        assertTrue("adapters.applyRefactoring(" in application && "languageId = \"java\"" in application)
     }
 
     private fun previewChangeVisibility(): JsonObject =
@@ -1343,13 +1572,17 @@ class JavaChangeVisibilitySteps {
             put("javaContext", contextRequest())
         }).jsonObject
         assertEquals("applied", applied.getValue("status").jsonPrimitive.content)
-        assertTrue(Files.readString(servicePath).contains(expectedDeclaration))
+        assertEquals(
+            sourceBefore.replace(expectedDeclaration.replaceFirst("public ", "private "), expectedDeclaration),
+            Files.readString(servicePath),
+        )
         val rollback = session.dispatch("patch.rollback", buildJsonObject {
             put("transactionId", applied.getValue("transactionId").jsonPrimitive.content)
             put("expectedSnapshotHash", applied.getValue("snapshotHash").jsonPrimitive.content)
             put("javaContext", contextRequest())
         }).jsonObject
         assertTrue(rollback.getValue("rolledBack").jsonPrimitive.boolean)
+        assertEquals(snapshotHash, rollback.getValue("snapshotHash").jsonPrimitive.content)
         assertEquals(sourceBefore, Files.readString(servicePath))
         val restoredSnapshot = session.dispatch("project.open", buildJsonObject { put("root", root.toString()) })
             .jsonObject.getValue("snapshotHash").jsonPrimitive.content

@@ -19,6 +19,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.refactorkit.core.JsonRpcException
+import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.JsonRpcErrorCodes
 import org.refactorkit.daemon.DaemonSession
 import java.nio.file.Files
@@ -31,6 +32,8 @@ import java.util.jar.JarOutputStream
 import javax.tools.ToolProvider
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import io.cucumber.junit.platform.engine.Constants.FILTER_TAGS_PROPERTY_NAME
@@ -68,6 +71,11 @@ import org.junit.platform.suite.api.Suite
     key = FILTER_TAGS_PROPERTY_NAME,
     value = "@REQ-JAVA-GRADLE-KOTLIN-OWNERSHIP-001#evaluated-gradle-context-attests-kotlin-debug-source-roots or " +
         "@REQ-JAVA-GRADLE-KOTLIN-OWNERSHIP-001#saved-kotlin-diagnostics-use-the-evaluated-gradle-kotlin-roots or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-diagnostics-use-registered-compiler-authority or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-kotlin-outline-uses-registered-document-authority or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#evaluated-kotlin-symbols-and-launchers-use-distinct-registered-reads or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-outline-uses-the-registered-document-read or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-declarations-use-the-registered-compiler-read or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-mixed-jvm-reads-bind-kotlin-to-java-compiler-evidence or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#bound-kotlin-reads-select-compiler-evidence-without-java-sources or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-reads-support-an-uncompiled-java-consumer or " +
@@ -79,6 +87,8 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-type-references-include-qualified-downstream-main-callers or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-references-report-exact-qualified-java-and-kotlin-usages or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#returned-kotlin-reference-paths-carry-saved-content-hashes or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-cursor-navigation-uses-registered-compiler-authority or " +
+        "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-cursor-reads-reuse-exact-java-context-analysis or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-implementation-lookup-reports-bounded-coverage or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-implementation-lookup-works-before-a-first-mixed-build or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-type-hierarchy-reports-bound-relations or " +
@@ -121,6 +131,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-safe-delete-verifies-local-owner-neighbors or " +
         "@REQ-KOTLIN-SAFE-DELETE-001#saved-kotlin-test-safe-delete-verifies-a-file-private-function or " +
         "@REQ-KOTLIN-EXTRACT-VARIABLE-001#saved-kotlin-extract-variable-verifies-a-local-initializer or " +
+        "@REQ-KOTLIN-EXTRACT-VARIABLE-001#saved-kotlin-return-extraction-preserves-later-declarations or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-extract-method-verifies-a-private-integer-expression or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-test-extract-method-uses-the-owning-test-classpath or " +
         "@REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-inline-method-verifies-a-private-integer-expression or " +
@@ -304,6 +315,9 @@ class KotlinDraftAssistSteps {
     private lateinit var staleContext: JsonObject
     private lateinit var capability: JsonObject
     private lateinit var expectedContext: JsonElement
+    private lateinit var evaluatedReadChecks: KotlinEvaluatedWorkspaceReadChecks
+    private lateinit var mixedOutlineChecks: KotlinMixedSavedOutlineChecks
+    private lateinit var savedDiagnosticsChecks: KotlinSavedDiagnosticsChecks
     private var maven = false
     private var savedRefactoringRolledBack = false
     private val extension = linkedMapOf<String, Triple<JsonObject, String, Int>>()
@@ -354,6 +368,88 @@ class KotlinDraftAssistSteps {
 
     @When("the daemon completes and explains the unsaved Kotlin call")
     fun query() = runQueries(extended = false)
+
+    @When("the daemon requests evaluated Kotlin symbols and a saved production launcher")
+    fun queryEvaluatedWorkspace() {
+        val file = root.resolve(path).resolveSibling("Launch.kt")
+        val packageLine = Files.readAllLines(root.resolve(path)).first()
+        val saved = "$packageLine\nfun /* 😀 */ main() { println(workspaceMarker()) }\n" +
+            "fun /* 😀 */ workspaceMarker(): String = \"verified\"\n"
+        Files.writeString(file, saved)
+        before = images()
+        evaluatedReadChecks = KotlinEvaluatedWorkspaceReadChecks(
+            root.relativize(file).toString().replace('\\', '/'), saved,
+            if (maven) "maven-effective-v1" else "gradle-effective-v1",
+            if (maven) "app" else ":lib",
+        )
+        withSavedRefactoringDaemon { daemon, start -> evaluatedReadChecks.query(daemon, start()) }
+    }
+
+    @Then("Kotlin search and launcher results retain their source-set evidence and refuse stale authority")
+    fun verifyEvaluatedWorkspace() {
+        evaluatedReadChecks.verify()
+        assertEquals(before, images())
+        assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+    }
+
+    @Then("each evaluated Kotlin read requires its own registered capability")
+    fun verifyEvaluatedWorkspaceRegistration() {
+        val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
+        evaluatedReadChecks.verifyRegistration(root, compiler)
+    }
+
+    @When("the daemon requests saved Kotlin diagnostics with and without the bound Java build context")
+    fun querySavedKotlinDiagnostics() {
+        val source = root.resolve(path)
+        val original = Files.readString(source)
+        val saved = original + "\nfun /* 😀 */ diagnosticSample(): Int = \"compiler probe\"\n"
+        Files.writeString(source, saved)
+        val javaConsumer = root.resolve(if (maven) "app/src/main/java/pkg/Runner.java" else "app/src/main/java/fixture/Main.java")
+        val consumer = Files.readString(javaConsumer)
+        assertEquals(1, consumer.windowed("Greeter.message()".length).count { it == "Greeter.message()" })
+        Files.writeString(javaConsumer, consumer.replace("Greeter.message()", "\"java fixture\""))
+        before = images()
+        savedDiagnosticsChecks = KotlinSavedDiagnosticsChecks(path, saved.lines().indexOfFirst { "diagnosticSample()" in it })
+        withSavedRefactoringDaemon { daemon, start -> savedDiagnosticsChecks.query(daemon, start()) }
+    }
+
+    @Then("saved Kotlin diagnostics retain compiler evidence and preserve the workspace")
+    fun verifySavedKotlinDiagnostics() {
+        savedDiagnosticsChecks.verify()
+        assertEquals(before, images())
+        assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+    }
+
+    @Then("saved Kotlin diagnostics require the registered read capability")
+    fun verifySavedKotlinDiagnosticsRegistration() {
+        val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
+        savedDiagnosticsChecks.verifyRegistration(root, compiler)
+    }
+
+    @When("the daemon requests the saved Kotlin outline with the bound Java build context")
+    fun queryBoundKotlinOutline() {
+        val source = root.resolve(path)
+        val original = Files.readString(source)
+        val saved = original + "\nfun /* 😀 */ outlineLabel(): String = Greeter.message()\n"
+        Files.writeString(source, saved)
+        Files.writeString(source.resolveSibling("Peer.kt"), original.lineSequence().first() + "\nfun excludedPeer() = 0\n")
+        before = images()
+        mixedOutlineChecks = KotlinMixedSavedOutlineChecks(path, saved, sha(saved.toByteArray(Charsets.UTF_8)))
+        withSavedRefactoringDaemon { daemon, start -> mixedOutlineChecks.query(daemon, start()) }
+    }
+
+    @Then("the mixed outline retains its compiler evidence and exact document authority")
+    fun verifyBoundKotlinOutline() {
+        mixedOutlineChecks.verify()
+        assertEquals(before, images())
+        assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+    }
+
+    @Then("the bound outline requires the registered document capability")
+    fun verifyBoundKotlinOutlineRegistration() {
+        val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
+        mixedOutlineChecks.verifyRegistration(root, compiler)
+    }
 
     @When("the daemon completes a partial and an empty Kotlin argument label")
     fun argumentNames() = runQueries(extended = false, argumentNames = true)
@@ -4376,6 +4472,7 @@ class KotlinDraftAssistSteps {
         val initializer = "    val result = /* 😀 */ (2 + 3) * probe() + next()"
         val statement = when (scope) {
             "return expression" -> "    return /* 😀 */ (9 - 4) * 1 + result"
+            "return with trailing declarations" -> "    return /* 😀 */ (9 - 4) * 1"
             "call argument" -> "    accept(/* 😀 */ (9 - 4) * 1)"
             "lambda argument" -> "    acceptLater { (9 - 4) * 1 }"
             else -> initializer
@@ -4390,10 +4487,15 @@ class KotlinDraftAssistSteps {
             |fun localExtraction(): Int {
             |$initializer
             |${if (statement == initializer) "    return result * 100 + trace" else statement}
-            |${if (scope == "return expression" || statement == initializer) "" else "    return result * 100 + trace"}
+            |${if (scope.startsWith("return ") || statement == initializer) "" else "    return result * 100 + trace"}
             |}
         """.trimMargin()
-        val original = "$base\n\n$function\n"
+        val trailingDeclarations = if (scope == "return with trailing declarations") """
+            |
+            |/** Reads the result from a later declaration. */
+            |private fun laterDeclaration(expected: Int = 5): Boolean = localExtraction() == expected
+        """.trimMargin() else ""
+        val original = "$base\n\n$function$trailingDeclarations\n"
         Files.writeString(source, original)
         before = images()
         val row = original.lines().indexOf(statement)
@@ -4401,7 +4503,7 @@ class KotlinDraftAssistSteps {
         val selected = when (scope) {
             "partial" -> "2 +"
             "unproven" -> "(2 + 3) * probe()"
-            "return expression", "call argument", "lambda argument" -> "(9 - 4) * 1"
+            "return expression", "return with trailing declarations", "call argument", "lambda argument" -> "(9 - 4) * 1"
             else -> "2 + 3"
         }
         val column = statement.indexOf(selected)
@@ -4563,6 +4665,143 @@ class KotlinDraftAssistSteps {
             assertEquals(JsonPrimitive("rolledBack"), restored["status"], restored.toString())
             assertEquals(applied["transactionId"], restored["transactionId"])
             savedRefactoringRolledBack = true
+        }
+    }
+
+    @When("the daemon requests registered Kotlin cursor navigation for {string}")
+    fun queryRegisteredKotlinCursor(operation: String) {
+        when (operation) {
+            "definition" -> upstreamJavaDefinition("clean")
+            "references" -> savedKotlinTestReads("test-references-cold")
+            "implementations" -> findSavedKotlinImplementations("exact")
+            "typeHierarchy" -> savedKotlinTypeHierarchy("type use")
+            "callHierarchy" -> savedKotlinCallHierarchy("incoming")
+            "draft implementations" -> draftImplementations("main")
+            else -> error("Unknown Kotlin cursor operation $operation")
+        }
+    }
+
+    @When("the daemon requests Kotlin cursor reads from a warmed Java project context")
+    fun queryKotlinCursorWithWarmJavaContext() {
+        prepareSavedKotlinCycle()
+        val file = root.resolve(path)
+        val declaration = "fun /* 😀 */ exactTarget(): Int = 17"
+        val call = "fun exactCaller(): Int = /* 😀 */ exactTarget()"
+        val targetType = "interface CursorContract"
+        val implementation = "class /* 😀 */ CapturedCursor : CursorContract"
+        val token = "exactTarget"
+        val saved = Files.readString(file).trimEnd() + "\n\n$declaration\n$call\n$targetType\n"
+        val captured = "$saved$implementation\n"
+        Files.writeString(file, saved)
+        before = images()
+        withSavedRefactoringDaemon { daemon, start ->
+            val authority = start()
+            val warmedOperations = mutableListOf<String>()
+            fun locate(text: String, line: String, name: String) = buildJsonObject {
+                val row = text.lines().indexOf(line)
+                val column = line.indexOf(name)
+                require(row >= 0 && column >= 0)
+                put("path", path)
+                put("range", buildJsonObject {
+                    put("start", position(column, row)); put("end", position(column + name.length, row))
+                })
+            }
+            fun request(kind: String, line: String, name: String) = JsonObject(authority + buildJsonObject {
+                put("requestId", "warm-kotlin-$kind"); put("kind", kind); put("languageId", "kotlin")
+                put("path", path); put("position", position(line.indexOf(name), saved.lines().indexOf(line)))
+                put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+            })
+            fun observe(kind: String, params: JsonObject): JsonObject {
+                var parsedSavedJava = false
+                val cancellation = SemanticCancellationToken {
+                    if (!parsedSavedJava) {
+                        val stack = Thread.currentThread().stackTrace
+                        parsedSavedJava = stack.any { it.className == "org.refactorkit.java.JavaEffectiveProjectContextProvider" } &&
+                            stack.any { it.className == "org.refactorkit.java.JdtJavaSemanticAnalyzer" && it.methodName == "analyzeInternal" }
+                    }
+                    false
+                }
+                val result = daemon.dispatch("intelligence.query", params, cancellation).jsonObject
+                if (parsedSavedJava) warmedOperations += kind
+                return result
+            }
+            fun verifyReady(result: JsonObject, request: JsonObject) {
+                assertEquals(JsonPrimitive("ready"), result["status"], result.toString())
+                assertEquals(JsonPrimitive("compiler"), result["evidence"])
+                assertEquals(request["requestId"], result["requestId"])
+                assertEquals(authority["expectedSnapshotHash"], result["snapshotHash"])
+                assertEquals(authority["expectedIndexGeneration"], result["indexGeneration"])
+                assertEquals(authority["javaContext"]?.jsonObject?.get("expectedContextHash"), result["contextHash"])
+            }
+            fun verifyRefusal(result: JsonObject, codes: Set<String>) {
+                assertEquals(JsonPrimitive("refused"), result["status"], result.toString())
+                assertTrue(result["error"]?.jsonObject?.get("code")?.jsonPrimitive?.content in codes, result.toString())
+                assertFalse(listOf("locations", "references", "items").any { it in result })
+            }
+            val definition = request("definition", call, token)
+            val defined = observe("definition", definition)
+            verifyReady(defined, definition)
+            assertEquals(locate(saved, declaration, token), defined.getValue("locations").jsonArray.single())
+            val references = request("references", declaration, token)
+            val found = observe("references", references)
+            verifyReady(found, references)
+            assertTrue(locate(saved, call, token) in found.getValue("references").jsonArray)
+            val draft = JsonObject(request("implementations", targetType, "CursorContract") + buildJsonObject {
+                put("expectedDocumentVersion", 5); put("expectedDocumentSha256", sha(captured.toByteArray(Charsets.UTF_8)))
+                put("sourceAuthority", buildJsonObject {
+                    put("kind", "immutable-editor-overlay")
+                    put("documents", buildJsonArray { add(buildJsonObject { put("path", path); put("version", 5); put("content", captured) }) })
+                })
+            })
+            val implemented = observe("draft implementations", draft)
+            verifyReady(implemented, draft)
+            val symbol = implemented.getValue("items").jsonArray.single().jsonObject.getValue("symbol").jsonObject
+            assertEquals(locate(captured, implementation, "CapturedCursor"), symbol["location"])
+            assertEquals(JsonPrimitive(sha(captured.toByteArray(Charsets.UTF_8))), symbol["contentSha256"])
+            val wrongContext = JsonObject(definition.getValue("javaContext").jsonObject + ("expectedContextHash" to JsonPrimitive("0".repeat(64))))
+            verifyRefusal(observe("stale context", JsonObject(definition + ("javaContext" to wrongContext))), setOf("java.context.contextStale"))
+            val differentSchema = JsonObject(definition.getValue("javaContext").jsonObject +
+                ("contextSchemaVersion" to JsonPrimitive("java-project-context-v6")))
+            verifyRefusal(observe("different semantic context schema", JsonObject(definition + ("javaContext" to differentSchema))),
+                setOf("java.context.contextStale"))
+            verifyRefusal(daemon.dispatch("intelligence.query", definition, SemanticCancellationToken { true }).jsonObject,
+                setOf("java.context.cancelled"))
+            val previousTime = Files.getLastModifiedTime(file)
+            val changed = saved.replace(declaration, declaration.replace("17", "19"))
+            try {
+                Files.writeString(file, changed)
+                Files.setLastModifiedTime(file, previousTime)
+                verifyRefusal(observe("stale snapshot", definition), setOf("java.context.snapshotStale", "intelligence.snapshotStale"))
+                assertEquals(changed, Files.readString(file))
+            } finally {
+                Files.writeString(file, saved)
+                Files.setLastModifiedTime(file, previousTime)
+            }
+            assertTrue(warmedOperations.isEmpty(), "A warmed Kotlin cursor request reparsed saved Java: $warmedOperations")
+        }
+    }
+
+    @Then("each Kotlin cursor operation requires its declared read capability")
+    fun verifyKotlinCursorRegistrations() {
+        val compiler = Json.parseToJsonElement(Files.readString(Path.of(setting("COMPILER")))).jsonObject
+        val registration = org.refactorkit.jvm.KotlinEvaluatedWorkspaceReads.registration(
+            org.refactorkit.kotlin.KotlinLanguageAdapter(), evaluatedKotlinToolchain(root, compiler),
+        )
+        val operations = org.refactorkit.jvm.KotlinCursorNavigation.Kind.entries
+        val registry = org.refactorkit.core.LanguageAdapterRegistry(listOf(registration))
+        for (operation in operations) {
+            val capability = assertNotNull(registration.descriptor.capabilities.singleOrNull { it.operation == operation.operation },
+                "The evaluated Kotlin registry does not declare cursor operation $operation")
+            assertEquals(org.refactorkit.core.SemanticEvidenceKind.COMPILER, capability.evidence)
+            assertEquals(org.refactorkit.core.MutationAuthority.NONE, capability.mutationAuthority)
+            assertNotNull(org.refactorkit.jvm.KotlinEvaluatedWorkspaceReads.cursorNavigation(registry, operation))
+            val restricted = org.refactorkit.core.LanguageAdapterRegistry(listOf(registration.copy(
+                descriptor = registration.descriptor.copy(capabilities = registration.descriptor.capabilities - capability),
+            )))
+            assertNull(org.refactorkit.jvm.KotlinEvaluatedWorkspaceReads.cursorNavigation(restricted, operation))
+            operations.filterNot { it == operation }.forEach { available ->
+                assertNotNull(org.refactorkit.jvm.KotlinEvaluatedWorkspaceReads.cursorNavigation(restricted, available))
+            }
         }
     }
 
@@ -4971,13 +5210,27 @@ class KotlinDraftAssistSteps {
                 "position" to position(contents.lines()[kotlinRow].indexOf(token), kotlinRow),
             )))
             assertEquals(JsonPrimitive("ready"), local["status"], local.toString())
-            assertFalse("definitionOrigin" in local)
+            assertEquals(JsonPrimitive("compiler"), local["evidence"])
             val bridgePath = if (maven) runner else root.resolve("lib/src/main/java/fixture/Helper.java")
+            val bridgeRelative = root.relativize(bridgePath).toString()
+            if (maven) {
+                assertFalse("definitionOrigin" in local)
+            } else {
+                assertEquals(JsonPrimitive("local-java-saved"), local["definitionOrigin"])
+                assertEquals(buildJsonObject {
+                    put("kind", "callable")
+                    put("ownerBinaryName", "fixture.Helper")
+                    put("memberName", token)
+                    put("descriptor", "()Ljava/lang/String;")
+                }, local["jvmIdentity"])
+                assertEquals(buildJsonObject { put(bridgeRelative, sha(Files.readAllBytes(bridgePath))) },
+                    local["definitionContentSha256"])
+            }
             val javaLines = Files.readAllLines(bridgePath)
             val javaRow = javaLines.indexOfFirst { "static String fromJava" in it }
             val javaColumn = javaLines[javaRow].indexOf(token)
             assertEquals(buildJsonObject {
-                put("path", root.relativize(bridgePath).toString())
+                put("path", bridgeRelative)
                 put("range", buildJsonObject {
                     put("start", position(javaColumn, javaRow)); put("end", position(javaColumn + token.length, javaRow))
                 })

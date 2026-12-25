@@ -478,11 +478,29 @@ class PendingPlanStoreSteps {
         val lifecycleRoot = simpleJavaProject()
         val lifecycle = LspSession()
         initializeLsp(lifecycle, lifecycleRoot, documentChanges = true)
-        val initializeCleared = lspPreviewRename(lifecycle, "InitializeCleared")
-        initializeLsp(lifecycle, lifecycleRoot, documentChanges = true)
-        assertMissingPlanFailure(assertFailsWith { lspApply(lifecycle, initializeCleared) }, initializeCleared)
+        val originalSources = snapshotFiles(lifecycleRoot.resolve("src"))
+        val retainedAfterInitialize = lspPreviewRename(lifecycle, "InitializeRetained")
+        val alternateRoot = simpleJavaProject()
+        val alternateFiles = snapshotFiles(alternateRoot)
+        val duplicateInitialize = assertFailsWith<JsonRpcException> {
+            initializeLsp(lifecycle, alternateRoot, documentChanges = false)
+        }
+        assertEquals(JsonRpcErrorCodes.INVALID_REQUEST, duplicateInitialize.code)
+        assertEquals(originalSources, snapshotFiles(lifecycleRoot.resolve("src")))
+        assertEquals(alternateFiles, snapshotFiles(alternateRoot))
 
+        val fresh = LspSession()
+        initializeLsp(fresh, alternateRoot, documentChanges = true)
+        assertMissingPlanFailure(assertFailsWith { lspApply(fresh, retainedAfterInitialize) }, retainedAfterInitialize)
+        val retainedApply = lspApply(lifecycle, retainedAfterInitialize)
         val sourcePath = lifecycleRoot.resolve("src/main/java/com/example/UserManager.java")
+        val renamedPath = sourcePath.resolveSibling("InitializeRetained.java")
+        assertFalse(sourcePath.exists())
+        assertTrue(renamedPath.readText().contains("class InitializeRetained"))
+        val retainedRollback = lspRollback(lifecycle, retainedApply.getValue("transactionId").jsonPrimitive.content)
+        assertEquals("rolledBack", retainedRollback.getValue("status").jsonPrimitive.content)
+        assertEquals(originalSources, snapshotFiles(lifecycleRoot.resolve("src")))
+        assertEquals(alternateFiles, snapshotFiles(alternateRoot))
         val sourceUri = sourcePath.toUri().toString()
         val source = sourcePath.readText()
         val openCleared = lspPreviewRename(lifecycle, "OpenCleared")
@@ -620,7 +638,9 @@ class PendingPlanStoreSteps {
             ),
             "LSP" to Pair(
                 "non-refused plans only after edit and document-version checks",
-                "successful apply removes the selected ID; general refusal and successful rollback do not intrinsically clear; initialize and document open, change, save, or close clear all IDs; no discard surface",
+                "Successful apply removes the selected ID. General refusal and successful rollback do not intrinsically clear. " +
+                    "Duplicate initialize is refused and retains IDs. A fresh session owns separate plans. " +
+                    "Opening, changing, saving, or closing a document clears all IDs. No discard surface.",
             ),
             "MCP" to Pair(
                 "refactoring results only when PREVIEW; importer results remain unconditionally registered",

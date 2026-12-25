@@ -16,9 +16,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.refactorkit.core.JsonRpcErrorCodes
 import org.refactorkit.core.JsonRpcRequest
 import org.refactorkit.core.ProtocolLimits
-import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -59,6 +59,78 @@ class LspRuntimeBoundsSteps {
 
     @When("the JSON-RPC client requests that document's symbols over stdio")
     fun requestLargeDocumentSymbols() {
+        val documentUri = workspace.resolve("src/main/java/sample/LargeSymbolResponse.java").toUri().toString()
+        val requests = listOf(
+            request("initialize", JsonPrimitive("initialize"), buildJsonObject {
+                put("rootUri", JsonPrimitive(workspace.toUri().toString()))
+                put("capabilities", buildJsonObject {})
+            }),
+            request("textDocument/documentSymbol", JsonPrimitive("large-symbols"), buildJsonObject {
+                put("textDocument", buildJsonObject { put("uri", JsonPrimitive(documentUri)) })
+            }),
+            request("shutdown", JsonPrimitive("shutdown"), JsonObject(emptyMap())),
+            request("exit", JsonNull, null),
+        )
+        exchangeOverStdio(requests.map(::frame))
+    }
+
+    @When("an LSP stdio client sends the {string} framing case")
+    fun sendFramingCase(input: String) {
+        val initialize = request("initialize", JsonPrimitive("initialize"), buildJsonObject {
+            put("capabilities", buildJsonObject {})
+            put("clientInfo", buildJsonObject { put("name", JsonPrimitive("Fixture 😀")) })
+        })
+        val length = "Content-Length: ${initialize.size}"
+        val optionalHeaders = "cOnTeNt-LeNgTh: ${initialize.size}\r\n" +
+            "Content-Type: application/vscode-jsonrpc; charset=utf-8\r\nX-Fixture: "
+        val padding = 8192 - optionalHeaders.length - HEADER_DELIMITER.size
+        val frames = when (input) {
+            "header at limit" -> listOf(
+                framedWithHeader(optionalHeaders + "a".repeat(padding) + "\r\n\r\n", initialize),
+                frame("{".toByteArray(Charsets.UTF_8)),
+                frame(request("shutdown", JsonPrimitive("shutdown"), JsonObject(emptyMap()))),
+                frame(request("exit", JsonNull, null)),
+            )
+            "oversized header" -> listOf(framedWithHeader(
+                optionalHeaders + "a".repeat(padding + 1) + "\r\n\r\n", initialize,
+            ))
+            "duplicate length" -> listOf(framedWithHeader(
+                "$length\r\ncontent-length: ${initialize.size}\r\n\r\n", initialize,
+            ))
+            "invalid length" -> listOf(framedWithHeader("Content-Length: unknown\r\n\r\n", initialize))
+            "truncated header" -> listOf("$length\r\n".toByteArray(Charsets.US_ASCII))
+            "truncated body" -> listOf(framedWithHeader("$length\r\n\r\n", initialize.copyOf(initialize.size - 1)))
+            else -> error("Unknown framing case $input")
+        }
+        exchangeOverStdio(frames)
+    }
+
+    @Then("the LSP stdio transcript is {string} and the server exits cleanly")
+    fun verifyFramingCase(outcome: String) {
+        assertEquals(0, exitCode, "LSP stderr: $stderrText")
+        when (outcome) {
+            "accepted" -> {
+                assertEquals(3, frames.size)
+                assertEquals(JsonPrimitive("initialize"), frames[0].body["id"])
+                assertTrue(response("initialize").containsKey("result"))
+                assertError(frames[1].body, JsonRpcErrorCodes.PARSE_ERROR)
+                assertEquals(JsonNull, response("shutdown").getValue("result"))
+            }
+            "rejected" -> {
+                assertEquals(1, frames.size, "Expected exactly one framing error: $frames")
+                assertError(frames.single().body, JsonRpcErrorCodes.INVALID_REQUEST)
+            }
+            else -> error("Unknown framing outcome $outcome")
+        }
+    }
+
+    private fun assertError(response: JsonObject, code: Int) {
+        assertEquals(JsonNull, response["id"])
+        val error = assertNotNull(response["error"]).jsonObject
+        assertEquals(JsonPrimitive(code), error["code"])
+    }
+
+    private fun exchangeOverStdio(inputFrames: List<ByteArray>) {
         val classpath = assertNotNull(
             System.getProperty("refactorkit.lsp.test.classpath"),
             "CLI test task must provide the LSP runtime classpath",
@@ -78,27 +150,15 @@ class LspRuntimeBoundsSteps {
         val stderr = CompletableFuture.supplyAsync {
             child.errorStream.use { it.readAllBytes() }
         }
-        val documentUri = workspace.resolve("src/main/java/sample/LargeSymbolResponse.java").toUri().toString()
-        val requests = listOf(
-            request("initialize", JsonPrimitive("initialize"), buildJsonObject {
-                put("rootUri", JsonPrimitive(workspace.toUri().toString()))
-                put("capabilities", buildJsonObject {})
-            }),
-            request("textDocument/documentSymbol", JsonPrimitive("large-symbols"), buildJsonObject {
-                put("textDocument", buildJsonObject { put("uri", JsonPrimitive(documentUri)) })
-            }),
-            request("shutdown", JsonPrimitive("shutdown"), JsonObject(emptyMap())),
-            request("exit", JsonNull, null),
-        )
         child.outputStream.use { output ->
-            requests.forEach { output.write(frame(it)) }
+            inputFrames.forEach(output::write)
             output.flush()
         }
 
         if (!child.waitFor(60, TimeUnit.SECONDS)) {
             child.destroyForcibly()
             child.waitFor(5, TimeUnit.SECONDS)
-            throw AssertionError("LSP process did not exit after the exit notification")
+            throw AssertionError("LSP process did not exit after the input closed")
         }
         exitCode = child.exitValue()
         val outputBytes = stdout.get(5, TimeUnit.SECONDS)
@@ -159,11 +219,10 @@ class LspRuntimeBoundsSteps {
     private fun request(method: String, id: JsonElement?, params: JsonElement?): ByteArray =
         json.encodeToString(JsonRpcRequest(id = id, method = method, params = params)).toByteArray(Charsets.UTF_8)
 
-    private fun frame(body: ByteArray): ByteArray = ByteArrayOutputStream().use { output ->
-        output.write("Content-Length: ${body.size}\r\n\r\n".toByteArray(Charsets.US_ASCII))
-        output.write(body)
-        output.toByteArray()
-    }
+    private fun frame(body: ByteArray): ByteArray = framedWithHeader("Content-Length: ${body.size}\r\n\r\n", body)
+
+    private fun framedWithHeader(header: String, body: ByteArray): ByteArray =
+        header.toByteArray(Charsets.US_ASCII) + body
 
     private fun parseFrames(bytes: ByteArray): List<Frame> {
         val result = mutableListOf<Frame>()

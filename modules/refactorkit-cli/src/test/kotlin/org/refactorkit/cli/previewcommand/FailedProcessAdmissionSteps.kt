@@ -79,10 +79,13 @@ class FailedProcessAdmissionSteps {
 
     private fun startAndAwait(builder: ProcessBuilder): Process {
         val process = builder.start().also { actual = it }
+        val pid = process.pid()
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (!Files.exists(marker) && process.isAlive && System.nanoTime() < deadline) Thread.sleep(10)
-        check(Files.exists(marker)) { "provider did not start" }
-        return process
+        while (process.isAlive && System.nanoTime() < deadline) {
+            if (Files.exists(marker) && Files.readString(marker).toLongOrNull() == pid) return process
+            Thread.sleep(10)
+        }
+        error("provider did not publish its PID")
     }
 
     @Given("a provider whose verified executable disappears after launch")

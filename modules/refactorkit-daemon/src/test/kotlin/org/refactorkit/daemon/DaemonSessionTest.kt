@@ -197,7 +197,8 @@ class DaemonSessionTest {
         val capabilities = typescript["capabilities"]!!.jsonArray.map { it.jsonObject }
         assertEquals(
             listOf(
-                "completion", "definition", "diagnostics", "hover", "identifierSearch", "localRename", "outline", "references",
+                "completion", "definition", "diagnostics", "documentSymbols", "hover", "identifierSearch", "localRename",
+                "outline", "references",
                 "renameSymbol", "signatureHelp", "snapshotSymbolSearch", "workspaceSymbols",
             ),
             capabilities.map { it["operation"]!!.jsonPrimitive.content },

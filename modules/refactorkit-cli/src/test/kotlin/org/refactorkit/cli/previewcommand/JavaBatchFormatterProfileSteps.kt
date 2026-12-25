@@ -14,8 +14,15 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.refactorkit.core.JsonRpcException
 import org.refactorkit.core.JournalState
+import org.refactorkit.core.PatchStatus
+import org.refactorkit.core.RefactoringRequest
 import org.refactorkit.core.TransactionId
 import org.refactorkit.core.TransactionLog
+import org.refactorkit.core.WorkspaceEditSimulator
+import org.refactorkit.java.JavaFormatterProfile
+import org.refactorkit.java.JavaLanguageAdapter
+import org.refactorkit.java.JavaProjectScanner
+import org.refactorkit.jvm.JvmLanguageAdapters
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -207,7 +214,7 @@ private class JavaBatchFormatterProfileFixture : AutoCloseable {
         fun strings(key: String) = profile.getValue(key).jsonArray.map { it.jsonPrimitive.content }
         assertEquals("formatterProfile", profile.getValue("optionalRequestField").jsonPrimitive.content)
         assertEquals(listOf("path", "profileName", "xml"), strings("requestFields"))
-        assertEquals(listOf("formatFile", "batchCleanup"), strings("savedOperations"))
+        assertEquals(listOf("formatFile", "batchCleanup", "cleanupFile"), strings("savedOperations"))
         assertEquals(listOf("formatFile"), strings("editorOperations"))
         assertEquals("formatterProfileSha256", profile.getValue("applyApprovalField").jsonPrimitive.content)
         assertEquals("true", profile.getValue("snapshotIndependent").jsonPrimitive.content)
@@ -228,6 +235,171 @@ private class JavaBatchFormatterProfileFixture : AutoCloseable {
     override fun close() {
         session?.close()
         root?.let { workspace -> Files.walk(workspace).use { paths ->
+            paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+        } }
+    }
+}
+
+class JavaOrderedCleanupSteps {
+    private val sourcePath = "src/main/java/sample/Cleanup.java"
+    private val neighborPath = "src/main/java/sample/Neighbor.java"
+    private val profilePath = "style/ordered.xml"
+    private val profileName = "Ordered cleanup"
+    private val profileXml = """<profiles version="23"><profile kind="CodeFormatterProfile" name="$profileName" version="23">
+        <setting id="org.eclipse.jdt.core.formatter.tabulation.char" value="space"/>
+        <setting id="org.eclipse.jdt.core.formatter.tabulation.size" value="2"/>
+        <setting id="org.eclipse.jdt.core.formatter.indentation.size" value="2"/>
+        </profile></profiles>""".trimIndent()
+    private val profileHash = MessageDigest.getInstance("SHA-256").digest(
+        listOf("java-formatter-profile-v1", profilePath, profileName, profileXml).joinToString("\u0000").toByteArray(),
+    ).joinToString("") { "%02x".format(it) }
+    private val formatted = "package sample;\n\npublic class Cleanup {\n  int result() {\n    return 17;\n  }\n}\n"
+    private var workspace: Path? = null
+    private var rpc: GradleContextRpcSession? = null
+    private lateinit var original: Map<String, String>
+    private lateinit var snapshot: String
+    private lateinit var context: JsonObject
+    private lateinit var outcome: String
+    private var transactionId: String? = null
+
+    @Given("a saved Java file for ordered cleanup case {string}")
+    fun openFixture(source: String) {
+        val root = Files.createTempDirectory("refactorkit-ordered-cleanup-").also { workspace = it }
+        val text = when (source) {
+            "both changes" -> "package sample;\n\nimport java.util.List;\n\npublic class Cleanup{int result(){return 17;}}\n"
+            "formatting only" -> "package sample;\npublic class Cleanup{int result(){return 17;}}\n"
+            "already clean" -> formatted
+            else -> error("Unknown ordered cleanup source: $source")
+        }
+        original = mapOf(
+            sourcePath to text,
+            neighborPath to "package sample;\npublic class Neighbor{}\n",
+            "pom.xml" to "<project><modelVersion>4.0.0</modelVersion><groupId>sample</groupId><artifactId>ordered</artifactId>" +
+                "<version>1</version><properties><maven.compiler.release>17</maven.compiler.release></properties></project>\n",
+            ".settings/org.eclipse.jdt.core.prefs" to "org.eclipse.jdt.core.formatter.tabulation.char=space\n" +
+                "org.eclipse.jdt.core.formatter.tabulation.size=4\norg.eclipse.jdt.core.formatter.indentation.size=4\n",
+        )
+        original.forEach { (path, contents) ->
+            val file = root.resolve(path)
+            Files.createDirectories(file.parent)
+            Files.writeString(file, contents)
+        }
+        val session = newGradleContextRpcSession().also { rpc = it }
+        snapshot = session.dispatch("project.open", buildJsonObject { put("root", root.toString()) })
+            .jsonObject.getValue("snapshotHash").jsonPrimitive.content
+        val sdk = Path.of(System.getenv("REFACTORKIT_JAVA_BATCH_SDK_HOME")?.takeIf(String::isNotBlank)
+            ?: System.getProperty("java.home")).toRealPath()
+        val sdkView = session.dispatch("project.context", buildJsonObject {
+            put("sdkHome", sdk.toString())
+            put("expectedSnapshotHash", snapshot)
+        }).jsonObject
+        assertEquals("available", sdkView.getValue("status").jsonPrimitive.content, sdkView.toString())
+        context = buildJsonObject {
+            put("sdkHome", sdk.toString())
+            put("expectedContextHash", sdkView.getValue("contextHash"))
+        }
+    }
+
+    @When("the daemon previews ordered cleanup with {string} approval")
+    fun previewAndApply(approval: String) {
+        val session = requireNotNull(rpc)
+        val root = requireNotNull(workspace)
+        val useProfile = approval != "workspace style"
+        if (approval == "matching" && "import java.util.List;" in original.getValue(sourcePath)) {
+            val librarySnapshot = JavaProjectScanner().scan(root)
+            val registry = JvmLanguageAdapters.javaRegistry(JavaLanguageAdapter())
+            val arguments = mapOf("languageId" to "java", "file" to sourcePath) +
+                JavaFormatterProfile.create(profilePath, profileName, profileXml).arguments()
+            val plan = registry.applyRefactoring(RefactoringRequest("cleanupFile", arguments = arguments, snapshot = librarySnapshot))
+            assertEquals(PatchStatus.PREVIEW, plan.status, plan.summary)
+            val staged = WorkspaceEditSimulator.apply(librarySnapshot, plan.workspaceEdit)
+            assertEquals(formatted, staged.files.single { it.path == Path.of(sourcePath) }.content)
+            assertFiles(original)
+            assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+        }
+        try {
+            val result = session.dispatch("refactor.preview", buildJsonObject {
+                put("languageId", "java")
+                put("operation", "cleanupFile")
+                put("expectedSnapshotHash", if (approval == "stale snapshot") "0".repeat(64) else snapshot)
+                put("javaContext", context)
+                put("arguments", buildJsonObject { put("file", sourcePath) })
+                if (useProfile) put("formatterProfile", buildJsonObject {
+                    put("path", profilePath)
+                    put("profileName", profileName)
+                    put("xml", profileXml)
+                })
+            }).jsonObject
+            assertEquals("PREVIEW", result.getValue("status").jsonPrimitive.content)
+            assertEquals(snapshot, result.getValue("snapshot").jsonObject.getValue("hash").jsonPrimitive.content)
+            val change = result.getValue("structuredDiff").jsonArray.single().jsonObject
+            assertEquals("modifyFile", change.getValue("type").jsonPrimitive.content)
+            assertEquals(sourcePath, change.getValue("path").jsonPrimitive.content)
+            val diff = result.getValue("renderedDiff").jsonPrimitive.content
+            val expected = if (useProfile) formatted else formatted.replace("  int", "    int")
+                .replace("    return", "        return").replace("  }", "    }")
+            assertTrue(diff.contains("+    return 17;") || diff.contains("+        return 17;"), diff)
+            if ("import java.util.List;" in original.getValue(sourcePath)) assertTrue(diff.contains("-import java.util.List;"), diff)
+            if (useProfile) {
+                assertEquals(profileHash, result.getValue("formatterProfileSha256").jsonPrimitive.content)
+                assertEquals(profileName, result.getValue("formatterProfileName").jsonPrimitive.content)
+                assertEquals(profilePath, result.getValue("formatterProfilePath").jsonPrimitive.content)
+            } else assertFalse("formatterProfileSha256" in result)
+            assertFiles(original)
+            assertFalse(Files.exists(root.resolve(".refactorkit/transactions")))
+
+            val apply = session.dispatch("refactor.apply", buildJsonObject {
+                put("planId", result.getValue("planId"))
+                put("expectedSnapshotHash", snapshot)
+                put("javaContext", context)
+                if (approval == "matching") put("formatterProfileSha256", profileHash)
+                if (approval == "changed") put("formatterProfileSha256", "0".repeat(64))
+            }).jsonObject
+            assertEquals("applied", apply.getValue("status").jsonPrimitive.content)
+            assertFiles(original + (sourcePath to expected))
+            val id = apply.getValue("transactionId").jsonPrimitive.content.also { transactionId = it }
+            val rollback = session.dispatch("patch.rollback", buildJsonObject {
+                put("transactionId", id)
+                put("expectedSnapshotHash", apply.getValue("snapshotHash"))
+                put("javaContext", context)
+            }).jsonObject
+            assertEquals("rolledBack", rollback.getValue("status").jsonPrimitive.content)
+            assertEquals(snapshot, rollback.getValue("snapshotHash").jsonPrimitive.content)
+            outcome = "applied and rolled back"
+        } catch (failure: JsonRpcException) {
+            outcome = failure.data?.jsonObject?.get("refusalCode")?.jsonPrimitive?.content ?: "rpc.${failure.code}: ${failure.message}"
+        }
+    }
+
+    @Then("ordered cleanup reports {string} and preserves the exact saved workspace")
+    fun assertOutcome(expected: String) {
+        assertEquals(expected, outcome)
+        assertFiles(original)
+        val root = requireNotNull(workspace)
+        assertFalse(Files.exists(root.resolve(profilePath)))
+        val journal = root.resolve(".refactorkit/transactions")
+        if (expected == "applied and rolled back") {
+            val id = TransactionId(requireNotNull(transactionId))
+            assertEquals(JournalState.ROLLED_BACK, assertNotNull(TransactionLog(journal).loadRecord(id)).state)
+        } else {
+            assertEquals(null, transactionId)
+            assertFalse(Files.exists(journal))
+        }
+        val operations = requireNotNull(rpc).dispatch("server.capabilities", buildJsonObject {}).jsonObject
+            .getValue("javaContextRefactoring").jsonObject.getValue("operationCapabilities").jsonArray
+        val operation = operations.map { it.jsonObject }.single { it.getValue("operation").jsonPrimitive.content == "cleanupFile" }
+        assertEquals("managed-stable", operation.getValue("mutationAuthority").jsonPrimitive.content)
+        assertEquals("true", operation.getValue("features").jsonObject.getValue("formatterProfile").jsonPrimitive.content)
+    }
+
+    private fun assertFiles(expected: Map<String, String>) {
+        expected.forEach { (path, text) -> assertEquals(text, Files.readString(requireNotNull(workspace).resolve(path)), path) }
+    }
+
+    @After
+    fun close() {
+        rpc?.close()
+        workspace?.let { root -> Files.walk(root).use { paths ->
             paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
         } }
     }

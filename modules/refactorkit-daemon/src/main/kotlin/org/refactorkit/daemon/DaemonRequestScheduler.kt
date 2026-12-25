@@ -3,6 +3,7 @@ package org.refactorkit.daemon
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.refactorkit.c.CSavedCompilerPositionQuery
 import org.refactorkit.core.JsonRpcErrorCodes
 import org.refactorkit.core.JsonRpcException
 import org.refactorkit.core.JsonRpcRequest
@@ -56,7 +57,14 @@ internal class DaemonRequestScheduler(
         val query = request.method == "intelligence.query" || request.method == "kotlin.dependencySource"
         val lifecycle = request.method == "typescript.semantic.start" && params?.get("cancellableIndex") == JsonPrimitive(true)
         val cancellable = query || lifecycle || request.method in setOf("kotlin.script.query", "kotlin.symbols", "kotlin.entryPoints")
-        val requestId = if (cancellable) params?.string("requestId") else null
+        val requestId = if (request.method == "project.dependencyCycles" && params != null) {
+            try {
+                dependencyCycleCancellationId(params)
+            } catch (failure: JsonRpcException) {
+                if (!isNotification(request)) publish(request, errorResponse(request.id, failure))
+                return
+            }
+        } else if (cancellable) params?.string("requestId") else null
         if (lifecycle) {
             val semanticId = params?.get("requestId") as? JsonPrimitive
             if (semanticId?.isString != true || requestId.isNullOrBlank() ||
@@ -96,6 +104,7 @@ internal class DaemonRequestScheduler(
             params = params,
             cancellation = cancellation,
             semanticRequestId = requestId,
+            cancellableLifecycle = lifecycle,
             group = barrierGroup,
             priority = if (query) priority(params?.string("priority")) else CONTROL_PRIORITY,
             sequence = sequence.getAndIncrement(),
@@ -113,10 +122,7 @@ internal class DaemonRequestScheduler(
     fun cancel(requestId: String): Boolean {
         val task = registrations[requestId] ?: return false
         if (!task.cancellation.cancel()) return false
-        if (queue.remove(task)) {
-            registrations.remove(requestId, task)
-            if (!isNotification(task.request)) publish(task.request, cancelledResponse(task.request))
-        }
+        if (queue.remove(task)) complete(task, cancelledResponse(task.request))
         return true
     }
 
@@ -154,7 +160,8 @@ internal class DaemonRequestScheduler(
     }
 
     private fun requestsParallelRead(params: JsonObject): Boolean =
-        params["parallelIndexRead"] == JsonPrimitive(true) || params["parallelJavaSignatureHelp"] == JsonPrimitive(true)
+        params["parallelIndexRead"] == JsonPrimitive(true) || params["parallelJavaSignatureHelp"] == JsonPrimitive(true) ||
+            params[CSavedCompilerPositionQuery.PARALLEL_FEATURE] == JsonPrimitive(true)
 
     private fun launchRead(task: ScheduledRequest, read: DaemonPreparedRead) {
         readSlots.acquire()
@@ -182,9 +189,7 @@ internal class DaemonRequestScheduler(
         val response = if (task.cancellation.isCancellationRequested()) {
             cancelledResponse(request)
         } else try {
-            val result = work()
-            if (task.cancellation.isCancellationRequested()) cancelledResponse(request)
-            else successResponse(request.id, result)
+            successResponse(request.id, work())
         } catch (failure: Throwable) {
             failureResponse(request, failure)
         }
@@ -199,8 +204,12 @@ internal class DaemonRequestScheduler(
     }
 
     private fun complete(task: ScheduledRequest, response: JsonRpcResponse) {
+        val committed = task.cancellation.commitResponse()
+        // The staged TypeScript start must still report errors encountered during cleanup.
+        val lifecycleFailure = task.cancellableLifecycle && response.error != null
+        val completed = if (committed || lifecycleFailure) response else cancelledResponse(task.request)
         task.semanticRequestId?.let { registrations.remove(it, task) }
-        if (!isNotification(task.request)) publish(task.request, response)
+        if (!isNotification(task.request)) publish(task.request, completed)
     }
 
     override fun close() {
@@ -237,6 +246,7 @@ internal class DaemonRequestScheduler(
         val params: JsonObject?,
         val cancellation: CancellationSource,
         val semanticRequestId: String?,
+        val cancellableLifecycle: Boolean,
         val group: Long,
         val priority: Int,
         val sequence: Long,
@@ -249,6 +259,9 @@ internal class DaemonRequestScheduler(
         private val state = java.util.concurrent.atomic.AtomicInteger(ACTIVE)
         override fun isCancellationRequested(): Boolean = state.get() == CANCELLED
         override fun tryCommitLifecycle(): Boolean = state.compareAndSet(ACTIVE, COMMITTED)
+
+        // An already committed lifecycle keeps its result. Otherwise the response and cancellation arbitrate here.
+        fun commitResponse(): Boolean = state.compareAndSet(ACTIVE, COMMITTED) || state.get() == COMMITTED
 
         fun cancel(): Boolean {
             while (true) when (state.get()) {
@@ -271,4 +284,15 @@ internal class DaemonRequestScheduler(
         const val CONTROL_PRIORITY = 3
         const val READ_WORKERS = 2
     }
+}
+
+
+/** The optional daemon execution identity is separate from the shared inspection request. */
+internal fun dependencyCycleCancellationId(params: JsonObject): String? {
+    val value = params["requestId"] ?: return null
+    val id = (value as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
+    if (id.isNullOrBlank() || id.length > ProtocolLimits.MAX_DIAGNOSTICS_REQUEST_ID_CHARS || id.any(Char::isISOControl)) {
+        throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Dependency inspection requestId must be a bounded nonblank string")
+    }
+    return id
 }

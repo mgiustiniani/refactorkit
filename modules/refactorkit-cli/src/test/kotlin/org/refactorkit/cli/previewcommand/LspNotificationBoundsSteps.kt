@@ -18,12 +18,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.refactorkit.core.JsonRpcRequest
 import org.refactorkit.core.ProtocolLimits
+import org.refactorkit.core.SourceCapturePolicy
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -42,13 +44,16 @@ class LspNotificationBoundsSteps {
         workspace = Files.createTempDirectory("rk-lsp-notification-bounds-")
         val source = workspace.resolve("src/main/java/sample/NotificationOverflow.java")
         Files.createDirectories(source.parent)
-        val unresolvedMethodPrefix = "notImplemented" + "x".repeat(24_000)
+        // JDT repeats the argument type in each unresolved-method diagnostic.
+        val argumentType = "Argument" + "x".repeat(30_000)
         Files.newBufferedWriter(source).use { writer ->
-            writer.append("package sample;\npublic class NotificationOverflow { void check() {\n")
-            repeat(120) { index -> writer.append(unresolvedMethodPrefix).append(index.toString()).append("();\n") }
+            writer.append("package sample;\npublic class NotificationOverflow {\n")
+            writer.append("static class ").append(argumentType).append(" {}\n")
+            writer.append("void check(").append(argumentType).append(" argument) {\n")
+            repeat(120) { index -> writer.append("notImplemented").append(index.toString()).append("(argument);\n") }
             writer.append("}\n}\n")
         }
-        assertTrue(Files.size(source) < ProtocolLimits.MAX_SOURCE_FILE_BYTES.toLong())
+        assertTrue(Files.size(source) < SourceCapturePolicy().maxFileBytes.toLong())
     }
 
     @When("the client initializes the LSP over stdio")
@@ -68,6 +73,7 @@ class LspNotificationBoundsSteps {
                 put("rootUri", JsonPrimitive(workspace.toUri().toString()))
                 put("capabilities", buildJsonObject {})
             }),
+            request("initialized", JsonNull, JsonObject(emptyMap())),
             request("shutdown", JsonPrimitive("shutdown"), JsonObject(emptyMap())),
             request("exit", JsonNull, null),
         )
@@ -104,7 +110,9 @@ class LspNotificationBoundsSteps {
         assertTrue(frames.all { it.payloadBytes <= ProtocolLimits.MAX_LSP_RESPONSE_BYTES })
         val warningIndex = frames.indexOfFirst { it.body == warning.body }
         val initializeIndex = frames.indexOfFirst { it.body["id"] == JsonPrimitive("initialize") }
-        assertTrue(warningIndex in 0 until initializeIndex)
+        val shutdownIndex = frames.indexOfFirst { it.body["id"] == JsonPrimitive("shutdown") }
+        assertTrue(initializeIndex >= 0 && warningIndex in (initializeIndex + 1) until shutdownIndex)
+        assertFalse(warning.body.containsKey("id"))
     }
 
     @And("the initialize response remains valid and the server exits cleanly")

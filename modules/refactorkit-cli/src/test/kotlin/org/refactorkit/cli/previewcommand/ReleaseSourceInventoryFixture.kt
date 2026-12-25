@@ -20,10 +20,11 @@ internal class ReleaseSourceInventoryFixture private constructor(
     private val expectedSources = setOf(".gitignore", "src/main/java/Demo.java", "docs/arc42/README.adoc",
         "qualification/typescript-toolchain/package.json", "qualification/typescript-toolchain/package-lock.json",
         "qualification/protocol-schema-toolchain/package.json", "qualification/protocol-schema-toolchain/package-lock.json",
-        ".refactorkit/settings.json")
+        ".refactorkit/settings.json", "fixtures/nested/.refactorkit/tmp/authored.json")
     private val localArtifacts = setOf(".refactorkit/candidates/current/refactorkit-runtime.zip",
         ".refactorkit/toolchains/clang/bin/clang", ".gradle-tmp/gradle-home/registry.bin",
         ".refactorkit/runs/proof/state.json", ".refactorkit/transactions/current.json",
+        ".refactorkit/tmp/java-completion-gradle-home/worker-state.bin",
         "modules/example/build/classes/Demo.class", "qualification/protocol-schema-toolchain/node_modules/ajv/package.json")
     private val before: Map<Path, String>
     private var observed: Set<String> = emptySet()

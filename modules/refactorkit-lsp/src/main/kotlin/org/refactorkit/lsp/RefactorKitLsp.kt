@@ -1,5 +1,6 @@
 package org.refactorkit.lsp
 
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -53,12 +54,20 @@ fun main() {
         }
 
         if (isNotification(request)) {
-            runCatching { session.dispatch(request.method, request.params?.jsonObject) }
+            if (request.method != "initialize") {
+                runCatching { session.dispatch(request.method, request.params?.jsonObject) }
+            }
             continue
         }
 
         val response = try {
-            val result = session.dispatch(request.method, request.params?.jsonObject)
+            val params = request.params?.jsonObject
+            val result = if (request.method == "initialize") {
+                // The client's initialized notification publishes diagnostics after InitializeResult.
+                session.initialize(params, publishInitialDiagnostics = false)
+            } else {
+                session.dispatch(request.method, params)
+            }
             if (result is JsonNull) successResponse(request.id, JsonNull) else successResponse(request.id, result)
         } catch (e: JsonRpcException) {
             errorResponse(request.id, e)
@@ -70,36 +79,45 @@ fun main() {
     }
 }
 
+private const val MAX_LSP_HEADER_BYTES = 8 * 1024
+private const val HEADER_TERMINATOR = "\r\n\r\n"
+
 private fun readLspMessage(input: InputStream): String? {
-    // Read headers byte by byte until CRLFCRLF
-    val header = readUntilDoubleCrLf(input) ?: return null
-    val contentLength = header.lines()
-        .firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
-        ?.substringAfter(":")?.trim()?.toIntOrNull()
-        ?: return null
-    require(contentLength in 0..ProtocolLimits.MAX_LSP_FRAME_BYTES) {
+    val header = readLspHeader(input) ?: return null
+    val lengths = header.removeSuffix(HEADER_TERMINATOR).splitToSequence("\r\n")
+        .filter { it.startsWith("Content-Length:", ignoreCase = true) }
+        .iterator()
+    require(lengths.hasNext()) { "LSP header is missing Content-Length" }
+    val length = lengths.next().substringAfter(':').trim(' ', '\t')
+    require(!lengths.hasNext()) { "LSP header contains multiple Content-Length fields" }
+    require(length.isNotEmpty() && length.all { it in '0'..'9' }) { "Invalid LSP Content-Length" }
+    val contentLength = length.toIntOrNull()
+    require(contentLength != null && contentLength <= ProtocolLimits.MAX_LSP_FRAME_BYTES) {
         "LSP frame exceeds ${ProtocolLimits.MAX_LSP_FRAME_BYTES} bytes"
     }
     val bytes = ByteArray(contentLength)
     var offset = 0
     while (offset < contentLength) {
         val read = input.read(bytes, offset, contentLength - offset)
-        if (read < 0) return null
+        require(read >= 0) { "LSP input ended inside a frame body" }
         offset += read
     }
     return String(bytes, Charsets.UTF_8)
 }
 
-private fun readUntilDoubleCrLf(input: InputStream): String? {
-    val sb = StringBuilder()
-    var prev3 = -1; var prev2 = -1; var prev1 = -1
-    while (true) {
-        val b = input.read()
-        if (b < 0) return if (sb.isNotEmpty()) sb.toString() else null
-        sb.append(b.toChar())
-        if (prev3 == '\r'.code && prev2 == '\n'.code && prev1 == '\r'.code && b == '\n'.code) return sb.toString()
-        prev3 = prev2; prev2 = prev1; prev1 = b
+private fun readLspHeader(input: InputStream): String? {
+    val header = StringBuilder()
+    while (header.length < MAX_LSP_HEADER_BYTES) {
+        val byte = input.read()
+        if (byte < 0) {
+            require(header.isEmpty()) { "LSP input ended inside a frame header" }
+            return null
+        }
+        require(byte in 0..127) { "LSP frame headers must be ASCII" }
+        header.append(byte.toChar())
+        if (header.endsWith(HEADER_TERMINATOR)) return header.toString()
     }
+    throw IllegalArgumentException("LSP frame header exceeds $MAX_LSP_HEADER_BYTES bytes")
 }
 
 private fun writeLspMessage(output: OutputStream, json: Json, response: org.refactorkit.core.JsonRpcResponse) {
@@ -121,13 +139,20 @@ private fun writeLspMessage(output: OutputStream, json: Json, response: org.refa
     writeRawLspMessage(output, safeError)
 }
 
+@Serializable
+private data class LspNotification(
+    val method: String,
+    val params: JsonElement,
+    val jsonrpc: String = "2.0",
+)
+
 private fun writeLspNotification(output: OutputStream, json: Json, method: String, params: JsonElement) {
-    val notification = JsonRpcRequest(method = method, params = params)
+    val notification = LspNotification(method = method, params = params)
     val encoded = json.encodeToString(notification).toByteArray(Charsets.UTF_8)
     if (encoded.size <= ProtocolLimits.MAX_LSP_RESPONSE_BYTES) {
         writeRawLspMessage(output, encoded)
     } else {
-        val warning = JsonRpcRequest(
+        val warning = LspNotification(
             method = "window/logMessage",
             params = kotlinx.serialization.json.JsonObject(mapOf(
                 "type" to kotlinx.serialization.json.JsonPrimitive(2),

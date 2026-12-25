@@ -183,10 +183,7 @@ class JavaCliOperationResultSteps {
         assertTrue(System.getProperty("os.name").contains("Linux", ignoreCase = true))
         assertTrue(System.getProperty("os.arch").isNotBlank())
         assertTrue(sourceBuiltCodeLocation.startsWith(repositoryRoot), sourceBuiltCodeLocation.toString())
-        assertTrue(
-            sourceBuiltCodeLocation.invariantSeparatorsPathString.contains("/modules/refactorkit-cli/build/"),
-            sourceBuiltCodeLocation.toString(),
-        )
+        GuardedChildJvm.assertSourceBuiltCliClassDirectory(sourceBuiltCodeLocation)
         assertFalse(sourceBuiltCodeLocation.startsWith(installedRoot))
         assertEquals(BASELINE_SHA256, sha256(Files.readAllBytes(repositoryRoot.resolve(BASELINE_PATH))))
         assertEquals(APPROVED_CHANGE_SHA256, sha256(Files.readAllBytes(repositoryRoot.resolve(APPROVED_CHANGE_PATH))))

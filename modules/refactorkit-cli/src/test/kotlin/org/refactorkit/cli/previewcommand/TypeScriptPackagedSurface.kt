@@ -29,6 +29,7 @@ internal class TypeScriptPackagedSurface(
     private val workspace: Path,
     private val sourceClasspath: String? = null,
     private val sourceMcp: Boolean = false,
+    private val javaReleaseFallbackHome: Path? = null,
 ) : AutoCloseable {
     private val manager = ExternalSemanticProcessManager()
     private val io = Executors.newSingleThreadExecutor()
@@ -38,7 +39,10 @@ internal class TypeScriptPackagedSurface(
     private var sequence = 0
     private var recordSequence = 0
     private val evidence = (System.getProperty("refactorkit.ts.packaged.evidence")?.let(Path::of)
-        ?: run { require(sourceClasspath != null); Files.createTempDirectory("rk-source-wire-") })
+        ?: run {
+            require(sourceClasspath != null || javaReleaseFallbackHome != null)
+            Files.createTempDirectory("rk-semantic-wire-")
+        })
         .resolve(UUID.randomUUID().toString())
     private val javaExecutable = runtime.resolve(if (sourceClasspath == null) "runtime/bin/java" else "bin/java")
 
@@ -66,7 +70,11 @@ internal class TypeScriptPackagedSurface(
             "public-${processes.size}", if (sourceClasspath == null) runtime.resolve("bin/$name") else javaExecutable,
             if (sourceClasspath == null) arguments else listOf("@${evidence.resolve("source-java.args")}"), workspace,
             // The launcher must use its embedded Java, not injected Java options or a global JAVA_HOME.
-            environment = mapOf("PATH" to "/usr/bin:/bin", "HOME" to workspace.toString()),
+            environment = buildMap {
+                put("PATH", "/usr/bin:/bin")
+                put("HOME", workspace.toString())
+                javaReleaseFallbackHome?.let { put("REFACTORKIT_JAVA_PLATFORM_HOME", it.toString()) }
+            },
             limits = SemanticProcessLimits(maxStdoutBytes = 16L * 1024 * 1024, maxStderrBytes = 64 * 1024),
         ))
         processes += child

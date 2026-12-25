@@ -12,6 +12,7 @@ import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** Exercises registry admission with a controlled, deliberately inconsistent provider. */
@@ -24,6 +25,7 @@ class RegistryPlanIdentitySteps {
     private lateinit var providerPlan: PatchPlan
     private lateinit var result: PatchPlan
     private lateinit var kind: String
+    private var controlledPlanningCalls = 0
     private val original = "class Example {}\n"
 
     @Given("a registered refactoring provider returns a {string} plan")
@@ -66,13 +68,44 @@ class RegistryPlanIdentitySteps {
             },
         ) else registration.descriptor
         val provider = object : LanguageAdapter by registration.adapter {
-            override fun applyRefactoring(request: RefactoringRequest): RefactoringPlan = providerPlan
+            override fun applyRefactoring(request: RefactoringRequest): RefactoringPlan {
+                controlledPlanningCalls++
+                return providerPlan
+            }
         }
         registry = LanguageAdapterRegistry(listOf(RegisteredLanguageAdapter(descriptor, provider)))
     }
 
     @When("the registry checks the provider plan against the request")
-    fun query() { result = registry.applyRefactoring(request) }
+    fun query() {
+        result = registry.applyRefactoring(request)
+        val callsBeforeAdmission = controlledPlanningCalls
+        val admitted = registry.admitPreparedRefactoring("java", request, providerPlan)
+        var scopedCalls = 0
+        val scoped = registry.previewRefactoring("java", request) {
+            scopedCalls++
+            providerPlan
+        }
+        assertEquals(callsBeforeAdmission, controlledPlanningCalls)
+        assertEquals(1, scopedCalls)
+        assertEquals(result.copy(id = admitted.id), admitted)
+        assertEquals(result.copy(id = scoped.id), scoped)
+        if (kind == "matching managed" || kind == "provider refusal") {
+            assertSame(providerPlan, admitted)
+            assertSame(providerPlan, scoped)
+        }
+        if (kind == "matching managed") {
+            val unsupported = registry.previewRefactoring("java", request.copy(operation = "unsupportedPreview")) {
+                error("An unsupported capability must refuse before planning")
+            }
+            assertEquals("language.operationUnsupported", unsupported.refusalCode)
+            val lexical = providerPlan.copy(evidence = RefactoringEvidence.LEXICAL_FALLBACK)
+            val refusal = registry.admitPreparedRefactoring("java", request, lexical)
+            assertEquals(PatchStatus.REFUSED, refusal.status)
+            assertEquals("language.evidenceInsufficient", refusal.refusalCode)
+            assertTrue(refusal.workspaceEdit.edits.isEmpty())
+        }
+    }
 
     @Then("only the matching preview or original refusal is returned without workspace writes")
     fun verify() {

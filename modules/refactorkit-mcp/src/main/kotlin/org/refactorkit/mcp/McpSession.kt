@@ -27,6 +27,7 @@ import org.refactorkit.core.PatchPlan
 import org.refactorkit.core.PatchStatus
 import org.refactorkit.core.PendingPlanStore
 import org.refactorkit.core.PlanId
+import org.refactorkit.core.ProjectDependencyCycleProtocol
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.ProtocolLimits
 import org.refactorkit.core.ProtocolPath
@@ -46,19 +47,20 @@ import org.refactorkit.core.WorkspaceSnapshotComposer
 import org.refactorkit.c.CMakeManifestCapture
 import org.refactorkit.c.CCompilationSnapshotCapture
 import org.refactorkit.c.CFormattingStyleSnapshot
+import org.refactorkit.c.CManagedPreview
 import org.refactorkit.c.CRefactoringFacade
-import org.refactorkit.c.CCompilerSymbolSearch
-import org.refactorkit.c.CCompilerSymbolNavigation
+import org.refactorkit.c.CSavedCompilerQuerySession
+import org.refactorkit.c.CToolchainRequestJson
 import org.refactorkit.c.ClangSemanticToolchain
-import org.refactorkit.c.ClangToolchainDiscoverer
-import org.refactorkit.c.ClangToolchainDiscovery
 import org.refactorkit.c.CReadOnlySdkRequestJson
-import org.refactorkit.c.ClangToolchainRequest
 import org.refactorkit.java.JavaSafeDeleteManagedApplyPolicy
-import org.refactorkit.java.JavaChangeSignaturePlanner
-import org.refactorkit.java.JavaExtractMethodPlanner
+import org.refactorkit.java.JavaExtractMethodPreview
+import org.refactorkit.java.JavaContextAuthorityException
 import org.refactorkit.java.JavaFormatFilePlanner
+import org.refactorkit.java.JavaFormatterProfileProtocol
+import org.refactorkit.java.JavaOrderedCleanupProtocol
 import org.refactorkit.java.JavaLanguageAdapter
+import org.refactorkit.java.JavaDiagnosticsPlatformSelection
 import org.refactorkit.webimporter.ExternalJavaClassImporter
 import org.refactorkit.webimporter.ImportRequest
 import org.refactorkit.webimporter.LicensePolicy
@@ -77,6 +79,8 @@ import org.refactorkit.core.RegisteredLanguageAdapter
 import org.refactorkit.core.SnapshotQueryAuthorityException
 import org.refactorkit.core.SnapshotSymbolQueries
 import org.refactorkit.core.SymbolId
+import org.refactorkit.jvm.JavaSnapshotContextService
+import org.refactorkit.jvm.KotlinSavedCompilerDeclarations
 import org.refactorkit.jvm.JvmLanguageAdapters
 import org.refactorkit.kotlin.KotlinCompilerDiagnostics
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
@@ -114,11 +118,9 @@ import org.refactorkit.typescript.TypeScriptToolchainDiscoveryPolicy
 import org.refactorkit.typescript.TypeScriptToolchainRequest
 import java.net.URI
 import java.net.URLDecoder
-import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.UUID
-import java.util.stream.Collectors
 
 private const val PROTOCOL_VERSION = "2024-11-05"
 
@@ -137,7 +139,10 @@ class McpSession(
         { request, policy -> KotlinToolchainDiscoverer(policy).discover(request) },
 ) : AutoCloseable {
     private val adapter = JavaLanguageAdapter()
+    private val javaSnapshotContext = JavaSnapshotContextService(adapter)
+    private val javaRefactoringRegistry = JvmLanguageAdapters.javaRegistry(adapter)
     private val moveClassDispatcher = JavaMoveClassOperationDispatcher(adapter)
+    private val cSavedQueries = CSavedCompilerQuerySession()
     private val scanner = JavaProjectScanner()
 
     @Volatile private var snapshot: ProjectSnapshot? = null
@@ -219,6 +224,12 @@ class McpSession(
                 props = mapOf("sdkHome" to "string: absolute configured JDK home")))
             add(tool("project_summary", "Return summary of the currently open project.",
                 required = emptyList(), props = emptyMap()))
+            add(buildJsonObject {
+                put("name", "project_dependency_cycles")
+                put("description", "Inspect saved main compile module dependencies for cycles using a captured build provider.")
+                put("inputSchema", ProjectDependencyCycleProtocol.requestSchema())
+                put("annotations", buildJsonObject { put("readOnlyHint", true) })
+            })
             add(tool("typescript_semantic_start", "Start an explicit bounded TypeScript/JavaScript semantic session.",
                 required = listOf("languageId", "nodeExecutable", "languageServerPackageRoot", "typeScriptPackageRoot"),
                 props = mapOf(
@@ -328,24 +339,26 @@ class McpSession(
             add(tool("preview_refactoring", "Preview a refactoring operation without applying it.",
                 required = listOf("operation"),
                 props = mapOf(
-                    "operation" to "string: renameSymbol | renameClass | renameMember | extractMethod | extractVariable | inlineMethod | changeSignature.renameParameter | changeSignature.changeParameterType | changeSignature.addParameter | changeSignature.reorderParameters | changeSignature.removeParameter | changeVisibility | batchCleanup | moveClass | moveSourceRoot | java.moveAcrossMavenModules | java.renameMavenModule | organizeImports | formatFile | safeDelete | sourceFileRelocation | extractFunction | extractConstant | extractField | encapsulateField | extractInterface | extractSuperclass | extractParameter | inlineVariable | inlineConstant | moveDeclaration | projectReferenceMigration | recipe | renamePrefix | moveSource | organizeIncludes | changeSignature | reorderParameters | addParameter | extractStatements | extractExpression | inlineFunction | inlineLocalVariable | relocateComponent",
+                    "operation" to "string: renameSymbol | renameClass | renameMember | extractMethod | extractVariable | inlineMethod | changeSignature.renameParameter | changeSignature.changeParameterType | changeSignature.addParameter | changeSignature.reorderParameters | changeSignature.removeParameter | changeVisibility | batchCleanup | cleanupFile | moveClass | movePackage | moveSourceRoot | java.moveAcrossMavenModules | java.renameMavenModule | organizeImports | formatFile | safeDelete | sourceFileRelocation | extractFunction | extractConstant | extractField | encapsulateField | extractInterface | extractSuperclass | extractParameter | inlineVariable | inlineConstant | moveDeclaration | projectReferenceMigration | recipe | renamePrefix | moveSource | organizeIncludes | changeSignature | reorderParameters | addParameter | extractStatements | extractExpression | inlineFunction | inlineLocalVariable | relocateComponent",
                     "symbol" to "string: fully-qualified symbol name",
                     "languageId" to "string: java | kotlin | typescript | javascript | c (default java); c requires clang/clangd/clangFormat",
                     "clang" to "string: explicit clang executable path (required for languageId=c)",
                     "clangd" to "string: explicit clangd executable path (required for languageId=c)",
                     "clangFormat" to "string: explicit clang-format executable path (required for languageId=c)",
-                    "expectedSnapshotHash" to "string: required for Kotlin mutations and advanced TypeScript/JavaScript previews",
+                    "expectedSnapshotHash" to "string: required for cleanupFile, Kotlin mutations and advanced TypeScript/JavaScript previews",
                     "semanticLease" to "string: required for Kotlin mutations and advanced TypeScript/JavaScript previews",
                     "javaContext" to "object: explicit SDK-bound Java context returned by java_project_context; required for compiler-backed Java mutations",
                     "arguments" to "object: operation-specific arguments (newName, targetPackage, file/line/character, safety overrides, etc.)",
                 ), propertySchemas = mapOf(
                     "readOnlySdks" to CReadOnlySdkRequestJson.schema(),
+                    "formatterProfile" to JavaFormatterProfileProtocol.schema(),
                 )))
             add(tool("apply_refactoring", "Apply a managed plan or refuse a known review-only operation.",
                 required = emptyList(),
                 props = mapOf(
                     "operationId" to "string: non-capability ID returned by lexical review",
                     "planId" to "string: managed plan ID returned by preview_refactoring",
+                    "formatterProfileSha256" to "string: exact digest required when the preview used a selected Java formatter profile",
                     "semanticLease" to "string: required for Kotlin rename apply",
                     "javaContext" to "object: same explicit SDK-bound Java context returned by java_project_context",
                 ),
@@ -400,6 +413,7 @@ class McpSession(
         "project_scan"          -> toolProjectScan(args)
         "java_project_context" -> toolJavaProjectContext(args)
         "project_summary"       -> toolProjectSummary()
+        "project_dependency_cycles" -> toolProjectDependencyCycles(args)
         "typescript_semantic_start" -> toolTypeScriptSemanticStart(args)
         "typescript_semantic_stop" -> toolTypeScriptSemanticStop(args)
         "kotlin_semantic_start" -> toolKotlinSemanticStart(args)
@@ -679,16 +693,14 @@ class McpSession(
             }
             normalized
         }
-        val result = kotlinAdapter.compilerSymbols(current)
         val query = if (requestedSymbol == null) args.string("query").orEmpty() else ""
         if (query.length > 512) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Kotlin symbol query is too long")
-        val selected = if (result is KotlinCompilerSymbolsResult.Available) {
-            result.index.symbols.filter { symbol ->
-                symbol.name.contains(query, ignoreCase = true) &&
-                    (requestedFile == null || symbol.location.path == requestedFile) &&
-                    (requestedSymbol == null || symbol.id == requestedSymbol)
-            }
-        } else emptyList()
+        val selection = KotlinSavedCompilerDeclarations.Selection(query, requestedFile, requestedSymbol)
+        val registry = JvmLanguageAdapters.registry(adapter, kotlinAdapter)
+        val read = KotlinSavedCompilerDeclarations.read(registry, current, selection)
+            ?: return "Refused [kotlin.symbolCapabilityUnavailable]: The active Kotlin adapter cannot provide this compiler declaration read."
+        val result = read.compiler
+        val selected = read.symbols
         return buildJsonObject {
             put("status", when {
                 result is KotlinCompilerSymbolsResult.Available && requestedSymbol != null && selected.isEmpty() -> "refused"
@@ -798,11 +810,17 @@ class McpSession(
         }.trim()
     }
 
+    private fun toolProjectDependencyCycles(args: JsonObject): String {
+        val request = ProjectDependencyCycleProtocol.decode(args)
+        val current = scanWorkspace(requireSnapshot().workspace.root)
+        return ProjectDependencyCycleProtocol.inspect(current, request).toString()
+    }
+
     private fun toolSymbolSearch(args: JsonObject): String {
         val query = args.string("query") ?: ""
         val snap = requireSnapshot()
         val languageId = args.string("languageId") ?: "java"
-        if (languageId == "c") return CCompilerSymbolSearch.search(snap, args) { discoverCToolchain(args) }.toString()
+        if (languageId == "c") return cSavedQueries.search(snap, args).toString()
         val results = snapshotSymbolQueries(languageId, "snapshotSymbolSearch").searchSymbols(snap, query)
         if (results.isEmpty()) return "No symbols found for query: $query"
         return results.take(100).joinToString("\n") { "${it.kind} ${it.id.value} at ${it.location.path}:${it.location.range.start.line + 1}" }
@@ -812,7 +830,7 @@ class McpSession(
         val symbolId = args.string("symbol") ?: missing("symbol")
         val snap = requireSnapshot()
         val languageId = args.string("languageId") ?: "java"
-        if (languageId == "c") return CCompilerSymbolNavigation.definition(snap, args) { discoverCToolchain(args) }.toString()
+        if (languageId == "c") return cSavedQueries.definition(snap, args).toString()
         val sym = snapshotSymbolQueries(languageId, "definition").findSymbol(snap, SymbolId(symbolId))
         sym ?: return "Symbol not found: $symbolId"
         return "${sym.kind} ${sym.id.value}\nFile: ${sym.location.path}:${sym.location.range.start.line + 1}"
@@ -822,7 +840,7 @@ class McpSession(
         val symbolId = args.string("symbol") ?: missing("symbol")
         val snap = requireSnapshot()
         val languageId = args.string("languageId") ?: "java"
-        if (languageId == "c") return CCompilerSymbolNavigation.references(snap, args) { discoverCToolchain(args) }.toString()
+        if (languageId == "c") return cSavedQueries.references(snap, args).toString()
         val refs = snapshotSymbolQueries(languageId, "references").findReferences(snap, SymbolId(symbolId))
         if (refs.isEmpty()) return "No references found for: $symbolId"
         return refs.joinToString("\n") { "${it.location.path}:${it.location.range.start.line + 1}" }
@@ -831,11 +849,11 @@ class McpSession(
     private fun toolDiagnostics(args: JsonObject = JsonObject(emptyMap())): String {
         val snap = requireSnapshot()
         val languageId = args.string("languageId") ?: "java"
-        val platformHome = args.string("jdkHome")
-            ?: System.getProperty("refactorkit.java.platform.home")
-            ?: System.getenv("REFACTORKIT_JAVA_PLATFORM_HOME")
         val diags = if (languageId == "java") {
-            val all = adapter.authoritativeDiagnostics(snap, platformHome?.let(Paths::get))
+            val platformSelection = JavaDiagnosticsPlatformSelection.withConfiguredReleaseFallback(
+                args.string("jdkHome")?.let(Paths::get),
+            )
+            val all = adapter.authoritativeDiagnosticsWithPlatformSelection(snap, platformSelection)
             args.string("module")?.let { adapter.filterDiagnosticsForModule(snap, all, it) } ?: all
         } else requireSemanticAdapter(languageId).diagnostics(snap)
         if (diags.isEmpty()) return "No diagnostics."
@@ -898,73 +916,32 @@ class McpSession(
             "- changeSignature.reorderParameters: reorder method parameters and call-site arguments\n" +
             "- changeSignature.removeParameter: remove an unused method parameter and call-site argument\n" +
             "- moveClass: move a Java class to a different package\n" +
+            "- movePackage: move exact-package Java compilation units with staged diagnostics\n" +
             "- moveDeclaration: move one supported public Kotlin/JVM type to a different package\n" +
             "- safeDelete: delete if no references exist\n" +
             "- organizeImports: organize one Java or compiler-proven Kotlin import block"
     }
 
-    /**
-     * C preview through the library C facade. The explicit clang toolchain comes from the
-     * request, and the returned pending plan carries the C diagnostics gate so apply stays
-     * gated; the MCP transport holds no C planner rules of its own.
-     */
     private fun cPreview(
         snap: ProjectSnapshot,
         operation: String,
         symbol: String?,
         opArgs: Map<String, String>,
         args: JsonObject,
-    ): PatchPlan {
+    ): CManagedPreview {
         val toolchain = discoverCToolchain(args)
-        val facade = CRefactoringFacade(toolchain)
-        val cOperation = when (operation) {
-            "renameSymbol" -> "renameSymbol"
-            "renamePrefix" -> "renamePrefix"
-            "moveSource" -> "moveSource"
-            "formatFile" -> "formatFile"
-            "organizeIncludes" -> "organizeIncludes"
-            "safeDelete" -> "safeDelete"
-            "changeSignature" -> "changeSignature"
-            "reorderParameters" -> "reorderParameters"
-            "addParameter" -> "addParameter"
-            "extractExpression" -> "extractExpression"
-            "extractStatements" -> "extractStatements"
-            "inlineFunction" -> "inlineFunction"
-            "inlineLocalVariable" -> "inlineLocalVariable"
-            "relocateComponent" -> "relocateComponent"
-            else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Unknown C operation: $operation")
+        if (!CRefactoringFacade.supportsManagedOperation(operation)) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Unknown C operation: $operation")
         }
         val resolvedArgs = opArgs + (symbol?.let { mapOf("symbol" to it) } ?: emptyMap())
-        try {
-            // The pending plan is inserted by the shared preview path so the C diagnostics
-            // gate is retained consistently; this helper only computes the plan.
-            return facade.previewForManagedApply(snap, cOperation, resolvedArgs)
-        } finally {
-            facade.close()
+        return CRefactoringFacade(toolchain).use { facade ->
+            facade.prepareManagedPreview(snap, operation, resolvedArgs)
         }
     }
 
-    private fun cDiagnosticsGate(toolchain: ClangSemanticToolchain, snapshot: ProjectSnapshot, plan: PatchPlan): DiagnosticsGate =
-        // The C facade binds the gate to the actual pending preview, not a later
-        // reconstruction from untrusted MCP arguments.
-        CRefactoringFacade(toolchain).diagnosticsGate(snapshot, plan)
-
     private fun discoverCToolchain(args: JsonObject): ClangSemanticToolchain {
         val root = workspaceRoot ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
-        val request = ClangToolchainRequest(
-            workspaceRoot = root,
-            clangExecutable = args.string("clang")?.let(Paths::get),
-            clangdExecutable = args.string("clangd")?.let(Paths::get),
-            clangFormatExecutable = args.string("clangFormat")?.let(Paths::get),
-            readOnlySdks = CReadOnlySdkRequestJson.decode(args["readOnlySdks"]),
-        )
-        return when (val discovery = ClangToolchainDiscoverer().discover(request)) {
-            is ClangToolchainDiscovery.Available -> discovery.toolchain
-            is ClangToolchainDiscovery.Refused -> throw JsonRpcException(
-                JsonRpcErrorCodes.INVALID_PARAMS,
-                discovery.diagnostics.joinToString("; ") { it.message },
-            )
-        }
+        return CToolchainRequestJson.discover(root, args)
     }
 
     private fun moveClassPromotionAttempt(args: Map<String, String>): JavaMoveClassPromotionAttemptMetadata =
@@ -986,7 +963,16 @@ class McpSession(
         val operation = args.string("operation") ?: missing("operation")
         val symbol = args.string("symbol")
         val languageId = args.string("languageId") ?: "java"
-        val opArgs = (args["arguments"] as? JsonObject)?.entries?.associate { (k, v) ->
+        val orderedCleanup = operation == JavaOrderedCleanupProtocol.OPERATION
+        if (orderedCleanup && languageId != "java") throw JsonRpcException(
+            JsonRpcErrorCodes.INVALID_PARAMS, "cleanupFile requires languageId=java",
+        )
+        if (orderedCleanup) args["sourceAuthority"]?.let(JavaOrderedCleanupProtocol::requireSavedAuthority)
+        val formatterProfile = if (orderedCleanup) args["formatterProfile"]?.let(JavaFormatterProfileProtocol::decode) else null
+        val opArgs = if (orderedCleanup) {
+            JavaOrderedCleanupProtocol.fileArguments(args["arguments"], symbol != null || "javaSelection" in args) +
+                formatterProfile?.arguments().orEmpty()
+        } else (args["arguments"] as? JsonObject)?.entries?.associate { (k, v) ->
             k to if (operation == "batchCleanup" && k == "actions") {
                 (v as? JsonArray)?.toString() ?: throw JsonRpcException(
                     JsonRpcErrorCodes.INVALID_PARAMS, "batchCleanup arguments.actions must be an array",
@@ -994,12 +980,16 @@ class McpSession(
             } else (v as? JsonPrimitive)?.content.orEmpty()
         } ?: emptyMap()
         val root = workspaceRoot ?: throw JsonRpcException(JsonRpcErrorCodes.PROJECT_NOT_OPEN, "No project open")
+        val cleanupSnapshot = if (orderedCleanup) scanWorkspace(root).also { current ->
+            JavaOrderedCleanupProtocol.requireSnapshot(current, args.string("expectedSnapshotHash"))
+        } else null
         val javaContextRequest = args["javaContext"]?.let(::parseJavaContextRequest)
         val javaContext = javaContextRequest?.let { request ->
             when (val acquired = org.refactorkit.java.JavaBoundContext.acquire(request, scan = { scanWorkspace(root) })) {
                 is org.refactorkit.java.JavaBoundContextResolution.Available -> acquired.context
                 is org.refactorkit.java.JavaBoundContextResolution.Refused -> throw JsonRpcException(
-                    JsonRpcErrorCodes.INVALID_PARAMS, acquired.message, buildJsonObject { put("refusalCode", acquired.code) },
+                    if (orderedCleanup) JsonRpcErrorCodes.PLAN_REFUSED else JsonRpcErrorCodes.INVALID_PARAMS,
+                    acquired.message, buildJsonObject { put("refusalCode", acquired.code) },
                 )
             }
         }
@@ -1007,7 +997,8 @@ class McpSession(
             JsonRpcErrorCodes.INVALID_PARAMS, "batchCleanup requires languageId=java",
         )
         val snap = if (operation == "batchCleanup" && javaContext == null) scanWorkspace(root)
-        else javaContext?.snapshot ?: requireSnapshot()
+        else javaContext?.snapshot ?: cleanupSnapshot ?: requireSnapshot()
+        if (orderedCleanup) JavaOrderedCleanupProtocol.requireSnapshot(snap, args.string("expectedSnapshotHash"))
         if (operation == "batchCleanup" && args.string("expectedSnapshotHash") != snap.hash) {
             throw JsonRpcException(
                 JsonRpcErrorCodes.PLAN_REFUSED,
@@ -1018,9 +1009,8 @@ class McpSession(
 
         val semanticOwner = if (languageId in setOf("typescript", "javascript") && operation != "renameSymbol") requireSemanticAdapter(languageId) else null
         val retainedGate = semanticOwner?.diagnosticsGate()
-        val plan = if (languageId == "c") {
-            cPreview(snap, operation, symbol, opArgs, args)
-        } else if (semanticOwner != null) {
+        val cPreparedPreview = if (languageId == "c") cPreview(snap, operation, symbol, opArgs, args) else null
+        val plan = cPreparedPreview?.plan ?: if (semanticOwner != null) {
             val request = RefactoringRequest(operation, symbolId = symbol?.let { org.refactorkit.core.SymbolId(it) }, arguments = opArgs, snapshot = snap)
             if (operation == "recipe") ManagedRecipePreview.preview(request, ManagedRecipeContext(snap, semanticOwner, requireNotNull(retainedGate)),
                 args.string("expectedSnapshotHash"), args.string("semanticLease"), semanticLeases[languageId])
@@ -1076,68 +1066,83 @@ class McpSession(
                 )
             }
             "renameClass" -> {
-                val target = org.refactorkit.core.SymbolId(symbol ?: missing("symbol"))
-                val newName = opArgs["newName"] ?: missing("arguments.newName")
-                val command = JavaRefactoringPreviewCommand.RenameClass(target, newName)
-                JavaRefactoringPreviewDispatcher().preview(snap, adapter, command)
+                JvmLanguageAdapters.applyJavaRenamePreservingLexicalFallback(adapter, RefactoringRequest(
+                    operation = operation,
+                    symbolId = org.refactorkit.core.SymbolId(symbol ?: missing("symbol")),
+                    arguments = mapOf("newName" to (opArgs["newName"] ?: missing("arguments.newName"))),
+                    snapshot = snap,
+                ))
             }
             "renameMember" -> {
-                val target = org.refactorkit.core.SymbolId(symbol ?: missing("symbol"))
-                val newName = opArgs["newName"] ?: missing("arguments.newName")
-                val command = JavaRefactoringPreviewCommand.RenameMember(target, newName)
-                JavaRefactoringPreviewDispatcher().preview(snap, adapter, command)
+                JvmLanguageAdapters.applyJavaRenamePreservingLexicalFallback(adapter, RefactoringRequest(
+                    operation = operation,
+                    symbolId = org.refactorkit.core.SymbolId(symbol ?: missing("symbol")),
+                    arguments = mapOf("newName" to (opArgs["newName"] ?: missing("arguments.newName"))),
+                    snapshot = snap,
+                ))
+            }
+            "makeStatic" -> {
+                if (languageId != "java") missing("languageId=java")
+                JvmLanguageAdapters.applyJavaRefactoring(
+                    javaContext?.adapter ?: adapter,
+                    RefactoringRequest(
+                        operation = "makeStatic",
+                        symbolId = org.refactorkit.core.SymbolId(symbol ?: missing("symbol")),
+                        arguments = opArgs,
+                        snapshot = snap,
+                    ),
+                )
             }
             "extractVariable" -> {
                 if (languageId != "java") missing("languageId=java")
-                adapter.applyRefactoring(RefactoringRequest(
-                    operation = operation,
-                    arguments = opArgs,
-                    snapshot = snap,
-                ))
+                javaRefactoringRegistry.applyRefactoring(
+                    languageId = "java",
+                    request = RefactoringRequest(operation = operation, arguments = opArgs, snapshot = snap),
+                )
             }
-            "extractInterface" -> {
+            "extractInterface", "extractSuperclass" -> {
                 if (languageId != "java") missing("languageId=java")
-                (javaContext?.adapter ?: adapter).applyRefactoring(RefactoringRequest(
-                    operation = operation,
-                    symbolId = org.refactorkit.core.SymbolId(symbol ?: missing("symbol")),
-                    arguments = opArgs,
-                    snapshot = snap,
-                ))
-            }
-            "extractSuperclass" -> {
-                if (languageId != "java") missing("languageId=java")
-                (javaContext?.adapter ?: adapter).applyRefactoring(RefactoringRequest(
-                    operation = operation,
-                    symbolId = org.refactorkit.core.SymbolId(symbol ?: missing("symbol")),
-                    arguments = opArgs,
-                    snapshot = snap,
-                ))
+                JvmLanguageAdapters.javaRegistry(javaContext?.adapter ?: adapter).applyRefactoring(
+                    languageId = "java",
+                    request = RefactoringRequest(
+                        operation = operation,
+                        symbolId = org.refactorkit.core.SymbolId(symbol ?: missing("symbol")),
+                        arguments = opArgs,
+                        snapshot = snap,
+                    ),
+                )
             }
             "changeVisibility" -> {
                 if (languageId != "java") missing("languageId=java")
-                (javaContext?.adapter ?: adapter).applyRefactoring(RefactoringRequest(
-                    operation = operation,
-                    symbolId = org.refactorkit.core.SymbolId(symbol ?: missing("symbol")),
-                    arguments = opArgs,
-                    snapshot = snap,
-                ))
+                JvmLanguageAdapters.javaRegistry(javaContext?.adapter ?: adapter).applyRefactoring(
+                    languageId = "java",
+                    request = RefactoringRequest(
+                        operation = operation,
+                        symbolId = org.refactorkit.core.SymbolId(symbol ?: missing("symbol")),
+                        arguments = opArgs,
+                        snapshot = snap,
+                    ),
+                )
             }
             "extractConstant", "extractField", "extractParameter", "inlineConstant" -> {
                 if (languageId != "java") missing("languageId=java")
-                (javaContext?.adapter ?: adapter).applyRefactoring(RefactoringRequest(
-                    operation = operation,
-                    arguments = opArgs,
-                    snapshot = snap,
-                ))
+                val registry = javaContext?.adapter?.let(JvmLanguageAdapters::javaRegistry) ?: javaRefactoringRegistry
+                registry.applyRefactoring(
+                    languageId = "java",
+                    request = RefactoringRequest(operation = operation, arguments = opArgs, snapshot = snap),
+                )
             }
             "encapsulateField" -> {
                 if (languageId != "java") missing("languageId=java")
-                (javaContext?.adapter ?: adapter).applyRefactoring(RefactoringRequest(
-                    operation = operation,
-                    symbolId = org.refactorkit.core.SymbolId(symbol ?: missing("symbol")),
-                    arguments = opArgs,
-                    snapshot = snap,
-                ))
+                JvmLanguageAdapters.javaRegistry(javaContext?.adapter ?: adapter).applyRefactoring(
+                    languageId = "java",
+                    request = RefactoringRequest(
+                        operation = operation,
+                        symbolId = org.refactorkit.core.SymbolId(symbol ?: missing("symbol")),
+                        arguments = opArgs,
+                        snapshot = snap,
+                    ),
+                )
             }
             "extractMethod" -> {
                 val file = Paths.get(opArgs["file"] ?: symbol ?: missing("arguments.file"))
@@ -1149,7 +1154,10 @@ class McpSession(
                         "Refused [kotlin.extractAuthorityStale]: Kotlin extract authority is stale.",
                     )
                     KotlinExtractMethodPlanner(kotlinAdapter).preview(snap, file, startLine, endLine, methodName)
-                } else JavaExtractMethodPlanner().preview(snap, file, startLine, endLine, methodName)
+                } else {
+                    val registry = javaContext?.adapter?.let(JvmLanguageAdapters::javaRegistry) ?: javaRefactoringRegistry
+                    JavaExtractMethodPreview.preview(registry, snap, file, startLine, endLine, methodName)
+                }
             }
             "inlineMethod" -> {
                 if (languageId != "kotlin") missing("languageId=kotlin")
@@ -1179,21 +1187,33 @@ class McpSession(
                         newName,
                         acceptExternalConsumerRisk = opArgs["acceptExternalConsumerRisk"]?.toBooleanStrictOrNull() ?: false,
                     )
-                } else JavaChangeSignaturePlanner(adapter).previewRenameParameter(
-                    snap,
-                    target,
-                    oldName,
-                    newName,
-                    acceptExternalConsumerRisk = opArgs["acceptExternalConsumerRisk"]?.toBooleanStrictOrNull() ?: false,
+                } else JvmLanguageAdapters.applyJavaRefactoring(
+                    javaContext?.adapter ?: adapter,
+                    RefactoringRequest(
+                        operation = "changeSignature.renameParameter",
+                        symbolId = SymbolId(target),
+                        arguments = mapOf(
+                            "oldName" to oldName,
+                            "newName" to newName,
+                            "acceptExternalConsumerRisk" to (opArgs["acceptExternalConsumerRisk"]?.toBooleanStrictOrNull() ?: false).toString(),
+                        ),
+                        snapshot = snap,
+                    ),
                 )
             }
-            "changeSignature.changeParameterType", "changeParameterType" -> JavaChangeSignaturePlanner(adapter).previewChangeParameterType(
-                snap,
-                symbol ?: missing("symbol"),
-                opArgs["name"] ?: opArgs["parameterName"] ?: missing("arguments.name"),
-                opArgs["type"] ?: opArgs["newType"] ?: missing("arguments.type"),
-                includeHierarchy = opArgs["includeHierarchy"]?.toBooleanStrictOrNull() ?: false,
-                acceptExternalConsumerRisk = opArgs["acceptExternalConsumerRisk"]?.toBooleanStrictOrNull() ?: false,
+            "changeSignature.changeParameterType", "changeParameterType" -> JvmLanguageAdapters.applyJavaRefactoring(
+                javaContext?.adapter ?: adapter,
+                RefactoringRequest(
+                    operation = "changeSignature.changeParameterType",
+                    symbolId = SymbolId(symbol ?: missing("symbol")),
+                    arguments = mapOf(
+                        "name" to (opArgs["name"] ?: opArgs["parameterName"] ?: missing("arguments.name")),
+                        "type" to (opArgs["type"] ?: opArgs["newType"] ?: missing("arguments.type")),
+                        "includeHierarchy" to (opArgs["includeHierarchy"]?.toBooleanStrictOrNull() ?: false).toString(),
+                        "acceptExternalConsumerRisk" to (opArgs["acceptExternalConsumerRisk"]?.toBooleanStrictOrNull() ?: false).toString(),
+                    ),
+                    snapshot = snap,
+                ),
             )
             "changeSignature.addParameter", "addParameter" -> {
                 val target = symbol ?: missing("symbol")
@@ -1205,26 +1225,48 @@ class McpSession(
                         snap, org.refactorkit.core.SymbolId(target), type, name, defaultExpression,
                         acceptExternalConsumerRisk = opArgs["acceptExternalConsumerRisk"]?.toBooleanStrictOrNull() ?: false,
                     )
-                } else JavaChangeSignaturePlanner(adapter).previewAddParameter(
-                    snap, target, type, name, defaultExpression,
-                    includeHierarchy = opArgs["includeHierarchy"]?.toBooleanStrictOrNull() ?: false,
-                    acceptExternalConsumerRisk = opArgs["acceptExternalConsumerRisk"]?.toBooleanStrictOrNull() ?: false,
-                    migrateFunctionalReferences = opArgs["migrateFunctionalReferences"]?.toBooleanStrictOrNull() ?: false,
+                } else JvmLanguageAdapters.applyJavaRefactoring(
+                    javaContext?.adapter ?: adapter,
+                    RefactoringRequest(
+                        operation = "changeSignature.addParameter",
+                        symbolId = SymbolId(target),
+                        arguments = mapOf(
+                            "type" to type,
+                            "name" to name,
+                            "default" to defaultExpression,
+                            "includeHierarchy" to (opArgs["includeHierarchy"]?.toBooleanStrictOrNull() ?: false).toString(),
+                            "acceptExternalConsumerRisk" to (opArgs["acceptExternalConsumerRisk"]?.toBooleanStrictOrNull() ?: false).toString(),
+                            "migrateFunctionalReferences" to (opArgs["migrateFunctionalReferences"]?.toBooleanStrictOrNull() ?: false).toString(),
+                        ),
+                        snapshot = snap,
+                    ),
                 )
             }
-            "changeSignature.reorderParameters", "reorderParameters" -> JavaChangeSignaturePlanner(adapter).previewReorderParameters(
-                snap,
-                symbol ?: missing("symbol"),
-                (opArgs["order"] ?: opArgs["newOrder"] ?: missing("arguments.order")).split(','),
-                includeHierarchy = opArgs["includeHierarchy"]?.toBooleanStrictOrNull() ?: false,
-                acceptExternalConsumerRisk = opArgs["acceptExternalConsumerRisk"]?.toBooleanStrictOrNull() ?: false,
+            "changeSignature.reorderParameters", "reorderParameters" -> JvmLanguageAdapters.applyJavaRefactoring(
+                javaContext?.adapter ?: adapter,
+                RefactoringRequest(
+                    operation = "changeSignature.reorderParameters",
+                    symbolId = SymbolId(symbol ?: missing("symbol")),
+                    arguments = mapOf(
+                        "order" to (opArgs["order"] ?: opArgs["newOrder"] ?: missing("arguments.order")).split(',').joinToString(","),
+                        "includeHierarchy" to (opArgs["includeHierarchy"]?.toBooleanStrictOrNull() ?: false).toString(),
+                        "acceptExternalConsumerRisk" to (opArgs["acceptExternalConsumerRisk"]?.toBooleanStrictOrNull() ?: false).toString(),
+                    ),
+                    snapshot = snap,
+                ),
             )
-            "changeSignature.removeParameter", "removeParameter" -> JavaChangeSignaturePlanner(adapter).previewRemoveParameter(
-                snap,
-                symbol ?: missing("symbol"),
-                opArgs["name"] ?: opArgs["parameterName"] ?: missing("arguments.name"),
-                includeHierarchy = opArgs["includeHierarchy"]?.toBooleanStrictOrNull() ?: false,
-                acceptExternalConsumerRisk = opArgs["acceptExternalConsumerRisk"]?.toBooleanStrictOrNull() ?: false,
+            "changeSignature.removeParameter", "removeParameter" -> JvmLanguageAdapters.applyJavaRefactoring(
+                javaContext?.adapter ?: adapter,
+                RefactoringRequest(
+                    operation = "changeSignature.removeParameter",
+                    symbolId = SymbolId(symbol ?: missing("symbol")),
+                    arguments = mapOf(
+                        "name" to (opArgs["name"] ?: opArgs["parameterName"] ?: missing("arguments.name")),
+                        "includeHierarchy" to (opArgs["includeHierarchy"]?.toBooleanStrictOrNull() ?: false).toString(),
+                        "acceptExternalConsumerRisk" to (opArgs["acceptExternalConsumerRisk"]?.toBooleanStrictOrNull() ?: false).toString(),
+                    ),
+                    snapshot = snap,
+                ),
             )
             "moveClass" -> when (val outcome = moveClassDispatcher.preview(
                 snap,
@@ -1239,11 +1281,28 @@ class McpSession(
                 is JavaMoveClassOperationOutcome.LexicalReview ->
                     return PreviewToolResult.LexicalReview(outcome.envelope)
             }
+            "movePackage" -> {
+                if (languageId != "java") missing("languageId=java")
+                JvmLanguageAdapters.applyJavaRefactoring(
+                    javaContext?.adapter ?: adapter,
+                    RefactoringRequest(
+                        operation = "movePackage",
+                        arguments = opArgs,
+                        snapshot = snap,
+                    ),
+                )
+            }
             "moveSourceRoot" -> {
                 val from = Paths.get(opArgs["from"] ?: missing("arguments.from"))
                 val to = Paths.get(opArgs["to"] ?: missing("arguments.to"))
-                val command = JavaRefactoringPreviewCommand.MoveSourceRoot(from, to)
-                JavaRefactoringPreviewDispatcher().preview(snap, adapter, command)
+                JvmLanguageAdapters.javaRegistry(adapter).applyRefactoring(
+                    languageId = "java",
+                    request = RefactoringRequest(
+                        operation = operation,
+                        arguments = mapOf("from" to from.toString(), "to" to to.toString()),
+                        snapshot = snap,
+                    ),
+                )
             }
             JavaMoveAcrossMavenModulesPlanner.OPERATION -> adapter.applyRefactoring(
                 RefactoringRequest(operation = operation, arguments = opArgs, snapshot = snap),
@@ -1266,21 +1325,48 @@ class McpSession(
                     }
                     KotlinOrganizeImportsPlanner(kotlinAdapter).preview(snap, file)
                 } else {
-                    val command = JavaRefactoringPreviewCommand.OrganizeImports(file)
-                    JavaRefactoringPreviewDispatcher().preview(snap, adapter, command)
+                    JvmLanguageAdapters.applyJavaRefactoring(
+                        javaContext?.adapter ?: adapter,
+                        RefactoringRequest(
+                            operation = "organizeImports",
+                            arguments = mapOf("file" to file.toString()),
+                            snapshot = snap,
+                        ),
+                    )
                 }
             }
-            "batchCleanup" -> (javaContext?.adapter ?: adapter).applyRefactoring(RefactoringRequest(
-                operation = operation,
-                arguments = opArgs,
-                snapshot = snap,
-            ))
-            "formatFile" -> JavaFormatFilePlanner(adapter).preview(snap, Paths.get(opArgs["file"] ?: symbol ?: missing("arguments.file")))
+            JavaOrderedCleanupProtocol.OPERATION -> JvmLanguageAdapters.javaRegistry(adapter).applyRefactoring(
+                languageId = "java",
+                request = RefactoringRequest(operation = operation, arguments = opArgs, snapshot = snap),
+            )
+            "batchCleanup" -> JvmLanguageAdapters.javaRegistry(javaContext?.adapter ?: adapter).applyRefactoring(
+                languageId = "java",
+                request = RefactoringRequest(operation = operation, arguments = opArgs, snapshot = snap),
+            )
+            "formatFile" -> {
+                val file = opArgs["file"] ?: symbol ?: missing("arguments.file")
+                if (languageId == "java") {
+                    JvmLanguageAdapters.applyJavaRefactoring(
+                        adapter,
+                        RefactoringRequest(
+                            operation = operation,
+                            arguments = mapOf("file" to file),
+                            snapshot = snap,
+                        ),
+                    )
+                } else {
+                    JavaFormatFilePlanner(adapter).preview(snap, Paths.get(file))
+                }
+            }
             "safeDelete" -> {
                 val target = org.refactorkit.core.SymbolId(symbol ?: missing("symbol"))
                 val force = opArgs["force"]?.toBoolean() ?: false
-                val command = JavaRefactoringPreviewCommand.SafeDelete(target, force)
-                JavaRefactoringPreviewDispatcher().preview(snap, adapter, command)
+                if (languageId == "java") {
+                    JvmLanguageAdapters.previewJavaSafeDelete(javaContext?.adapter ?: adapter, snap, target, force)
+                } else {
+                    val command = JavaRefactoringPreviewCommand.SafeDelete(target, force)
+                    JavaRefactoringPreviewDispatcher().preview(snap, adapter, command)
+                }
             }
             else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Unknown operation: $operation")
         }
@@ -1288,15 +1374,16 @@ class McpSession(
         val retainedPlan = if (javaContext != null && languageId == "java") {
             javaContext.attestPreview(plan) { scanWorkspace(root) }.plan
         } else plan
+        val cleanupReview = if (orderedCleanup) JavaOrderedCleanupProtocol.review(retainedPlan, snap, formatterProfile) else null
         if (retainedPlan.status == PatchStatus.PREVIEW) {
             val previewGate = when {
                 javaContext != null && languageId == "java" -> javaContext.diagnosticsGate()
-                languageId == "c" -> cDiagnosticsGate(discoverCToolchain(args), snap, retainedPlan)
+                cPreparedPreview != null -> requireNotNull(cPreparedPreview.diagnosticsGate)
                 else -> retainedGate
             }
             pendingPlans.insert(retainedPlan.id, PendingPlan(
                 retainedPlan, languageId, if (languageId == "kotlin") args.string("semanticLease") else null,
-                previewGate, javaContextRequest,
+                previewGate, javaContextRequest, formatterProfileSha256 = formatterProfile?.sha256,
             ))
         }
         val previewText = buildString {
@@ -1322,8 +1409,15 @@ class McpSession(
                 }
             }
             if (retainedPlan.status == PatchStatus.REFUSED) appendLine("\nRefused. Do NOT apply.")
-            else appendLine("\nTo apply: use tool apply_refactoring with planId=${retainedPlan.id.value}")
+            else {
+                appendLine("\nTo apply: use tool apply_refactoring with planId=${retainedPlan.id.value}")
+                formatterProfile?.let { appendLine("Required formatterProfileSha256: ${it.sha256}") }
+            }
         }.trim()
+        if (cleanupReview != null) {
+            val diff = cleanupReview.getValue("renderedDiff").jsonPrimitive.content
+            return PreviewToolResult.StructuredText("$previewText\n\n$diff", cleanupReview)
+        }
         return if (languageId == "java" && operation == "safeDelete") {
             val analysis = org.refactorkit.java.JavaSafeDeleteReferenceAnalysis.from(snap)
             PreviewToolResult.StructuredText(
@@ -1365,6 +1459,10 @@ class McpSession(
         val pending = pendingPlans.lookup(planId)
             ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Plan not found: ${planId.value}")
         val plan = pending.plan
+        JavaFormatterProfileProtocol.approvalError(pending.formatterProfileSha256, args.string("formatterProfileSha256"))?.let { failure ->
+            pendingPlans.remove(planId)
+            throw failure
+        }
         if (pending.languageId == "java" && plan.operation == "safeDelete") {
             pendingPlans.remove(planId)
             throw JsonRpcException(
@@ -1400,8 +1498,19 @@ class McpSession(
         val current = scanWorkspace(root)
         val applyDiagnosticsGate = if (pending.javaContextRequest != null) {
             val request = args["javaContext"]?.let(::parseJavaContextRequest)
-                ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "SDK-bound preview requires javaContext at apply")
-            org.refactorkit.java.JavaBoundContext.validateApply(plan, request) { current }
+            if (request == null && plan.operation != JavaOrderedCleanupProtocol.OPERATION) throw JsonRpcException(
+                JsonRpcErrorCodes.INVALID_PARAMS, "SDK-bound preview requires javaContext at apply",
+            )
+            try {
+                org.refactorkit.java.JavaBoundContext.validateApply(plan, request) { current }
+            } catch (failure: JavaContextAuthorityException) {
+                if (plan.operation != JavaOrderedCleanupProtocol.OPERATION) throw failure
+                pendingPlans.remove(planId)
+                throw JsonRpcException(
+                    JsonRpcErrorCodes.PLAN_VALIDATION_FAILED, failure.message.orEmpty(),
+                    buildJsonObject { put("refusalCode", failure.code) },
+                )
+            }
             pending.diagnosticsGate ?: throw JsonRpcException(
                 JsonRpcErrorCodes.PLAN_VALIDATION_FAILED, "SDK-bound preview has no retained diagnostics authority",
             )
@@ -1515,21 +1624,16 @@ class McpSession(
         val query = args.string("query") ?: ""
         val maxSymbols = args.string("maxSymbols")?.toIntOrNull() ?: 50
         val includeSnippets = args.string("includeSnippets")?.toBooleanStrictOrNull() ?: true
-        val registry = JvmLanguageAdapters.registry(adapter, kotlinAdapter)
-        val index = checkNotNull(registry.snapshotIndex("java", snap))
-        val symbols = if (query.isBlank()) index.symbols.take(maxSymbols) else index.search(query).take(maxSymbols)
-        val platformHome = System.getProperty("refactorkit.java.platform.home")
-            ?: System.getenv("REFACTORKIT_JAVA_PLATFORM_HOME")
-        val diags = adapter.authoritativeDiagnostics(snap, platformHome?.let(Paths::get))
+        val context = javaSnapshotContext.collect(snap, query, maxSymbols)
         return buildString {
             appendLine("## Project")
             appendLine("Root: ${snap.workspace.root}")
             appendLine("Files: ${snap.files.size}")
             appendLine("Modules: ${snap.modules.joinToString { it.name }}")
-            appendLine("Build files: ${buildFiles(snap).joinToString().ifBlank { "none detected" }}")
+            appendLine("Build files: ${context.buildDescriptors.joinToString().ifBlank { "none detected" }}")
             appendLine()
-            appendLine("## Symbols (${symbols.size}/${index.symbols.size})")
-            symbols.forEach { sym ->
+            appendLine("## Symbols (${context.symbols.size}/${context.totalSymbols})")
+            context.symbols.forEach { sym ->
                 appendLine("${sym.kind} ${sym.id.value} at ${sym.location.path}:${sym.location.range.start.line + 1}")
                 if (includeSnippets) snippetFor(snap, sym.location.path, sym.location.range.start.line)?.let { snippet ->
                     appendLine("```java")
@@ -1537,17 +1641,15 @@ class McpSession(
                     appendLine("```")
                 }
             }
-            if (symbols.size == 1) {
-                val refs = checkNotNull(registry.scopedSymbolQueries("java", "references"))
-                    .findReferences(snap, symbols.first().id).take(25)
+            context.references?.let { refs ->
                 appendLine()
                 appendLine("## References (${refs.size}${if (refs.size == 25) "+" else ""})")
                 refs.forEach { appendLine("${it.location.path}:${it.location.range.start.line + 1}") }
             }
             appendLine()
-            if (diags.isNotEmpty()) {
+            if (context.diagnostics.isNotEmpty()) {
                 appendLine("## Diagnostics")
-                diags.forEach { appendLine("[${it.severity}] ${it.message}") }
+                context.diagnostics.forEach { appendLine("[${it.severity}] ${it.message}") }
             } else {
                 appendLine("## Diagnostics: none")
             }
@@ -1785,21 +1887,8 @@ class McpSession(
                 appendLine("    sourceRoots: ${module.sourceRoots.joinToString().ifBlank { "none" }}")
             }
             appendLine("Build files:")
-            buildFiles(snap).forEach { appendLine("  - $it") }
+            javaSnapshotContext.buildDescriptors(snap).forEach { appendLine("  - $it") }
         }.trim()
-    }
-
-    private fun buildFiles(snap: ProjectSnapshot): List<Path> {
-        val names = setOf("pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")
-        val root = snap.workspace.root
-        return if (!Files.exists(root)) emptyList() else Files.walk(root).use { stream ->
-            stream
-                .filter { Files.isRegularFile(it) && it.fileName.toString() in names }
-                .filter { !root.relativize(it).toString().replace('\\', '/').split('/').any { part -> part in IGNORED_RESOURCE_DIRS } }
-                .map { root.relativize(it) }
-                .sorted { a, b -> a.toString().compareTo(b.toString()) }
-                .collect(Collectors.toList())
-        }
     }
 
     private fun snippetFor(snap: ProjectSnapshot, path: Path, line: Int, radius: Int = 2): String? {
@@ -1931,6 +2020,7 @@ class McpSession(
         val semanticLease: String? = null,
         val diagnosticsGate: DiagnosticsGate? = null,
         val javaContextRequest: org.refactorkit.java.JavaProjectContextRequest? = null,
+        val formatterProfileSha256: String? = null,
     )
 
     companion object {
@@ -1942,6 +2032,5 @@ class McpSession(
             "c" to "c", "h" to "c",
         )
         private val JSON_SCHEMA_TYPES = setOf("string", "number", "integer", "boolean", "object", "array")
-        private val IGNORED_RESOURCE_DIRS = setOf("build", "target", ".gradle", ".git", ".refactorkit")
     }
 }

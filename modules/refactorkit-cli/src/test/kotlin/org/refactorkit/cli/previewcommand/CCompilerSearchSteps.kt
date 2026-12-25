@@ -4,6 +4,8 @@ import io.cucumber.java.After
 import io.cucumber.java.en.Given
 import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
+import jdk.jfr.Recording
+import jdk.jfr.consumer.RecordingFile
 import kotlinx.serialization.json.*
 import org.refactorkit.cli.RefactorKitCli
 import java.io.ByteArrayOutputStream
@@ -11,10 +13,12 @@ import java.io.PrintStream
 import java.util.zip.GZIPInputStream
 import org.refactorkit.core.JsonRpcException
 import org.refactorkit.core.JsonRpcErrorCodes
+import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.daemon.DaemonSession
 import org.refactorkit.mcp.McpSession
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.Comparator
 import kotlin.test.*
 
@@ -24,6 +28,28 @@ class CCompilerSearchSteps {
     fun capture(surface: String, standard: String, condition: String) = fixture.capture(surface, standard, condition)
     @When("that surface searches the captured C declarations")
     fun search() = fixture.search()
+    @When("that surface repeats a saved C search after {string}")
+    fun repeatSearch(sdkChange: String) = fixture.repeatSearch(sdkChange)
+    @When("that surface repeats a saved C search and measures compiler input reads")
+    fun repeatSearchWithReads() = fixture.repeatSearch("no SDK edit", measureCompilerReads = true)
+    @Then("the warm C search reads the selected compiler within its qualified byte budget")
+    fun compilerReadBudget() = fixture.assertWarmCompilerReadBudget()
+    @When("the daemon requests definition and references for exact saved C positions")
+    fun navigateSavedPositions() = fixture.navigateSavedPositions()
+    @Then("each C cursor result proves its own translation unit and captured source")
+    fun assertSavedPositions() = fixture.assertSavedPositions()
+    @Then("the daemon refuses stale and unsupported C cursor selections")
+    fun assertSavedPositionRefusals() = fixture.assertSavedPositionRefusals()
+    @When("cancellation is requested during the C cursor query's {string} process")
+    fun cancelSavedPositionQuery(phase: String) = fixture.cancelSavedPositionQuery(phase)
+    @Then("the C cursor query refuses cancellation, closes that process and can be retried")
+    fun assertSavedPositionCancellation() = fixture.assertSavedPositionCancellation()
+    @When("the daemon requests saved C cursor {string} and records native launches")
+    fun observeStaticCursor(kind: String) = fixture.observeStaticCursor(kind)
+    @Then("the proven static functions require no clangd navigation process")
+    fun assertStaticCursorProcessCount() = fixture.assertStaticCursorProcessCount()
+    @Then("the repeated C search uses {string} and fresh compiler facts")
+    fun repeatedSearch(outcome: String) = fixture.assertRepeatedSearch(outcome)
     @Then("the C symbol search response is {string} with its declared evidence")
     fun result(expected: String) = fixture.assertResult(expected)
     @Then("the C symbol search preserves all project inputs and has no transaction")
@@ -32,9 +58,36 @@ class CCompilerSearchSteps {
     fun navigate(binding: String) = fixture.navigate(binding)
     @Then("the C navigation response matches {string} with native source evidence")
     fun navigationResult(expected: String) = fixture.assertNavigation(expected)
+    @Then("daemon discovery advertises the three saved C compiler query operations")
+    fun publishedDiscovery() {
+        val capabilities = DaemonSession().use { fresh ->
+            fresh.dispatch("server.capabilities", null).jsonObject
+        }
+        assertEquals("0.2", capabilities.getValue("apiVersion").jsonPrimitive.content)
+        val methods = capabilities.getValue("methods").jsonArray.map { it.jsonObject }
+        val expectedScopes = mapOf("symbol.search" to "cCapturedDeclarations",
+            "symbol.definition" to "cCapturedFamily", "symbol.references" to "cCapturedFamily")
+        val advertised = methods.filter { method ->
+            method["features"]?.jsonObject?.containsKey("cSavedCompilerSnapshotV1") == true
+        }
+        assertEquals(expectedScopes.keys, advertised.map { it.getValue("name").jsonPrimitive.content }.toSet())
+        assertEquals(expectedScopes.size, advertised.size)
+        for (method in advertised) {
+            val name = method.getValue("name").jsonPrimitive.content
+            assertEquals("beta-contract", method.getValue("stability").jsonPrimitive.content)
+            assertTrue(method.getValue("requiresProject").jsonPrimitive.boolean)
+            assertFalse(method.getValue("writesWorkspace").jsonPrimitive.boolean)
+            val features = method.getValue("features").jsonObject
+            assertEquals(setOf("cSavedCompilerSnapshotV1", "cUtf16Columns", expectedScopes.getValue(name)), features.keys)
+            assertTrue(features.values.all { it.jsonPrimitive.boolean })
+        }
+    }
+
     @After
     fun close() = fixture.close()
 }
+
+private val MIXED_TYPESCRIPT_SOURCE = Path.of("web/model.ts")
 
 private class CCompilerSearchFixture : AutoCloseable {
     private var root: Path? = null
@@ -59,6 +112,21 @@ private class CCompilerSearchFixture : AutoCloseable {
     private var prototypeRead: JsonObject? = null
     private var prototypeDeclarations: List<JsonObject> = emptyList()
     private var nativeChildrenBefore: Set<Long> = emptySet()
+    private var repeatedSearch: Pair<ObservedSearch, ObservedSearch>? = null
+    private lateinit var savedPositions: List<Pair<JsonObject, JsonObject>>
+    private var savedPositionKinds = listOf("definition", "references")
+    private var cursorCompilerLaunches = 0
+    private var cursorClangdLaunches = 0
+    private var cancelledCursorChild: ProcessHandle? = null
+    private lateinit var cancelledCursorResult: JsonObject
+    private lateinit var cancelledCursorRequest: JsonObject
+
+    private data class ObservedSearch(
+        val declarations: JsonArray,
+        val discoveryProbes: Int,
+        val compileStarts: Int,
+        val compilerReadBytes: Long,
+    )
 
     fun capture(requestedSurface: String, standard: String, variant: String) {
         val sourceMcp = requestedSurface == "source MCP"
@@ -73,7 +141,9 @@ private class CCompilerSearchFixture : AutoCloseable {
             "scope-typedef-pointer-shadow", "scope-typedef-chain-shadow", "scope-typedef-repeated-alias", "scope-typedef-ordinary-shadow")
         val scoped = scopedTypedef || scopedEnum || variant in setOf("scope-block", "scope-shadow", "scope-forward-block")
         val strictIsoDiagnostics = variant == "strict ISO diagnostics"
-        require(sdkMode || scoped || forwardRecord || strictIsoDiagnostics || variant in setOf("captured", "database changed", "missing TU", "macro declaration", "wrong hash", "navigation drift", "navigation drift after refresh", "unknown symbol", "source type family", "source member family", "prototype tags", "header prototype tags", "function parameter tags", "ordinary values", "prototype composed at-cap", "prototype composed over-cap"))
+        val mixedCursor = variant == "mixed standard static functions beside TypeScript"
+        val savedCursor = variant == "mixed standard static functions" || mixedCursor
+        require(sdkMode || scoped || forwardRecord || strictIsoDiagnostics || savedCursor || variant in setOf("captured", "database changed", "missing TU", "macro declaration", "wrong hash", "navigation drift", "navigation drift after refresh", "unknown symbol", "source type family", "source member family", "prototype tags", "header prototype tags", "function parameter tags", "ordinary values", "prototype composed at-cap", "prototype composed over-cap"))
         cli = surface == "CLI"
         condition = variant
         val workspace = Files.createTempDirectory("rk-c-compiler-search-").also { root = it }
@@ -112,7 +182,14 @@ private class CCompilerSearchFixture : AutoCloseable {
         }
         nativeChildrenBefore = nativeChildren()
         val capturedRecord = recordRead ?: scopedRead ?: prototypeRead
-        images = if (capturedRecord != null) capturedRecord.getValue("sources").jsonObject
+        images = if (savedCursor) linkedMapOf(
+            Path.of("src/api.c") to buildString {
+                append("static int same(void) { return 11; }\nint api(void) { return same(); }\n")
+                // Keep the AST producer alive until the host starts draining stdout.
+                repeat(256) { index -> append("int captured_value_$index = $index;\n") }
+            },
+            Path.of("src/main.c") to "static int same(void) { return 17; }\nint main(void) { return same(); }\n",
+        ) else if (capturedRecord != null) capturedRecord.getValue("sources").jsonObject
             .map { (file, text) -> Path.of(file) to text.jsonPrimitive.content }.toMap()
         else if (variant == "ordinary values") Json.parseToJsonElement(requireNotNull(CCompilerSearchSteps::class.java
             .getResource("/ordinary-value-navigation/fixture-inputs.json")).readText()).jsonObject.getValue("sources").jsonObject
@@ -128,6 +205,7 @@ private class CCompilerSearchFixture : AutoCloseable {
             Path.of("src/main.c") to "#include \"api.h\"\nint main(void) { struct value item = { .member = 1 }; union payload holder = { .amount = 2 }; if (holder.amount == 0) goto done; done: ; return calculate(item.member + holder.amount) + ORDER_PENDING; }\n",
         ).let { material -> if (variant == "macro declaration") material + (Path.of("src/api.c") to
             "#include \"api.h\"\n#define DECLARE(name) int name = 7;\nDECLARE(value)\nvalue_t calculate(value_t input) { return input + value; }\n") else material }
+        if (mixedCursor) images = images + (MIXED_TYPESCRIPT_SOURCE to "export const glyph = \"😀\";\n")
         if (sdkMode) {
             require(variant in setOf("SDK captured", "SDK stale id", "SDK missing input"))
             val sdkRoot = Files.createTempDirectory("rk-c-readonly-query-sdk-"); externalSdk = sdkRoot
@@ -140,8 +218,10 @@ private class CCompilerSearchFixture : AutoCloseable {
         val units = listOf("src/api.c", "src/main.c").let { if (variant == "missing TU") it.take(1) else it }
         val warningFlags = if (strictIsoDiagnostics) listOf("-pedantic-errors", "-Wall", "-Wextra", "-Werror") else emptyList()
         val database = JsonArray(units.map { file -> buildJsonObject {
+            val unitStandard = if (savedCursor && file == "src/main.c") "c17" else standard
             put("directory", workspace.toString()); put("file", file)
-            put("arguments", JsonArray((listOf(sdk.resolve("usr/bin/clang-22").toString(), "-std=$standard", "-Iinclude") +
+            val includes = if (savedCursor) emptyList() else listOf("-Iinclude")
+            put("arguments", JsonArray((listOf(sdk.resolve("usr/bin/clang-22").toString(), "-std=$unitStandard") + includes +
                 warningFlags + externalSdk?.let { listOf("--sysroot=$it") }.orEmpty() + listOf("-c", file)).map(::JsonPrimitive)))
         } }).toString()
         images = images + (Path.of("compile_commands.json") to database)
@@ -195,6 +275,93 @@ private class CCompilerSearchFixture : AutoCloseable {
         all = request("")
         if (all != null && condition in setOf("captured", "strict ISO diagnostics")) values = request("value")
         if (all != null && condition == "prototype composed at-cap") values = request("opaque")
+    }
+
+    fun repeatSearch(sdkChange: String, measureCompilerReads: Boolean = false) {
+        val first = observeSearch(measureCompilerReads = false)
+        val sdkRoot = assertNotNull(externalSdk)
+        when (sdkChange) {
+            "no SDK edit" -> Unit
+            "a saved SDK edit" -> {
+                val header = sdkRoot.resolve("usr/include/api.h")
+                Files.writeString(header, Files.readString(header) + "\n/* changed SDK fixture input */\n")
+                sdkImages = sdkFiles()
+            }
+            else -> error("Unknown SDK change: $sdkChange")
+        }
+        repeatedSearch = first to observeSearch(measureCompilerReads)
+    }
+
+    private fun observeSearch(measureCompilerReads: Boolean): ObservedSearch {
+        val recordingFile = Files.createTempFile("rk-c-search-process-starts-", ".jfr")
+        try {
+            val declarations = Recording().use { recording ->
+                recording.enable("jdk.ProcessStart")
+                if (measureCompilerReads) recording.enable("jdk.FileRead").withThreshold(java.time.Duration.ZERO)
+                recording.start()
+                val response = call("search", JsonObject(navigationArguments() + ("query" to JsonPrimitive(""))))
+                recording.stop()
+                recording.dump(recordingFile)
+                assertNotNull(response, error).jsonArray
+            }
+            val toolDirectory = sdk.resolve("usr/bin").toRealPath()
+            val compiler = toolDirectory.resolve("clang-22").toString()
+            var probes = 0
+            var compiles = 0
+            var compilerBytes = 0L
+            RecordingFile(recordingFile).use { events ->
+                while (events.hasMoreEvents()) {
+                    val event = events.readEvent()
+                    when (event.eventType.name) {
+                        "jdk.ProcessStart" -> {
+                            val command = event.getString("command")
+                            if (command.startsWith("$toolDirectory/")) {
+                                val arguments = command.substringAfter(' ').split(' ')
+                                if ("--version" in arguments || "-print-resource-dir" in arguments) probes++
+                                if ("-ast-dump=json" in arguments) compiles++
+                            }
+                        }
+                        "jdk.FileRead" -> if (event.getString("path") == compiler) {
+                            compilerBytes += event.getLong("bytesRead").coerceAtLeast(0)
+                        }
+                    }
+                }
+            }
+            return ObservedSearch(declarations, probes, compiles, compilerBytes)
+        } finally {
+            Files.deleteIfExists(recordingFile)
+        }
+    }
+
+    fun assertRepeatedSearch(outcome: String) {
+        val (first, second) = assertNotNull(repeatedSearch)
+        assertEquals(4, first.discoveryProbes, "Initial discovery must run the four configured probes")
+        for (observation in listOf(first, second)) {
+            assertEquals(2, observation.compileStarts, "Each query must compile both captured translation units")
+            assertTrue(observation.declarations.any { it.jsonObject["name"]?.jsonPrimitive?.content == "calculate" })
+            assertTrue(observation.declarations.all { it.jsonObject["snapshotHash"]?.jsonPrimitive?.content == snapshotHash })
+        }
+        when (outcome) {
+            "retained discovery" -> {
+                assertEquals(0, second.discoveryProbes, "Unchanged read inputs must reuse discovery")
+                assertEquals(first.declarations, second.declarations)
+            }
+            "fresh discovery" -> {
+                assertEquals(4, second.discoveryProbes, "Changed SDK bytes must force fresh discovery")
+                fun sdkIdentity(response: JsonArray) = response.mapNotNull { it.jsonObject["sdkInputsIdentity"]?.jsonPrimitive?.content }.toSet().single()
+                assertNotEquals(sdkIdentity(first.declarations), sdkIdentity(second.declarations))
+            }
+            else -> error("Unknown discovery outcome: $outcome")
+        }
+    }
+
+    fun assertWarmCompilerReadBudget() {
+        val observed = assertNotNull(repeatedSearch).second.compilerReadBytes
+        val compilerSize = Files.size(sdk.resolve("usr/bin/clang-22"))
+        // Six currency boundaries and two executable checks for each of the two compiler launches.
+        val budget = 10 * compilerSize
+        assertTrue(observed in 1..budget,
+            "Warm query read $observed selected compiler bytes with a budget of $budget (compiler size $compilerSize)")
     }
 
     private var navigationBinding = ""
@@ -255,6 +422,186 @@ private class CCompilerSearchFixture : AutoCloseable {
             put("root", root.toString()); put("provenance", "fixture:readonly-query-sdk"); put("license", "LicenseRef-RefactorKitFixture")
         }) }) }
     }
+
+    fun navigateSavedPositions(kinds: List<String> = listOf("definition", "references")) {
+        savedPositionKinds = kinds
+        savedPositions = images.filterKeys { it.toString().endsWith(".c") }.flatMap { (path, text) ->
+            kinds.map { kind ->
+                val request = savedPositionRequest(path, text, kind)
+                request to daemonRequest("intelligence.query", request)
+            }
+        }
+    }
+
+    fun observeStaticCursor(kind: String) {
+        val recording = Files.createTempFile("rk-c-static-cursor-", ".jfr")
+        try {
+            Recording().use { session ->
+                session.enable("jdk.ProcessStart")
+                session.start()
+                navigateSavedPositions(listOf(kind))
+                session.stop()
+                session.dump(recording)
+            }
+            val directory = sdk.resolve("usr/bin").toRealPath()
+            val candidates = RecordingFile.readAllEvents(recording).map { it.getString("command") }
+                .filter { it.startsWith("$directory/") }
+            cursorCompilerLaunches = candidates.count { it.startsWith("$directory/clang-22 ") && "-ast-dump=json" in it }
+            cursorClangdLaunches = candidates.count { it.startsWith("$directory/clangd ") && "--compile-commands-dir=" in it }
+        } finally {
+            Files.deleteIfExists(recording)
+        }
+    }
+
+    fun assertStaticCursorProcessCount() {
+        assertEquals(4, cursorCompilerLaunches, "Each cursor request must compile both captured translation units")
+        assertEquals(0, cursorClangdLaunches, "An already-proven static family should not launch clangd navigation")
+    }
+
+    private fun savedPositionRequest(path: Path, source: String, kind: String): JsonObject {
+        val digest = MessageDigest.getInstance("SHA-256").digest(source.toByteArray()).joinToString("") { "%02x".format(it) }
+        return buildJsonObject {
+            navigationArguments().forEach { (key, value) -> put(key, value) }
+            put("requestId", "$path-$kind")
+            put("kind", kind)
+            put("path", path.toString())
+            put("position", buildJsonObject { put("line", 1); put("character", source.lines()[1].indexOf("same") + 1) })
+            put("sourceAuthority", buildJsonObject { put("kind", "saved-snapshot") })
+            put("cSavedPosition", buildJsonObject { put("expectedSourceSha256", digest) })
+            if (kind == "references") put("includeDeclaration", true)
+        }
+    }
+
+    fun cancelSavedPositionQuery(phase: String) {
+        val nativeRole = when (phase) {
+            "Clang compilation" -> "-ast-dump=json"
+            "clangd handshake" -> "--compile-commands-dir="
+            else -> error("Unknown C cursor phase $phase")
+        }
+        val file = Path.of("src/api.c")
+        val static = savedPositionRequest(file, images.getValue(file), "definition")
+        val request = if (phase == "clangd handshake") JsonObject(static + ("position" to buildJsonObject {
+            // Select the external function declaration, which still needs the native cursor session.
+            put("line", 1); put("character", 5)
+        })) else static
+        cancelledCursorRequest = request
+        val cancellation = SemanticCancellationToken {
+            if (cancelledCursorChild == null) {
+                cancelledCursorChild = ProcessHandle.current().descendants().use { descendants ->
+                    descendants.filter { child ->
+                        child.isAlive && child.pid() !in nativeChildrenBefore &&
+                            child.info().arguments().orElse(emptyArray()).any { it.startsWith(nativeRole) }
+                    }.findFirst().orElse(null)
+                }
+            }
+            cancelledCursorChild != null
+        }
+        cancelledCursorResult = assertNotNull(daemon).dispatch("intelligence.query", request, cancellation).jsonObject
+    }
+
+    fun assertSavedPositionCancellation() {
+        val process = assertNotNull(cancelledCursorChild,
+            "Cancellation was not polled while the owned native process was active: $cancelledCursorResult")
+        assertEquals(JsonPrimitive("refused"), cancelledCursorResult["status"], cancelledCursorResult.toString())
+        assertEquals(JsonPrimitive("intelligence.cancelled"), cancelledCursorResult.getValue("error").jsonObject["code"])
+        assertNull(cancelledCursorResult["items"])
+        assertFalse(process.isAlive, "Cancelled C process must be reaped")
+        assertTrue((nativeChildren() - nativeChildrenBefore).isEmpty(), "Cancelled query must leave no owned native children")
+        val retry = daemonRequest("intelligence.query", cancelledCursorRequest)
+        assertEquals(JsonPrimitive("ready"), retry["status"], retry.toString())
+        assertEquals(JsonPrimitive("src/api.c"), retry.getValue("items").jsonArray.single().jsonObject["path"])
+    }
+
+    fun assertSavedPositions() {
+        val idsByFile = mutableMapOf<String, String>()
+        assertEquals(2 * savedPositionKinds.size, savedPositions.size)
+        assertEquals(savedPositionKinds.toSet(), savedPositions.map { it.first.getValue("kind").jsonPrimitive.content }.toSet())
+        val contextHashes = mutableSetOf<String>()
+        for ((request, result) in savedPositions) {
+            assertEquals("ready", result.getValue("status").jsonPrimitive.content, result.toString())
+            assertEquals(request["requestId"], result["requestId"])
+            assertEquals(request["kind"], result["kind"])
+            assertEquals(request["expectedSnapshotHash"], result["snapshotHash"])
+            assertEquals(JsonPrimitive("clang.c-saved-position.v1"), result["providerId"])
+            assertEquals(JsonPrimitive("captured-family"), result["coverage"])
+            assertEquals(JsonPrimitive("compiler"), result["evidence"])
+            val file = request.getValue("path").jsonPrimitive.content
+            val source = result.getValue("sourceAuthority").jsonObject
+            assertEquals(request["path"], source["path"])
+            assertEquals(request["position"], source["position"])
+            assertEquals(request.getValue("cSavedPosition").jsonObject["expectedSourceSha256"], source["sha256"])
+            val id = result.getValue("symbolId").jsonPrimitive.content
+            assertTrue(id.matches(Regex("c-decl:[0-9a-f]{64}")))
+            assertEquals(id, idsByFile.getOrPut(file) { id })
+            contextHashes += result.getValue("compilationContextHash").jsonPrimitive.content
+            val items = result.getValue("items").jsonArray.map { it.jsonObject }
+            val expected = listOf(0 to 11, 1 to (request.getValue("position").jsonObject.getValue("character").jsonPrimitive.int - 1))
+            val starts = if (request["kind"] == JsonPrimitive("definition")) expected.take(1) else expected
+            assertEquals(starts.size, items.size)
+            items.zip(starts).forEach { (item, expectedStart) ->
+                assertEquals(JsonPrimitive(file), item["path"])
+                assertEquals(JsonArray(listOf(JsonPrimitive(file))), item["translationUnits"])
+                val range = item.getValue("range").jsonObject
+                assertEquals(buildJsonObject { put("line", expectedStart.first); put("character", expectedStart.second) }, range["start"])
+                assertEquals(buildJsonObject { put("line", expectedStart.first); put("character", expectedStart.second + "same".length) }, range["end"])
+            }
+        }
+        assertEquals(2, idsByFile.values.toSet().size)
+        assertTrue(contextHashes.single().matches(Regex("[0-9a-f]{64}")))
+        val methods = daemonRequest("server.capabilities", buildJsonObject {}).getValue("methods").jsonArray
+        val intelligence = methods.map { it.jsonObject }.single { it["name"] == JsonPrimitive("intelligence.query") }
+        assertEquals(JsonPrimitive(true), intelligence.getValue("features").jsonObject["cSavedCompilerPositionNavigationV1"])
+    }
+
+    fun assertSavedPositionRefusals() {
+        val (original, initial) = savedPositions.first()
+        fun refused(values: Map<String, JsonElement>, code: String): JsonObject {
+            val result = daemonRequest("intelligence.query", JsonObject(original + values))
+            assertEquals(JsonPrimitive("refused"), result["status"], result.toString())
+            assertEquals(JsonPrimitive(code), result.getValue("error").jsonObject["code"])
+            assertNull(result["items"])
+            return result
+        }
+        refused(mapOf("cSavedPosition" to buildJsonObject { put("expectedSourceSha256", "0".repeat(64)) }),
+            "c.navigation.sourceStale")
+        val endOfLine = images.getValue(Path.of(original.getValue("path").jsonPrimitive.content)).lines()[1].length
+        refused(mapOf("position" to buildJsonObject { put("line", 1); put("character", endOfLine) }),
+            "c.navigation.cursorUnavailable")
+        refused(mapOf("sourceAuthority" to buildJsonObject { put("kind", "immutable-editor-overlay") }),
+            "c.navigation.savedSnapshotRequired")
+        val changedInput = if (MIXED_TYPESCRIPT_SOURCE in images) MIXED_TYPESCRIPT_SOURCE else Path.of("compile_commands.json")
+        val live = requireNotNull(root).resolve(changedInput)
+        val bytes = images.getValue(changedInput)
+        Files.writeString(live, bytes + "\n")
+        try {
+            // Advance authority before replaying the old request, independent of watcher timing.
+            val refresh = daemonRequest("workspace.refresh", buildJsonObject {})
+            assertEquals(JsonPrimitive("ready"), refresh["status"], refresh.toString())
+            val snapshot = refresh.getValue("snapshotHash")
+            val generation = refresh.getValue("generation")
+            assertNotEquals(original["expectedSnapshotHash"], snapshot)
+            assertTrue(generation.jsonPrimitive.long > initial.getValue("indexGeneration").jsonPrimitive.long)
+
+            val stale = refused(emptyMap(), "c.navigation.snapshotStale")
+            assertEquals(snapshot, stale["snapshotHash"])
+            assertEquals(generation, stale["indexGeneration"])
+
+            val fresh = daemonRequest("intelligence.query", JsonObject(original + mapOf(
+                "expectedSnapshotHash" to snapshot,
+                "expectedIndexGeneration" to generation,
+            )))
+            assertEquals(JsonPrimitive("ready"), fresh["status"], fresh.toString())
+            assertEquals(snapshot, fresh["snapshotHash"])
+            assertEquals(generation, fresh["indexGeneration"])
+            assertEquals(initial.getValue("items"), fresh.getValue("items"))
+            assertEquals(bytes + "\n", Files.readString(live))
+        } finally {
+            Files.writeString(live, bytes)
+        }
+    }
+
+    private fun daemonRequest(method: String, params: JsonObject): JsonObject =
+        (packaged?.dispatch("daemon", method, params) ?: assertNotNull(daemon).dispatch(method, params)).jsonObject
 
     fun navigate(binding: String) {
         if (sdkMode) { navigationBinding = binding; navigateSdk(binding); return }

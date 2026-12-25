@@ -128,6 +128,10 @@ tasks.test {
     doFirst {
         systemProperty("refactorkit.lsp.test.classpath", sourceSets.getByName("test").runtimeClasspath.asPath)
         systemProperty("refactorkit.mcp.test.classpath", sourceSets.getByName("test").runtimeClasspath.asPath)
+        systemProperty("refactorkit.cli.test.mainClasses", sourceSets.getByName("main").output.classesDirs.asPath)
+        systemProperty("refactorkit.cli.test.outputDirectories", files(
+            sourceSets.getByName("main").output, sourceSets.getByName("test").output,
+        ).asPath)
     }
     // Optional real CLI/NDJSON boundary for the existing TypeScript Stories; never implicit.
     listOf("refactorkit.ts.packaged.root", "refactorkit.ts.packaged.evidence").forEach { key ->
@@ -192,6 +196,11 @@ tasks.register<Exec>("jlinkRuntime") {
         "--compress=2",
         "--output", output.absolutePath,
     )
+    if (org.gradle.internal.os.OperatingSystem.current().isLinux) {
+        // JDK 21 can generate method-handle classes on either side of debug stripping.
+        // Let the runtime generate them on demand so the linked image has stable bytes.
+        args("--disable-plugin", "generate-jli-classes")
+    }
 }
 
 /** Stage immutable release signatures separately from the reduced runtime image. */

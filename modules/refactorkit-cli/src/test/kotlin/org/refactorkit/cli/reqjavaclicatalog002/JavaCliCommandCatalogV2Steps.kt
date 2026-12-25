@@ -105,10 +105,7 @@ class JavaCliCommandCatalogV2Steps {
         assertEquals(21, Runtime.version().feature())
         assertTrue(System.getProperty("os.arch").isNotBlank())
         assertTrue(sourceBuiltCodeLocation.startsWith(repositoryRoot), sourceBuiltCodeLocation.toString())
-        assertTrue(
-            sourceBuiltCodeLocation.toString().replace('\\', '/').contains("/modules/refactorkit-cli/build/"),
-            sourceBuiltCodeLocation.toString(),
-        )
+        GuardedChildJvm.assertSourceBuiltCliClassDirectory(sourceBuiltCodeLocation)
         assertFalse(sourceBuiltCodeLocation.startsWith(installedRoot), sourceBuiltCodeLocation.toString())
 
         v1Oracle = resourceBytes(V1_ORACLE_FIXTURE)
@@ -744,10 +741,10 @@ class JavaCliCommandCatalogV2Steps {
         const val V2_ORACLE_FIXTURE =
             "org/refactorkit/cli/reqjavaclicatalog002/catalog-v2-oracle-6aaffe8c0c71.json"
         const val CAPABILITIES_FIXTURE =
-            "org/refactorkit/cli/reqjavaclicatalog001/capabilities-v080-candidate-865da6c69947.json"
+            "org/refactorkit/cli/testharness/capabilities-v080-candidate-61c8fba5ae0b.json"
         const val V1_ORACLE_SHA256 = "4790e142d491d0fc3fd44dfa94c65c67997bc3ffaf0133691c0afebd9ee683cb"
         const val V2_ORACLE_SHA256 = "6aaffe8c0c718685510e745abc740c1896b02050a3eff7c19146f61c7abe109d"
-        const val PINNED_CAPABILITIES_SHA256 = "865da6c699474761c4d2e637ba44597cbdc41a58058e6f6ebde38564245c2c07"
+        const val PINNED_CAPABILITIES_SHA256 = "61c8fba5ae0b7a2acd4775f8fc92ebc168c0a9cad0e938326813bb4ec450b0c7"
         const val HARNESS_PROTOCOL = "refactorkit.test.catalog-v2-guard/v1"
         const val PROBE_MODE = "probe"
         const val INVOKE_MODE = "invoke"

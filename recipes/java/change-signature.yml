@@ -34,7 +34,7 @@ steps:
     symbol: "{{ symbol }}"
     name: "{{ name }}"
     newName: "{{ newName }}"
-    type: "{{ type }}"
+    parameterType: "{{ type }}"
     default: "{{ default }}"
     order: "{{ order }}"
   - type: runDiagnostics

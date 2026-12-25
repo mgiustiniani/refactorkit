@@ -5,6 +5,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonObject
 import org.refactorkit.core.JsonRpcErrorCodes
+import org.refactorkit.core.JsonRpcInputLine
+import org.refactorkit.core.JsonRpcNdjsonInput
 import org.refactorkit.core.JsonRpcException
 import org.refactorkit.core.JsonRpcRequest
 import org.refactorkit.core.JsonRpcResponse
@@ -12,8 +14,6 @@ import org.refactorkit.core.ProtocolLimits
 import org.refactorkit.core.errorResponse
 import org.refactorkit.core.isNotification
 import org.refactorkit.core.successResponse
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.io.PrintStream
 
 /**
@@ -30,20 +30,21 @@ fun main() {
 
     System.err.println("RefactorKit MCP server ready (protocol ${"2024-11-05"})")
 
-    val reader = BufferedReader(InputStreamReader(System.`in`, Charsets.UTF_8))
+    val reader = JsonRpcNdjsonInput(System.`in`)
     val out = PrintStream(System.out, true, Charsets.UTF_8)
 
     while (running) {
-        val line = reader.readLine() ?: break
-        if (line.isBlank()) continue
-        if (line.toByteArray(Charsets.UTF_8).size > ProtocolLimits.MAX_REQUEST_BYTES) {
-            out.println(json.encodeToString(errorResponse(
-                JsonNull,
-                JsonRpcErrorCodes.INVALID_REQUEST,
-                "Request exceeds ${ProtocolLimits.MAX_REQUEST_BYTES} bytes",
-            )))
-            continue
+        val line = when (val frame = reader.readLine() ?: break) {
+            is JsonRpcInputLine.Payload -> frame.text
+            JsonRpcInputLine.OverLimit -> {
+                out.println(json.encodeToString(errorResponse(
+                    JsonNull, JsonRpcErrorCodes.INVALID_REQUEST,
+                    "Request exceeds ${ProtocolLimits.MAX_REQUEST_BYTES} bytes",
+                )))
+                continue
+            }
         }
+        if (line.isBlank()) continue
 
         val request = try {
             json.decodeFromString<JsonRpcRequest>(line)

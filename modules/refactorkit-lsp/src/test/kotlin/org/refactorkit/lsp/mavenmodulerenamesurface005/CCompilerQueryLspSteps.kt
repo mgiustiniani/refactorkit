@@ -60,7 +60,7 @@ private class NativeCQueryLspFixture : AutoCloseable {
     private var scopedRead: JsonObject? = null
     private var prototypeRead: JsonObject? = null
 
-    fun capture(standard: String, requestedBinding: String) {
+    fun capture(standard: String, requestedBinding: String, configureToolchain: Boolean = true) {
         val sdkMode = requestedBinding.startsWith("sdk:")
         val binding = requestedBinding.removePrefix("packaged:").removePrefix("sdk:")
         val ordinaryShadow = binding in setOf("scope-typedef-ordinary-shadow-alias-before",
@@ -156,14 +156,18 @@ private class NativeCQueryLspFixture : AutoCloseable {
         } else session = LspSession()
         dispatch("initialize", buildJsonObject {
             put("rootUri", workspace.toUri().toString())
-            put("initializationOptions", buildJsonObject { put("c", buildJsonObject {
-                put("clang", sdk.resolve("usr/bin/clang-22").toString())
-                put("clangd", sdk.resolve("usr/bin/clangd").toString())
-                put("clangFormat", sdk.resolve("usr/bin/clang-format").toString())
-                externalSdk?.let { sdkRoot -> put("readOnlySdks", buildJsonArray { add(buildJsonObject {
-                    put("root", sdkRoot.toString()); put("provenance", "fixture:lsp-readonly-sdk"); put("license", "LicenseRef-RefactorKitFixture")
-                }) }) }
-            }) })
+            if (configureToolchain) put("initializationOptions", buildJsonObject {
+                put("c", buildJsonObject {
+                    put("clang", sdk.resolve("usr/bin/clang-22").toString())
+                    put("clangd", sdk.resolve("usr/bin/clangd").toString())
+                    put("clangFormat", sdk.resolve("usr/bin/clang-format").toString())
+                    externalSdk?.let { sdkRoot -> put("readOnlySdks", buildJsonArray { add(buildJsonObject {
+                        put("root", sdkRoot.toString())
+                        put("provenance", "fixture:lsp-readonly-sdk")
+                        put("license", "LicenseRef-RefactorKitFixture")
+                    }) }) }
+                })
+            })
         })
         dispatch("textDocument/didOpen", buildJsonObject { put("textDocument", buildJsonObject {
             put("uri", workspace.resolve(queryFile).toUri().toString()); put("languageId", "c"); put("version", 1); put("text", originals.getValue(queryFile))
@@ -175,15 +179,11 @@ private class NativeCQueryLspFixture : AutoCloseable {
         if (condition == "header prototype context disagreement") {
             capture(standard, "header-prototype-disagreement"); return
         }
-        capture(standard, if (requestedCondition.startsWith("packaged:")) "packaged:function" else "function")
+        val binding = if (requestedCondition.startsWith("packaged:")) "packaged:function" else "function"
+        capture(standard, binding, configureToolchain = condition != "missing toolchain")
         val workspace = requireNotNull(root)
         when (condition) {
-            "missing toolchain" -> {
-                dispatch("initialize", buildJsonObject { put("rootUri", workspace.toUri().toString()) })
-                dispatch("textDocument/didOpen", buildJsonObject { put("textDocument", buildJsonObject {
-                    put("uri", workspace.resolve(queryFile).toUri().toString()); put("languageId", "c"); put("version", 1); put("text", originals.getValue(queryFile))
-                }) })
-            }
+            "missing toolchain" -> Unit
             "dirty document" -> dispatch("textDocument/didChange", buildJsonObject {
                 put("textDocument", buildJsonObject { put("uri", workspace.resolve(queryFile).toUri().toString()); put("version", 2) })
                 put("contentChanges", JsonArray(listOf(buildJsonObject { put("text", originals.getValue(queryFile) + "\n") })))

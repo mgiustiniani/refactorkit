@@ -1168,12 +1168,12 @@ class JavaEffectiveProjectContextSteps {
 
     @Then("public JPMS context refuses stale snapshot {string}")
     fun jpmsStaleSnapshotRefuses(refusal: String) {
-        assertEquals("java-project-context-v3", response.getValue("schemaVersion").jsonPrimitive.content)
+        assertEquals("java-project-context-v2", response.getValue("schemaVersion").jsonPrimitive.content)
         assertEquals("refused", response.getValue("status").jsonPrimitive.content, response.toString())
         assertEquals(refusal, response.getValue("refusal").jsonObject.getValue("code").jsonPrimitive.content)
         val refreshedHash = response.getValue("snapshotHash").jsonPrimitive.content
         assertTrue(refreshedHash.matches(Regex("[a-f0-9]{64}")))
-        assertTrue(refreshedHash != previousHash, "changed module-info.java must produce a new snapshot")
+        assertTrue(refreshedHash != previousHash, "a changed JPMS input must produce a new snapshot")
         assertTrue(response.getValue("modules").jsonArray.isEmpty(), response.toString())
         assertEquals(JsonNull, response.getValue("selectedSource"))
     }

@@ -90,14 +90,26 @@ internal class CCMakeDiagnosticProjectionFixture(private val condition: String) 
     private fun assertPhase(key: String, mainPath: String, truncated: Boolean) {
         val items = assertNotNull(response[key], "Missing $key on a preview with Clang warnings").jsonArray
         assertEquals(truncated, response.getValue("${key}Truncated").jsonPrimitive.boolean)
-        val limit = if (truncated) ProtocolLimits.MAX_PREVIEW_DIAGNOSTICS else 2
-        assertEquals(limit, items.size)
-        assertTrue(items.toString().toByteArray(Charsets.UTF_8).size <= ProtocolLimits.MAX_PREVIEW_DIAGNOSTIC_BYTES)
+        val projectedBytes = items.toString().toByteArray(Charsets.UTF_8).size
+        assertTrue(projectedBytes <= ProtocolLimits.MAX_PREVIEW_DIAGNOSTIC_BYTES)
+        if (!truncated) {
+            assertEquals(2, items.size)
+        } else {
+            assertTrue(items.size in 1..ProtocolLimits.MAX_PREVIEW_DIAGNOSTICS)
+            if (items.size < ProtocolLimits.MAX_PREVIEW_DIAGNOSTICS) {
+                val largestFixtureDiagnostic = items.maxOf { it.toString().toByteArray(Charsets.UTF_8).size }
+                // The location URI contributes to the byte budget; build temp paths can bind before the item count.
+                assertTrue(
+                    projectedBytes + largestFixtureDiagnostic + 2 > ProtocolLimits.MAX_PREVIEW_DIAGNOSTIC_BYTES,
+                    "$key omitted diagnostics with room for another fixture entry: ${items.size} items, $projectedBytes bytes",
+                )
+            }
+        }
         val expected = mapOf(
             "rk_main_context" to root.resolve(mainPath).toUri().toString(),
             "rk_helper_context" to root.resolve(helper).toUri().toString(),
         )
-        val markers = items.map { element ->
+        val locations = items.map { element ->
             val item = element.jsonObject
             val message = item.getValue("message").jsonPrimitive.content
             val marker = expected.keys.single { message.startsWith(it) }
@@ -107,9 +119,12 @@ internal class CCMakeDiagnosticProjectionFixture(private val condition: String) 
             assertEquals("COMPILER", item.getValue("data").jsonObject.getValue("evidence").jsonPrimitive.content)
             val line = item.getValue("range").jsonObject.getValue("start").jsonObject.getValue("line").jsonPrimitive.int
             assertTrue(line in 4 until 4 + warningsPerFile)
-            marker
+            val ordinal = message.removePrefix("${marker}_").takeWhile(Char::isDigit).toInt()
+            assertEquals(4 + ordinal, line)
+            marker to line
         }
-        assertEquals(expected.keys, markers.toSet())
+        assertEquals(items.size, locations.toSet().size)
+        assertEquals(expected.keys, locations.map { it.first }.toSet())
     }
 
     fun assertIntact() {

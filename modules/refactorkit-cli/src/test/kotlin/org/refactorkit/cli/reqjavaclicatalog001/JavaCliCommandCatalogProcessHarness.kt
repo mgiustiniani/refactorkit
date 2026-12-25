@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.refactorkit.cli.RefactorKitCli
+import org.refactorkit.cli.testharness.GuardedChildJvm
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Path
@@ -137,6 +138,7 @@ internal class CatalogV1BoundarySecurityManager(
     private val repositoryRoot: Path,
     private val installedRoot: Path,
 ) : SecurityManager() {
+    private val runtimeReads = GuardedChildJvm.RuntimeReads()
     val violations = mutableListOf<String>()
 
     override fun checkPermission(permission: Permission?) = Unit
@@ -145,7 +147,7 @@ internal class CatalogV1BoundarySecurityManager(
     override fun checkRead(file: String?) {
         val path = normalized(file) ?: return
         if (path.startsWith(installedRoot) ||
-            (path.startsWith(repositoryRoot) && !isBuildInfrastructure(path))
+            (path.startsWith(repositoryRoot) && !isBuildInfrastructure(path) && !runtimeReads.permits(path))
         ) {
             block("read", path, "workspace or installed-runtime read")
         }
