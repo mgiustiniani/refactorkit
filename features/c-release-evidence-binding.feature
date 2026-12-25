@@ -261,6 +261,35 @@ Feature: Bind the v0.8 Linux asset to its actual source and captured native evid
       | JNA notice declares another license | SPDX_JNA_LICENSE_DECLARATION_UNAVAILABLE   |
       | JNA declaration edited after assembly | SPDX_COMPONENT_METADATA_CHANGED           |
 
+  @REQ-C17-SPDX-COMPONENT-IDENTITY-001#spdx-records-woodstox-shaded-runtime-components
+  Scenario Outline: SPDX records Woodstox shaded runtime components
+    Given a release SPDX coordinate fixture has "<case>"
+    When SPDX qualification reconciles the supplied runtime resolution
+    Then the SPDX coordinate qualification reports "<outcome>"
+    And the coordinate fixture preserves its archive and original metadata
+
+    Examples:
+      | case                                       | outcome                                   |
+      | Woodstox scanner omitted embedded packages | verified Woodstox embedded packages       |
+      | Woodstox scanner found embedded packages   | verified Woodstox embedded packages       |
+      | Woodstox changed parent bytes              | SPDX_EMBEDDED_COMPONENT_EVIDENCE_MISMATCH |
+      | Woodstox embedded package removed          | SPDX_COMPONENT_METADATA_CHANGED           |
+
+
+  @REQ-C17-SPDX-COMPONENT-IDENTITY-001#spdx-records-jna-vendored-linux-libffi
+  Scenario Outline: SPDX records JNA vendored Linux libffi
+    Given a release SPDX coordinate fixture has "<case>"
+    When SPDX qualification reconciles the supplied runtime resolution
+    Then the SPDX coordinate qualification reports "<outcome>"
+    And the coordinate fixture preserves its archive and original metadata
+
+    Examples:
+      | case                                  | outcome                                   |
+      | JNA libffi publisher release          | verified JNA libffi notice                |
+      | JNA libffi changed parent bytes       | SPDX_EMBEDDED_COMPONENT_EVIDENCE_MISMATCH |
+      | JNA libffi package removed            | SPDX_COMPONENT_METADATA_CHANGED           |
+      | JNA libffi notice edited              | SPDX_COMPONENT_METADATA_CHANGED           |
+
 
   @REQ-C17-SPDX-SOURCE-BINDING-001#release-binding-replays-the-source-owned-gradle-component-manifest
   Scenario Outline: Release binding replays the source-owned Gradle component manifest
@@ -285,6 +314,12 @@ Feature: Bind the v0.8 Linux asset to its actual source and captured native evid
     When the actual Gradle runtime image task is configured
     Then its file inputs include the selected JDK release metadata, linker, implementation and JMODs
 
+  @REQ-C-RELEASE-EVIDENCE-001#linux-runtime-image-repeats-with-identical-bytes
+  Scenario: Linux runtime image repeats with identical bytes
+    Given the packaging build runs on an installed JDK 21
+    When the actual Gradle runtime image task is configured
+    Then independent Linux links produce the same runnable image without pregenerating method handles
+
   @REQ-C17-DOWNLOADED-RELEASE-001#verifies-downloaded-linux-assets-before-executing-the-runtime
   Scenario Outline: Verifies downloaded Linux assets before executing the runtime
     Given downloaded release evidence has "<condition>"
@@ -300,6 +335,18 @@ Feature: Bind the v0.8 Linux asset to its actual source and captured native evid
       | provenance verification refused         | DOWNLOAD_ATTESTATION_REFUSED      |
       | different signed SPDX predicate         | DOWNLOAD_SPDX_ATTESTATION_MISMATCH|
       | runtime smoke refused                   | DOWNLOAD_RUNTIME_EXECUTION_FAILED |
+
+  @REQ-C17-DOWNLOADED-RELEASE-001#v0-8-release-verification-requires-an-executable-lsp-launcher
+  Scenario Outline: V0.8 release verification requires an executable LSP launcher
+    Given downloaded release evidence has "<condition>"
+    When the independent Linux asset verifier checks the downloaded set
+    Then the downloaded release result is "<outcome>"
+    And runtime execution and the review receipt match that outcome
+
+    Examples:
+      | condition                         | outcome                           |
+      | LSP launcher is missing           | DOWNLOAD_RUNTIME_EXECUTION_FAILED |
+      | LSP launcher is not executable    | DOWNLOAD_RUNTIME_EXECUTION_FAILED |
 
   @REQ-C17-MANAGED-CRASH-001#packaged-c-relocation-recovers-an-interrupted-apply
   Scenario Outline: Packaged C relocation recovers an interrupted apply

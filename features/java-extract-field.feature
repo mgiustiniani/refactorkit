@@ -41,3 +41,14 @@ Feature: Java field transformations
     Given a Java Maven LSP fixture with dirty owner and reader buffers
     When the LSP previews encapsulateField at the selected public final field
     Then the client receives versioned encapsulateField edits for both dirty documents without writing workspace files
+
+  @partial @REQ-JAVA-ENCAPSULATE-FIELD-001#field-encapsulation-uses-shared-member-preview-authority
+  Scenario: Field encapsulation uses shared member preview authority
+    Given an open Maven Java fixture with a JDT-bound service parameter and explicit SDK context
+    When I install a final-field client fixture and exercise encapsulateField through daemon and MCP
+    Then the field becomes private and bound reads use its public getter in both surfaces
+    And mutable, static, and unresolved field shapes refuse without workspace edits or transactions
+    Given a Java Maven LSP fixture with dirty owner and reader buffers
+    When the LSP previews encapsulateField at the selected public final field
+    Then the client receives versioned encapsulateField edits for both dirty documents without writing workspace files
+    And the field preview entry points use registered Java authority and share the editor member workflow

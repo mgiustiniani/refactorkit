@@ -189,7 +189,7 @@ Ability: Delete a JDT-proven unused Java type with exact binding evidence, fall 
     And the plan risk is HIGH
     And the plan affected-file set lists only the declaration file
     And the plan carries a WorkspaceEdit with exactly one FileEdit.Delete for the declaration file
-    And the review-only proposal identifies "pom.xml" and PatchEngine refuses Apply with "evidence.insufficient" before mutation
+    And the review-only proposal identifies "pom.xml" and PatchEngine refuses Apply with "referenceAnalysis.incomplete" before mutation
     When the caller previews and applies safeDelete through the daemon and MCP
     Then managed Apply is refused with code "java.safeDelete.referenceClosureIncomplete"
     And workspace files and transaction metadata remain unchanged
@@ -242,7 +242,7 @@ Ability: Delete a JDT-proven unused Java type with exact binding evidence, fall 
     And the plan risk is HIGH
     And the plan affected-file set lists only the declaration file
     And the plan carries a WorkspaceEdit with exactly one FileEdit.Delete for the declaration file
-    And the review-only proposal identifies "pom.xml" and PatchEngine refuses Apply with "evidence.insufficient" before mutation
+    And the review-only proposal identifies "pom.xml" and PatchEngine refuses Apply with "referenceAnalysis.incomplete" before mutation
 
   @REQ-JAVA-SAFE-DELETE-CHAR-001#managed-safedelete-requires-complete-maven-reactor-closure-and-rejects-stale-apply @functional-requirement
   Scenario: Managed safeDelete requires complete Maven reactor closure and rejects stale Apply

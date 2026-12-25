@@ -17,3 +17,12 @@ Feature: Bounded Java extract superclass
     Given a Java Maven LSP fixture with a dirty buffer before a direct return expression
     When the LSP previews extractSuperclass as "CalculatorBase" for "compute" at the Calculator declaration
     Then the client receives a versioned superclass create and implementation edit without workspace writes
+
+  @implemented-and-validated @REQ-JAVA-EXTRACT-SUPERCLASS-001#type-extraction-uses-shared-editor-preview-authority
+  Scenario: Type extraction uses shared editor preview authority
+    Given a Java Maven LSP fixture with a dirty buffer before a direct return expression
+    When the LSP previews extractSuperclass as "CalculatorBase" for "compute" at the Calculator declaration
+    Then the client receives a versioned superclass create and implementation edit without workspace writes
+    When the LSP previews extractInterface for Calculator.calculate at the Calculator declaration
+    Then the client receives a versioned create and implementation edit for the current dirty buffer without workspace writes
+    And the saved and editor type extraction routes use registered Java authority

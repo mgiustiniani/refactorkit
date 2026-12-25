@@ -24,6 +24,17 @@ Feature: Extract a Kotlin variable from a saved expression
       | Maven        | lambda argument |
       | Gradle multi | lambda argument |
 
+  @REQ-KOTLIN-EXTRACT-VARIABLE-001#saved-kotlin-return-extraction-preserves-later-declarations
+  Scenario Outline: Saved Kotlin return extraction preserves later declarations
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon extracts the saved Kotlin initializer expression with "return with trailing declarations" evidence
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |
+
   @REQ-KOTLIN-EXTRACT-VARIABLE-001#saved-kotlin-test-extract-variable-uses-the-owning-test-classpath
   Scenario Outline: Saved Kotlin TEST Extract Variable uses the owning TEST classpath
     Given a Kotlin draft assistance fixture on evaluated "<build>"

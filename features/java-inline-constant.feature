@@ -8,7 +8,7 @@ Feature: Inline a bounded Java compile-time constant
 
   @REQ-JAVA-INLINE-CONSTANT-001#inline-a-private-static-final-integer-literal-through-managed-java-surfaces
   Scenario: Inline a private static final integer literal through managed Java surfaces
-    Given an open Maven Java fixture with a JDT-bound service parameter and explicit SDK context
+    Given a clean Maven fixture with a local literal and a static final integer constant
     When I preview apply and roll back inlineConstant for a bound private static final integer literal through daemon and MCP
     Then inlineConstant is advertised as stable managed Java mutation and replaces only its bound literal reads
     And non-literal or mutable fields refuse before managed writes while both surfaces restore exact source bytes

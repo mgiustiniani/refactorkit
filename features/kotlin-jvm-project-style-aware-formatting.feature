@@ -163,7 +163,7 @@ Business Need: Apply a snapshot-bound Kotlin import layout to retained directive
       | stale because the style fingerprint changed after the snapshot | kotlin.classpathEvidenceChanged |
       | a symbolic link instead of a no-follow regular file            | kotlin.classpathEvidenceChanged |
 
-  @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-organize-imports-retains-alias-wildcard-and-style
+  @cli-saved-kotlin-style @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-organize-imports-retains-alias-wildcard-and-style
   Scenario Outline: Saved Kotlin organize imports retains alias wildcard and style
     Given a Kotlin draft assistance fixture on evaluated "<build>"
     When the daemon organizes Kotlin imports in a saved "<block>" import block
@@ -176,7 +176,7 @@ Business Need: Apply a snapshot-bound Kotlin import layout to retained directive
       | Gradle | comments |
       | Maven  | comments |
 
-  @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-imports-bind-the-reactor-root-editorconfig
+  @cli-saved-kotlin-style @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-imports-bind-the-reactor-root-editorconfig
   Scenario Outline: Saved Kotlin imports bind the reactor root editorconfig
     Given a Kotlin draft assistance fixture on evaluated "<build>"
     When the daemon organizes Kotlin imports in a saved "<block>" import block
@@ -188,7 +188,7 @@ Business Need: Apply a snapshot-bound Kotlin import layout to retained directive
       | Gradle multi | root style   |
       | Gradle multi | module style |
 
-  @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-format-preserves-comments-and-literal-content
+  @cli-saved-kotlin-style @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-format-preserves-comments-and-literal-content
   Scenario Outline: Saved Kotlin format preserves comments and literal content
     Given a Kotlin draft assistance fixture on evaluated "<build>"
     When the daemon formats a saved Kotlin document using the reactor root style
@@ -199,13 +199,13 @@ Business Need: Apply a snapshot-bound Kotlin import layout to retained directive
       | Maven  |
       | Gradle multi |
 
-  @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-gradle-organize-imports-captures-root-properties
+  @cli-saved-kotlin-style @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-gradle-organize-imports-captures-root-properties
   Scenario: Saved Kotlin Gradle organize imports captures root properties
     Given a Kotlin draft assistance fixture on evaluated "Gradle multi"
     When the daemon organizes Kotlin imports in a saved "root properties" import block
     Then managed import organization preserves the expected bindings and workspace bytes
 
-  @REQ-KOTLIN-IMPORT-STYLE-001#kotlin-organize-imports-preserves-exact-external-java-field-bindings
+  @cli-saved-kotlin-style @REQ-KOTLIN-IMPORT-STYLE-001#kotlin-organize-imports-preserves-exact-external-java-field-bindings
   Scenario Outline: Kotlin organize imports preserves exact external Java field bindings
     Given a Kotlin draft assistance fixture on evaluated "<build>"
     When the daemon organizes Kotlin imports in a saved "<block>" import block
@@ -218,7 +218,7 @@ Business Need: Apply a snapshot-bound Kotlin import layout to retained directive
       | Maven        | ambiguous Java fields |
       | Gradle multi | ambiguous Java fields |
 
-  @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-test-imports-use-the-owning-test-classpath
+  @cli-saved-kotlin-style @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-test-imports-use-the-owning-test-classpath
   Scenario Outline: Saved Kotlin TEST imports use the owning TEST classpath
     Given a Kotlin draft assistance fixture on evaluated "<build>"
     When the daemon organizes Kotlin imports in a saved "<block>" import block
@@ -233,7 +233,7 @@ Business Need: Apply a snapshot-bound Kotlin import layout to retained directive
       | Maven        | test-organize-drift |
       | Gradle multi | test-organize-drift |
 
-  @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-test-format-preserves-contents-and-test-scope
+  @cli-saved-kotlin-style @REQ-KOTLIN-IMPORT-STYLE-001#saved-kotlin-test-format-preserves-contents-and-test-scope
   Scenario Outline: Saved Kotlin TEST format preserves contents and TEST scope
     Given a Kotlin draft assistance fixture on evaluated "<build>"
     When the daemon formats a saved Kotlin TEST document with "<evidence>" evidence

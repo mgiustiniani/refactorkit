@@ -957,6 +957,7 @@ Feature: Expose snapshot-bound Java effective project context to integration con
     Given a Java compiler API diagnostics fixture uses "<condition>"
     When the native daemon and CLI evaluate Java diagnostics with the selected SDK
     Then both Java diagnostics routes report "<outcome>" for the compiler API boundary
+    And MCP diagnostics report "<outcome>" for the same compiler API boundary
     And Java diagnostics preserve source build and report inputs without execution
 
     Examples:

@@ -36,3 +36,27 @@ Feature: Bounded atomic Java batch cleanup
       | organizer-plus-visibility-widening    | current       | REFUSED        | java.batchCleanup.constituentHighRisk|
       | two-disjoint-import-organizers        | stale         | REFUSED        | java.batchCleanup.snapshotStale      |
       | organizer-plus-safe-delete            | current       | REFUSED        | java.batchCleanup.constituentUnsupported |
+
+  @partial
+  @REQ-JAVA-IDE-ENGINE-OPERATIONS-001#daemon-and-mcp-use-registered-managed-authority-for-cleanup-batches
+  Scenario: Daemon and MCP use registered managed authority for cleanup batches
+    Given an isolated Maven workspace for registered Java batch cleanup
+    When daemon and MCP apply and roll back registered operation "batchCleanup"
+    Then operation "batchCleanup" has stable structural managed authority
+    And daemon and MCP transactions restore exact source and POM bytes
+
+  @partial
+  @REQ-JAVA-IDE-ENGINE-OPERATIONS-001#ordered-import-organization-and-formatting-share-one-saved-java-transaction
+  Scenario Outline: Ordered import organization and formatting share one saved Java transaction
+    Given a saved Java file for ordered cleanup case "<source>"
+    When the daemon previews ordered cleanup with "<approval>" approval
+    Then ordered cleanup reports "<outcome>" and preserves the exact saved workspace
+
+    Examples:
+      | source          | approval        | outcome                                |
+      | both changes    | matching        | applied and rolled back                |
+      | formatting only | workspace style | applied and rolled back                |
+      | both changes    | missing         | java.formatterProfile.approvalMissing   |
+      | both changes    | changed         | java.formatterProfile.identityStale     |
+      | both changes    | stale snapshot  | java.cleanupFile.snapshotStale          |
+      | already clean   | matching        | java.cleanupFile.noChanges              |

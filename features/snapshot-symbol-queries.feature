@@ -239,4 +239,21 @@ Feature: Saved snapshot symbol queries preserve language authority
     Given an MCP snapshot with a Java class and a saved caller
     When the saved caller changes after that snapshot
     Then the symbol resource and context bundle retain the captured definition and reference
+    And the bundle and build resources use the scanned descriptors and standalone Java SDK authority
     And MCP reports an unknown symbol while preserving the changed source
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#java-top-level-declarations-preserve-file-mutation-authority
+  Scenario: Java top level declarations preserve file mutation authority
+    Given a saved Java workspace has compact declarations and types sharing a source file
+    When the Java registry supplies declaration symbols and previews the selected types
+    Then the index keeps exact top level locations and file operations refuse the shared source
+    And the compiler bound rename of the secondary type keeps its file and rolls back exactly
+
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001
+  @REQ-SEMANTIC-SNAPSHOT-SYMBOLS-001#java-package-tokens-anchor-declarations-and-class-moves
+  Scenario: Java package tokens anchor declarations and class moves
+    Given saved Java package headers include comment decoys and a comment within a qualified name
+    When the Java registry indexes those declarations and previews a class move
+    Then package symbols and replacement ranges follow the declared tokens and preserve comments
+    And the managed class move compiles with preserved line endings and rolls back exactly

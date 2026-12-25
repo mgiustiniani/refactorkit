@@ -165,3 +165,9 @@ Feature: Select only the admitted host during interim qualification
       | altered archive       |
       | traversal entry       |
       | existing destination  |
+
+  @REQ-C-INTERIM-HOST-001#source-regression-retains-qualified-java-package-migration
+  Scenario: Source regression retains qualified Java package migration
+    Given an interim qualification request uses "push" and "main"
+    When the repository workflow selects its qualification jobs
+    Then CI routes each qualified Java package-migration case to the remainder

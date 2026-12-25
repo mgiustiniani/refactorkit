@@ -3,6 +3,79 @@ Feature: Compiler-backed C declaration search on managed query surfaces
   Search keeps captured compiler context and C lookup spaces. Unavailable
   analysis is an error, never a successful empty result.
 
+  @REQ-C04-QUERY-001#repeated-saved-c-queries-revalidate-native-discovery
+  Scenario Outline: Repeated saved C queries revalidate native discovery
+    Given the "<surface>" C search fixture captures "c17" and "SDK captured"
+    When that surface repeats a saved C search after "<sdk change>"
+    Then the repeated C search uses "<discovery outcome>" and fresh compiler facts
+    And the C symbol search preserves all project inputs and has no transaction
+
+    Examples:
+      | surface | sdk change       | discovery outcome |
+      | daemon  | no SDK edit      | retained discovery |
+      | MCP     | no SDK edit      | retained discovery |
+      | daemon  | a saved SDK edit | fresh discovery    |
+      | MCP     | a saved SDK edit | fresh discovery    |
+
+  @REQ-C04-QUERY-001#daemon-discovery-advertises-saved-c-compiler-queries
+  Scenario: Daemon discovery advertises saved C compiler queries
+    Given the "daemon" C search fixture captures "c17" and "captured"
+    When that surface navigates the captured C "function" binding
+    Then the C navigation response matches "native definition and references" with native source evidence
+    And daemon discovery advertises the three saved C compiler query operations
+    And the C symbol search preserves all project inputs and has no transaction
+
+  @REQ-C04-QUERY-001#repeated-saved-c-queries-bound-compiler-currency-reads
+  Scenario: Repeated saved C queries bound compiler currency reads
+    Given the "daemon" C search fixture captures "c17" and "SDK captured"
+    When that surface repeats a saved C search and measures compiler input reads
+    Then the repeated C search uses "retained discovery" and fresh compiler facts
+    And the warm C search reads the selected compiler within its qualified byte budget
+    And the C symbol search preserves all project inputs and has no transaction
+
+  @REQ-C04-QUERY-001#daemon-resolves-saved-c-positions-with-compiler-authority
+  Scenario Outline: Daemon resolves saved C positions with compiler authority
+    Given the "<surface>" C search fixture captures "c11" and "mixed standard static functions"
+    When the daemon requests definition and references for exact saved C positions
+    Then each C cursor result proves its own translation unit and captured source
+    And the daemon refuses stale and unsupported C cursor selections
+    And the C symbol search preserves all project inputs and has no transaction
+
+    @c-saved-position-source
+    Examples:
+      | surface |
+      | daemon  |
+
+    @c-saved-position-packaged
+    Examples:
+      | surface         |
+      | packaged daemon |
+
+  @REQ-C04-QUERY-001#cancels-the-owned-native-c-cursor-process
+  Scenario Outline: Cancels the owned native C cursor process
+    Given the "daemon" C search fixture captures "c11" and "mixed standard static functions"
+    When cancellation is requested during the C cursor query's "<native phase>" process
+    Then the C cursor query refuses cancellation, closes that process and can be retried
+    And the C symbol search preserves all project inputs and has no transaction
+
+    Examples:
+      | native phase      |
+      | Clang compilation |
+      | clangd handshake  |
+
+  @REQ-C04-QUERY-001#reuses-compiler-facts-for-a-source-static-c-cursor
+  Scenario Outline: Reuses compiler facts for a source static C cursor
+    Given the "daemon" C search fixture captures "c11" and "mixed standard static functions"
+    When the daemon requests saved C cursor "<kind>" and records native launches
+    Then each C cursor result proves its own translation unit and captured source
+    And the proven static functions require no clangd navigation process
+    And the C symbol search preserves all project inputs and has no transaction
+
+    Examples:
+      | kind       |
+      | definition |
+      | references |
+
   @REQ-C04-QUERY-001#compiler-search-admits-strict-iso-diagnostics-in-captured-context
   Scenario Outline: Compiler search admits strict ISO diagnostics in captured context
     Given the "daemon" C search fixture captures "<standard>" and "strict ISO diagnostics"
@@ -459,3 +532,11 @@ Feature: Compiler-backed C declaration search on managed query surfaces
       | c17      | SDK captured      | field   | native SDK definition and references |
       | c17      | SDK stale id      | typedef | c.navigation.symbolNotFound          |
       | c11      | SDK missing input | typedef | SDK inputs unavailable               |
+
+  @REQ-C04-QUERY-001#daemon-resolves-saved-c-positions-in-a-typescript-workspace
+  Scenario: Daemon resolves saved C positions in a TypeScript workspace
+    Given the "daemon" C search fixture captures "c11" and "mixed standard static functions beside TypeScript"
+    When the daemon requests definition and references for exact saved C positions
+    Then each C cursor result proves its own translation unit and captured source
+    And the daemon refuses stale and unsupported C cursor selections
+    And the C symbol search preserves all project inputs and has no transaction

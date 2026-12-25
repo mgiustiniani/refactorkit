@@ -18,7 +18,7 @@ Feature: Managed C diagnostics never treat an unexplained compiler failure as cl
   docs/arc42/appendix-requirements.adoc. Complete target/header/consumer and
   preprocessing equivalence, ABI, native LSP and packaged acceptance stay pending.
 
-  @REQ-C-COMPILER-EXIT-CONSISTENCY-001
+  @REQ-C-COMPILER-EXIT-CONSISTENCY-001 @REQ-C-COMPILER-EXIT-CONSISTENCY-001#a-cmake-compiler-process-in-state-has-disposition-authority
   Scenario Outline: A CMake compiler process in <state> has <disposition> authority
     Given an isolated CMake compiler exit fixture in state "<state>"
     When that compiler exit fixture previews its main translation unit move
@@ -33,3 +33,17 @@ Feature: Managed C diagnostics never treat an unexplained compiler failure as cl
       | late-warning-exit       | unavailable-apply         |
       | unpaired-error-summary  | unavailable-baseline      |
       | genuine-compiler-error  | reported-error-baseline   |
+
+  @REQ-C-COMPILER-EXIT-CONSISTENCY-001 @REQ-C-COMPILER-EXIT-CONSISTENCY-001#diagnostic-counts-must-match-the-compiler-summary
+  Scenario Outline: Diagnostic counts must match the compiler summary
+    Given an isolated CMake compiler exit fixture in state "<state>"
+    When that compiler exit fixture previews its main translation unit move
+    Then its compiler evidence and managed preview disposition is "<disposition>"
+    And its retained compiler exit gate preserves byte-exact rollback or no WAL
+
+    Examples:
+      | state                  | disposition          |
+      | successful-warnings    | applicable           |
+      | baseline-warning-count | unavailable-baseline |
+      | staged-warning-count   | unavailable-staged   |
+      | late-warning-count     | unavailable-apply    |

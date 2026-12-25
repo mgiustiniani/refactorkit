@@ -18,3 +18,18 @@ Feature: Native input authority during C toolchain discovery
       | executable changes   | refused | 1      |
       | alternate cache      | refused | 0      |
       | mismatched inventory | refused | 0      |
+
+  @REQ-C-CLANG-RUNTIME-DISCOVERY-001#malformed-c-toolchain-paths-refuse-with-a-shared-field-error
+  Scenario Outline: Malformed C toolchain paths refuse with a shared field error
+    Given a saved C source for toolchain request validation
+    When the "<surface>" C preview receives "<input>" for "<field>"
+    Then the C preview refuses the exact toolchain field and preserves the workspace
+
+    Examples:
+      | surface | field       | input   |
+      | daemon  | clang       | object  |
+      | daemon  | clangd      | number  |
+      | MCP     | clang       | array   |
+      | MCP     | clangFormat | boolean |
+      | LSP     | clangd      | null    |
+      | LSP     | clangFormat | blank   |

@@ -27,7 +27,7 @@ Feature: Retain pending plans in a bounded session store
     Then these existing surface policies remain outside the store:
       | surface | admission preserved | removal and clear behavior preserved |
       | daemon  | non-refused managed previews; importer previews only when apply-eligible | discard and refusal remove the selected ID; successful apply, successful rollback, project open, and close clear all IDs |
-      | LSP     | non-refused plans only after edit and document-version checks | successful apply removes the selected ID; general refusal and successful rollback do not intrinsically clear; initialize and document open, change, save, or close clear all IDs; no discard surface |
+      | LSP     | non-refused plans only after edit and document-version checks | Successful apply removes the selected ID. General refusal and successful rollback do not intrinsically clear. Duplicate initialize is refused and retains IDs. A fresh session owns separate plans. Opening, changing, saving, or closing a document clears all IDs. No discard surface. |
       | MCP     | refactoring results only when PREVIEW; importer results remain unconditionally registered | successful apply and stale-Kotlin refusal remove the selected ID; general refusal and successful rollback otherwise retain IDs; project scan and close clear all IDs; no discard surface |
     And daemon JSON-RPC, LSP, and MCP keep their existing success and error responses
     And admission, snapshot, apply, refusal, rollback, project or document, and close lifecycle policy stays at the existing surface call sites

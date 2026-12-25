@@ -101,6 +101,29 @@ Feature: Semantic C rename selects an exact declaration in a multifile family
       | MCP     | c17      | database changed | changed input refused   |
       | CLI     | c17      | target collision | collision refused       |
 
+  @REQ-C-SEMANTIC-RENAME-001#saved-c-static-rename-retains-multi-translation-unit-authority
+  Scenario Outline: Saved C static rename retains multi translation unit authority
+    Given the managed C symbol-rename surface "daemon" captures "<standard>" inputs with "same-name static functions in separate translation units"
+    When that daemon requests the saved static rename with "<condition>"
+    Then the managed C symbol-rename surface reports "<result>"
+    And the C symbol-rename surface preserves captured inputs and transaction history
+
+    Examples:
+      | standard | condition              | result                     |
+      | c11      | matching cursor        | applied and rolled back    |
+      | c17      | matching cursor        | applied and rolled back    |
+      | c11      | stale source digest    | source digest refused      |
+      | c17      | database drift on Apply| changed input refused      |
+      | c11      | destination collision  | collision refused          |
+      | c17      | rollback conflict      | conflict refused then undo |
+
+  @REQ-C-SEMANTIC-RENAME-001#saved-c-static-rename-reuses-compiler-invocations-for-diagnostics
+  Scenario: Saved C static rename reuses compiler invocations for diagnostics
+    Given the managed C symbol-rename surface "daemon" captures "c11" inputs with "same-name static functions and compiler warnings"
+    When the saved static rename completes with native compiler launches recorded
+    Then each captured image uses one compiler invocation per translation unit and retains diagnostic warnings
+    And the C symbol-rename surface preserves captured inputs and transaction history
+
   @REQ-C-SEMANTIC-RENAME-001#header-selection-renames-only-the-binding-matched-declaration-family-or-refuses-name-only-selection
   Scenario Outline: Header selection renames only the binding-matched declaration family or refuses name-only selection
     Given a C workspace contains a header declaration, definition, caller and lexical decoys

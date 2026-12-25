@@ -16,6 +16,21 @@ Feature: Java semantic adapter runtime bounds
     Then the LSP advertises its response limit and returns a bounded JSON-RPC error with the original request id
     And a subsequent shutdown response remains valid and the server exits cleanly
 
+  @REQ-JAVA-RUNTIME-BOUNDS-001#stdio-admits-only-unambiguous-bounded-input-frames
+  Scenario Outline: Stdio admits only unambiguous bounded input frames
+    When an LSP stdio client sends the "<input>" framing case
+    Then the LSP stdio transcript is "<outcome>" and the server exits cleanly
+
+    Examples:
+      | input            | outcome  |
+      | header at limit  | accepted |
+      | oversized header | rejected |
+      | duplicate length | rejected |
+      | invalid length   | rejected |
+      | truncated header | rejected |
+      | truncated body   | rejected |
+
+  @REQ-JAVA-RUNTIME-BOUNDS-001#oversized-lsp-diagnostics-notifications-are-replaced-with-a-bounded-warning
   Scenario: Oversized LSP diagnostics notifications are replaced with a bounded warning
     Given an LSP Java workspace produces diagnostics larger than its notification output limit
     When the client initializes the LSP over stdio

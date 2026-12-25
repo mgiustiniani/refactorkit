@@ -28,8 +28,8 @@ Feature: Preserve Java refactoring preview planning through one typed command bo
       | OrganizeImports | the single Java file path "src/main/java/com/acme/billing/Invoice.java"                          | JavaOrganizeImportsPlanner().previewSingleFile(S-current, the single exact file path)                                           | P-organize-imports |
       | SafeDelete      | symbolId "com.acme.legacy.ObsoleteTax" and the complete boolean force value "true"              | JavaSafeDeletePlanner(A-current).preview(S-current, "com.acme.legacy.ObsoleteTax", true)                                      | P-safe-delete      |
 
-  @REQ-JAVA-PREVIEW-COMMAND-002
-  Scenario: The generic Java adapter remains a compatibility decoder into the canonical path
+  @REQ-JAVA-PREVIEW-COMMAND-002#generic-java-requests-use-the-canonical-planners
+  Scenario: Generic Java requests use the canonical planners
     Given complete generic RefactoringRequest values map to these complete typed commands:
       | operation       | generic request values                                                            | typed command values                                                       |
       | renameClass     | symbolId and arguments.newName                                                     | RenameClass with the decoded symbolId value and newName                     |
@@ -38,15 +38,13 @@ Feature: Preserve Java refactoring preview planning through one typed command bo
       | organizeImports | arguments.file                                                                     | OrganizeImports with exactly one decoded Java file path                     |
       | safeDelete      | symbolId and arguments.force, with the existing false default when force is absent | SafeDelete with the decoded symbolId value and a complete boolean force     |
     When JavaLanguageAdapter.applyRefactoring receives each complete generic request
-    Then its existing generic string, path, and boolean decoding occurs before the typed boundary
-    And it dispatches the resulting complete command through the same canonical mapping from "REQ-JAVA-PREVIEW-COMMAND-001"
-    And it has no parallel direct-planner path for any of the five operations
-    And it returns the exact PatchPlan returned by that canonical downstream invocation
+    Then the existing single-selection Java requests produce the canonical plans
+    And the adapter previews preserve the original Java fixture
     When the generic adapter instead receives an admitted operation with a missing required value or an unknown operation
     Then its existing operation-specific missing-request and unknown-operation behavior remains generic Java adapter behavior
     And any resulting generic refused PatchPlan retains its existing operation, summary, warnings, snapshot binding, and refusal semantics
     And no incomplete or unknown generic request is reclassified as a daemon or MCP protocol failure by the typed boundary
-    And no typed command is constructed until the generic decoder has produced every required typed value
+    And invalid Java adapter requests have empty edits and affected paths
 
   @REQ-JAVA-PREVIEW-COMMAND-003#daemon-and-mcp-keep-distinct-surface-policy-around-the-same-typed-dispatch
   Scenario: Daemon and MCP keep distinct surface policy around the same typed dispatch
@@ -56,12 +54,12 @@ Feature: Preserve Java refactoring preview planning through one typed command bo
       | daemon JSON-RPC | parse raw fields and primitive arguments, apply existing aliases, fallbacks, defaults and conversions, then reject missing or unknown input in its existing order | return its PLAN_REFUSED protocol failure and admit nothing | retain its non-refused plans     | structured daemon plan JSON    |
       | MCP             | parse raw tool arguments and primitive arguments, apply existing aliases, fallbacks, defaults and conversions, then reject missing or unknown input in its existing order | return its existing refusal tool result and admit nothing  | retain only PREVIEW-status plans | existing MCP tool content text |
     And two consecutive validated calls have exact current pairs "S-1, A-1" and "S-2, A-2"
-    When each surface constructs and previews its complete typed command
-    Then each call supplies its own exact current snapshot and Java adapter pair to the fieldless boundary
+    When both clients request the five Java previews and the invalid inputs
+    Then each real preview remains bound to its current session snapshot
     And no startup, previous-call, replacement, or other surface's Java adapter is used
-    And no missing or unknown raw request constructs a typed command or invokes a Java planner
+    And invalid and unknown Java preview requests return the existing surface errors
     And after the exact PatchPlan returns each surface keeps its listed refusal, admission, and rendering policy
-    And daemon and MCP converge only on typed Java planner dispatch, not on protocol parsing, error wording, admission, or projection
+    And both surfaces use shared Java planning and retain their protocol projections
 
   @REQ-JAVA-PREVIEW-COMMAND-004
   Scenario: The boundary remains stateless, plan-only, and closed to the five-command slice

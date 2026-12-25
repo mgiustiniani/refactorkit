@@ -86,6 +86,7 @@ Feature: Format only the acquired current C source
       | daemon  | nearest     | applied and restored   |
       | MCP     | nearest     | applied and restored   |
       | daemon  | changed     | stale style refused    |
+      | MCP     | changed     | stale style refused    |
       | CLI     | conflicting | ambiguous style refused |
 
   @REQ-C-FORMAT-RANGE-001#cli-formatting-honors-explicit-line-range-lists

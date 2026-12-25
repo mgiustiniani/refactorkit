@@ -6,7 +6,7 @@ Feature: Release JSON RPC response envelope evidence
   Legacy nullable envelopes remain readable; outgoing envelopes are canonical.
   Native parser refusals and unexpected internal failures do not leak the input
   or implementation exception messages.
-  This does not qualify batches, request validation, or unsupported protocol cells.
+  Frame size is checked before decoding a request. Batches and other request validation remain outside this feature.
 
   @REQ-C-RELEASE-EVIDENCE-001#packaged-stdio-stays-clean-when-jvm-perfdata-is-locked
   Scenario Outline: Packaged stdio stays clean when JVM perfdata is locked
@@ -37,3 +37,15 @@ Feature: Release JSON RPC response envelope evidence
       | legacy decode       |
       | daemon stdio        |
       | MCP stdio           |
+
+  @REQ-C-RELEASE-EVIDENCE-001#native-ndjson-enforces-the-request-byte-ceiling
+  Scenario Outline: Native NDJSON enforces the request byte ceiling
+    Given a JSON RPC envelope producer uses "<producer>"
+    When its native process receives NDJSON frames around the request byte ceiling
+    Then replies admit the exact UTF-8 limit, reject oversized frames and recover at the next line
+    And envelope qualification preserves owned inputs and closes its native processes
+
+    Examples:
+      | producer    |
+      | daemon stdio |
+      | MCP stdio    |

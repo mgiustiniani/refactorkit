@@ -39,3 +39,21 @@ Feature: Java query context authority
     When the IDE requests definition and implementations through the same daemon session
     Then both Java queries reply with the acquired context and expected source declarations
     And the Java query preserves all saved source and build bytes
+
+  @REQ-JAVA-QUERY-CONTEXT-001#saved-java-workspace-symbols-respect-the-selected-source-set
+  Scenario: Saved Java workspace symbols respect the selected source set
+    Given a saved Maven symbol fixture with the same Java type in main and test
+    When the client queries saved Java declarations with current and stale scope authority
+    Then only compiler-proven declarations from the exact selected source set are returned
+    And saved Java symbol digests identify the exact document of the accepted snapshot
+    And the daemon advertises the registered compiler read for saved Java symbol search
+    And the Java query preserves all saved source and build bytes
+
+  @REQ-JAVA-QUERY-CONTEXT-001#saved-java-workspace-symbols-respect-evaluated-gradle-source-sets
+  Scenario: Saved Java workspace symbols respect evaluated Gradle source sets
+    Given an evaluated Gradle symbol fixture with the same Java type in main and test
+    When the client queries saved Java declarations with current and stale scope authority
+    Then only compiler-proven declarations from the exact selected source set are returned
+    And the daemon advertises the registered compiler read for saved Java symbol search
+    And the Gradle symbol read attests the document and refuses drift in the evaluated build
+    And the Java query preserves all saved source and build bytes

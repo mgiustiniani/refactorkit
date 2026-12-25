@@ -1,6 +1,35 @@
 @functional-requirement @partial
 Feature: Find compiler-backed references to a saved Kotlin declaration
 
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-cursor-navigation-uses-registered-compiler-authority
+  Scenario Outline: Kotlin cursor navigation uses registered compiler authority
+    The isolated compiler produces diagnostics and bytecode before source evidence is read.
+    Successful signature, declaration, and usage extraction shares one resolved FIR environment per bridge invocation.
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon requests registered Kotlin cursor navigation for "<operation>"
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+    And each Kotlin cursor operation requires its declared read capability
+
+    Examples:
+      | build        | operation             |
+      | Maven        | definition            |
+      | Gradle multi | references            |
+      | Maven        | implementations       |
+      | Gradle multi | typeHierarchy         |
+      | Maven        | callHierarchy         |
+      | Gradle multi | draft implementations |
+
+  @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#kotlin-cursor-reads-reuse-exact-java-context-analysis
+  Scenario Outline: Kotlin cursor reads reuse exact Java context analysis
+    Given a Kotlin draft assistance fixture on evaluated "<build>"
+    When the daemon requests Kotlin cursor reads from a warmed Java project context
+    Then the extended assistance uses exact compiler evidence and preserves the workspace
+
+    Examples:
+      | build        |
+      | Maven        |
+      | Gradle multi |
+
   @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-references-report-exact-qualified-java-and-kotlin-usages
   Scenario Outline: Saved Kotlin references report exact qualified Java and Kotlin usages
     Given a saved Kotlin reference reactor with "<layout>"
@@ -81,6 +110,10 @@ Feature: Find compiler-backed references to a saved Kotlin declaration
 
   @REQ-KOTLIN-CAPABILITY-BOUNDARY-001#saved-kotlin-definition-binds-a-declared-upstream-java-method
   Scenario Outline: Saved Kotlin definition binds a declared upstream Java method
+    The upstream declaration carries its saved digest and JVM identity.
+    The clean cases also bind a separate same-module Java call.
+    The evaluated Gradle fixture reports local-java-saved, the local JVM callable identity, and its saved digest.
+    The Maven fixture preserves its compiler-bound local location with no origin field.
     Given a Kotlin draft assistance fixture on evaluated "<build>"
     When the daemon requests an upstream Java definition with "<case>" evidence
     Then the extended assistance uses exact compiler evidence and preserves the workspace
