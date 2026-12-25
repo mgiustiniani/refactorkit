@@ -52,26 +52,27 @@ internal object CElfDynamicInputs {
         return readOwned(source.copyOf(), limits)
     }
 
-    /** Decodes a privately acquired buffer. The caller must keep it unshared until the read finishes. */
-    fun readOwned(source: ByteArray, limits: CElfInputLimits): CElfDynamicInputReadout = try {
-        if (source.size > limits.maxFileBytes) reject(CElfInputRefusal.INPUT_LIMIT)
-        CElfDynamicInputReadout.Found(Decoder(source, limits).decode())
+    /** Decodes the acquired bytes of a private buffer that may have more capacity than the artifact. */
+    fun readOwned(source: ByteArray, limits: CElfInputLimits, size: Int = source.size): CElfDynamicInputReadout = try {
+        require(size in 0..source.size)
+        if (size > limits.maxFileBytes) reject(CElfInputRefusal.INPUT_LIMIT)
+        CElfDynamicInputReadout.Found(Decoder(source, size, limits).decode())
     } catch (failure: Rejected) { CElfDynamicInputReadout.Refused(failure.reason) }
       catch (_: IllegalArgumentException) { CElfDynamicInputReadout.Refused(CElfInputRefusal.INVALID_ELF) }
 
-    private class Decoder(private val bytes: ByteArray, private val limits: CElfInputLimits) {
-        private val input = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    private class Decoder(private val bytes: ByteArray, private val size: Int, private val limits: CElfInputLimits) {
+        private val input = ByteBuffer.wrap(bytes, 0, size).order(ByteOrder.LITTLE_ENDIAN)
         private fun invalid(): Nothing = reject(CElfInputRefusal.INVALID_ELF)
         private fun u16(offset: Int) = input.getShort(offset).toInt() and 0xffff
         private fun u32(offset: Int) = input.getInt(offset).toLong() and 0xffffffffL
         private fun bounded64(offset: Int): Long = input.getLong(offset).also { if (it < 0) invalid() }
         private fun range(offset: Long, length: Long): Int {
-            if (offset < 0 || length < 0 || offset > bytes.size || length > bytes.size - offset) invalid()
+            if (offset < 0 || length < 0 || offset > size || length > size - offset) invalid()
             return offset.toInt()
         }
 
         fun decode(): CElfDynamicInputFacts {
-            if (bytes.size < 64 || bytes[0] != 0x7f.toByte() || bytes[1] != 'E'.code.toByte() ||
+            if (size < 64 || bytes[0] != 0x7f.toByte() || bytes[1] != 'E'.code.toByte() ||
                 bytes[2] != 'L'.code.toByte() || bytes[3] != 'F'.code.toByte()) invalid()
             if (bytes[4] != 2.toByte() || bytes[5] != 1.toByte() || bytes[7].toInt() !in setOf(0, 3) ||
                 bytes[8] != 0.toByte() || u16(16) !in setOf(2, 3) || u16(18) != 62 || u32(48) != 0L) {
@@ -164,7 +165,8 @@ internal object CElfDynamicInputs {
 
         private fun facts(interpreter: String?, needed: List<String>, soname: String?, rpath: String?, runpath: String?,
             flags: Long, flags1: Long, dynamic: Boolean) = CElfDynamicInputFacts(
-            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }, interpreter,
+            MessageDigest.getInstance("SHA-256").apply { update(bytes, 0, size) }
+                .digest().joinToString("") { "%02x".format(it) }, interpreter,
             Collections.unmodifiableList(ArrayList(needed)), soname, rpath, runpath, flags, flags1, dynamic,
             if (u16(16) == 2) CElfObjectType.EXECUTABLE else CElfObjectType.DYNAMIC,
         )

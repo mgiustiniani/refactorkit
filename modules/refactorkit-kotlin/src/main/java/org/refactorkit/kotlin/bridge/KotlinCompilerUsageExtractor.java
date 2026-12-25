@@ -2,28 +2,10 @@ package org.refactorkit.kotlin.bridge;
 
 import org.jetbrains.kotlin.KtPsiSourceElement;
 import org.jetbrains.kotlin.KtSourceElement;
-import org.jetbrains.kotlin.cli.common.CLIConfigurationKeys;
-import org.jetbrains.kotlin.cli.common.config.KotlinSourceRoot;
-import org.jetbrains.kotlin.cli.common.messages.MessageCollector;
-import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles;
-import org.jetbrains.kotlin.cli.jvm.compiler.FirKotlinToJvmBytecodeCompiler;
-import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment;
-import org.jetbrains.kotlin.cli.jvm.compiler.VfsBasedProjectEnvironment;
-import org.jetbrains.kotlin.cli.jvm.config.JvmContentRootsKt;
-import org.jetbrains.kotlin.com.intellij.openapi.Disposable;
-import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer;
 import org.jetbrains.kotlin.com.intellij.openapi.util.TextRange;
-import org.jetbrains.kotlin.com.intellij.openapi.vfs.VirtualFileManager;
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement;
 import org.jetbrains.kotlin.com.intellij.psi.PsiComment;
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil;
-import org.jetbrains.kotlin.config.ApiVersion;
-import org.jetbrains.kotlin.config.CommonConfigurationKeys;
-import org.jetbrains.kotlin.config.CompilerConfiguration;
-import org.jetbrains.kotlin.config.JVMConfigurationKeys;
-import org.jetbrains.kotlin.config.JvmTarget;
-import org.jetbrains.kotlin.config.LanguageVersion;
-import org.jetbrains.kotlin.config.LanguageVersionSettingsImpl;
 import org.jetbrains.kotlin.fir.FirElement;
 import org.jetbrains.kotlin.fir.FirSession;
 import org.jetbrains.kotlin.fir.declarations.FirCallableDeclaration;
@@ -235,10 +217,10 @@ final class KotlinCompilerUsageExtractor {
     private KotlinCompilerUsageExtractor() {}
 
     static UsageProof extract(
+        KotlinCompilerSourceAnalysis analysis,
         List<Path> sources,
         Path jdkHome,
         List<Path> classpath,
-        String jvmTarget,
         Path friendPath,
         List<KotlinCompilerSymbolExtractor.ExtractedSymbol> symbols
     ) {
@@ -253,18 +235,16 @@ final class KotlinCompilerUsageExtractor {
                 throw failure("kotlin.usageTargetCollision");
             }
         }
-        Disposable disposable = Disposer.newDisposable("refactorkit-kotlin-usages");
         try {
-            ResolvedFir analysis = resolveFir(disposable, sources, Collections.emptyList(), jdkHome, classpath, jvmTarget, friendPath, false);
-            KotlinCoreEnvironment environment = analysis.environment;
-            FirResult result = analysis.result;
+            List<KtFile> sourceFiles = analysis.sourceFiles();
+            FirResult result = analysis.fir();
             if (result == null) throw failure("kotlin.usageFirResolutionFailed");
             if (Boolean.getBoolean("refactorkit.kotlin.captureLocalVariables")) {
-                collectLocalTargets(environment.getSourceFiles(), sources, symbols, declarationTargets);
+                collectLocalTargets(sourceFiles, sources, symbols, declarationTargets);
             }
 
             final List<ExtractedUsage> usages = new ArrayList<ExtractedUsage>();
-            final CallableReferences callableReferences = new CallableReferences(environment.getSourceFiles(), friendPath);
+            final CallableReferences callableReferences = new CallableReferences(sourceFiles, friendPath);
             final Map<PsiElement, String> initializerArithmetic = Boolean.getBoolean("refactorkit.kotlin.captureInitializerExpressions")
                 ? new HashMap<PsiElement, String>() : null;
             final Set<String> identities = new HashSet<String>();
@@ -288,7 +268,7 @@ final class KotlinCompilerUsageExtractor {
             final List<SignatureCall> binarySignatures = signatures == null || parameterHintsOnly ? null : new ArrayList<>();
             final Map<String, String> declarationSignatures = signatures == null || parameterHintsOnly
                 ? null : new LinkedHashMap<>();
-            final ValueHoverCapture valueHover = ValueHoverCapture.requested(environment.getSourceFiles(), result.getOutputs().get(0).getSession());
+            final ValueHoverCapture valueHover = ValueHoverCapture.requested(sourceFiles, result.getOutputs().get(0).getSession());
             final boolean sourceOutline = Boolean.getBoolean("refactorkit.kotlin.sourceOutline");
             final boolean javaDependencyNavigation = Boolean.getBoolean("refactorkit.kotlin.javaDependencyNavigation");
             final boolean captureImportBindings = Boolean.getBoolean("refactorkit.kotlin.captureImportBindings");
@@ -518,10 +498,10 @@ final class KotlinCompilerUsageExtractor {
                 for (org.jetbrains.kotlin.fir.declarations.FirFile file : output.getFir()) file.accept(visitor);
             }
             if (returnTargets != null) {
-                collectBlockReturnValues(environment.getSourceFiles(), declarationTargets, returnTargets);
+                collectBlockReturnValues(sourceFiles, declarationTargets, returnTargets);
             }
             if (initializerArithmetic != null) {
-                collectInitializerExpressions(environment.getSourceFiles(), initializerArithmetic, usages);
+                collectInitializerExpressions(sourceFiles, initializerArithmetic, usages);
                 collectPureIntExpressions(initializerArithmetic, usages);
             }
             // A bounded typealias usage (a typealias that the callable identity depends on but whose
@@ -553,9 +533,9 @@ final class KotlinCompilerUsageExtractor {
                 signatures.addAll(binarySignatures.subList(0, available));
             }
             Map<String, List<int[]>> ordinaryComments = Boolean.getBoolean("refactorkit.kotlin.ordinaryCommentRanges")
-                ? ordinaryCommentRanges(environment.getSourceFiles()) : null;
+                ? ordinaryCommentRanges(sourceFiles) : null;
             return new UsageProof(usages, callableReferences.evidence(), signatures, declarationSignatures, ordinaryComments,
-                importDirectiveRanges(environment.getSourceFiles()),
+                importDirectiveRanges(sourceFiles),
                 valueHover == null ? null : valueHover.uniqueHover(),
                 valueHover == null || valueHover.typeDefinitionAmbiguous ? null : valueHover.typeDefinitionTarget, alias,
                 alias == null ? null : valueHover.selectedTypeAliasReferences(),
@@ -569,67 +549,6 @@ final class KotlinCompilerUsageExtractor {
             throw problem;
         } catch (Throwable problem) {
             throw failure("kotlin.usageExtractionFailed");
-        } finally {
-            Disposer.dispose(disposable);
-        }
-    }
-
-    private static ResolvedFir resolveFir(
-        Disposable disposable, List<Path> sources, List<Path> javaSources, Path jdkHome,
-        List<Path> classpath, String jvmTarget, Path friendPath, boolean retainErrors
-    ) {
-        CompilerConfiguration configuration = new CompilerConfiguration();
-        configuration.put(CommonConfigurationKeys.MODULE_NAME, "refactorkit-usages");
-        configuration.put(CommonConfigurationKeys.USE_FIR, true);
-        configuration.put(
-            CommonConfigurationKeys.LANGUAGE_VERSION_SETTINGS,
-            new LanguageVersionSettingsImpl(LanguageVersion.KOTLIN_2_0, ApiVersion.KOTLIN_2_0)
-        );
-        configuration.put(CommonConfigurationKeys.MESSAGE_COLLECTOR_KEY, MessageCollector.Companion.getNONE());
-        configuration.put(JVMConfigurationKeys.JDK_HOME, jdkHome.toFile());
-        JvmTarget target = JvmTarget.fromString(jvmTarget);
-        if (target == null) throw failure("kotlin.usageJvmTargetInvalid");
-        configuration.put(JVMConfigurationKeys.JVM_TARGET, target);
-        for (Path source : sources) {
-            configuration.add(CLIConfigurationKeys.CONTENT_ROOTS, new KotlinSourceRoot(source.toString(), false, null));
-        }
-        List<java.io.File> classpathFiles = new ArrayList<java.io.File>();
-        for (Path entry : classpath) classpathFiles.add(entry.toFile());
-        JvmContentRootsKt.addJvmClasspathRoots(configuration, classpathFiles);
-        for (Path source : javaSources) JvmContentRootsKt.addJavaSourceRoot(configuration, source.toFile());
-        JvmContentRootsKt.configureJdkClasspathRoots(configuration);
-
-        KotlinCoreEnvironment environment = KotlinCoreEnvironment.createForProduction(
-            disposable, configuration, EnvironmentConfigFiles.JVM_CONFIG_FILES
-        );
-        VfsBasedProjectEnvironment projectEnvironment = new VfsBasedProjectEnvironment(
-            environment.getProject(),
-            VirtualFileManager.getInstance().getFileSystem("file"),
-            scope -> environment.createPackagePartProvider(scope)
-        );
-        FirKotlinToJvmBytecodeCompiler.FrontendContextForMultiChunkMode context =
-            new FirKotlinToJvmBytecodeCompiler.FrontendContextForMultiChunkMode(
-                projectEnvironment, environment, configuration, environment.getProject()
-            );
-        PendingDiagnosticsCollectorWithSuppress diagnostics =
-            FirKotlinToJvmBytecodeCompiler.INSTANCE.createPendingReporter(MessageCollector.Companion.getNONE());
-        FirResult result = FirKotlinToJvmBytecodeCompiler.INSTANCE.runFrontend(
-            context,
-            environment.getSourceFiles(),
-            retainErrors ? new FrontendEvidenceDiagnostics(diagnostics) : diagnostics,
-            "refactorkit-usages",
-            friendPath == null ? Collections.emptyList() : Collections.singletonList(friendPath.toString())
-        );
-        return new ResolvedFir(environment, result);
-    }
-
-    private static final class ResolvedFir {
-        final KotlinCoreEnvironment environment;
-        final FirResult result;
-
-        ResolvedFir(KotlinCoreEnvironment environment, FirResult result) {
-            this.environment = environment;
-            this.result = result;
         }
     }
 
@@ -689,10 +608,11 @@ final class KotlinCompilerUsageExtractor {
         List<Path> sources, List<Path> javaSources, Path jdkHome, List<Path> classpath, String jvmTarget,
         Path friendPath, boolean javaAmbiguity, boolean incompleteKotlin
     ) {
-        Disposable disposable = Disposer.newDisposable("refactorkit-kotlin-signature-candidates");
         FailedCallEvidence evidence = new FailedCallEvidence();
-        try {
-            FirResult result = resolveFir(disposable, sources, javaSources, jdkHome, classpath, jvmTarget, friendPath, true).result;
+        try (KotlinCompilerSourceAnalysis analysis = KotlinCompilerSourceAnalysis.open(
+            sources, javaSources, jdkHome, classpath, jvmTarget, friendPath, FrontendEvidenceDiagnostics::new
+        )) {
+            FirResult result = analysis.fir();
             if (result == null || result.getOutputs().size() != 1) return evidence;
             ModuleCompilerAnalyzedOutput output = result.getOutputs().get(0);
             FirVisitorVoid visitor = new FirVisitorVoid() {
@@ -715,8 +635,6 @@ final class KotlinCompilerUsageExtractor {
             };
             for (org.jetbrains.kotlin.fir.declarations.FirFile file : output.getFir()) file.accept(visitor);
             return evidence;
-        } finally {
-            Disposer.dispose(disposable);
         }
     }
 

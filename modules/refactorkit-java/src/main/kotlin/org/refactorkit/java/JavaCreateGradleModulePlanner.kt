@@ -38,7 +38,21 @@ class JavaCreateGradleModulePlanner {
         private const val DESTINATION_EXISTS = "java.createGradleModule.destinationExists"
     }
 
-    fun preview(snapshot: ProjectSnapshot, buildModel: BuildModel?, buildRootValue: String, projectPath: String): PatchPlan {
+    fun preview(
+        snapshot: ProjectSnapshot,
+        buildModel: BuildModel?,
+        buildRootValue: String,
+        projectPath: String,
+    ): PatchPlan = JavaAdapterRegistration.previewProjectRefactoring(OPERATION, snapshot) {
+        preparePreview(snapshot, buildModel, buildRootValue, projectPath)
+    }
+
+    private fun preparePreview(
+        snapshot: ProjectSnapshot,
+        buildModel: BuildModel?,
+        buildRootValue: String,
+        projectPath: String,
+    ): PatchPlan {
         val normalizedRoot = snapshot.workspace.root.toAbsolutePath().normalize()
         val buildRootRelative = parseBuildRoot(buildRootValue)
             ?: return refused(snapshot, INVALID_PATH, "Gradle buildRoot must be a normalized workspace-relative path")

@@ -10,8 +10,11 @@ import org.refactorkit.core.OperationAuthorityLease
 import org.refactorkit.core.OperationAuthorityEvidenceCompleteness
 import org.refactorkit.core.PatchPlan
 import org.refactorkit.core.PatchStatus
+import org.refactorkit.core.RollbackAuthorityResolution
+import org.refactorkit.core.TransactionJournalRecord
 import org.refactorkit.core.WorkspaceEditIdentity
 import org.refactorkit.core.WorkspaceEditSimulator
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.Collections
 
@@ -23,11 +26,34 @@ class JavaContextAuthority(view: JavaProjectContextView) : SemanticAnalysisAutho
     override val identitySha256 = view.contextHash
     val platforms: Map<Int, JavaReleasePlatformAuthority> = Collections.unmodifiableMap(view.sdk.associateBy { it.release })
 
-    fun requireCurrent() {
-        for (expected in platforms.values) {
-            val current = JavaReleasePlatformAuthorityResolver().revalidate(expected)
-            if ((current as? JavaReleasePlatformResolution.Available)?.authority?.identitySha256 != expected.identitySha256) {
-                throw JavaContextAuthorityException("java.context.contextStale", "Configured SDK evidence changed; reacquire project context")
+    fun requireCurrent() = requireCurrent(SemanticCancellationToken.NONE)
+
+    internal fun requireCurrent(cancellation: SemanticCancellationToken) {
+        verifyPlatforms(cancellation)
+    }
+
+    internal fun verifyPlatforms(cancellation: SemanticCancellationToken): VerifiedPlatforms =
+        VerifiedPlatforms.capture(platforms, cancellation)
+
+    /** The profiles re-attested for one compiler invocation. */
+    internal class VerifiedPlatforms private constructor(val authorities: Map<Int, JavaReleasePlatformAuthority>) {
+        companion object {
+            fun capture(
+                configured: Map<Int, JavaReleasePlatformAuthority>,
+                cancellation: SemanticCancellationToken,
+            ): VerifiedPlatforms {
+                val resolver = JavaReleasePlatformAuthorityResolver()
+                val authorities = configured.mapValues { (_, expected) ->
+                    val current = resolver.revalidate(expected, cancellation)
+                    if (current !is JavaReleasePlatformResolution.Available ||
+                        current.authority.identitySha256 != expected.identitySha256) {
+                        throw JavaContextAuthorityException(
+                            "java.context.contextStale", "Configured SDK evidence changed; reacquire project context",
+                        )
+                    }
+                    current.authority
+                }
+                return VerifiedPlatforms(Collections.unmodifiableMap(authorities))
             }
         }
     }
@@ -188,7 +214,7 @@ class JavaBoundContext private constructor(
     val cache = JdtJavaAnalysisCache(analyze = { candidate, cancellation ->
         if (cancellation.isCancellationRequested()) throw JdtJavaAnalysisCancelledException()
         require(candidate.hash == snapshot.hash && candidate.semanticAnalysisAuthority === authority)
-        authority.requireCurrent()
+        authority.requireCurrent(cancellation)
         requireNotNull(view.analysis).analysis
     })
     val adapter = JavaLanguageAdapter(cache)
@@ -243,10 +269,16 @@ class JavaBoundContext private constructor(
             diagnosticsAfterPreview = after), gate)
     }
 
-    fun verifyAfterQuery(scan: () -> ProjectSnapshot): JavaBoundContextResolution.Refused? {
+    fun verifyAfterQuery(scan: () -> ProjectSnapshot): JavaBoundContextResolution.Refused? =
+        verifyAfterQuery(scan, SemanticCancellationToken.NONE)
+
+    internal fun verifyAfterQuery(
+        scan: () -> ProjectSnapshot, cancellation: SemanticCancellationToken,
+    ): JavaBoundContextResolution.Refused? {
+        if (cancellation.isCancellationRequested()) throw JdtJavaAnalysisCancelledException()
         if (scan().hash != snapshot.hash) return JavaBoundContextResolution.Refused(
             "java.context.snapshotStale", "Workspace inputs changed during the Java query")
-        return try { authority.requireCurrent(); null } catch (failure: JavaContextAuthorityException) {
+        return try { authority.requireCurrent(cancellation); null } catch (failure: JavaContextAuthorityException) {
             JavaBoundContextResolution.Refused(failure.code, failure.message.orEmpty())
         }
     }
@@ -258,6 +290,31 @@ class JavaBoundContext private constructor(
                     base.view.sdk.associate { it.release to it.identitySha256 })), base.contextSchemaVersion)
 
         fun supportedMutationOperations(): List<String> = JavaAdapterRegistration.sdkMutationOperations()
+
+        /** Reacquire a retained transaction's original context using a locally supplied SDK. */
+        fun rollbackAuthorityFromSdkHome(
+            record: TransactionJournalRecord,
+            sdkHome: Path,
+            scan: () -> ProjectSnapshot,
+        ): RollbackAuthorityResolution {
+            val contextHash = record.authorityAttributes["javaContextHash"]
+            val postSnapshotHash = record.postSnapshotHash
+            if (contextHash == null || postSnapshotHash == null) return RollbackAuthorityResolution.Refused(
+                "java.context.rollbackAuthorityUnavailable", "The transaction has no retained Java SDK context.",
+            )
+            val request = try {
+                JavaProjectContextRequest(
+                    postSnapshotHash, sdkHome, expectedContextHash = contextHash,
+                    contextSchemaVersion = record.authorityAttributes["javaContextSchemaVersion"]
+                        ?: JavaProjectContextRequest.DEFAULT_CONTEXT_SCHEMA_VERSION,
+                )
+            } catch (_: IllegalArgumentException) {
+                return RollbackAuthorityResolution.Refused(
+                    "java.context.rollbackAuthorityUnavailable", "The transaction has invalid Java SDK context evidence.",
+                )
+            }
+            return rollbackAuthority(record, request, scan)
+        }
 
         fun rollbackAuthority(record: org.refactorkit.core.TransactionJournalRecord, request: JavaProjectContextRequest?,
                               scan: () -> ProjectSnapshot): org.refactorkit.core.RollbackAuthorityResolution {
@@ -327,8 +384,17 @@ class JavaBoundContext private constructor(
         }
 
         fun <T> read(request: JavaProjectContextRequest, scan: () -> ProjectSnapshot,
-                     cancellation: SemanticCancellationToken, query: (JavaBoundContext) -> T): JavaBoundReadResult<T> {
-            val acquired = acquire(request, scan, cancellation)
+                     cancellation: SemanticCancellationToken, query: (JavaBoundContext) -> T): JavaBoundReadResult<T> =
+            read(request, scan, cancellation, null, query)
+
+        internal fun <T> read(
+            request: JavaProjectContextRequest,
+            scan: () -> ProjectSnapshot,
+            cancellation: SemanticCancellationToken,
+            previous: JavaSavedContextAnalysis?,
+            query: (JavaBoundContext) -> T,
+        ): JavaBoundReadResult<T> {
+            val acquired = acquire(request, scan, cancellation, previous)
             if (acquired is JavaBoundContextResolution.Refused) return JavaBoundReadResult.Refused(acquired.code, acquired.message)
             val context = (acquired as JavaBoundContextResolution.Available).context
             return try {

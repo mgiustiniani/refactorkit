@@ -25,6 +25,8 @@ enum class MutationAuthority {
     MANAGED_STABLE,
     PROPOSAL_ONLY,
     NONE,
+    /** A preview can proceed, with writes subject to the operation's captured apply gate. */
+    MANAGED_CONDITIONAL,
 }
 
 enum class DiagnosticSnapshotMode {
@@ -96,10 +98,16 @@ data class LanguageCapability(
         require(mutationAuthority != MutationAuthority.MANAGED_STABLE || stability == CapabilityStability.STABLE) {
             "managed stable authority requires STABLE capability"
         }
-        require(mutationAuthority != MutationAuthority.MANAGED_STABLE || evidence !in setOf(
+        require(mutationAuthority != MutationAuthority.MANAGED_CONDITIONAL || stability == CapabilityStability.EXPERIMENTAL) {
+            "conditional managed authority requires EXPERIMENTAL capability"
+        }
+        require(!mutationAuthority.requiresManagedEvidence() || evidence !in setOf(
             SemanticEvidenceKind.LEXICAL,
             SemanticEvidenceKind.NONE,
-        )) { "lexical/no evidence cannot receive managed stable authority" }
+        )) {
+            if (mutationAuthority == MutationAuthority.MANAGED_STABLE) "lexical/no evidence cannot receive managed stable authority"
+            else "lexical/no evidence cannot receive conditional managed authority"
+        }
         require(diagnosticSnapshotModes == null || operation == "diagnostics" && diagnosticSnapshotModes.isNotEmpty()) {
             "diagnostic snapshot modes apply only to diagnostics capabilities"
         }
@@ -112,6 +120,9 @@ data class LanguageCapability(
         private val EXTENSION = Regex("[a-z0-9][a-z0-9+_-]{0,15}")
     }
 }
+
+private fun MutationAuthority.requiresManagedEvidence(): Boolean =
+    this == MutationAuthority.MANAGED_STABLE || this == MutationAuthority.MANAGED_CONDITIONAL
 
 data class LanguageAdapterDescriptor(
     val languageId: String,
@@ -172,6 +183,28 @@ interface SnapshotSymbolQueries {
     fun findSymbol(project: ProjectSnapshot, symbolId: SymbolId): Symbol?
     fun findReferences(project: ProjectSnapshot, symbolId: SymbolId): List<Reference>
 }
+
+/** A single typed read whose result retains the provider's source evidence. */
+class SnapshotReadCapability<Adapter : LanguageAdapter, Input, Output>(
+    val operation: String,
+    val evidence: SemanticEvidenceKind,
+    private val adapterType: Class<Adapter>,
+    private val query: (Adapter, Input) -> Output,
+) {
+    init {
+        require(operation.isNotBlank() && evidence != SemanticEvidenceKind.NONE)
+    }
+
+    internal fun bind(adapter: LanguageAdapter): ((Input) -> Output)? {
+        if (!adapterType.isInstance(adapter)) return null
+        val matched = adapterType.cast(adapter)
+        return { input -> query(matched, input) }
+    }
+}
+
+private fun LanguageCapability.admitsRead(): Boolean =
+    stability != CapabilityStability.REFUSED && stability != CapabilityStability.NOT_APPLICABLE &&
+        evidence != SemanticEvidenceKind.NONE
 
 /** Restricts an operation-specific lookup to the capability that admitted it. */
 private class ScopedSnapshotSymbolQueries(
@@ -255,13 +288,25 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
     fun withAdapters(additional: Collection<RegisteredLanguageAdapter>): LanguageAdapterRegistry =
         LanguageAdapterRegistry(byLanguage.values + additional)
 
+    /** Binds one declared read without fabricating a workspace index or discarding native evidence. */
+    fun <Adapter : LanguageAdapter, Input, Output> scopedSnapshotRead(
+        languageId: String,
+        capability: SnapshotReadCapability<Adapter, Input, Output>,
+    ): ((Input) -> Output)? {
+        val registration = byLanguage[languageId] ?: return null
+        val declaration = registration.descriptor.capabilities.singleOrNull { it.operation == capability.operation } ?: return null
+        if (!declaration.admitsRead() || declaration.mutationAuthority != MutationAuthority.NONE ||
+            declaration.evidence != capability.evidence
+        ) return null
+        return capability.bind(registration.adapter)
+    }
+
     /** Returns a borrowed, operation-scoped typed provider only when declarations agree. */
     fun scopedSemanticQueryProvider(languageId: String, kind: SemanticQueryKind): ProvenancedSemanticQueryProvider? {
         val registration = byLanguage[languageId] ?: return null
         val operation = kind.adapterOperation()
         val declaration = registration.descriptor.capabilities.singleOrNull { it.operation == operation } ?: return null
-        if (declaration.stability in setOf(CapabilityStability.REFUSED, CapabilityStability.NOT_APPLICABLE) ||
-            declaration.evidence == SemanticEvidenceKind.NONE) return null
+        if (!declaration.admitsRead()) return null
         val provider = registration.adapter as? SemanticQueryProvider ?: return null
         if (provider.languageId != languageId || provider.providerId.isBlank()) return null
         val capability = provider.capabilities().singleOrNull { it.kind == kind } ?: return null
@@ -316,8 +361,7 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
         if (operation !in setOf("definition", "references", "snapshotSymbols", "snapshotSymbolSearch")) return null
         val registration = byLanguage[languageId] ?: return null
         val capability = registration.descriptor.capabilities.singleOrNull { it.operation == operation } ?: return null
-        if (capability.stability in setOf(CapabilityStability.REFUSED, CapabilityStability.NOT_APPLICABLE)) return null
-        if (capability.evidence == SemanticEvidenceKind.NONE) return null
+        if (!capability.admitsRead()) return null
         return registration
     }
 
@@ -365,7 +409,46 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
         .flatMap { it.adapter.diagnostics(snapshot) }
         .sortedWith(compareBy({ it.location?.path?.toString().orEmpty() }, { it.code.orEmpty() }, { it.message }))
 
-    fun applyRefactoring(request: RefactoringRequest): RefactoringPlan = when (val route = route(request)) {
+    fun applyRefactoring(request: RefactoringRequest): RefactoringPlan =
+        applyRoutedRefactoring(route(request), request)
+
+    /** Use the caller's explicit language without adding routing fields to operation arguments. */
+    fun applyRefactoring(languageId: String, request: RefactoringRequest): RefactoringPlan =
+        applyRoutedRefactoring(route(languageId), request)
+
+    /**
+     * Checks a preview prepared by an operation-specific language service against the same
+     * capability and evidence as ordinary dispatch. It does not invoke the planner again.
+     */
+    fun admitPreparedRefactoring(
+        languageId: String,
+        request: RefactoringRequest,
+        preview: RefactoringPlan,
+    ): RefactoringPlan = previewRefactoring(languageId, request) { preview }
+
+    /**
+     * Selects the capability before invoking an operation-specific planner with typed inputs.
+     * The preview then passes the same identity and evidence checks as adapter dispatch.
+     */
+    fun previewRefactoring(
+        languageId: String,
+        request: RefactoringRequest,
+        prepare: () -> RefactoringPlan,
+    ): RefactoringPlan = applyRoutedRefactoring(route(languageId), request, prepare)
+
+    /**
+     * Keeps a lease-free lexical preview for review after normal capability and plan identity validation.
+     * The preview retains lexical evidence, which the Patch Engine refuses for managed Apply.
+     */
+    fun previewRefactoringWithLexicalReview(languageId: String, request: RefactoringRequest): RefactoringPlan =
+        applyRoutedRefactoring(route(languageId), request, allowLexicalReview = true)
+
+    private fun applyRoutedRefactoring(
+        route: LanguageRoute,
+        request: RefactoringRequest,
+        prepare: (() -> RefactoringPlan)? = null,
+        allowLexicalReview: Boolean = false,
+    ): RefactoringPlan = when (route) {
         is LanguageRoute.Resolved -> {
             val capability = route.registration.descriptor.capabilities.singleOrNull { it.operation == request.operation }
             if (capability == null || capability.stability in setOf(
@@ -379,7 +462,7 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
                     "Operation '${request.operation}' has no declared mutation authority",
                 ).copy(managedWriteEligible = false)
             } else {
-                val plan = route.registration.adapter.applyRefactoring(request)
+                val plan = prepare?.invoke() ?: route.registration.adapter.applyRefactoring(request)
                 if (plan.status != PatchStatus.REFUSED && (plan.status != PatchStatus.PREVIEW ||
                         plan.operation != request.operation || plan.snapshotHash != request.snapshot.hash)) {
                     refusedPlan(
@@ -387,12 +470,15 @@ class LanguageAdapterRegistry(registrations: Collection<RegisteredLanguageAdapte
                         "language.planIdentityMismatch",
                         "Adapter returned a non-preview plan or a different operation or snapshot",
                     ).copy(managedWriteEligible = false)
-                } else if (plan.status != PatchStatus.REFUSED && capability.mutationAuthority == MutationAuthority.MANAGED_STABLE &&
-                    !evidenceSatisfies(capability.evidence, plan.evidence)) {
+                } else if (plan.status != PatchStatus.REFUSED && capability.mutationAuthority.requiresManagedEvidence() &&
+                    !evidenceSatisfies(capability.evidence, plan.evidence) &&
+                    !(allowLexicalReview && capability.mutationAuthority == MutationAuthority.MANAGED_STABLE &&
+                        plan.evidence == RefactoringEvidence.LEXICAL_FALLBACK && plan.authorityLease == null)) {
+                    val authority = if (capability.mutationAuthority == MutationAuthority.MANAGED_STABLE) "stable" else "conditional"
                     refusedPlan(
                         request,
                         "language.evidenceInsufficient",
-                        "Adapter evidence '${plan.evidence}' does not satisfy stable '${capability.evidence}' authority",
+                        "Adapter evidence '${plan.evidence}' does not satisfy $authority '${capability.evidence}' authority",
                     )
                 } else if (capability.mutationAuthority == MutationAuthority.PROPOSAL_ONLY &&
                     plan.status == PatchStatus.PREVIEW) {

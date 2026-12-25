@@ -8,11 +8,13 @@ import org.refactorkit.core.DiagnosticEvidence
 import org.refactorkit.core.DiagnosticsGate
 import org.refactorkit.core.ExternalSemanticProcessManager
 import org.refactorkit.core.FileEdit
+import org.refactorkit.core.LanguageAdapterRegistry
 import org.refactorkit.core.PatchEngine
 import org.refactorkit.core.PatchPlan
 import org.refactorkit.core.PatchStatus
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.RefactoringEvidence
+import org.refactorkit.core.RefactoringRequest
 import org.refactorkit.core.RiskLevel
 import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceRange
@@ -22,6 +24,9 @@ import org.refactorkit.core.WorkspaceEdit
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+
+/** A C proposal and the diagnostics gate selected from its exact toolchain capture. */
+class CManagedPreview internal constructor(val plan: PatchPlan, val diagnosticsGate: DiagnosticsGate?)
 
 /**
  * Library-level C integration facade. Composes the bounded C planners and
@@ -43,6 +48,9 @@ class CRefactoringFacade(
     private val inline = CInlinePlanner(toolchain, processManager)
     private val relocate = CRelocateComponentPlanner()
     private val compilerDiagnostics = CCompilerDiagnostics(toolchain, processManager, compilerRuntimeProvider)
+    private val managedAdapters by lazy {
+        LanguageAdapterRegistry(listOf(CLanguageRegistration.managedRefactorings(::prepareManagedOperation)))
+    }
 
     /**
      * Exact-version compiler diagnostics gate required by PatchEngine for managed C apply.
@@ -60,7 +68,9 @@ class CRefactoringFacade(
      * contexts still fail closed; callers must retain this gate with the plan.
      */
     fun diagnosticsGate(snapshot: ProjectSnapshot, plan: PatchPlan): DiagnosticsGate =
-        if (plan.operation == "renameSymbol") {
+        if (plan.operation == "renameSymbol" && plan.authorityLease?.kind == CManagedStaticFunctionRenameContext.LEASE_KIND) {
+            CManagedStaticFunctionRenameContext(toolchain).gate(snapshot, plan)
+        } else if (plan.operation == "renameSymbol") {
             CManagedSymbolRenameContext(toolchain, processManager).gate(snapshot, plan)
         } else if (plan.operation == "renameCSymbolPrefix") {
             CManagedRenamePrefixContext(toolchain, processManager).gate(snapshot, plan)
@@ -101,11 +111,11 @@ class CRefactoringFacade(
      * Clang AST processes against captured source and build inputs.
      */
     fun startFor(snapshot: ProjectSnapshot, operation: String) {
-        val starters: List<Pair<String, (ProjectSnapshot) -> Unit>> = when (operation) {
-            "renameSymbol" -> listOf("rename" to rename::start)
-            "renamePrefix" -> listOf("renamePrefix" to renamePrefix::start)
-            "safeDelete" -> listOf("safeDelete" to safeDelete::start)
-            "changeSignature" -> listOf("signature" to signature::start)
+        val starters: List<Pair<String, (ProjectSnapshot) -> Unit>> = when (CManagedRefactoringOperation.forRequest(operation)) {
+            CManagedRefactoringOperation.RENAME_SYMBOL -> listOf("rename" to rename::start)
+            CManagedRefactoringOperation.RENAME_PREFIX -> listOf("renamePrefix" to renamePrefix::start)
+            CManagedRefactoringOperation.SAFE_DELETE -> listOf("safeDelete" to safeDelete::start)
+            CManagedRefactoringOperation.CHANGE_SIGNATURE -> listOf("signature" to signature::start)
             else -> emptyList()
         }
         var started = 0
@@ -161,8 +171,8 @@ class CRefactoringFacade(
                 "Forwarding headers require component relocation")
         }
         val file = args["file"]?.let(Path::of)
-        return when (operation) {
-            "renameSymbol" -> {
+        return when (CManagedRefactoringOperation.forRequest(operation)) {
+            CManagedRefactoringOperation.RENAME_SYMBOL -> {
                 val symbol = args["symbol"] ?: return missingArgument(snapshot, operation, "arguments.symbol")
                 val newName = args["newName"] ?: return missingArgument(snapshot, operation, "arguments.newName")
                 val selectedLocation = if (listOf("file", "line", "character").any(args::containsKey)) {
@@ -218,8 +228,8 @@ class CRefactoringFacade(
                         .copy(refusalCode = resolved.diagnostics.firstOrNull()?.code)
                 }
             }
-            "renamePrefix" -> previewPrefix(snapshot, parseMapping(args), startSemanticSession = false)
-            "moveSource" -> {
+            CManagedRefactoringOperation.RENAME_PREFIX -> previewPrefix(snapshot, parseMapping(args), startSemanticSession = false)
+            CManagedRefactoringOperation.MOVE_SOURCE -> {
                 val plan = move.preview(snapshot,
                     file ?: return missingArgument(snapshot, operation, "arguments.file"),
                     Path.of(args["target"] ?: return missingArgument(snapshot, operation, "arguments.target")))
@@ -229,7 +239,7 @@ class CRefactoringFacade(
                     cmakeMovePreview(snapshot, plan, requireNotNull(file), Path.of(requireNotNull(args["target"])))
                 } else plan
             }
-            "formatFile" -> {
+            CManagedRefactoringOperation.FORMAT_FILE -> {
                 val formatFile = file ?: return missingArgument(snapshot, operation, "arguments.file")
                 val rawStartLine = args["startLine"]
                 val rawEndLine = args["endLine"]
@@ -274,7 +284,7 @@ class CRefactoringFacade(
                     }
                 }
             }
-            "organizeIncludes" -> {
+            CManagedRefactoringOperation.ORGANIZE_INCLUDES -> {
                 val plan = organizeIncludes.preview(snapshot, file ?: return missingArgument(snapshot, operation, "arguments.file"))
                 when {
                     plan.status == PatchStatus.PREVIEW -> CManagedIncludeOrderContext(toolchain, compilerDiagnostics).preview(snapshot, plan)
@@ -283,21 +293,21 @@ class CRefactoringFacade(
                     else -> plan
                 }
             }
-            "safeDelete" -> {
+            CManagedRefactoringOperation.SAFE_DELETE -> {
                 val symbol = args["symbol"] ?: return missingArgument(snapshot, operation, "arguments.symbol")
                 val plan = safeDelete.preview(snapshot, symbol)
                 if (plan.status == PatchStatus.PREVIEW) {
                     CManagedFormatContext(toolchain, compilerDiagnostics, "safeDelete", processManager, symbol).preview(snapshot, plan)
                 } else plan
             }
-            "changeSignature" -> signature.renameParameter(
+            CManagedRefactoringOperation.CHANGE_SIGNATURE -> signature.renameParameter(
                 snapshot,
                 file ?: return missingArgument(snapshot, operation, "arguments.file"),
                 args["symbol"] ?: return missingArgument(snapshot, operation, "arguments.symbol"),
                 args["oldParam"] ?: return missingArgument(snapshot, operation, "arguments.oldParam"),
                 args["newParam"] ?: return missingArgument(snapshot, operation, "arguments.newParam"),
             )
-            "reorderParameters" -> {
+            CManagedRefactoringOperation.REORDER_PARAMETERS -> {
                 val mapping = args["originalIndices"] ?: return missingArgument(snapshot, operation, "arguments.originalIndices")
                 fun invalidMapping(): PatchPlan = refused(snapshot, operation, listOf(Diagnostic(
                     "arguments.originalIndices must contain a bounded comma-separated original-index mapping",
@@ -308,7 +318,7 @@ class CRefactoringFacade(
                 signature.reorderParameters(snapshot, file ?: return missingArgument(snapshot, operation, "arguments.file"),
                     args["symbol"] ?: return missingArgument(snapshot, operation, "arguments.symbol"), order)
             }
-            "addParameter" -> {
+            CManagedRefactoringOperation.ADD_PARAMETER -> {
                 for (key in listOf("file", "symbol", "parameterName", "parameterOrdinal", "callerExpression")) {
                     if (args[key] == null) return missingArgument(snapshot, operation, "arguments.$key").copy(refusalCode = "c.missingArgument")
                 }
@@ -318,7 +328,7 @@ class CRefactoringFacade(
                 signature.addParameter(snapshot, requireNotNull(file), args.getValue("symbol"), args.getValue("parameterName"),
                     ordinal, args.getValue("callerExpression"))
             }
-            "extractStatements" -> {
+            CManagedRefactoringOperation.EXTRACT_STATEMENTS -> {
                 for (key in listOf("file", "symbol", "helperName", "startByte", "endByte")) {
                     if (args[key] == null) return missingArgument(snapshot, operation, "arguments.$key").copy(refusalCode = "c.missingArgument")
                 }
@@ -335,7 +345,7 @@ class CRefactoringFacade(
                 CStatementExtractionPlanner(toolchain, processManager).preview(snapshot, requireNotNull(file), args.getValue("symbol"),
                     CFunctionByteSpan(start, end), args.getValue("helperName"))
             }
-            "extractExpression" -> {
+            CManagedRefactoringOperation.EXTRACT_EXPRESSION -> {
                 val selectedFile = file ?: return missingArgument(snapshot, operation, "arguments.file")
                 val source = snapshot.files.singleOrNull { it.path.normalize() == selectedFile.normalize() }
                     ?: return refusedDiagnostic(snapshot, operation, "c.scalarExtract.fileUnavailable", "arguments.file must identify a captured source")
@@ -355,11 +365,15 @@ class CRefactoringFacade(
                 CScalarExtractionPlanner(toolchain, processManager).preview(snapshot, selectedFile, selection,
                     args["tempName"] ?: "tmp", args["symbol"])
             }
-            "inlineFunction" -> CNativeInlineFunctionPlanner(toolchain, processManager).preview(snapshot,
+            CManagedRefactoringOperation.INLINE_FUNCTION -> CNativeInlineFunctionPlanner(toolchain, processManager).preview(snapshot,
                 file ?: return missingArgument(snapshot, operation, "arguments.file"),
                 args["symbol"] ?: return missingArgument(snapshot, operation, "arguments.symbol"))
-            "inlineLocalVariable" -> inline.inlineLocal(snapshot, file ?: return missingArgument(snapshot, operation, "arguments.file"), args["symbol"] ?: return missingArgument(snapshot, operation, "arguments.symbol"))
-            "relocateComponent" -> {
+            CManagedRefactoringOperation.INLINE_LOCAL_VARIABLE -> inline.inlineLocal(
+                snapshot,
+                file ?: return missingArgument(snapshot, operation, "arguments.file"),
+                args["symbol"] ?: return missingArgument(snapshot, operation, "arguments.symbol"),
+            )
+            CManagedRefactoringOperation.RELOCATE_COMPONENT -> {
                 val componentDir = args["componentDir"]?.let(Path::of)
                     ?: return missingArgument(snapshot, operation, "arguments.componentDir")
                 val newDir = args["newDir"]?.let(Path::of)
@@ -389,7 +403,7 @@ class CRefactoringFacade(
                     refuseComponentPrefix(snapshot, "Component API mapping requires captured CMake and compilation inputs")
                 }
             }
-            else -> unknownOperation(snapshot, operation)
+            null -> unknownOperation(snapshot, operation)
         }
     }
 
@@ -423,10 +437,38 @@ class CRefactoringFacade(
         return refusedDiagnostic(snapshot, "relocateComponent", code, message).copy(refusalCode = code)
     }
 
+    /** Binds managed diagnostics before releasing the preview's semantic clients. */
+    fun prepareManagedPreview(snapshot: ProjectSnapshot, operation: String, args: Map<String, String>): CManagedPreview {
+        val plan = previewForManagedApply(snapshot, operation, args)
+        val gate = if (plan.status == PatchStatus.PREVIEW) diagnosticsGate(snapshot, plan) else null
+        return CManagedPreview(plan, gate)
+    }
+
+    fun prepareSavedStaticFunctionRename(snapshot: ProjectSnapshot, selection: CSavedStaticFunctionRename): CManagedPreview {
+        val context = CManagedStaticFunctionRenameContext(toolchain)
+        val request = RefactoringRequest(operation = CManagedRefactoringOperation.RENAME_SYMBOL.capability.operation, snapshot = snapshot)
+        val plan = managedAdapters.admitPreparedRefactoring("c", request, context.preview(snapshot, selection))
+        return CManagedPreview(plan, if (plan.status == PatchStatus.PREVIEW) context.gate(snapshot, plan) else null)
+    }
+
     /** Preview through the bounded managed-apply authority required by editor surfaces. */
     fun previewForManagedApply(snapshot: ProjectSnapshot, operation: String, args: Map<String, String>): PatchPlan {
+        val selected = CManagedRefactoringOperation.forRequest(operation)
+            ?: return preview(snapshot, operation, args)
+        return managedAdapters.applyRefactoring(
+            "c",
+            RefactoringRequest(operation = selected.capability.operation, arguments = args, snapshot = snapshot),
+        )
+    }
+
+    private fun prepareManagedOperation(
+        snapshot: ProjectSnapshot,
+        selected: CManagedRefactoringOperation,
+        args: Map<String, String>,
+    ): PatchPlan {
+        val operation = selected.requestName
         return try {
-            if (operation == "renamePrefix") {
+            if (selected == CManagedRefactoringOperation.RENAME_PREFIX) {
                 previewPrefix(snapshot, parseMapping(args), startSemanticSession = true)
             } else {
                 startFor(snapshot, operation)
@@ -434,12 +476,15 @@ class CRefactoringFacade(
             }
         } catch (failure: CClangdConfigurationException) {
             val diagnostic = failure.diagnostic
-            val planOperation = if (operation == "renamePrefix") "renameCSymbolPrefix" else operation
-            refused(snapshot, planOperation, listOf(diagnostic)).copy(
+            refused(snapshot, selected.capability.operation, listOf(diagnostic)).copy(
                 refusalCode = diagnostic.code,
                 diagnosticsAfterPreview = listOf(diagnostic),
             )
         }
+    }
+
+    companion object {
+        fun supportsManagedOperation(operation: String): Boolean = CManagedRefactoringOperation.forRequest(operation) != null
     }
 
     private fun previewPrefix(snapshot: ProjectSnapshot, mapping: Map<String, String>, startSemanticSession: Boolean): PatchPlan {

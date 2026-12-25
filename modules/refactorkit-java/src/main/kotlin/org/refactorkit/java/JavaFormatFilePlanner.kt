@@ -9,9 +9,12 @@ import org.eclipse.text.edits.InsertEdit
 import org.eclipse.text.edits.ReplaceEdit
 import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.FileEdit
+import org.refactorkit.core.OwnedSourceInventoryReader
+import org.refactorkit.core.OwnedWorkspaceTextReadout
 import org.refactorkit.core.PatchPlan
 import org.refactorkit.core.PatchStatus
 import org.refactorkit.core.ProjectSnapshot
+import org.refactorkit.core.ProtocolPath
 import org.refactorkit.core.RefactoringEvidence
 import org.refactorkit.core.RiskLevel
 import org.refactorkit.core.TextEdit
@@ -101,6 +104,18 @@ data class JavaFormatterProfile(
             val hash = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
             return JavaFormatterProfile(path.replace('\\', '/'), profileName, xml, hash)
+        }
+
+        fun captureWorkspaceProfile(root: Path, path: String, profileName: String): JavaFormatterProfile {
+            val relative = try {
+                ProtocolPath.parseRelative(path)
+            } catch (_: IllegalArgumentException) {
+                throw IllegalArgumentException("Formatter profile path must be workspace-relative")
+            }
+            return when (val input = OwnedSourceInventoryReader.readWorkspaceTextInput(root, relative, MAX_XML_BYTES)) {
+                is OwnedWorkspaceTextReadout.Captured -> create(ProtocolPath.serialize(relative), profileName, input.content)
+                OwnedWorkspaceTextReadout.Absent -> throw IllegalArgumentException("Formatter profile file does not exist: $path")
+            }
         }
 
         fun fromArguments(arguments: Map<String, String>): JavaFormatterProfile? {

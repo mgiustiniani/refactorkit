@@ -154,6 +154,21 @@ class KotlinJvmInlineMethodRefusalSteps(private val context: KotlinJvmRefusalSce
         assertEquals("rolledBack", rollback.getValue("status").jsonPrimitive.content)
         assertEquals(savedHash, rollback.getValue("snapshotHash").jsonPrimitive.content)
         assertEquals(savedSource, Files.readString(fixtureRoot.resolve(savedPath)))
+        assertRegisteredDaemonInlineMethod()
+    }
+
+    private fun assertRegisteredDaemonInlineMethod() {
+        val root = generateSequence(Path.of("").toAbsolutePath().normalize()) { it.parent }
+            .first { Files.exists(it.resolve("settings.gradle.kts")) }
+        val daemonSource = Files.readString(root.resolve(
+            "modules/refactorkit-daemon/src/main/kotlin/org/refactorkit/daemon/DaemonSession.kt",
+        ))
+        val preview = daemonSource.substringAfter("private fun refactorPreview(")
+        val javaInlineRoute = preview.substringAfter("\"inlineMethod\" -> {")
+            .substringBefore("KotlinInlineMethodPlanner(")
+        assertTrue("JvmLanguageAdapters.javaRegistry(adapter).applyRefactoring(" in javaInlineRoute,
+            "The saved Java Inline Method preview must use registered compiler and mutation authority")
+        assertTrue("languageId = \"java\"" in javaInlineRoute, "Inline Method must route with explicit Java authority")
     }
 
     private fun rpc(method: String, params: JsonObject): JsonObject = requireNotNull(daemon).dispatch(method, params).jsonObject

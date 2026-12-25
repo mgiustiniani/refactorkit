@@ -51,6 +51,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.Paths
 import java.util.Comparator
 
 sealed interface JavaJdtHoverProjection {
@@ -366,33 +367,8 @@ class JavaLanguageAdapter(
         cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
     ): JavaJdtDefinitionProjection {
         lastSnapshot = project
-        val file = project.files.singleOrNull { it.path.normalize() == location.path.normalize() && it.languageId == "java" }
-            ?: return JavaJdtDefinitionProjection.Refused(Diagnostic(
-                "Java definition path is not part of the saved snapshot",
-                Diagnostic.Severity.ERROR,
-                location,
-                code = "java.definitionPathMissing",
-            ))
-        if (!validPosition(file.content, location.range.start)) return JavaJdtDefinitionProjection.Refused(Diagnostic(
-            "Java definition position is outside the saved document",
-            Diagnostic.Severity.ERROR,
-            location,
-            code = "java.definitionPositionInvalid",
-        ))
         return try {
-            val cached = jdtCache.get(project, cancellation)
-            val point = location.range.start
-            val kotlinBinary = cached.analysis.bindingUses.any { use ->
-                use.isKotlinBinaryOwner && !use.recovered && use.jvmIdentity != null &&
-                    use.path.normalize() == location.path.normalize() &&
-                    point >= use.sourceRange.start && point < use.sourceRange.end
-            }
-            if (kotlinBinary) return JavaJdtDefinitionProjection.Refused(Diagnostic(
-                "Java resolved a Kotlin JVM declaration whose source has no qualified mapping",
-                Diagnostic.Severity.WARNING,
-                location,
-                code = "java.definitionKotlinSourceUnqualified",
-            ))
+            val cached = definitionAnalysis(project, location, cancellation)
             val boundSymbols = cached.analysis.symbols.filter { !it.bindingKey.isNullOrBlank() }
             val target = boundTarget(cached.analysis, boundSymbols, location)
             val symbols = boundSymbols.map { it.toCoreSymbol() }
@@ -404,29 +380,68 @@ class JavaLanguageAdapter(
                 symbols,
                 cached.provenanceHash,
             )
-        } catch (_: JdtJavaAnalysisCancelledException) {
-            JavaJdtDefinitionProjection.Refused(Diagnostic(
-                "Java definition query was cancelled", Diagnostic.Severity.WARNING, location,
-                code = "java.definitionCancelled",
-            ))
-        } catch (_: JdtJavaAnalysisLimitException) {
-            JavaJdtDefinitionProjection.Refused(Diagnostic(
-                "Java definition analysis exceeds the bounded source limit", Diagnostic.Severity.ERROR, location,
-                code = "java.definitionSourceLimit",
-            ))
-        } catch (failure: JavaContextAuthorityException) {
-            JavaJdtDefinitionProjection.Refused(Diagnostic(
-                failure.message ?: "Java semantic analysis was refused by project authority",
-                Diagnostic.Severity.ERROR,
-                location,
-                code = failure.code,
-            ))
+        } catch (failure: DefinitionAnalysisRefusal) {
+            JavaJdtDefinitionProjection.Refused(failure.diagnostic)
         } catch (_: RuntimeException) {
             JavaJdtDefinitionProjection.Refused(Diagnostic(
                 "Eclipse JDT definition analysis failed", Diagnostic.Severity.ERROR, location,
                 code = "java.definitionUnavailable",
             ))
         }
+    }
+
+    private class DefinitionAnalysisRefusal(val diagnostic: Diagnostic) : RuntimeException(diagnostic.message)
+
+    private fun definitionAnalysis(
+        project: ProjectSnapshot,
+        location: SourceLocation,
+        cancellation: SemanticCancellationToken,
+    ): JdtJavaCachedAnalysis {
+        fun refuse(code: String, message: String, severity: Diagnostic.Severity = Diagnostic.Severity.ERROR): Nothing =
+            throw DefinitionAnalysisRefusal(Diagnostic(message, severity, location, code = code))
+
+        val file = project.files.singleOrNull { it.path.normalize() == location.path.normalize() && it.languageId == "java" }
+            ?: refuse("java.definitionPathMissing", "Java definition path is not part of the saved snapshot")
+        if (!validPosition(file.content, location.range.start)) {
+            refuse("java.definitionPositionInvalid", "Java definition position is outside the saved document")
+        }
+        val cached = try {
+            jdtCache.get(project, cancellation)
+        } catch (_: JdtJavaAnalysisCancelledException) {
+            refuse("java.definitionCancelled", "Java definition query was cancelled", Diagnostic.Severity.WARNING)
+        } catch (_: JdtJavaAnalysisLimitException) {
+            refuse("java.definitionSourceLimit", "Java definition analysis exceeds the bounded source limit")
+        } catch (failure: JavaContextAuthorityException) {
+            refuse(failure.code, failure.message ?: "Java semantic analysis was refused by project authority")
+        } catch (_: RuntimeException) {
+            refuse("java.definitionUnavailable", "Eclipse JDT definition analysis failed")
+        }
+        val point = location.range.start
+        val kotlinBinary = cached.analysis.bindingUses.any { use ->
+            use.isKotlinBinaryOwner && !use.recovered && use.jvmIdentity != null &&
+                use.path.normalize() == location.path.normalize() &&
+                point >= use.sourceRange.start && point < use.sourceRange.end
+        }
+        if (kotlinBinary) refuse(
+            "java.definitionKotlinSourceUnqualified",
+            "Java resolved a Kotlin JVM declaration whose source has no qualified mapping",
+            Diagnostic.Severity.WARNING,
+        )
+        return cached
+    }
+
+    /** Retains the editor selection refusals while reusing the analysis for the actual navigation. */
+    internal fun semanticEditorNavigation(
+        project: ProjectSnapshot,
+        kind: JavaJdtNavigationKind,
+        location: SourceLocation,
+        direction: String,
+        limit: Int,
+        cancellation: SemanticCancellationToken,
+    ): JavaJdtNavigationProjection = try {
+        semanticNavigation(project, kind, location, direction, limit, cancellation, definitionAnalysis(project, location, cancellation))
+    } catch (failure: DefinitionAnalysisRefusal) {
+        JavaJdtNavigationProjection.Refused(failure.diagnostic)
     }
 
     /** Compiler-bound Java navigation. Hierarchies are deliberately bounded to workspace source. */
@@ -437,6 +452,17 @@ class JavaLanguageAdapter(
         direction: String,
         limit: Int,
         cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
+    ): JavaJdtNavigationProjection =
+        semanticNavigation(project, kind, location, direction, limit, cancellation, null)
+
+    private fun semanticNavigation(
+        project: ProjectSnapshot,
+        kind: JavaJdtNavigationKind,
+        location: SourceLocation,
+        direction: String,
+        limit: Int,
+        cancellation: SemanticCancellationToken,
+        editorAnalysis: JdtJavaCachedAnalysis?,
     ): JavaJdtNavigationProjection {
         lastSnapshot = project
         val file = project.files.singleOrNull { it.path.normalize() == location.path.normalize() && it.languageId == "java" }
@@ -460,7 +486,8 @@ class JavaLanguageAdapter(
             location, "java.navigation.directionInvalid", "Java navigation direction is not supported",
         )
         return try {
-            val cached = jdtCache.get(project, cancellation)
+            val cached = editorAnalysis ?: jdtCache.get(project, cancellation)
+            if (editorAnalysis != null && cancellation.isCancellationRequested()) throw JdtJavaAnalysisCancelledException()
             val allSymbols = cached.analysis.symbols.filter { !it.bindingKey.isNullOrBlank() }
             val symbols = allSymbols.map { it.toCoreSymbol() }
                 .distinctBy { it.id to it.location }
@@ -893,6 +920,9 @@ class JavaLanguageAdapter(
         }
     }
 
+    internal fun savedWorkspaceSymbols(request: JavaSavedSymbolRead): JavaSavedSymbolSelection =
+        JavaSavedWorkspaceSymbols.select(request, jdtCache)
+
     fun semanticCacheStatus(): JdtJavaAnalysisCacheStatus = jdtCache.status()
 
     /** Adds the qualified single-file local proof only to explicitly requested references. */
@@ -1097,6 +1127,25 @@ class JavaLanguageAdapter(
     fun diagnostics(project: ProjectSnapshot, verbose: Boolean): List<Diagnostic> =
         diagnostics(project, verbose, analyzeDiagnosticsOverlay(project), emptyList(), false)
 
+    internal fun diagnosticsFromCompilerView(
+        project: ProjectSnapshot,
+        compilerSnapshot: ProjectSnapshot,
+        analysis: JdtJavaSemanticAnalysisResult,
+    ): List<Diagnostic> {
+        require(compilerSnapshot.files === project.files &&
+            compilerSnapshot.semanticAnalysisAuthority === project.semanticAnalysisAuthority &&
+            analysis.snapshotHash == compilerSnapshot.hash) {
+            "Compiler diagnostics require analysis from the same materialized Java capture"
+        }
+        return diagnostics(
+            project,
+            verbose = false,
+            semanticAnalysis = analysis,
+            additionalUnavailable = emptyList(),
+            suppressTypeResolution = false,
+        )
+    }
+
     /**
      * Release-aware diagnostics for CLI/daemon product authority. The configured
      * platform is explicit input; the running VM is never substituted.
@@ -1111,7 +1160,15 @@ class JavaLanguageAdapter(
             analyzeAuthoritativeDiagnosticsOverlay(project, authorities)
         }
         val unavailable = evaluated.failures.map { unavailableSourceSet(it.moduleId, it.sourceSetId, it.code, it.message) }
-        return diagnostics(project, verbose, evaluated.analysis ?: analyzeDiagnosticsOverlay(project), unavailable, evaluated.analysis == null)
+        val compilerAnalysis = evaluated.analysis
+        return diagnostics(
+            project,
+            verbose,
+            compilerAnalysis ?: analyzeDiagnosticsOverlay(project),
+            unavailable,
+            suppressTypeResolution = compilerAnalysis == null,
+            includeStructuralTypeCollisions = compilerAnalysis == null,
+        )
     }
 
     fun filterDiagnosticsForModule(
@@ -1172,6 +1229,7 @@ class JavaLanguageAdapter(
         semanticAnalysis: JdtJavaSemanticAnalysisResult,
         additionalUnavailable: List<Diagnostic>,
         suppressTypeResolution: Boolean,
+        includeStructuralTypeCollisions: Boolean = true,
     ): List<Diagnostic> {
         lastSnapshot = project
         val diagnostics = additionalUnavailable.toMutableList()
@@ -1223,38 +1281,7 @@ class JavaLanguageAdapter(
                 })
         }.map(::compilerDiagnostic)
         if (!suppressTypeResolution) diagnostics += crossSourceTypeDiagnostics(project, semanticAnalysis)
-        val symbols = buildSymbols(project).symbols
-
-        val typeSymbols = symbols.filter { it.kind in TYPE_KINDS }
-        val duplicateGroups = if (project.buildModels.isEmpty()) {
-            typeSymbols.groupBy { it.id.value }
-                .filterValues { it.size > 1 }
-                .map { (id, duplicates) -> id to duplicates }
-        } else {
-            typeSymbols.mapNotNull { symbol ->
-                val moduleRoots = project.owningBuildSourceRoots(symbol.location.path)
-                    .map { it.module.root.normalize() }
-                    .distinct()
-                moduleRoots.singleOrNull()?.let { moduleRoot ->
-                    (moduleRoot to symbol.id.value) to symbol
-                }
-            }
-                .groupBy({ it.first }, { it.second })
-                .filterValues { it.size > 1 }
-                .map { (scope, duplicates) -> scope.second to duplicates }
-        }
-        duplicateGroups.forEach { (id, duplicates) ->
-            duplicates.forEach { symbol ->
-                diagnostics += Diagnostic(
-                    message = "Duplicate Java symbol: $id",
-                    severity = Diagnostic.Severity.ERROR,
-                    location = symbol.location,
-                    code = "java.duplicateSymbol",
-                    evidence = DiagnosticEvidence.STRUCTURAL,
-                    category = DiagnosticCategory.PROJECT_STRUCTURE,
-                )
-            }
-        }
+        if (includeStructuralTypeCollisions) diagnostics += structuralTypeCollisions(project)
 
         val sourceRoots = if (project.buildModels.isNotEmpty()) {
             project.buildSourceRootOwnerships().map { it.root }.distinct()
@@ -1278,17 +1305,14 @@ class JavaLanguageAdapter(
                 }
             }
 
-            val publicTypes = discoverSymbols(file).filter { symbol ->
-                symbol.kind in TYPE_KINDS && isPublicTypeDeclaration(file.content, symbol.name)
-            }
-            for (symbol in publicTypes) {
-                val expected = "${symbol.name}.java"
+            for (declaration in JavaTopLevelDeclarations.discover(file.content).filter { it.isPublic }) {
+                val expected = "${declaration.name}.java"
                 val actualName = file.path.fileName?.toString() ?: continue
                 if (actualName != expected) {
                     diagnostics += Diagnostic(
-                        message = "Public Java type '${symbol.name}' should be declared in $expected",
+                        message = "Public Java type '${declaration.name}' should be declared in $expected",
                         severity = Diagnostic.Severity.ERROR,
-                        location = symbol.location,
+                        location = SourceLocation(file.path, rangeForOffset(file.content, declaration.offset, declaration.name.length)),
                         code = "java.publicTypeFileNameMismatch",
                         evidence = DiagnosticEvidence.STRUCTURAL,
                         category = DiagnosticCategory.PROJECT_STRUCTURE,
@@ -1298,6 +1322,32 @@ class JavaLanguageAdapter(
         }
 
         return diagnostics
+    }
+
+    private fun structuralTypeCollisions(project: ProjectSnapshot): List<Diagnostic> {
+        val typeSymbols = buildSymbols(project).symbols.filter { it.kind in TYPE_KINDS }
+        val duplicateGroups = if (project.buildModels.isEmpty()) {
+            typeSymbols.groupBy { it.id.value }.values
+        } else {
+            typeSymbols.mapNotNull { symbol ->
+                val moduleRoots = project.owningBuildSourceRoots(symbol.location.path)
+                    .map { it.module.root.normalize() }
+                    .distinct()
+                moduleRoots.singleOrNull()?.let { moduleRoot ->
+                    (moduleRoot to symbol.id.value) to symbol
+                }
+            }.groupBy({ it.first }, { it.second }).values
+        }
+        return duplicateGroups.filter { it.size > 1 }.flatten().map { symbol ->
+            Diagnostic(
+                message = "Duplicate Java symbol: ${symbol.id.value}",
+                severity = Diagnostic.Severity.ERROR,
+                location = symbol.location,
+                code = "java.duplicateSymbol",
+                evidence = DiagnosticEvidence.STRUCTURAL,
+                category = DiagnosticCategory.PROJECT_STRUCTURE,
+            )
+        }
     }
 
     private fun isResolvedModuleExportWarning(project: ProjectSnapshot, warning: JdtJavaSemanticWarning): Boolean {
@@ -1422,6 +1472,7 @@ class JavaLanguageAdapter(
         "java.createMavenModule" -> applyCreateMavenModule(request)
         "organizeImports" -> applyOrganizeImports(request)
         "batchCleanup" -> applyBatchCleanup(request)
+        JavaOrderedCleanupPlanner.OPERATION -> JavaOrderedCleanupPlanner(this).preview(request)
         "formatFile" -> applyFormatFile(request)
         "safeDelete"   -> applySafeDelete(request)
         "makeStatic" -> applyMakeStatic(request)
@@ -1802,10 +1853,24 @@ class JavaLanguageAdapter(
     }
 
     private fun applyOrganizeImports(request: RefactoringRequest): PatchPlan {
+        val planner = JavaOrganizeImportsPlanner()
         val file = request.arguments["file"]
+        if (file != null) return planner.previewSingleFile(request.snapshot, Paths.get(file))
+
+        val selection = request.arguments["files"]
             ?: return notImplemented(request, "organizeImports requires arguments.file")
-        val command = JavaRefactoringPreviewCommand.OrganizeImports(java.nio.file.Paths.get(file))
-        return JavaRefactoringPreviewDispatcher().preview(request.snapshot, this, command)
+        val paths = runCatching {
+            val entries = Json.parseToJsonElement(selection).jsonArray
+            require(entries.isNotEmpty())
+            entries.map { entry ->
+                val path = entry.jsonPrimitive
+                require(path.isString)
+                Paths.get(path.content)
+            }
+        }.getOrElse {
+            return refused(request, "java.organizeImports.invalidRequest", "organizeImports requires a nonempty array of file paths")
+        }
+        return planner.preview(request.snapshot, paths)
     }
 
     private fun applyBatchCleanup(request: RefactoringRequest): PatchPlan =
@@ -1946,32 +2011,20 @@ class JavaLanguageAdapter(
     override fun formatEdits(edits: List<TextEdit>): List<TextEdit> = edits
 
     private fun discoverSymbols(file: SourceFile): List<Symbol> {
-        val packageName = packageRegex.find(file.content)?.groupValues?.get(1)
+        val packageName = JavaPackageUtil.extractPackage(file.content)
         val symbols = mutableListOf<Symbol>()
 
-        topLevelTypeRegex.findAll(file.content).forEach { match ->
-            if (!isTopLevelOffset(file.content, match.range.first)) return@forEach
-
-            val kind = when (match.groupValues[1]) {
-                "class" -> Symbol.Kind.CLASS
-                "interface" -> Symbol.Kind.INTERFACE
-                "enum" -> Symbol.Kind.ENUM
-                "record" -> Symbol.Kind.RECORD
-                "@interface" -> Symbol.Kind.ANNOTATION
-                else -> Symbol.Kind.UNKNOWN
-            }
-            val name = match.groupValues[2]
-            val nameOffset = match.groups[2]?.range?.first ?: match.range.first
-            val id = SymbolId(listOfNotNull(packageName, name).joinToString("."))
+        for (declaration in JavaTopLevelDeclarations.discover(file.content)) {
+            val name = declaration.name
             val typeSymbol = Symbol(
-                id = id,
+                id = SymbolId(JavaPackageUtil.fqn(packageName, name)),
                 name = name,
-                kind = kind,
-                location = SourceLocation(file.path, rangeForOffset(file.content, nameOffset, name.length)),
+                kind = declaration.kind,
+                location = SourceLocation(file.path, rangeForOffset(file.content, declaration.offset, name.length)),
                 languageId = "java",
             )
             symbols += typeSymbol
-            symbols += discoverMembers(file, typeSymbol, match.range.last + 1)
+            symbols += discoverMembers(file, typeSymbol, declaration.offset + name.length)
         }
         return symbols
     }
@@ -2050,10 +2103,6 @@ class JavaLanguageAdapter(
         file.path,
         SourceRange(SourcePosition(0, 0), SourcePosition(0, 0)),
     )
-
-    private fun isPublicTypeDeclaration(content: String, name: String): Boolean =
-        Regex("(?m)^\\s*public\\s+(?:abstract\\s+|final\\s+|sealed\\s+|non-sealed\\s+)*\\b(?:class|interface|enum|record)\\s+${Regex.escape(name)}\\b")
-            .containsMatchIn(content)
 
     private fun rangeForOffset(content: String, offset: Int, length: Int): SourceRange {
         var line = 0
@@ -2173,24 +2222,6 @@ class JavaLanguageAdapter(
         return start // Incomplete annotation: never guess where a declaration begins.
     }
 
-    private fun isTopLevelOffset(content: String, offset: Int): Boolean {
-        var i = 0
-        var depth = 0
-        val limit = offset.coerceAtMost(content.length)
-        while (i < limit) {
-            when {
-                startsLineComment(content, i) -> i = skipLineComment(content, i, limit)
-                startsBlockComment(content, i) -> i = skipBlockComment(content, i, limit)
-                content[i] == '"' -> i = skipStringLiteral(content, i, limit)
-                content[i] == '\'' -> i = skipCharLiteral(content, i, limit)
-                content[i] == '{' -> { depth++; i++ }
-                content[i] == '}' -> { if (depth > 0) depth--; i++ }
-                else -> i++
-            }
-        }
-        return depth == 0
-    }
-
     private fun startsLineComment(content: String, offset: Int): Boolean =
         offset + 1 < content.length && content[offset] == '/' && content[offset + 1] == '/'
 
@@ -2235,8 +2266,6 @@ class JavaLanguageAdapter(
     }
 
     companion object {
-        private val packageRegex = Regex("(?m)^\\s*package\\s+([A-Za-z_][\\w.]*)\\s*;")
-        private val topLevelTypeRegex = Regex("(?m)^\\s*(?:public\\s+|protected\\s+|private\\s+)?(?:abstract\\s+|final\\s+|sealed\\s+|non-sealed\\s+)*(class|interface|enum|record|@interface)\\s+([A-Za-z_][A-Za-z0-9_]*)")
         private val methodRegex = Regex("^\\s*(?:(?:public|protected|private|static|final|abstract|synchronized|native|strictfp|default)\\s+)*(?:<[^>]+>\\s*)?[A-Za-z_$][\\w$<>,.?\\[\\] ]*\\s+([A-Za-z_$][\\w$]*)\\s*\\([^;{}]*\\)\\s*(?:throws\\s+[^{}]+)?(?:\\{|;)")
         private val fieldRegex = Regex("^\\s*(?:(?:public|protected|private|static|final|volatile|transient)\\s+)*(?!class\\b|interface\\b|enum\\b|record\\b|@interface\\b)(?:[A-Za-z_$][\\w$<>,.?\\[\\] ]+)\\s+([A-Za-z_$][\\w$]*)\\s*(?:=[^;]*)?;")
         private val CONTROL_KEYWORDS = setOf("if", "for", "while", "switch", "catch", "return", "new")
@@ -2356,202 +2385,5 @@ class JavaMakeStaticPlanner(private val adapter: JavaLanguageAdapter) {
 
     companion object {
         const val OPERATION = "makeStatic"
-    }
-}
-
-/**
- * A deliberately bounded visibility repair. Only an explicit promotion to public
- * is supported, and instance methods must be final so the visibility change cannot
- * open a new override dispatch path.
- */
-class JavaChangeVisibilityPlanner(private val adapter: JavaLanguageAdapter) {
-    fun preview(snapshot: ProjectSnapshot, symbol: String, requestedVisibility: String): PatchPlan {
-        if (requestedVisibility != "public") {
-            return refused(snapshot, "java.changeVisibility.targetUnsupported", "The first changeVisibility cell supports promotion to public only.")
-        }
-        val analysis = runCatching { JdtJavaSemanticAnalyzer().analyze(snapshot) }.getOrElse {
-            return refused(snapshot, "java.changeVisibility.analysisUnavailable", "JDT binding analysis is unavailable for the selected snapshot.")
-        }
-        if (analysis.warnings.isNotEmpty()) {
-            return refused(snapshot, "java.changeVisibility.bindingIncomplete", "JDT reported unresolved or recovered Java bindings.")
-        }
-        val target = analysis.methods.singleOrNull { it.qualifiedName == symbol }
-            ?: return refused(snapshot, "java.changeVisibility.methodUnavailable", "No unique JDT-bound method matches '$symbol'.")
-        if (target.evidence != JdtJavaSemanticEvidence.JDT_BINDING || target.bindingKey.isBlank() || target.constructor) {
-            return refused(snapshot, "java.changeVisibility.bindingIncomplete", "The selected method has no complete editable JDT method binding.")
-        }
-        val file = snapshot.files.singleOrNull { it.path.normalize() == target.path.normalize() }
-            ?: return refused(snapshot, "java.changeVisibility.sourceUnavailable", "The selected Java method source is absent or ambiguous.")
-        JavaGeneratedSourcePolicy.reason(file)?.let { reason ->
-            return refused(snapshot, "java.changeVisibility.generatedSource", "Generated Java source cannot be changed: $reason")
-        }
-        val beforeDiagnostics = runCatching { adapter.diagnostics(snapshot) }.getOrElse {
-            return refused(snapshot, "java.changeVisibility.diagnosticsUnavailable", "Java diagnostics are unavailable for the selected snapshot.")
-        }
-        val resolution = JdtJavaSemanticAnalyzer().withBoundCompilationUnit(snapshot, file.path) { unit, _ ->
-            previewBound(snapshot, file, target, requestedVisibility, beforeDiagnostics, unit)
-        }
-        return when (resolution) {
-            is JdtBoundCompilationUnitResolution.Available -> resolution.value
-            is JdtBoundCompilationUnitResolution.Refused -> refused(
-                snapshot,
-                "java.changeVisibility.analysisUnavailable",
-                "A complete SDK-bound Java source-set environment is unavailable for the selected method.",
-            )
-        }
-    }
-
-    private fun previewBound(
-        snapshot: ProjectSnapshot,
-        file: SourceFile,
-        target: JdtJavaSemanticMethod,
-        requestedVisibility: String,
-        beforeDiagnostics: List<Diagnostic>,
-        unit: org.eclipse.jdt.core.dom.CompilationUnit,
-    ): PatchPlan {
-        val content = file.content
-        val method = unit.types().filterIsInstance<org.eclipse.jdt.core.dom.TypeDeclaration>()
-            .flatMap { type -> type.bodyDeclarations().filterIsInstance<org.eclipse.jdt.core.dom.MethodDeclaration>() }
-            .singleOrNull { declaration -> declaration.resolveBinding()?.key == target.bindingKey }
-            ?: return refused(snapshot, "java.changeVisibility.methodAmbiguous", "The selected JDT method must identify one source declaration in the saved compilation unit.")
-        val owner = method.parent as? org.eclipse.jdt.core.dom.TypeDeclaration
-            ?: return refused(snapshot, "java.changeVisibility.ownerUnsupported", "Only a method declared directly by an ordinary top-level class is supported.")
-        val ownerBinding = owner.resolveBinding()
-        val binding = method.resolveBinding()
-        if (owner.parent !== unit || unit.types().size != 1 || owner.isInterface || ownerBinding == null ||
-            ownerBinding.isRecovered || ownerBinding.key.isNullOrBlank() ||
-            owner.superclassType != null || owner.superInterfaceTypes().isNotEmpty() || owner.typeParameters().isNotEmpty() ||
-            owner.modifiers().any { it.toString() == "sealed" || it.toString() == "non-sealed" } ||
-            method.flags and (org.eclipse.jdt.core.dom.ASTNode.MALFORMED or org.eclipse.jdt.core.dom.ASTNode.RECOVERED) != 0 ||
-            binding == null || binding.isRecovered || binding.key != target.bindingKey || binding.declaringClass?.key != ownerBinding.key) {
-            return refused(snapshot, "java.changeVisibility.bindingIncomplete", "The selected method owner or JDT method binding is not complete and unique.")
-        }
-        if (method.isConstructor || method.body == null || method.typeParameters().isNotEmpty() ||
-            method.modifiers().any { it is org.eclipse.jdt.core.dom.Annotation }) {
-            return refused(snapshot, "java.changeVisibility.declarationUnsupported", "Only an annotated-free concrete method on a top-level ordinary class is supported.")
-        }
-        val flags = binding.modifiers
-        if (org.eclipse.jdt.core.dom.Modifier.isPublic(flags)) {
-            return refused(snapshot, "java.changeVisibility.alreadyPublic", "The selected method is already public.")
-        }
-        if (!org.eclipse.jdt.core.dom.Modifier.isPrivate(flags) && !org.eclipse.jdt.core.dom.Modifier.isProtected(flags) &&
-            method.modifiers().filterIsInstance<org.eclipse.jdt.core.dom.Modifier>().any {
-                it.keyword == org.eclipse.jdt.core.dom.Modifier.ModifierKeyword.PUBLIC_KEYWORD ||
-                    it.keyword == org.eclipse.jdt.core.dom.Modifier.ModifierKeyword.PROTECTED_KEYWORD ||
-                    it.keyword == org.eclipse.jdt.core.dom.Modifier.ModifierKeyword.PRIVATE_KEYWORD
-            }) {
-            return refused(snapshot, "java.changeVisibility.visibilityUnsupported", "The selected method has an unsupported explicit visibility modifier.")
-        }
-        if (!org.eclipse.jdt.core.dom.Modifier.isStatic(flags) && !org.eclipse.jdt.core.dom.Modifier.isFinal(flags) &&
-            !org.eclipse.jdt.core.dom.Modifier.isFinal(ownerBinding.modifiers)) {
-            return refused(snapshot, "java.changeVisibility.overrideClosureUnsupported", "The method is not final; widening access could introduce an unproven external override path.")
-        }
-        val returnTypeBinding = binding.returnType
-        if (binding.parameterTypes.any { it.isRecovered } || returnTypeBinding == null || returnTypeBinding.isRecovered) {
-            return refused(snapshot, "java.changeVisibility.bindingIncomplete", "The method signature contains an unresolved or recovered type binding.")
-        }
-        val sourceRoot = snapshot.owningBuildSourceRoots(file.path).singleOrNull()
-            ?: return refused(snapshot, "java.changeVisibility.sourceRootUnavailable", "The selected method has no unique effective Java source-set root.")
-        if (sourceRoot.generated || sourceRoot.modelStatus != org.refactorkit.core.BuildModelStatus.AVAILABLE) {
-            return refused(snapshot, "java.changeVisibility.sourceRootUnavailable", "Visibility repair requires an available non-generated Java source set.")
-        }
-
-        val explicitVisibility = method.modifiers().filterIsInstance<org.eclipse.jdt.core.dom.Modifier>()
-            .filter { modifier ->
-                modifier.keyword == org.eclipse.jdt.core.dom.Modifier.ModifierKeyword.PRIVATE_KEYWORD ||
-                    modifier.keyword == org.eclipse.jdt.core.dom.Modifier.ModifierKeyword.PROTECTED_KEYWORD ||
-                    modifier.keyword == org.eclipse.jdt.core.dom.Modifier.ModifierKeyword.PUBLIC_KEYWORD
-            }
-        if (explicitVisibility.size > 1) {
-            return refused(snapshot, "java.changeVisibility.declarationUnsupported", "The selected declaration has conflicting visibility modifiers.")
-        }
-        val edit = if (explicitVisibility.isNotEmpty()) {
-            val modifier = explicitVisibility.single()
-            if (modifier.keyword == org.eclipse.jdt.core.dom.Modifier.ModifierKeyword.PUBLIC_KEYWORD) {
-                return refused(snapshot, "java.changeVisibility.alreadyPublic", "The selected method is already public.")
-            }
-            val start = modifier.startPosition
-            val end = start + modifier.length
-            if (start < 0 || end < start || end > content.length) {
-                return refused(snapshot, "java.changeVisibility.sourceUnavailable", "JDT's visibility source range is outside the saved file.")
-            }
-            val oldText = content.substring(start, end)
-            if (oldText !in setOf("private", "protected")) {
-                return refused(snapshot, "java.changeVisibility.declarationUnsupported", "JDT could not identify a stable visibility token in the saved source.")
-            }
-            TextEdit(TextEdits.rangeForOffset(content, start, modifier.length), requestedVisibility)
-        } else {
-            val offset = (method.modifiers().filterIsInstance<org.eclipse.jdt.core.dom.Modifier>().minOfOrNull { it.startPosition }
-                ?: method.returnType2?.startPosition)
-                ?: return refused(snapshot, "java.changeVisibility.sourceUnavailable", "JDT did not provide a stable method modifier insertion point.")
-            if (offset !in 0..content.length) {
-                return refused(snapshot, "java.changeVisibility.sourceUnavailable", "JDT's visibility insertion point is outside the saved source.")
-            }
-            TextEdit(TextEdits.rangeForOffset(content, offset, 0), "$requestedVisibility ")
-        }
-        val stagedContent = runCatching { TextEdits.apply(content, listOf(edit)) }.getOrElse {
-            return refused(snapshot, "java.changeVisibility.editInvalid", "The visibility edit does not fit the exact saved source.")
-        }
-        val staged = snapshot.copy(files = snapshot.files.map { candidate ->
-            if (candidate.path.normalize() == file.path.normalize()) candidate.copy(content = stagedContent) else candidate
-        })
-        val stagedBindingProof = JdtJavaSemanticAnalyzer().withBoundCompilationUnit(staged, file.path) { stagedUnit, _ ->
-            val stagedMethods = stagedUnit.types().filterIsInstance<org.eclipse.jdt.core.dom.TypeDeclaration>()
-                .flatMap { type -> type.bodyDeclarations().filterIsInstance<org.eclipse.jdt.core.dom.MethodDeclaration>() }
-            val stagedMethod = stagedMethods.singleOrNull { it.resolveBinding()?.key == target.bindingKey }
-                ?: return@withBoundCompilationUnit false
-            val stagedBinding = stagedMethod.resolveBinding() ?: return@withBoundCompilationUnit false
-            stagedBinding.key == target.bindingKey && org.eclipse.jdt.core.dom.Modifier.isPublic(stagedBinding.modifiers)
-        }
-        if (stagedBindingProof !is JdtBoundCompilationUnitResolution.Available || !stagedBindingProof.value) {
-            return refused(snapshot, "java.changeVisibility.stagedValidationFailed", "Staged JDT analysis did not preserve the exact method binding with public visibility.")
-        }
-        val afterDiagnostics = runCatching { adapter.diagnostics(staged) }.getOrElse {
-            return refused(snapshot, "java.changeVisibility.stagedDiagnosticsUnavailable", "Java diagnostics are unavailable for the staged source.")
-        }
-        val baselineErrors = beforeDiagnostics.filter { it.severity == Diagnostic.Severity.ERROR }
-            .map(::diagnosticIdentity).toSet()
-        val introducedErrors = afterDiagnostics.filter { it.severity == Diagnostic.Severity.ERROR }
-            .map(::diagnosticIdentity).filterNot { it in baselineErrors }
-        if (introducedErrors.isNotEmpty()) {
-            return refused(snapshot, "java.changeVisibility.diagnosticsFailed", "Visibility widening introduces ${introducedErrors.size} diagnostic error(s).")
-        }
-        return PatchPlan(
-            operation = OPERATION,
-            status = PatchStatus.PREVIEW,
-            snapshotHash = snapshot.hash,
-            confidence = 0.98,
-            requiresUserApproval = true,
-            summary = "Promote ${target.qualifiedName} to public visibility without changing its binding or dispatch eligibility.",
-            affectedFiles = setOf(file.path),
-            workspaceEdit = WorkspaceEdit(listOf(FileEdit.Modify(file.path, listOf(edit)))),
-            diagnosticsBefore = beforeDiagnostics,
-            diagnosticsAfterPreview = afterDiagnostics,
-            warnings = listOf("Public visibility expands the source and reflective API; review external consumers before applying."),
-            riskLevel = RiskLevel.HIGH,
-            evidence = RefactoringEvidence.JDT_BINDING,
-        )
-    }
-
-    private fun diagnosticIdentity(diagnostic: Diagnostic): String =
-        "${diagnostic.severity}|${diagnostic.code}|${diagnostic.message}"
-
-    private fun refused(snapshot: ProjectSnapshot, code: String, message: String) = PatchPlan(
-        operation = OPERATION,
-        status = PatchStatus.REFUSED,
-        snapshotHash = snapshot.hash,
-        confidence = 0.0,
-        requiresUserApproval = false,
-        summary = message,
-        affectedFiles = emptySet(),
-        workspaceEdit = WorkspaceEdit(),
-        warnings = listOf(message),
-        riskLevel = RiskLevel.HIGH,
-        evidence = RefactoringEvidence.JDT_BINDING,
-        refusalCode = code,
-    )
-
-    companion object {
-        const val OPERATION = "changeVisibility"
     }
 }

@@ -15,6 +15,12 @@ import org.refactorkit.core.ProtocolPath
 import java.nio.file.Path
 import java.security.MessageDigest
 
+internal const val KOTLIN_SCRIPT_SEMANTICS_UNSUPPORTED = "kotlin.scriptSemanticsUnsupported"
+
+internal fun ProjectSnapshot.hasStandaloneKotlinScriptInputs(): Boolean = trackedFiles.any { file ->
+    file.languageId == "kotlin" && file.path.fileName?.toString()?.endsWith(".kts") == true
+}
+
 /** Attaches a hash-bound, non-executable Kotlin/JVM view of existing JVM build models. */
 object KotlinJvmBuildModelIntegration {
     fun attach(snapshot: ProjectSnapshot, toolchain: KotlinSemanticToolchain): ProjectSnapshot {
@@ -46,9 +52,6 @@ class KotlinJvmBuildModelProjector {
 
         val kotlinFiles = snapshot.files.filter { file ->
             file.languageId == "kotlin" && file.path.fileName?.toString()?.endsWith(".kt") == true
-        }
-        val scripts = snapshot.trackedFiles.filter { file ->
-            file.languageId == "kotlin" && file.path.fileName?.toString()?.endsWith(".kts") == true
         }
         val diagnostics = mutableListOf<BuildModelDiagnostic>()
         val modules = mutableListOf<BuildModule>()
@@ -252,9 +255,12 @@ class KotlinJvmBuildModelProjector {
             }
         }
 
-        if (scripts.isNotEmpty()) {
+        val gradleHostOnly = modules.isEmpty() && snapshot.auxiliaryFiles.any {
+            it.languageId == KotlinStandaloneScriptQuery.GRADLE_DSL_HOST
+        }
+        if (snapshot.hasStandaloneKotlinScriptInputs() || gradleHostOnly) {
             diagnostics += BuildModelDiagnostic(
-                code = "kotlin.scriptSemanticsUnsupported",
+                code = KOTLIN_SCRIPT_SEMANTICS_UNSUPPORTED,
                 message = "Kotlin scripts are present but script semantics remain refused; compiler sessions must exclude .kts inputs",
                 severity = Diagnostic.Severity.WARNING,
             )

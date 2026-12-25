@@ -1,9 +1,12 @@
 package org.refactorkit.jvm
 
 import org.refactorkit.core.SourceLocation
+import org.refactorkit.core.SourcePosition
+import org.refactorkit.core.SourceRange
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.SymbolId
 import org.refactorkit.core.TextEdits
+import org.refactorkit.kotlin.KotlinCompilerDeclarationEvidence
 import org.refactorkit.kotlin.KotlinCompilerDiagnosticsResult
 import java.nio.file.Path
 
@@ -22,12 +25,25 @@ internal class KotlinLocalBindingProjection(
     fun expression(change: KotlinLocalTextChange, length: Int): SourceLocation =
         SourceLocation(path, TextEdits.rangeForOffset(afterText, projected(change.start) + change.expressionOffset, length))
 
-    private fun location(location: SourceLocation): SourceLocation {
-        if (location.path != path) return location
-        val start = projected(TextEdits.offsetOf(beforeText, location.range.start))
-        val end = projected(TextEdits.offsetOf(beforeText, location.range.end))
-        return SourceLocation(path, TextEdits.rangeForOffset(afterText, start, end - start))
-    }
+    private fun position(original: SourcePosition): SourcePosition =
+        TextEdits.positionForOffset(afterText, projected(TextEdits.offsetOf(beforeText, original)))
+
+    private fun range(original: SourceRange): SourceRange =
+        SourceRange(position(original.start), position(original.end))
+
+    private fun location(location: SourceLocation): SourceLocation =
+        if (location.path == path) SourceLocation(path, range(location.range)) else location
+
+    private fun declarationLocations(evidence: KotlinCompilerDeclarationEvidence): KotlinCompilerDeclarationEvidence =
+        evidence.copy(
+            blockReturnValues = evidence.blockReturnValues?.map(::range),
+            safeDeleteEnd = evidence.safeDeleteEnd?.let(::position),
+            safeDeleteKDoc = evidence.safeDeleteKDoc?.let { projected(it.first) until projected(it.last + 1) },
+            safeDeleteExtensionHeader = evidence.safeDeleteExtensionHeader?.let(::position),
+            parameterSyntax = evidence.parameterSyntax?.let { syntax ->
+                syntax.copy(declaration = range(syntax.declaration), defaultExpression = syntax.defaultExpression?.let(::range))
+            },
+        )
 
     fun preservesBindings(
         before: KotlinCompilerDiagnosticsResult.Available,
@@ -48,10 +64,11 @@ internal class KotlinLocalBindingProjection(
         for (symbol in original) {
             val mapped = identities.getValue(symbol.id)
             val actual = after.declarations[mapped]?.copy(declarationRange = null, bodyRange = null)
-            val previous = before.declarations[symbol.id]?.let {
+            val previous = before.declarations[symbol.id]?.let { evidence ->
+                val projectedEvidence = if (symbol.location.path == path) declarationLocations(evidence) else evidence
                 // Local identities use source-order ordinals. The projected declaration range pins the same local.
-                val identity = if (symbol.kind == Symbol.Kind.VARIABLE) actual?.jvmIdentity ?: return false else it.jvmIdentity
-                it.copy(id = mapped, jvmIdentity = identity, declarationRange = null, bodyRange = null)
+                val identity = if (symbol.kind == Symbol.Kind.VARIABLE) actual?.jvmIdentity ?: return false else evidence.jvmIdentity
+                projectedEvidence.copy(id = mapped, jvmIdentity = identity, declarationRange = null, bodyRange = null)
             }
             if (previous != actual) return false
         }

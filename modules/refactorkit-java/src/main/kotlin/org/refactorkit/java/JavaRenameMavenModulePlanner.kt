@@ -22,12 +22,9 @@ class JavaRenameMavenModulePlanner {
         oldModuleDir: String,
         newModuleDir: String,
         newArtifactId: String? = null,
-    ): PatchPlan = JavaRenameMavenModuleAuthority.preview(
-        snapshot = snapshot,
-        oldModuleDir = oldModuleDir,
-        newModuleDir = newModuleDir,
-        newArtifactId = newArtifactId,
-    )
+    ): PatchPlan = JavaAdapterRegistration.previewProjectRefactoring(OPERATION, snapshot) {
+        JavaRenameMavenModuleAuthority.preview(snapshot, oldModuleDir, newModuleDir, newArtifactId)
+    }
 
     /** Operation-owned apply/post-apply gate; every invocation rebuilds Maven offline before JDT diagnostics. */
     fun diagnosticsGate(plan: PatchPlan): DiagnosticsGate = JavaRenameMavenModuleAuthority.diagnosticsGate(plan)

@@ -22,6 +22,7 @@ import org.refactorkit.kotlin.KotlinJvmBuildModelIntegration
 import org.refactorkit.kotlin.KotlinJvmBuildModelProjector
 import org.refactorkit.kotlin.KotlinLanguageAdapter
 import org.refactorkit.kotlin.KotlinSemanticToolchain
+import org.refactorkit.kotlin.KotlinStandaloneScriptQuery
 import org.refactorkit.kotlin.KotlinToolchainDiscoverer
 import org.refactorkit.kotlin.KotlinToolchainDiscovery
 import org.refactorkit.kotlin.KotlinToolchainRequest
@@ -328,7 +329,7 @@ class KotlinScriptSemanticsMatrixProbe {
             currentSnapshot.auxiliaryFiles.singleOrNull { it.path == relativePath },
             "$fileName must be captured as one auxiliary build-host input",
         )
-        assertEquals("kotlin", hostInput.languageId)
+        assertEquals(KotlinStandaloneScriptQuery.GRADLE_DSL_HOST, hostInput.languageId)
         assertFalse(
             currentSnapshot.files.any { it.path == relativePath },
             "$fileName must not acquire Kotlin/JVM source ownership",

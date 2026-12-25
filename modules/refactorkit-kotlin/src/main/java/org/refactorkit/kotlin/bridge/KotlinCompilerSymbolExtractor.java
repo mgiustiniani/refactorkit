@@ -1,14 +1,5 @@
 package org.refactorkit.kotlin.bridge;
 
-import org.jetbrains.kotlin.cli.common.CLIConfigurationKeys;
-import org.jetbrains.kotlin.cli.common.config.KotlinSourceRoot;
-import org.jetbrains.kotlin.cli.common.messages.MessageCollector;
-import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles;
-import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment;
-import org.jetbrains.kotlin.com.intellij.openapi.Disposable;
-import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer;
-import org.jetbrains.kotlin.config.CommonConfigurationKeys;
-import org.jetbrains.kotlin.config.CompilerConfiguration;
 import org.jetbrains.kotlin.fileClasses.JvmFileClassUtil;
 import org.jetbrains.kotlin.lexer.KtTokens;
 import org.jetbrains.kotlin.name.ClassId;
@@ -77,31 +68,16 @@ final class KotlinCompilerSymbolExtractor {
     private KotlinCompilerSymbolExtractor() {}
 
     static List<ExtractedSymbol> extract(
-        List<Path> sources,
+        List<KtFile> sourceFiles,
         Path outputDirectory,
         Map<String, KotlinCompilerCallableSignatureExtractor.ExtractedCallableSignature> signatures
     ) {
-        Disposable disposable = Disposer.newDisposable("refactorkit-kotlin-symbols");
         try {
-            CompilerConfiguration configuration = new CompilerConfiguration();
-            configuration.put(CommonConfigurationKeys.MODULE_NAME, "refactorkit-symbols");
-            configuration.put(CLIConfigurationKeys.MESSAGE_COLLECTOR_KEY, MessageCollector.Companion.getNONE());
-            for (Path source : sources) {
-                configuration.add(
-                    CLIConfigurationKeys.CONTENT_ROOTS,
-                    new KotlinSourceRoot(source.toString(), false, null)
-                );
-            }
-            KotlinCoreEnvironment environment = KotlinCoreEnvironment.createForProduction(
-                disposable,
-                configuration,
-                EnvironmentConfigFiles.JVM_CONFIG_FILES
-            );
             List<ExtractedSymbol> result = new ArrayList<ExtractedSymbol>();
             Set<String> identities = new HashSet<String>();
             Map<String, List<JvmMethod>> methods = new HashMap<String, List<JvmMethod>>();
             Map<String, List<JvmField>> fields = new HashMap<String, List<JvmField>>();
-            for (KtFile file : environment.getSourceFiles()) {
+            for (KtFile file : sourceFiles) {
                 Path path = Paths.get(file.getVirtualFilePath()).toAbsolutePath().normalize().toRealPath();
                 String fileOwner = null;
                 for (KtDeclaration declaration : file.getDeclarations()) {
@@ -121,8 +97,6 @@ final class KotlinCompilerSymbolExtractor {
             throw failure;
         } catch (Exception failure) {
             throw new SymbolExtractionException("kotlin.symbolExtractionFailed");
-        } finally {
-            Disposer.dispose(disposable);
         }
     }
 

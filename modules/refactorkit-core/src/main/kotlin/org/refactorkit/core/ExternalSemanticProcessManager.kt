@@ -80,6 +80,7 @@ class ManagedSemanticProcess internal constructor(
     private val stdoutBytes = AtomicLong(0)
     private val stderrBuffer = ByteArrayOutputStream()
     private val stderrOverflow = AtomicBoolean(false)
+    private val stderrReachedEnd = AtomicBoolean(false)
     private val stdout = BoundedInputStream(process.inputStream, limits.maxStdoutBytes, stdoutBytes) {
         terminateForLimit("stdout exceeded ${limits.maxStdoutBytes} bytes")
     }
@@ -98,6 +99,15 @@ class ManagedSemanticProcess internal constructor(
     }
 
     fun stderrTruncated(): Boolean = stderrOverflow.get()
+
+    /** Waits for the bounded stderr reader to consume EOF after the process has exited. */
+    fun completeStderrText(timeoutMillis: Long): String {
+        require(timeoutMillis in 1..300_000) { "stderr timeout is outside the safe range" }
+        check(!process.isAlive) { "Complete stderr requires an exited process" }
+        stderrThread.join(timeoutMillis)
+        check(stderrReachedEnd.get() && !stderrOverflow.get()) { "Process stderr was incomplete or exceeded its limit" }
+        return stderrText()
+    }
 
     fun awaitExit(timeoutMillis: Long): Boolean {
         require(timeoutMillis in 1..300_000) { "await timeout is outside the safe range" }
@@ -136,8 +146,11 @@ class ManagedSemanticProcess internal constructor(
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         process.errorStream.use { stream ->
             while (true) {
-                val count = runCatching { stream.read(buffer) }.getOrDefault(-1)
-                if (count < 0) return
+                val count = runCatching { stream.read(buffer) }.getOrElse { return }
+                if (count < 0) {
+                    stderrReachedEnd.set(true)
+                    return
+                }
                 synchronized(stderrBuffer) {
                     val remaining = limits.maxStderrBytes - stderrBuffer.size()
                     if (remaining > 0) stderrBuffer.write(buffer, 0, minOf(count, remaining))

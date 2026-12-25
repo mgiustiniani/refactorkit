@@ -47,7 +47,7 @@ class JdtJavaAnalysisCache(
         cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
     ): JdtJavaCachedAnalysis {
         if (cancellation.isCancellationRequested()) throw JdtJavaAnalysisCancelledException()
-        (snapshot.semanticAnalysisAuthority as? JavaContextAuthority)?.requireCurrent()
+        (snapshot.semanticAnalysisAuthority as? JavaContextAuthority)?.requireCurrent(cancellation)
         val semanticInputHash = semanticInputHash(snapshot)
         entries[semanticInputHash]?.let { cached ->
             hits++

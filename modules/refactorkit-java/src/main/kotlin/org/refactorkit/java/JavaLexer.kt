@@ -1,5 +1,9 @@
 package org.refactorkit.java
 
+import org.eclipse.jdt.core.JavaCore
+import org.eclipse.jdt.core.ToolFactory
+import org.eclipse.jdt.core.compiler.IScanner
+
 /**
  * Minimal token-aware Java source scanner.
  *
@@ -12,6 +16,10 @@ package org.refactorkit.java
  * warn users accordingly.
  */
 object JavaLexer {
+    internal fun compilationUnitScanner(content: String): IScanner =
+        ToolFactory.createScanner(false, false, false, JavaCore.VERSION_25).apply {
+            setSource(content.toCharArray())
+        }
 
     /**
      * Returns the [IntRange]s (character offsets) of every occurrence of

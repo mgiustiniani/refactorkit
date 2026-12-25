@@ -5,37 +5,41 @@ import org.refactorkit.core.ApplyResult
 import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.DiagnosticsGate
 import org.refactorkit.core.FileEdit
+import org.refactorkit.core.LanguageAdapterRegistry
 import org.refactorkit.core.PatchEngine
 import org.refactorkit.core.PatchPlan
 import org.refactorkit.core.PatchStatus
+import org.refactorkit.core.PlanReferenceCompleteness
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.RefactoringEvidence
+import org.refactorkit.core.RefactoringRequest
 import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceRange
+import org.refactorkit.core.SymbolId
 import org.refactorkit.core.TextEdit
 import org.refactorkit.core.TextEdits
 import org.refactorkit.core.WorkspaceEdit
 import org.refactorkit.core.WorkspaceEditSimulator
-import org.refactorkit.java.JavaChangeSignaturePlanner
+import org.refactorkit.java.JavaAdapterRegistration
+import org.refactorkit.java.JavaBoundContext
+import org.refactorkit.java.JavaBoundContextResolution
+import org.refactorkit.java.JavaContextAuthorityException
+import org.refactorkit.java.JavaContextPreview
 import org.refactorkit.java.JavaCreateMavenModulePlanner
-import org.refactorkit.java.JavaExtractMethodPlanner
-import org.refactorkit.java.JavaFormatFilePlanner
+import org.refactorkit.java.JavaExtractMethodPreview
 import org.refactorkit.java.JavaGeneratedSourcePolicy
 import org.refactorkit.java.JavaLanguageAdapter
-import org.refactorkit.java.JavaMovePackagePlanner
-import org.refactorkit.java.JavaMovePackageRequest
 import org.refactorkit.java.JavaMoveAcrossMavenModulesPlanner
 import org.refactorkit.java.JavaMoveClassLexicalFallbackReviewEnvelope
 import org.refactorkit.java.JavaMoveClassOperationDispatcher
 import org.refactorkit.java.JavaMoveClassOperationOutcome
 import org.refactorkit.java.JavaMoveClassPromotionAttemptMetadata
-import org.refactorkit.java.JavaMoveSourceRootPlanner
+import org.refactorkit.java.JavaMovePackagePlanner
 import org.refactorkit.java.JavaOrganizeImportsPlanner
+import org.refactorkit.java.JavaProjectApplyDiagnostics
+import org.refactorkit.java.JavaProjectContextRequest
 import org.refactorkit.java.JavaProjectScanner
-import org.refactorkit.java.JavaRenameClassPlanner
 import org.refactorkit.java.JavaRenameMavenModulePlanner
-import org.refactorkit.java.JavaRenameMemberPlanner
-import org.refactorkit.java.JavaSafeDeletePlanner
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -98,24 +102,58 @@ data class StepResult(
  * Executes a [RecipeDefinition] against a Java project.
  *
  * Supports dry-run (preview-only) and apply mode. Every step is evaluated
- * against one evolving in-memory snapshot; successful steps are reduced to one
- * recipe-wide plan and committed through a single [PatchEngine] transaction.
+ * against one evolving in-memory snapshot. An operation with its own authority
+ * keeps its exact plan and diagnostics gate when committed by [PatchEngine].
  */
 class RecipeEngine(
     private val adapter: JavaLanguageAdapter = JavaLanguageAdapter(),
     private val scanner: JavaProjectScanner = JavaProjectScanner(),
     private val diagnosticsProvider: ((ProjectSnapshot) -> List<Diagnostic>)? = null,
 ) {
+    private val javaAdapters = LanguageAdapterRegistry(listOf(JavaAdapterRegistration.create(adapter)))
+    private data class RetainedMutation(val plan: PatchPlan, val diagnostics: DiagnosticsGate?)
+
     fun run(
         recipe: RecipeDefinition,
         params: Map<String, String>,
         workspaceRoot: Path,
         dryRun: Boolean = true,
         managedContext: ManagedRecipeContext? = null,
+    ): RecipeResult = runRecipe(recipe, params, workspaceRoot, dryRun, managedContext, sdkHome = null)
+
+    /** Run a recipe whose single package mutation needs an explicitly configured Java SDK. */
+    fun runWithJavaSdk(
+        recipe: RecipeDefinition,
+        params: Map<String, String>,
+        workspaceRoot: Path,
+        sdkHome: Path,
+        dryRun: Boolean = true,
+    ): RecipeResult {
+        if (!sdkHome.isAbsolute) return RecipeResult.Failed(emptyList(),
+            "java.context.sdkRequired: Configure an absolute Java SDK path.")
+        return runRecipe(recipe, params, workspaceRoot, dryRun, managedContext = null, sdkHome = sdkHome)
+    }
+
+    private fun runRecipe(
+        recipe: RecipeDefinition,
+        params: Map<String, String>,
+        workspaceRoot: Path,
+        dryRun: Boolean,
+        managedContext: ManagedRecipeContext?,
+        sdkHome: Path?,
     ): RecipeResult {
         validateRecipe(recipe)
         val resolvedParams = resolveParams(recipe, params)
         validateParams(recipe, resolvedParams)
+        if (sdkHome != null) {
+            if (recipe.language != "java") return RecipeResult.Failed(emptyList(),
+                "recipe.languageMismatch: An explicit Java SDK requires a Java recipe.")
+            val mutations = recipe.steps.filterNot { it.type in setOf("runDiagnostics", "summarizePatch") }
+            if (mutations.singleOrNull()?.type != JavaMovePackagePlanner.OPERATION) {
+                return RecipeResult.Failed(emptyList(),
+                    "recipe.childAuthorityCompositionUnsupported: An SDK-bound recipe requires one movePackage mutation.")
+            }
+        }
         if (recipe.language in setOf("typescript", "javascript")) {
             val context = managedContext ?: return RecipeResult.Failed(emptyList(),
                 "recipe.semanticContextRequired: Open the owning TypeScript semantic session before preview")
@@ -131,15 +169,38 @@ class RecipeEngine(
             }
         }
 
-        val initialSnapshot = scanner.scan(workspaceRoot)
+        val scan = { scanner.scan(workspaceRoot) }
+        val scanned = scan()
+        val sdkRequest = sdkHome?.let { JavaProjectContextRequest(scanned.hash, it) }
+        val sdkContext = sdkRequest?.let { request ->
+            when (val acquired = JavaBoundContext.acquire(request, scan)) {
+                is JavaBoundContextResolution.Available -> acquired.context
+                is JavaBoundContextResolution.Refused -> return RecipeResult.Failed(emptyList(),
+                    "${acquired.code}: ${acquired.message}")
+            }
+        }
+        val evaluateDiagnostics = sdkContext?.diagnosticsGate()?.provider ?: ::diagnostics
+        val initialSnapshot = sdkContext?.snapshot ?: scanned
         var stagedSnapshot = initialSnapshot
         val stepResults = mutableListOf<StepResult>()
         val touchedPaths = linkedSetOf<Path>()
+        var retainedMutation: RetainedMutation? = null
+        var stagedMutation = false
 
         for ((index, stepDef) in recipe.steps.withIndex()) {
             val step = stepDef.substitute(resolvedParams)
+            if ((retainedMutation != null && step.type !in setOf("runDiagnostics", "summarizePatch")) ||
+                (stagedMutation && JavaProjectApplyDiagnostics.ownsOperation("java.${step.type}"))
+            ) {
+                return authorityCompositionRefused(stepResults)
+            }
+            var sdkPreview: JavaContextPreview? = null
             val result = try {
-                if (step.type == "moveClass") {
+                if (step.type == JavaMovePackagePlanner.OPERATION && sdkContext != null) {
+                    val preview = previewSdkBoundPackageMove(step, sdkContext, scan)
+                    sdkPreview = preview
+                    StepResult(step.type, preview.plan, message = preview.plan.summary)
+                } else if (step.type == "moveClass") {
                     val symbol = step.params["symbol"] ?: error("moveClass step requires 'symbol'")
                     val targetPackage = step.params["to"] ?: error("moveClass step requires 'to'")
                     when (val outcome = JavaMoveClassOperationDispatcher(adapter).preview(
@@ -171,33 +232,47 @@ class RecipeEngine(
                         }
                     }
                 } else {
-                    executeStep(step, initialSnapshot, stagedSnapshot, touchedPaths)
+                    executeStep(step, initialSnapshot, stagedSnapshot, touchedPaths, evaluateDiagnostics)
                 }
             } catch (e: Exception) {
+                if (sdkContext != null && e is JavaContextAuthorityException) {
+                    return RecipeResult.Failed(stepResults, "${e.code}: ${e.message}")
+                }
                 return RecipeResult.Failed(stepResults, "Step ${index + 1} '${step.type}' failed: ${e.message}")
             }
             stepResults += result
 
             if (result.plan?.status == PatchStatus.REFUSED) {
+                val code = sdkPreview?.plan?.refusalCode?.let { "$it: " }.orEmpty()
                 return RecipeResult.Failed(
                     stepResults,
-                    "Step ${index + 1} '${step.type}' refused: ${result.plan.summary}",
+                    "Step ${index + 1} '${step.type}' refused: $code${result.plan.summary}",
                 )
             }
-            if (result.plan?.status == PatchStatus.PREVIEW) {
+            val plan = result.plan
+            if (plan?.status == PatchStatus.PREVIEW && plan.workspaceEdit.edits.isNotEmpty()) {
+                val ownedDiagnostics = sdkPreview?.diagnosticsGate ?: JavaProjectApplyDiagnostics.forPlan(plan) { candidate ->
+                    JavaMoveAcrossMavenModulesPlanner(adapter).diagnostics(candidate)
+                }
+                val ownsAuthority = plan.authorityLease != null || ownedDiagnostics != null
+                if (ownsAuthority && (stagedMutation || plan.snapshotHash != initialSnapshot.hash)) {
+                    return authorityCompositionRefused(stepResults)
+                }
+                if (ownsAuthority) retainedMutation = RetainedMutation(plan, ownedDiagnostics)
+                stagedMutation = true
                 stagedSnapshot = try {
-                    WorkspaceEditSimulator.apply(stagedSnapshot, result.plan.workspaceEdit)
+                    WorkspaceEditSimulator.apply(stagedSnapshot, plan.workspaceEdit)
                 } catch (e: Exception) {
                     return RecipeResult.Failed(
                         stepResults,
                         "Step ${index + 1} '${step.type}' could not be staged: ${e.message}",
                     )
                 }
-                touchedPaths += result.plan.affectedFiles.map(Path::normalize)
+                touchedPaths += plan.affectedFiles.map(Path::normalize)
             }
         }
 
-        val recipePlan = composeRecipePlan(recipe, initialSnapshot, stagedSnapshot, stepResults)
+        val recipePlan = retainedMutation?.plan ?: composeRecipePlan(recipe, initialSnapshot, stagedSnapshot, stepResults)
         val transactionCount = if (recipePlan.workspaceEdit.edits.isEmpty()) 0 else 1
         val summary = "Recipe '${recipe.name}' ${if (dryRun) "preview" else "applied"}: " +
             "${stepResults.size} step(s), ${recipePlan.affectedFiles.size} file(s) affected, " +
@@ -205,11 +280,20 @@ class RecipeEngine(
 
         if (dryRun) return RecipeResult.Preview(stepResults, recipePlan, summary)
         if (transactionCount == 0) return RecipeResult.Applied(stepResults, recipePlan, emptyList(), summary)
+        val applySnapshot = if (sdkContext != null) {
+            try {
+                val verifiedRequest = requireNotNull(sdkRequest).copy(expectedContextHash = sdkContext.view.contextHash)
+                JavaBoundContext.validateApply(recipePlan, verifiedRequest, scan)
+            } catch (failure: JavaContextAuthorityException) {
+                return RecipeResult.Failed(stepResults, "${failure.code}: ${failure.message}", recipePlan)
+            }
+            scan()
+        } else initialSnapshot
         return when (val apply = PatchEngine(workspaceRoot).apply(
             recipePlan,
-            initialSnapshot,
+            applySnapshot,
             ApplyAuthorization.explicit("recipe-engine"),
-            DiagnosticsGate.enabled("java-jdt", ::diagnostics),
+            retainedMutation?.diagnostics ?: DiagnosticsGate.enabled("java-jdt", ::diagnostics),
         )) {
             is ApplyResult.Applied -> RecipeResult.Applied(
                 stepResults,
@@ -227,31 +311,44 @@ class RecipeEngine(
 
     // ── step execution ────────────────────────────────────────────────────────
 
+    private fun previewSdkBoundPackageMove(
+        step: StepDef,
+        context: JavaBoundContext,
+        scan: () -> ProjectSnapshot,
+    ): JavaContextPreview {
+        context.admitOperation(step.type)
+        val registry = LanguageAdapterRegistry(listOf(JavaAdapterRegistration.create(context.adapter)))
+        val request = RefactoringRequest(
+            operation = step.type,
+            arguments = mapOf("fromPackage" to step.required("from"), "toPackage" to step.required("to")),
+            snapshot = context.snapshot,
+        )
+        return context.attestPreview(registry.applyRefactoring("java", request), scan)
+    }
+
     private fun executeStep(
         step: StepDef,
         initial: ProjectSnapshot,
         snap: ProjectSnapshot,
         touchedPaths: Set<Path>,
+        evaluateDiagnostics: (ProjectSnapshot) -> List<Diagnostic>,
     ): StepResult {
         return when (step.type) {
-            "renameClass" -> {
-                val symbol = step.params["symbol"] ?: error("renameClass step requires 'symbol'")
-                val newName = step.params["newName"] ?: error("renameClass step requires 'newName'")
-                val plan = JavaRenameClassPlanner(adapter).preview(snap, symbol, newName)
-                StepResult("renameClass", plan)
-            }
-
-            "renameMember" -> {
-                val symbol = step.params["symbol"] ?: error("renameMember step requires 'symbol'")
-                val newName = step.params["newName"] ?: error("renameMember step requires 'newName'")
-                val plan = JavaRenameMemberPlanner(adapter).preview(snap, symbol, newName)
-                StepResult("renameMember", plan)
+            "renameClass", "renameMember" -> {
+                val request = RefactoringRequest(
+                    operation = step.type,
+                    symbolId = SymbolId(step.required("symbol")),
+                    arguments = mapOf("newName" to step.required("newName")),
+                    snapshot = snap,
+                )
+                val plan = javaAdapters.previewRefactoringWithLexicalReview("java", request)
+                StepResult(step.type, plan)
             }
 
             "movePackage" -> {
-                val fromPkg = step.params["from"] ?: error("movePackage step requires 'from'")
-                val toPkg = step.params["to"] ?: error("movePackage step requires 'to'")
-                val plan = movePackagePlan(snap, fromPkg, toPkg)
+                val plan = registeredPreview(
+                    snap, step.type, mapOf("fromPackage" to step.required("from"), "toPackage" to step.required("to")),
+                )
                 StepResult("movePackage", plan, message = plan.summary)
             }
 
@@ -269,14 +366,23 @@ class RecipeEngine(
                             (original == null || importSurface(original.content) != importSurface(file.content))
                     }.map { it.path }
                 }
-                val plan = JavaOrganizeImportsPlanner().preview(snap, paths)
+                // This selection comes from the staged recipe, including a valid empty selection.
+                val request = RefactoringRequest(operation = step.type, snapshot = snap)
+                val plan = javaAdapters.previewRefactoring("java", request) {
+                    JavaOrganizeImportsPlanner().preview(snap, paths)
+                }
                 StepResult("organizeImports", plan)
             }
 
             "safeDelete" -> {
-                val symbol = step.params["symbol"] ?: error("safeDelete step requires 'symbol'")
                 val force = step.params["force"]?.toBoolean() ?: false
-                val plan = JavaSafeDeletePlanner(adapter).preview(snap, symbol, force)
+                val request = RefactoringRequest(
+                    operation = step.type,
+                    symbolId = SymbolId(step.required("symbol")),
+                    arguments = mapOf("force" to force.toString()),
+                    snapshot = snap,
+                )
+                val plan = javaAdapters.previewRefactoringWithLexicalReview("java", request)
                 StepResult("safeDelete", plan)
             }
 
@@ -285,39 +391,21 @@ class RecipeEngine(
                 val startLine = step.params["startLine"]?.toInt() ?: error("extractMethod step requires 'startLine'")
                 val endLine = step.params["endLine"]?.toInt() ?: error("extractMethod step requires 'endLine'")
                 val methodName = step.params["methodName"] ?: error("extractMethod step requires 'methodName'")
-                val plan = JavaExtractMethodPlanner().preview(snap, file, startLine, endLine, methodName)
+                val plan = JavaExtractMethodPreview.preview(javaAdapters, snap, file, startLine, endLine, methodName)
                 StepResult("extractMethod", plan)
             }
 
-            "changeSignature" -> {
-                val operation = step.params["operation"] ?: error("changeSignature step requires 'operation'")
-                val symbol = step.params["symbol"] ?: error("changeSignature step requires 'symbol'")
-                val name = step.params["name"]
-                val newName = step.params["newName"]
-                val type = step.params["type"]
-                val default = step.params["default"]
-                val order = step.params["order"]
-                val planner = JavaChangeSignaturePlanner(adapter)
-                val plan = when (operation) {
-                    "rename-parameter" -> planner.previewRenameParameter(snap, symbol, name!!, newName!!)
-                    "add-parameter" -> planner.previewAddParameter(snap, symbol, type!!, name!!, default!!)
-                    "remove-parameter" -> planner.previewRemoveParameter(snap, symbol, name!!)
-                    "reorder-parameters" -> planner.previewReorderParameters(snap, symbol, order!!.split(',').map(String::trim))
-                    else -> error("Unknown changeSignature operation: '$operation'")
-                }
-                StepResult("changeSignature", plan)
-            }
+            "changeSignature" -> StepResult(step.type, previewSignatureChange(step, snap))
 
             "formatFile" -> {
-                val file = step.params["file"]?.let(Paths::get) ?: error("formatFile step requires 'file'")
-                val plan = JavaFormatFilePlanner().preview(snap, file)
+                val plan = registeredPreview(snap, step.type, mapOf("file" to step.required("file")))
                 StepResult("formatFile", plan)
             }
 
             "moveSourceRoot" -> {
-                val from = step.params["from"]?.let(Paths::get) ?: error("moveSourceRoot step requires 'from'")
-                val to = step.params["to"]?.let(Paths::get) ?: error("moveSourceRoot step requires 'to'")
-                val plan = JavaMoveSourceRootPlanner(adapter).preview(snap, from, to)
+                val plan = registeredPreview(
+                    snap, step.type, mapOf("from" to step.required("from"), "to" to step.required("to")),
+                )
                 StepResult("moveSourceRoot", plan)
             }
 
@@ -334,11 +422,12 @@ class RecipeEngine(
             )
 
             "changeParameterType" -> {
-                val symbol = step.params["symbol"] ?: error("changeParameterType step requires 'symbol'")
-                val name = step.params["name"] ?: error("changeParameterType step requires 'name'")
-                val type = step.params["type"] ?: error("changeParameterType step requires 'type'")
-                val planner = JavaChangeSignaturePlanner(adapter)
-                val plan = planner.previewChangeParameterType(snap, symbol, name, type)
+                val plan = registeredPreview(
+                    snap,
+                    JavaAdapterRegistration.canonicalOperation(step.type),
+                    parameterTypeArguments(step),
+                    SymbolId(step.required("symbol")),
+                )
                 StepResult("changeParameterType", plan)
             }
             "createMavenModule" -> {
@@ -356,8 +445,8 @@ class RecipeEngine(
             }
 
             "runDiagnostics" -> {
-                val baseline = diagnostics(initial)
-                val staged = diagnostics(snap)
+                val baseline = evaluateDiagnostics(initial)
+                val staged = evaluateDiagnostics(snap)
                 val delta = diagnosticDelta(baseline, staged)
                 val strict = step.params["strict"]?.let { value ->
                     value.toBooleanStrictOrNull() ?: error("runDiagnostics 'strict' must be true or false")
@@ -383,8 +472,46 @@ class RecipeEngine(
 
     // ── helpers ───────────────────────────────────────────────────────────────
 
-    private fun movePackagePlan(snap: ProjectSnapshot, fromPkg: String, toPkg: String): PatchPlan =
-        JavaMovePackagePlanner(adapter).preview(snap, JavaMovePackageRequest(fromPkg, toPkg))
+    private fun registeredPreview(
+        snapshot: ProjectSnapshot,
+        operation: String,
+        arguments: Map<String, String>,
+        symbolId: SymbolId? = null,
+    ): PatchPlan = javaAdapters.applyRefactoring(
+        "java", RefactoringRequest(operation = operation, symbolId = symbolId, arguments = arguments, snapshot = snapshot),
+    )
+
+    private fun previewSignatureChange(step: StepDef, snapshot: ProjectSnapshot): PatchPlan {
+        val symbol = SymbolId(step.required("symbol"))
+        val operation = step.required("operation")
+        val (capability, arguments) = when (operation) {
+            "rename-parameter" -> "changeSignature.renameParameter" to mapOf(
+                "oldName" to step.required("name"), "newName" to step.required("newName"),
+            )
+            "add-parameter" -> "changeSignature.addParameter" to
+                (parameterTypeArguments(step) + ("default" to step.required("default")))
+            "change-parameter-type" -> "changeSignature.changeParameterType" to parameterTypeArguments(step)
+            "remove-parameter" -> "changeSignature.removeParameter" to mapOf("name" to step.required("name"))
+            "reorder-parameters" -> "changeSignature.reorderParameters" to mapOf("order" to step.required("order"))
+            else -> error("Unknown changeSignature operation: '$operation'")
+        }
+        return registeredPreview(snapshot, capability, arguments, symbol)
+    }
+
+    private fun parameterTypeArguments(step: StepDef): Map<String, String> = mapOf(
+        "name" to step.required("name"),
+        "type" to (step.params["type"] ?: step.required("parameterType")),
+    )
+
+    private fun StepDef.required(parameter: String): String =
+        params[parameter] ?: error("$type step requires '$parameter'")
+
+    private fun authorityCompositionRefused(steps: List<StepResult>) = RecipeResult.Failed(
+        steps.map { step ->
+            step.copy(plan = null, message = step.message.ifBlank { step.plan?.summary.orEmpty() })
+        },
+        "recipe.childAuthorityCompositionUnsupported: An authority-owning mutation requires the original snapshot and no other mutation.",
+    )
 
     private fun importSurface(content: String): List<String> =
         content.lineSequence()
@@ -448,6 +575,7 @@ class RecipeEngine(
         steps: List<StepResult>,
     ): PatchPlan {
         val plans = steps.mapNotNull(StepResult::plan)
+        val mutations = plans.filter { it.workspaceEdit.edits.isNotEmpty() }
         val workspaceEdit = workspaceDelta(initial, staged, plans.flatMap { it.workspaceEdit.edits })
         return PatchPlan(
             operation = "recipe:${recipe.id}",
@@ -462,8 +590,16 @@ class RecipeEngine(
             warnings = plans.flatMap(PatchPlan::warnings).distinct(),
             riskLevel = plans.map(PatchPlan::riskLevel).maxByOrNull { it.ordinal }
                 ?: org.refactorkit.core.RiskLevel.LOW,
-            evidence = plans.map(PatchPlan::evidence).maxByOrNull { it.ordinal }
-                ?: RefactoringEvidence.STRUCTURAL,
+            evidence = if (mutations.any { it.evidence == RefactoringEvidence.LEXICAL_FALLBACK }) {
+                RefactoringEvidence.LEXICAL_FALLBACK
+            } else {
+                plans.maxByOrNull { it.evidence.ordinal }?.evidence ?: RefactoringEvidence.STRUCTURAL
+            },
+            managedWriteEligible = mutations.all { plan ->
+                plan.managedWriteEligible && plan.referenceAnalysis?.let {
+                    it.completeProject && it.completeness == PlanReferenceCompleteness.COMPLETE
+                } != false
+            },
         )
     }
 
@@ -472,8 +608,8 @@ class RecipeEngine(
         staged: ProjectSnapshot,
         stagedEdits: List<FileEdit>,
     ): WorkspaceEdit {
-        val initialFiles = initial.files.associateBy { it.path.normalize() }
-        val stagedFiles = staged.files.associateBy { it.path.normalize() }
+        val initialFiles = initial.trackedFiles.associateBy { it.path.normalize() }
+        val stagedFiles = staged.trackedFiles.associateBy { it.path.normalize() }
         val currentOrigins = initialFiles.keys.associateWith { it }.toMutableMap()
         stagedEdits.forEach { edit ->
             val path = edit.path.normalize()

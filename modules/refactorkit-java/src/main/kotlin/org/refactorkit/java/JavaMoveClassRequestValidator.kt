@@ -49,8 +49,8 @@ internal object JavaMoveClassRequestValidator {
         if (oldPackage == targetPackage) {
             return refused("Source and target packages are the same: $targetPackage")
         }
-        if (!isValidPackageName(targetPackage)) {
-            return refused("Invalid target package: $targetPackage")
+        if (!JavaPackageUtil.isRelocationPackageName(targetPackage)) {
+            return refused("Invalid target package: $targetPackage", "java.moveClass.invalidTargetPackage")
         }
 
         val index = adapter.buildSymbols(snapshot)
@@ -63,6 +63,12 @@ internal object JavaMoveClassRequestValidator {
         } ?: return refused("Declaration file not found: ${symbol.location.path}")
         JavaGeneratedSourcePolicy.reason(declarationFile)?.let { reason ->
             return refused("Generated source cannot be rewritten: ${declarationFile.path} ($reason)")
+        }
+        if (!JavaTopLevelDeclarations.ownsSourceFile(declarationFile.content, symbolFqn)) {
+            return refused(
+                "Move class requires a source file containing only the selected top-level type: $symbolFqn.",
+                "java.moveClass.sourceFileOwnershipUnavailable",
+            )
         }
 
         val sourceOwner = snapshot.owningBuildSourceRoots(declarationFile.path.normalize()).singleOrNull()
@@ -89,6 +95,20 @@ internal object JavaMoveClassRequestValidator {
                     )
                 }
             }
+        }
+        val destinationSourceSet = (targetOwner ?: sourceOwner)?.sourceSet
+        val destinationLevel = when (val decision = JavaProjectSourceLevelPolicy.resolve(
+            destinationSourceSet?.attributes?.get("java.release"),
+            destinationSourceSet?.attributes?.get("java.sourceLevel"),
+        )) {
+            is JavaProjectSourceLevelDecision.Supported -> decision.sourceLevel
+            is JavaProjectSourceLevelDecision.Refused -> return refused(decision.message, decision.code)
+        }
+        if (!JavaPackageUtil.isRelocationPackageName(targetPackage, destinationLevel)) {
+            return refused(
+                "Invalid target package for Java $destinationLevel: $targetPackage",
+                "java.moveClass.invalidTargetPackage",
+            )
         }
         val newRelativePath = targetOwner?.root?.resolve(JavaPackageUtil.packageToPath(targetPackage))
             ?.resolve("$simpleName.java")
@@ -251,13 +271,6 @@ internal object JavaMoveClassRequestValidator {
         val sourceRoot = current ?: Paths.get(".")
         return sourceRoot.resolve(JavaPackageUtil.packageToPath(newPackage)).resolve("$simpleName.java")
     }
-
-    private fun isValidPackageName(packageName: String): Boolean =
-        packageName.isNotBlank() && packageName.split('.').all { segment ->
-            segment.isNotEmpty() &&
-                (segment.first().isLetter() || segment.first() == '_' || segment.first() == '$') &&
-                segment.all(JavaLexer::isIdentChar)
-        }
 
     private fun refused(summary: String, code: String? = null) =
         JavaMoveClassRequestValidation.Refused(summary, code)

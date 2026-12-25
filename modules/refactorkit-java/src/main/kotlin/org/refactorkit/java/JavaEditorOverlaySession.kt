@@ -7,6 +7,18 @@ enum class JavaEditorQueryKind { HOVER, DEFINITION, REFERENCES, DOCUMENT_SYMBOLS
 data class JavaEditorQueryRequest(val kind: JavaEditorQueryKind, val path: Path, val position: SourcePosition,
                                  val limit: Int, val includeDeclaration: Boolean = true, val query: String = "",
                                  val selectLocalVariable: Boolean = false)
+data class JavaEditorNavigationRequest(
+    val kind: JavaJdtNavigationKind,
+    val location: SourceLocation,
+    val direction: String,
+    val limit: Int,
+)
+
+data class JavaEditorNavigation(
+    val projection: JavaJdtNavigationProjection,
+    val cache: JdtJavaAnalysisCacheStatus,
+)
+
 sealed interface JavaEditorQueryPayload {
     data class Hover(val value: JavaJdtHoverProjection.Available) : JavaEditorQueryPayload
     data class Definition(val value: JavaJdtDefinitionProjection.Available) : JavaEditorQueryPayload
@@ -32,14 +44,30 @@ sealed interface JavaEditorReadResult<out T> {
 }
 
 /** Bounded application session. No transport owns version state or queries live workspace source text. */
-class JavaEditorOverlaySession {
+class JavaEditorOverlaySession(private val projectContextReads: JavaProjectContextReadSession) {
+    constructor() : this(JavaProjectContextReadSession())
+
     private data class Observation(val version: Long, val hash: String)
     private val observed = LinkedHashMap<Path, Observation>()
     private var root: Path? = null
     private var signatureBase: JavaSavedContextAnalysis? = null
+    private var definitionCapture: DefinitionCapture? = null
 
     private data class SignatureCapture(val context: JavaProjectContextRequest, val overlayHash: String)
     private var confirmedSignature: SignatureCapture? = null
+
+    /** One detached compiler capture, published only after the closed definition returns under current authority. */
+    private data class DefinitionCapture(
+        val saved: JavaSavedContextKey,
+        val overlayHash: String,
+        val analysis: JdtJavaSemanticAnalysisResult,
+    ) {
+        fun analysisFor(context: JavaBoundContext, overlay: ImmutableEditorOverlay, provider: ProjectSnapshot) =
+            analysis.takeIf {
+                saved.matches(context.snapshot, context.view.contextHash, context.contextSchemaVersion) &&
+                    this.overlayHash == overlay.overlayHash && it.snapshotHash == provider.hash
+            }
+    }
 
     /** Forks only an already observed capture. All subsequent staging belongs to the fork. */
     fun forkSignatureRead(
@@ -61,10 +89,16 @@ class JavaEditorOverlaySession {
     }
 
     fun clear() {
+        clearEditorHistory()
+        projectContextReads.clear()
+    }
+
+    private fun clearEditorHistory() {
         observed.clear()
         root = null
         signatureBase = null
         confirmedSignature = null
+        definitionCapture = null
     }
 
     /** Application callback stays inside staging of this exact closed overlay and shared version history. */
@@ -78,7 +112,7 @@ class JavaEditorOverlaySession {
         val context = (acquired as JavaBoundContextResolution.Available).context
         val overlay = overlayFactory(context.snapshot)
         return try {
-            if (root != context.snapshot.workspace.root) clear()
+            if (root != context.snapshot.workspace.root) clearEditorHistory()
             assertCurrent(overlay)
             if (overlay.document(path) == null) return JavaEditorReadResult.Refused("java.overlay.selectionMissing", "Selected path must be in the closed editor overlay")
             if (overlay.overlayHash != expectedOverlayHash) return JavaEditorReadResult.Refused("java.overlay.hashStale", "Closed editor documents differ from the selected overlay proof")
@@ -133,156 +167,217 @@ class JavaEditorOverlaySession {
               attestReferences: ((JavaBoundContext, ImmutableEditorOverlay, SourceLocation) -> Unit)? = null,
               requiresDefinitionAttestation: (() -> Boolean)? = null,
     ): JavaEditorQueryResult {
-        val signatureHelp = request.kind in setOf(JavaEditorQueryKind.SIGNATURE_HELP, JavaEditorQueryKind.OPEN_CALL_SIGNATURE_HELP)
-        val available = JavaBoundContext.acquire(contextRequest, scan, cancellation, signatureBase.takeIf { signatureHelp })
+        val result = queryCaptured(
+            contextRequest, request.path, scan, overlayFactory, cancellation, checkOverlay, request.kind,
+            useDefinitionCapture = request.kind == JavaEditorQueryKind.DEFINITION && definitionFallback == null,
+        ) { context, overlay, providerSnapshot, staged, cache ->
+            val adapter = JavaLanguageAdapter(cache)
+            val location = SourceLocation(request.path, SourceRange(request.position, request.position))
+            val payload = when (request.kind) {
+                JavaEditorQueryKind.COMPLETION -> when (val completion = JavaEditorMemberCompletion.query(
+                    staged, request.path, request.position, request.limit, overlay.providerSnapshot.hash,
+                    overlay.overlayHash, context.view.contextHash, cancellation,
+                )) {
+                    is JavaEditorMemberCompletion.Available -> JavaEditorQueryPayload.Completion(
+                        completion.items, incomplete = true, provenanceHash = completion.provenanceHash,
+                    )
+                    is JavaEditorMemberCompletion.Refused -> return@queryCaptured refused(
+                        completion.code, completion.message,
+                    )
+                }
+                JavaEditorQueryKind.DIAGNOSTICS -> {
+                    val paths = providerSnapshot.files.filter { it.languageId == "java" }.map { it.path }.toSet()
+                    val native = JavaNativeCompilerDiagnostics().capture(staged, providerSnapshot.hash, context.authority, cancellation)
+                    val remaining = paths - native?.paths.orEmpty()
+                    val legacy = if (remaining.isEmpty()) null else if (native == null) cache.get(providerSnapshot, cancellation) else {
+                        val subset = staged.copy(files = staged.files.filter { it.languageId != "java" || it.path in remaining })
+                        JdtJavaAnalysisCache(analyze = { candidate, token ->
+                            context.authority.requireCurrent(token)
+                            JdtJavaSemanticAnalyzer().analyze(subset, token).copy(snapshotHash = candidate.hash)
+                        }).get(providerSnapshot, cancellation)
+                    }
+                    if (legacy != null && legacy.analysis.entryPointSources.map { it.path }.toSet() != remaining) return@queryCaptured refused(
+                        "java.diagnostics.analysisIncomplete", "Compiler analysis did not cover every captured Java source")
+                    val values = (native?.diagnostics.orEmpty() + legacy?.let {
+                        adapter.compilerDiagnostics(providerSnapshot, it.analysis)
+                    }.orEmpty()).distinct().sortedWith(compareBy<Diagnostic> { ProtocolPath.serialize(requireNotNull(it.location).path) }
+                        .thenBy { it.location!!.range.start }.thenBy { it.code }.thenBy { it.message })
+                    val bytes = values.sumOf { it.message.toByteArray(Charsets.UTF_8).size.toLong() +
+                        ProtocolPath.serialize(requireNotNull(it.location).path).toByteArray(Charsets.UTF_8).size }
+                    if (values.size > request.limit || bytes > ProtocolLimits.MAX_PREVIEW_DIAGNOSTIC_BYTES ||
+                        values.any { it.message.length > ProtocolLimits.MAX_DIAGNOSTIC_MESSAGE_CHARS }) return@queryCaptured refused(
+                        "java.diagnostics.limitExceeded", "Complete compiler errors exceed the requested diagnostic count or message budget")
+                    if (cancellation.isCancellationRequested()) throw JdtJavaAnalysisCancelledException()
+                    val provenance = if (native == null) requireNotNull(legacy).provenanceHash else java.security.MessageDigest.getInstance("SHA-256")
+                        .digest("${providerSnapshot.hash}\n${native.provenanceHash}\n${legacy?.provenanceHash.orEmpty()}".toByteArray(Charsets.UTF_8))
+                        .joinToString("") { "%02x".format(it) }
+                    JavaEditorQueryPayload.Diagnostics(values, paths.size, provenance,
+                        if (native == null) JdtJavaAnalysisCache.PROVIDER_ID else if (legacy == null) "java-sdk-compiler-diagnostics-v1" else "java-sdk-and-jdt-compiler-diagnostics-v1",
+                        if (native == null) JdtJavaAnalysisCache.BACKEND else native.backend + if (legacy == null) "" else "+${JdtJavaAnalysisCache.BACKEND}")
+                }
+                JavaEditorQueryKind.RENAME_TARGET_SELECTION ->
+                    selectRenameTarget(context, overlay, providerSnapshot, staged, request, cancellation)
+                JavaEditorQueryKind.MUTATION_SELECTION -> if (request.selectLocalVariable) {
+                    val selection = JavaEditorLocalRename.select(staged, providerSnapshot.hash, context.view.contextHash, request.path, request.position)
+                    JavaEditorQueryPayload.MutationSelection(JavaEditorMutationSelection.create(overlay, selection), context)
+                } else {
+                    val bound=JavaBoundContext.closedEditorContext(context,providerSnapshot,cache.get(providerSnapshot,cancellation).analysis)
+                    val selection=JavaMutationSelectionService.select(bound,request.path,request.position)
+                    JavaEditorQueryPayload.MutationSelection(JavaEditorMutationSelection.create(overlay,selection),bound)
+                }
+                JavaEditorQueryKind.SIGNATURE_HELP, JavaEditorQueryKind.OPEN_CALL_SIGNATURE_HELP -> JavaEditorSignatureHelp.query(
+                    staged, providerSnapshot.hash, context.view.contextHash, request.path, request.position, cancellation,
+                    request.kind == JavaEditorQueryKind.OPEN_CALL_SIGNATURE_HELP,
+                )
+                JavaEditorQueryKind.HOVER -> when (val value = adapter.semanticHover(providerSnapshot, location, cancellation)) {
+                    is JavaJdtHoverProjection.Available -> JavaEditorQueryPayload.Hover(value)
+                    is JavaJdtHoverProjection.Refused -> return@queryCaptured refused(value.diagnostic.code ?: "java.overlay.unavailable", value.diagnostic.message)
+                }
+                JavaEditorQueryKind.DEFINITION -> {
+                    if (requiresDefinitionAttestation?.invoke() == true) {
+                        val proven = definitionFallback?.invoke(context, overlay, location)
+                            ?: return@queryCaptured refused(
+                                "java.overlay.jvmStaticDefinitionUnavailable", "The mixed capture does not prove the Java definition target",
+                            )
+                        return@queryCaptured JavaEditorQueryResult.Available(
+                            context, overlay, adapter, JavaEditorQueryPayload.Definition(proven),
+                        )
+                    }
+                    val primary = adapter.semanticDefinition(providerSnapshot, location, cancellation)
+                    val needsFallback = when (primary) {
+                        is JavaJdtDefinitionProjection.Available -> primary.location == null
+                        is JavaJdtDefinitionProjection.Refused -> primary.diagnostic.code == "java.definitionKotlinSourceUnqualified"
+                    }
+                    val fallback = if (needsFallback) definitionFallback?.invoke(context, overlay, location) else null
+                    when (val value = fallback ?: primary) {
+                        is JavaJdtDefinitionProjection.Available -> JavaEditorQueryPayload.Definition(value)
+                        is JavaJdtDefinitionProjection.Refused -> return@queryCaptured refused(
+                            value.diagnostic.code ?: "java.overlay.unavailable", value.diagnostic.message)
+                    }
+                }
+                JavaEditorQueryKind.REFERENCES, JavaEditorQueryKind.ORDINARY_LOCAL_REFERENCES -> when (val value =
+                    if (request.kind == JavaEditorQueryKind.ORDINARY_LOCAL_REFERENCES)
+                        adapter.semanticOrdinaryLocalReferences(providerSnapshot, staged, location, request.includeDeclaration, request.limit, cancellation)
+                    else adapter.semanticReferences(providerSnapshot, location, request.includeDeclaration, request.limit, cancellation)) {
+                    is JavaJdtReferencesProjection.Available -> {
+                        attestReferences?.invoke(context, overlay, location)
+                        JavaEditorQueryPayload.References(value)
+                    }
+                    is JavaJdtReferencesProjection.Refused -> return@queryCaptured refused(value.diagnostic.code ?: "java.overlay.unavailable", value.diagnostic.message)
+                }
+                JavaEditorQueryKind.DOCUMENT_SYMBOLS, JavaEditorQueryKind.WORKSPACE_SYMBOLS -> {
+                    val value = adapter.semanticDefinition(providerSnapshot, location, cancellation)
+                    if (value is JavaJdtDefinitionProjection.Refused) return@queryCaptured refused(value.diagnostic.code ?: "java.overlay.unavailable", value.diagnostic.message)
+                    value as JavaJdtDefinitionProjection.Available
+                    val symbols = value.symbols.filter { symbol ->
+                        (request.kind == JavaEditorQueryKind.WORKSPACE_SYMBOLS || symbol.location.path == request.path) &&
+                            (request.query.isEmpty() || symbol.name.contains(request.query, true) || symbol.id.value.contains(request.query, true))
+                    }.sortedWith(compareBy<Symbol> { ProtocolPath.serialize(it.location.path) }.thenBy { it.location.range.start.line }
+                        .thenBy { it.location.range.start.character }.thenBy { it.id.value })
+                    JavaEditorQueryPayload.Symbols(symbols.take(request.limit), symbols.size, value.provenanceHash)
+                }
+            }
+            JavaEditorQueryResult.Available(context, overlay, adapter, payload)
+        }
+        return when (result) {
+            is JavaEditorReadResult.Available -> result.value
+            is JavaEditorReadResult.Refused -> refused(result.code, result.message)
+        }
+    }
+
+    /** Computes navigation before the saved snapshot and captured documents are rechecked. */
+    fun queryNavigation(
+        contextRequest: JavaProjectContextRequest,
+        request: JavaEditorNavigationRequest,
+        scan: () -> ProjectSnapshot,
+        overlayFactory: (ProjectSnapshot) -> ImmutableEditorOverlay,
+        cancellation: SemanticCancellationToken,
+        checkOverlay: ((ImmutableEditorOverlay) -> JavaEditorQueryResult.Refused?)?,
+    ): JavaEditorReadResult<JavaEditorNavigation> =
+        queryCaptured(contextRequest, request.location.path, scan, overlayFactory, cancellation, checkOverlay, null) { _, _, providerSnapshot, _, cache ->
+            val adapter = JavaLanguageAdapter(cache)
+            val projection = adapter.semanticEditorNavigation(
+                providerSnapshot, request.kind, request.location, request.direction, request.limit, cancellation,
+            )
+            JavaEditorNavigation(projection, adapter.semanticCacheStatus())
+        }
+
+    private fun <T> queryCaptured(
+        contextRequest: JavaProjectContextRequest,
+        path: Path,
+        scan: () -> ProjectSnapshot,
+        overlayFactory: (ProjectSnapshot) -> ImmutableEditorOverlay,
+        cancellation: SemanticCancellationToken,
+        checkOverlay: ((ImmutableEditorOverlay) -> JavaEditorQueryResult.Refused?)?,
+        kind: JavaEditorQueryKind?,
+        useDefinitionCapture: Boolean = false,
+        execute: (JavaBoundContext, ImmutableEditorOverlay, ProjectSnapshot, ProjectSnapshot, JdtJavaAnalysisCache) -> T,
+    ): JavaEditorReadResult<T> {
+        val signatureHelp = kind in setOf(JavaEditorQueryKind.SIGNATURE_HELP, JavaEditorQueryKind.OPEN_CALL_SIGNATURE_HELP)
+        val priorDefinition = definitionCapture.takeIf { useDefinitionCapture }
+        val savedAnalysis = when {
+            signatureHelp -> signatureBase
+            useDefinitionCapture -> projectContextReads.retainedAnalysis
+            else -> null
+        }
+        val available = JavaBoundContext.acquire(contextRequest, scan, cancellation, savedAnalysis)
         if (available is JavaBoundContextResolution.Refused) {
             if (signatureHelp) {
                 signatureBase = null
                 confirmedSignature = null
             }
-            return refused(available.code, available.message)
+            if (useDefinitionCapture) definitionCapture = null
+            return JavaEditorReadResult.Refused(available.code, available.message)
         }
         val context = (available as JavaBoundContextResolution.Available).context
         val overlay = overlayFactory(context.snapshot)
-        if (overlay.document(request.path) == null) return refused("java.overlay.selectionMissing", "Query path must be present in the closed overlay")
-        checkOverlay?.invoke(overlay)?.let { return it }
-        if (request.kind == JavaEditorQueryKind.DIAGNOSTICS) diagnosticsContextRefusal(context, overlay)?.let { return it }
+        if (overlay.document(path) == null) return JavaEditorReadResult.Refused("java.overlay.selectionMissing", "Query path must be present in the closed overlay")
+        checkOverlay?.invoke(overlay)?.let { return JavaEditorReadResult.Refused(it.code, it.message) }
+        if (kind == JavaEditorQueryKind.DIAGNOSTICS) diagnosticsContextRefusal(context, overlay)?.let {
+            return JavaEditorReadResult.Refused(it.code, it.message)
+        }
         val selectedRoot = context.snapshot.workspace.root
-        if (root != selectedRoot) clear()
+        if (root != selectedRoot) clearEditorHistory()
         root = selectedRoot
         val current = observations(overlay)
         if (current.any { (path, version) -> observed[path]?.let { previous ->
                 version.version < previous.version || version.version == previous.version && version.hash != previous.hash
-            } == true }) return refused("java.overlay.versionStale", "Editor document version or content identity is obsolete")
-        if ((observed.keys + current.keys).size > 5_000) return refused("java.overlay.limitExceeded", "Editor version history exceeds the bounded project limit")
+            } == true }) return JavaEditorReadResult.Refused("java.overlay.versionStale", "Editor document version or content identity is obsolete")
+        if ((observed.keys + current.keys).size > 5_000) return JavaEditorReadResult.Refused("java.overlay.limitExceeded", "Editor version history exceeds the bounded project limit")
         observed.putAll(current)
-        if (signatureHelp) signatureBase = retainedSignatureBase(context)
+        if (signatureHelp) signatureBase = JavaSavedContextAnalysis.capture(context.view, context.contextSchemaVersion)
         return try {
             val providerSnapshot = AuthoritativeDiagnosticsEvaluation(overlay.providerSnapshot, emptyList()).snapshot
                 .copy(semanticAnalysisAuthority = context.authority)
+            var analyzedDefinition: JdtJavaSemanticAnalysisResult? = null
             val result = JavaLanguageAdapter().withDiagnosticsOverlay(providerSnapshot) { staged ->
                 val cache = JdtJavaAnalysisCache(analyze = { candidate, token ->
                     require(candidate.hash == providerSnapshot.hash)
-                    context.authority.requireCurrent()
-                    JdtJavaSemanticAnalyzer().analyze(staged, token).copy(snapshotHash = candidate.hash)
+                    val analysis = priorDefinition?.analysisFor(context, overlay, providerSnapshot) ?: run {
+                        JdtJavaSemanticAnalyzer().analyze(staged, token).copy(snapshotHash = candidate.hash)
+                    }
+                    if (useDefinitionCapture) analyzedDefinition = analysis
+                    analysis
                 })
-                val adapter = JavaLanguageAdapter(cache)
-                val location = SourceLocation(request.path, SourceRange(request.position, request.position))
-                val payload = when (request.kind) {
-                    JavaEditorQueryKind.COMPLETION -> when (val completion = JavaEditorMemberCompletion.query(
-                        staged, request.path, request.position, request.limit, overlay.providerSnapshot.hash,
-                        overlay.overlayHash, context.view.contextHash, cancellation,
-                    )) {
-                        is JavaEditorMemberCompletion.Available -> JavaEditorQueryPayload.Completion(
-                            completion.items, incomplete = true, provenanceHash = completion.provenanceHash,
-                        )
-                        is JavaEditorMemberCompletion.Refused -> return@withDiagnosticsOverlay refused(
-                            completion.code, completion.message,
-                        )
-                    }
-                    JavaEditorQueryKind.DIAGNOSTICS -> {
-                        val paths = providerSnapshot.files.filter { it.languageId == "java" }.map { it.path }.toSet()
-                        val native = JavaNativeCompilerDiagnostics().capture(staged, providerSnapshot.hash, context.authority, cancellation)
-                        val remaining = paths - native?.paths.orEmpty()
-                        val legacy = if (remaining.isEmpty()) null else if (native == null) cache.get(providerSnapshot, cancellation) else {
-                            val subset = staged.copy(files = staged.files.filter { it.languageId != "java" || it.path in remaining })
-                            JdtJavaAnalysisCache(analyze = { candidate, token ->
-                                context.authority.requireCurrent()
-                                JdtJavaSemanticAnalyzer().analyze(subset, token).copy(snapshotHash = candidate.hash)
-                            }).get(providerSnapshot, cancellation)
-                        }
-                        if (legacy != null && legacy.analysis.entryPointSources.map { it.path }.toSet() != remaining) return@withDiagnosticsOverlay refused(
-                            "java.diagnostics.analysisIncomplete", "Compiler analysis did not cover every captured Java source")
-                        val values = (native?.diagnostics.orEmpty() + legacy?.let {
-                            adapter.compilerDiagnostics(providerSnapshot, it.analysis)
-                        }.orEmpty()).distinct().sortedWith(compareBy<Diagnostic> { ProtocolPath.serialize(requireNotNull(it.location).path) }
-                            .thenBy { it.location!!.range.start }.thenBy { it.code }.thenBy { it.message })
-                        val bytes = values.sumOf { it.message.toByteArray(Charsets.UTF_8).size.toLong() +
-                            ProtocolPath.serialize(requireNotNull(it.location).path).toByteArray(Charsets.UTF_8).size }
-                        if (values.size > request.limit || bytes > ProtocolLimits.MAX_PREVIEW_DIAGNOSTIC_BYTES ||
-                            values.any { it.message.length > ProtocolLimits.MAX_DIAGNOSTIC_MESSAGE_CHARS }) return@withDiagnosticsOverlay refused(
-                            "java.diagnostics.limitExceeded", "Complete compiler errors exceed the requested diagnostic count or message budget")
-                        if (cancellation.isCancellationRequested()) throw JdtJavaAnalysisCancelledException()
-                        val provenance = if (native == null) requireNotNull(legacy).provenanceHash else java.security.MessageDigest.getInstance("SHA-256")
-                            .digest("${providerSnapshot.hash}\n${native.provenanceHash}\n${legacy?.provenanceHash.orEmpty()}".toByteArray(Charsets.UTF_8))
-                            .joinToString("") { "%02x".format(it) }
-                        JavaEditorQueryPayload.Diagnostics(values, paths.size, provenance,
-                            if (native == null) JdtJavaAnalysisCache.PROVIDER_ID else if (legacy == null) "java-sdk-compiler-diagnostics-v1" else "java-sdk-and-jdt-compiler-diagnostics-v1",
-                            if (native == null) JdtJavaAnalysisCache.BACKEND else native.backend + if (legacy == null) "" else "+${JdtJavaAnalysisCache.BACKEND}")
-                    }
-                    JavaEditorQueryKind.RENAME_TARGET_SELECTION ->
-                        selectRenameTarget(context, overlay, providerSnapshot, staged, request, cancellation)
-                    JavaEditorQueryKind.MUTATION_SELECTION -> if (request.selectLocalVariable) {
-                        val selection = JavaEditorLocalRename.select(staged, providerSnapshot.hash, context.view.contextHash, request.path, request.position)
-                        JavaEditorQueryPayload.MutationSelection(JavaEditorMutationSelection.create(overlay, selection), context)
-                    } else {
-                        val bound=JavaBoundContext.closedEditorContext(context,providerSnapshot,cache.get(providerSnapshot,cancellation).analysis)
-                        val selection=JavaMutationSelectionService.select(bound,request.path,request.position)
-                        JavaEditorQueryPayload.MutationSelection(JavaEditorMutationSelection.create(overlay,selection),bound)
-                    }
-                    JavaEditorQueryKind.SIGNATURE_HELP, JavaEditorQueryKind.OPEN_CALL_SIGNATURE_HELP -> JavaEditorSignatureHelp.query(
-                        staged, providerSnapshot.hash, context.view.contextHash, request.path, request.position, cancellation,
-                        request.kind == JavaEditorQueryKind.OPEN_CALL_SIGNATURE_HELP,
-                    )
-                    JavaEditorQueryKind.HOVER -> when (val value = adapter.semanticHover(providerSnapshot, location, cancellation)) {
-                        is JavaJdtHoverProjection.Available -> JavaEditorQueryPayload.Hover(value)
-                        is JavaJdtHoverProjection.Refused -> return@withDiagnosticsOverlay refused(value.diagnostic.code ?: "java.overlay.unavailable", value.diagnostic.message)
-                    }
-                    JavaEditorQueryKind.DEFINITION -> {
-                        if (requiresDefinitionAttestation?.invoke() == true) {
-                            val proven = definitionFallback?.invoke(context, overlay, location)
-                                ?: return@withDiagnosticsOverlay refused(
-                                    "java.overlay.jvmStaticDefinitionUnavailable", "The mixed capture does not prove the Java definition target",
-                                )
-                            return@withDiagnosticsOverlay JavaEditorQueryResult.Available(
-                                context, overlay, adapter, JavaEditorQueryPayload.Definition(proven),
-                            )
-                        }
-                        val primary = adapter.semanticDefinition(providerSnapshot, location, cancellation)
-                        val needsFallback = when (primary) {
-                            is JavaJdtDefinitionProjection.Available -> primary.location == null
-                            is JavaJdtDefinitionProjection.Refused -> primary.diagnostic.code == "java.definitionKotlinSourceUnqualified"
-                        }
-                        val fallback = if (needsFallback) definitionFallback?.invoke(context, overlay, location) else null
-                        when (val value = fallback ?: primary) {
-                            is JavaJdtDefinitionProjection.Available -> JavaEditorQueryPayload.Definition(value)
-                            is JavaJdtDefinitionProjection.Refused -> return@withDiagnosticsOverlay refused(
-                                value.diagnostic.code ?: "java.overlay.unavailable", value.diagnostic.message)
-                        }
-                    }
-                    JavaEditorQueryKind.REFERENCES, JavaEditorQueryKind.ORDINARY_LOCAL_REFERENCES -> when (val value =
-                        if (request.kind == JavaEditorQueryKind.ORDINARY_LOCAL_REFERENCES)
-                            adapter.semanticOrdinaryLocalReferences(providerSnapshot, staged, location, request.includeDeclaration, request.limit, cancellation)
-                        else adapter.semanticReferences(providerSnapshot, location, request.includeDeclaration, request.limit, cancellation)) {
-                        is JavaJdtReferencesProjection.Available -> {
-                            attestReferences?.invoke(context, overlay, location)
-                            JavaEditorQueryPayload.References(value)
-                        }
-                        is JavaJdtReferencesProjection.Refused -> return@withDiagnosticsOverlay refused(value.diagnostic.code ?: "java.overlay.unavailable", value.diagnostic.message)
-                    }
-                    JavaEditorQueryKind.DOCUMENT_SYMBOLS, JavaEditorQueryKind.WORKSPACE_SYMBOLS -> {
-                        val value = adapter.semanticDefinition(providerSnapshot, location, cancellation)
-                        if (value is JavaJdtDefinitionProjection.Refused) return@withDiagnosticsOverlay refused(value.diagnostic.code ?: "java.overlay.unavailable", value.diagnostic.message)
-                        value as JavaJdtDefinitionProjection.Available
-                        val symbols = value.symbols.filter { symbol ->
-                            (request.kind == JavaEditorQueryKind.WORKSPACE_SYMBOLS || symbol.location.path == request.path) &&
-                                (request.query.isEmpty() || symbol.name.contains(request.query, true) || symbol.id.value.contains(request.query, true))
-                        }.sortedWith(compareBy<Symbol> { ProtocolPath.serialize(it.location.path) }.thenBy { it.location.range.start.line }
-                            .thenBy { it.location.range.start.character }.thenBy { it.id.value })
-                        JavaEditorQueryPayload.Symbols(symbols.take(request.limit), symbols.size, value.provenanceHash)
-                    }
-                }
-                JavaEditorQueryResult.Available(context, overlay, adapter, payload)
+                execute(context, overlay, providerSnapshot, staged, cache)
             }
-            val drift = context.verifyAfterQuery(scan)
-            if (drift != null) return refused(drift.code, drift.message)
+            val drift = context.verifyAfterQuery(scan, cancellation)
+            if (drift != null) return JavaEditorReadResult.Refused(drift.code, drift.message)
             if (current.any { (path, value) -> observed[path] != value })
-                return refused("java.overlay.versionStale", "Editor version changed during the query")
+                return JavaEditorReadResult.Refused("java.overlay.versionStale", "Editor version changed during the query")
             if (signatureHelp) confirmedSignature = confirmSignatureCapture(contextRequest, context, overlay)
-            result
-        } catch (failure: JavaContextAuthorityException) { refused(failure.code, failure.message.orEmpty()) }
-        catch (_: JdtJavaAnalysisCancelledException) { refused("intelligence.cancelled", "Java editor query was cancelled") }
-        catch (_: Exception) { refused("java.overlay.analysisUnavailable", "Closed Java editor analysis could not be completed") }
+            if (useDefinitionCapture && result is JavaEditorQueryResult.Available) {
+                val saved = projectContextReads.retain(context.view, context.contextSchemaVersion)
+                val analysis = analyzedDefinition
+                definitionCapture = if (saved != null && analysis != null &&
+                    overlay.totalUtf8Bytes <= ProtocolLimits.MAX_EDITOR_OVERLAY_BYTES) {
+                    DefinitionCapture(saved, overlay.overlayHash, analysis)
+                } else null
+            }
+            JavaEditorReadResult.Available(context, overlay, result)
+        } catch (failure: JavaContextAuthorityException) { JavaEditorReadResult.Refused(failure.code, failure.message.orEmpty()) }
+        catch (_: JdtJavaAnalysisCancelledException) { JavaEditorReadResult.Refused("intelligence.cancelled", "Java editor query was cancelled") }
+        catch (_: Exception) { JavaEditorReadResult.Refused("java.overlay.analysisUnavailable", "Closed Java editor analysis could not be completed") }
     }
     companion object {
         fun admitMutationSourceAuthority(mode: String?) {
@@ -303,13 +398,6 @@ class JavaEditorOverlaySession {
         val providers = context.view.buildModels.map { it.providerId }
         if (providers.isEmpty() || providers.any { it !in setOf("maven-effective-v1", "gradle-effective-v1") }) return null
         return SignatureCapture(request, overlay.overlayHash)
-    }
-
-    private fun retainedSignatureBase(context: JavaBoundContext): JavaSavedContextAnalysis? {
-        val sources = context.snapshot.files.filter { it.languageId == "java" }
-        if (sources.size > 1_000 || sources.sumOf { it.content.length.toLong() } > 8_388_608) return null
-        val view = context.view
-        return JavaSavedContextAnalysis(view.contextHash, context.contextSchemaVersion, requireNotNull(view.analysis))
     }
 
     private fun selectRenameTarget(

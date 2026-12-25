@@ -23,10 +23,13 @@ class JavaBatchCleanupPlanner(private val adapter: JavaLanguageAdapter) {
     companion object {
         /** Outer saved-source authority is checked before acquiring an SDK-bound child context. */
         fun snapshotRefusal(snapshot: ProjectSnapshot, expectedSnapshotHash: String?): Diagnostic? =
+            snapshotRefusal(snapshot, expectedSnapshotHash, "batchCleanup")
+
+        fun snapshotRefusal(snapshot: ProjectSnapshot, expectedSnapshotHash: String?, operation: String): Diagnostic? =
             if (expectedSnapshotHash == snapshot.hash) null else Diagnostic(
-                "batchCleanup requires the exact current saved-project snapshot hash",
+                "$operation requires the exact current saved-project snapshot hash",
                 Diagnostic.Severity.ERROR,
-                code = "java.batchCleanup.snapshotStale",
+                code = "java.$operation.snapshotStale",
             )
     }
 
@@ -190,7 +193,7 @@ class JavaBatchCleanupPlanner(private val adapter: JavaLanguageAdapter) {
         val after = runCatching { adapter.diagnostics(staged) }.getOrElse { failure ->
             return refused("java.batchCleanup.diagnosticsUnavailable", failure.message ?: "Staged diagnostics are unavailable.")
         }
-        val regressions = introducedBatchErrors(before, after)
+        val regressions = introducedJavaCleanupErrors(before, after)
         if (regressions.isNotEmpty()) {
             return refused(
                 "java.batchCleanup.diagnosticsRegression",
@@ -216,25 +219,6 @@ class JavaBatchCleanupPlanner(private val adapter: JavaLanguageAdapter) {
                 RefactoringEvidence.JDT_BINDING
             } else RefactoringEvidence.STRUCTURAL,
         )
-    }
-
-    private fun introducedBatchErrors(before: List<Diagnostic>, after: List<Diagnostic>): List<Diagnostic> {
-        fun identity(diagnostic: Diagnostic) = listOf(
-            diagnostic.location?.path?.normalize()?.toString().orEmpty(),
-            diagnostic.code.orEmpty(),
-            diagnostic.message,
-        ).joinToString("\u0000")
-        val remaining = before.filter { it.severity == Diagnostic.Severity.ERROR }
-            .groupingBy(::identity).eachCount().toMutableMap()
-        return after.filter { diagnostic ->
-            if (diagnostic.severity != Diagnostic.Severity.ERROR) return@filter false
-            val key = identity(diagnostic)
-            val count = remaining[key] ?: 0
-            if (count > 0) {
-                remaining[key] = count - 1
-                false
-            } else true
-        }
     }
 
     private data class BatchCleanupAction(

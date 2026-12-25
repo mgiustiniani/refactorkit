@@ -213,6 +213,17 @@ class JavaMoveClassPlanner(private val adapter: JavaLanguageAdapter) {
             ))
         }
 
+        val sourceHeader = JavaPackageUtil.readHeader(declarationFile.content)
+        if (sourceHeader is JavaPackageHeader.Declared && sourceHeader.hasEmbeddedComments) {
+            return withoutAuthority(refused(snapshot, "moveClass",
+                "A comment interrupts the selected Java package name in ${declarationFile.path}.",
+                "java.moveClass.commentedPackageName"))
+        }
+        val updatedDecl = rewritePackageDeclaration(declarationFile, sourceHeader, oldPkg, targetPackage)
+            ?: return withoutAuthority(refused(snapshot, "moveClass",
+                "The exact package declaration range is unavailable in ${declarationFile.path}.",
+                "java.moveClass.packageDeclarationUnavailable"))
+
         val bindingCheck = JavaMoveClassTargetAuthorityEvaluator.availableSelection(
             snapshot,
             symbolFqn,
@@ -276,7 +287,6 @@ class JavaMoveClassPlanner(private val adapter: JavaLanguageAdapter) {
         val warnings = mutableListOf<String>()
 
         // 1. Update package declaration in the declaration file
-        val updatedDecl = rewritePackageDeclaration(declarationFile, oldPkg, targetPackage)
         edits += updatedDecl
         affectedPaths.add(declarationFile.path)
 
@@ -495,7 +505,8 @@ class JavaMoveClassPlanner(private val adapter: JavaLanguageAdapter) {
         val exactReferences = references.filter { it.path == file.path && !it.recovered }
         if (exactReferences.isEmpty()) return emptyList()
         val content = file.content
-        val filePackage = JavaPackageUtil.extractPackage(content)
+        val packageHeader = JavaPackageUtil.readHeader(content) as? JavaPackageHeader.Declared
+        val filePackage = packageHeader?.name.orEmpty()
         val oldImports = JavaLexer.extractImports(content).filter { !it.isStatic && it.name == oldFqn }
         val fqnRanges = JavaLexer.findOccurrences(content, oldFqn)
         val edits = linkedMapOf<Pair<SourceRange, String>, TextEdit>()
@@ -524,11 +535,9 @@ class JavaMoveClassPlanner(private val adapter: JavaLanguageAdapter) {
                 edits.putIfAbsent(range to newFqn, TextEdit(range, newFqn))
             }
         }
-        if (filePackage == oldPackage && oldPackage.isNotEmpty() && oldImports.isEmpty()) {
-            val insertOffset = insertImportOffset(content)
-            val position = TextEdits.positionForOffset(content, insertOffset)
-            val range = SourceRange(position, position)
-            edits.putIfAbsent(range to "import $newFqn;\n", TextEdit(range, "import $newFqn;\n"))
+        if (packageHeader != null && filePackage == oldPackage && oldImports.isEmpty()) {
+            val edit = insertImport(content, packageHeader, newFqn)
+            edits.putIfAbsent(edit.range to edit.newText, edit)
         }
         return edits.values.sortedWith(compareBy({ it.range.start.line }, { it.range.start.character }))
     }
@@ -560,7 +569,8 @@ class JavaMoveClassPlanner(private val adapter: JavaLanguageAdapter) {
         targetPackage: String,
     ): List<TextEdit> {
         val content = file.content
-        val filePackage = JavaPackageUtil.extractPackage(content)
+        val packageHeader = JavaPackageUtil.readHeader(content) as? JavaPackageHeader.Declared
+        val filePackage = packageHeader?.name.orEmpty()
         val hasOldImport = content.contains("import $oldFqn;")
         val hasFqn = content.contains(oldFqn)
         if (!hasOldImport && !hasFqn) return emptyList()
@@ -580,10 +590,8 @@ class JavaMoveClassPlanner(private val adapter: JavaLanguageAdapter) {
                 if (range.first !in coveredOffsets) edits += makeEdit(content, range, newFqn)
             }
         }
-        if (filePackage == oldPackage && oldPackage.isNotEmpty() && !nowInSamePackage && !hasOldImport) {
-            val insertOffset = insertImportOffset(content)
-            val position = TextEdits.positionForOffset(content, insertOffset)
-            edits += TextEdit(SourceRange(position, position), "import $newFqn;\n")
+        if (packageHeader != null && filePackage == oldPackage && !nowInSamePackage && !hasOldImport) {
+            edits += insertImport(content, packageHeader, newFqn)
         }
         return edits.distinct().sortedWith(compareBy({ it.range.start.line }, { it.range.start.character }))
     }
@@ -593,20 +601,28 @@ class JavaMoveClassPlanner(private val adapter: JavaLanguageAdapter) {
         val semanticSelection: JavaMoveClassSemanticSelection,
     )
 
-    private fun rewritePackageDeclaration(file: SourceFile, oldPkg: String, newPkg: String): FileEdit.Modify {
+    private fun rewritePackageDeclaration(
+        file: SourceFile,
+        header: JavaPackageHeader,
+        oldPkg: String,
+        newPkg: String,
+    ): FileEdit.Modify? {
         val content = file.content
-        val pkgRegex = Regex("""(?m)^(\s*package\s+)([\w.]+)(\s*;)""")
-        val match = pkgRegex.find(content)
-        return if (match != null) {
-            val range = match.groups[2]!!.range
-            val start = TextEdits.positionForOffset(content, range.first)
-            val end = TextEdits.positionForOffset(content, range.last + 1)
-            FileEdit.Modify(file.path, listOf(TextEdit(SourceRange(start, end), newPkg)))
-        } else {
-            // No package declaration — prepend one
-            val pos = TextEdits.positionForOffset(content, 0)
-            FileEdit.Modify(file.path, listOf(TextEdit(SourceRange(pos, pos), "package $newPkg;\n\n")))
+        val edit = when (header) {
+            is JavaPackageHeader.Declared -> {
+                if (header.name != oldPkg || header.hasUnicodeEscapes) return null
+                val range = TextEdits.rangeForOffset(content, header.startOfName, header.endOfName - header.startOfName)
+                TextEdit(range, newPkg)
+            }
+            JavaPackageHeader.Absent -> {
+                if (oldPkg.isNotEmpty()) return null
+                val newline = lineEnding(content)
+                val start = SourcePosition(0, 0)
+                TextEdit(SourceRange(start, start), "package $newPkg;$newline$newline")
+            }
+            JavaPackageHeader.Malformed -> return null
         }
+        return FileEdit.Modify(file.path, listOf(edit))
     }
 
     private fun makeEdit(content: String, range: IntRange, replacement: String): TextEdit {
@@ -615,13 +631,21 @@ class JavaMoveClassPlanner(private val adapter: JavaLanguageAdapter) {
         return TextEdit(SourceRange(start, end), replacement)
     }
 
-    private fun insertImportOffset(content: String): Int {
-        val pkgMatch = Regex("""(?m)^package\s+[\w.]+\s*;""").find(content) ?: return 0
-        var offset = pkgMatch.range.last + 1
-        if (content.startsWith("\r\n", offset)) offset += 2
-        else if (content.startsWith("\n", offset)) offset += 1
-        return offset
+    private fun insertImport(content: String, header: JavaPackageHeader.Declared, fqn: String): TextEdit {
+        val end = header.endOfStatement
+        val newline = lineEnding(content)
+        val existingNewline = when {
+            content.startsWith("\r\n", end) -> 2
+            content.startsWith("\n", end) -> 1
+            else -> 0
+        }
+        val position = TextEdits.positionForOffset(content, end + existingNewline)
+        val prefix = if (existingNewline == 0) newline else ""
+        return TextEdit(SourceRange(position, position), "${prefix}import $fqn;$newline")
     }
+
+    private fun lineEnding(content: String): String =
+        if (content.indexOf('\n').let { it > 0 && content[it - 1] == '\r' }) "\r\n" else "\n"
 
     private fun hasIntroducedErrors(
         before: List<Diagnostic>,

@@ -4,15 +4,21 @@ import org.refactorkit.core.CapabilityStability
 import org.refactorkit.core.LanguageAdapterResourceLimits
 import org.refactorkit.core.LanguageAdapterRuntime
 import org.refactorkit.core.LanguageAdapterDescriptor
+import org.refactorkit.core.LanguageAdapterRegistry
 import org.refactorkit.core.LanguageCapability
 import org.refactorkit.core.MutationAuthority
+import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.RefactoringDescriptor
+import org.refactorkit.core.RefactoringPlan
+import org.refactorkit.core.RefactoringRequest
 import org.refactorkit.core.RegisteredLanguageAdapter
 import org.refactorkit.core.RiskLevel
 import org.refactorkit.core.SemanticEvidenceKind
 
 /** Reference registration consumed by the multi-language kernel. */
 object JavaAdapterRegistration {
+    const val SAVED_WORKSPACE_SYMBOLS_OPERATION = "savedWorkspaceSymbols"
+
     private val jdtReadRuntime = LanguageAdapterRuntime(
         limits = LanguageAdapterResourceLimits(
             maxInputBytes = JdtJavaAnalysisCache.MAX_JAVA_SOURCE_BYTES,
@@ -41,6 +47,7 @@ object JavaAdapterRegistration {
         stable("moveSourceRoot", SemanticEvidenceKind.STRUCTURAL_PARSE),
         stable("organizeImports", SemanticEvidenceKind.STRUCTURAL_PARSE),
         stable("batchCleanup", SemanticEvidenceKind.STRUCTURAL_PARSE),
+        stable(JavaOrderedCleanupPlanner.OPERATION, SemanticEvidenceKind.STRUCTURAL_PARSE),
         stable("formatFile", SemanticEvidenceKind.STRUCTURAL_PARSE),
         stable("safeDelete", SemanticEvidenceKind.COMPILER),
         stable("makeStatic", SemanticEvidenceKind.COMPILER),
@@ -69,7 +76,30 @@ object JavaAdapterRegistration {
         stable("changeSignature.removeParameter", SemanticEvidenceKind.COMPILER),
     )
 
+    internal val savedWorkspaceSymbolsRead = semanticRead(SAVED_WORKSPACE_SYMBOLS_OPERATION)
+
     private val capabilitiesByOperation = capabilities.associateBy(LanguageCapability::operation)
+
+    // Project transformations have their own entry points and do not enter the editor mutation catalogue.
+    private val projectRefactoringRegistry by lazy {
+        val java = create()
+        val operations = listOf(
+            stable(JavaCreateMavenModulePlanner.OPERATION, SemanticEvidenceKind.STRUCTURAL_PARSE),
+            stable(JavaRenameMavenModulePlanner.OPERATION, SemanticEvidenceKind.COMPILER),
+            stable(JavaMoveAcrossMavenModulesPlanner.OPERATION, SemanticEvidenceKind.COMPILER),
+            stable(JavaCreateGradleModulePlanner.OPERATION, SemanticEvidenceKind.STRUCTURAL_PARSE),
+            stable(JavaRenameGradleModulePlanner.OPERATION, SemanticEvidenceKind.STRUCTURAL_PARSE),
+        )
+        LanguageAdapterRegistry(listOf(java.copy(descriptor = java.descriptor.copy(capabilities = operations))))
+    }
+
+    internal fun previewProjectRefactoring(
+        operation: String,
+        snapshot: ProjectSnapshot,
+        prepare: () -> RefactoringPlan,
+    ): RefactoringPlan = projectRefactoringRegistry.previewRefactoring(
+        "java", RefactoringRequest(operation = operation, snapshot = snapshot), prepare,
+    )
 
     fun capability(operation: String): LanguageCapability? = capabilitiesByOperation[canonicalOperation(operation)]
 
@@ -98,6 +128,15 @@ object JavaAdapterRegistration {
         ),
         adapter = adapter,
     )
+
+    /** Adds the read to a surface that owns a saved SDK context and a matching query route. */
+    fun withSavedWorkspaceSymbols(descriptor: LanguageAdapterDescriptor): LanguageAdapterDescriptor =
+        descriptor.copy(capabilities = descriptor.capabilities + savedWorkspaceSymbolsRead)
+
+    internal fun forSavedWorkspaceSymbols(adapter: JavaLanguageAdapter): RegisteredLanguageAdapter {
+        val registration = create(adapter)
+        return registration.copy(descriptor = withSavedWorkspaceSymbols(registration.descriptor))
+    }
 
     private fun stable(operation: String, evidence: SemanticEvidenceKind) = LanguageCapability(
         operation,
@@ -155,6 +194,7 @@ object JavaAdapterRegistration {
         "moveSourceRoot" to ("Move Java source root without changing FQCNs" to RiskLevel.MEDIUM),
         "organizeImports" to ("Organize imports" to RiskLevel.LOW),
         "batchCleanup" to ("Batch low-risk Java cleanup" to RiskLevel.LOW),
+        JavaOrderedCleanupPlanner.OPERATION to ("Organize imports and format one saved Java file" to RiskLevel.LOW),
         "formatFile" to ("Format Java compilation unit" to RiskLevel.LOW),
         "safeDelete" to ("Safe delete" to RiskLevel.MEDIUM),
         "makeStatic" to ("Make Java method static (limited semantic subset)" to RiskLevel.HIGH),

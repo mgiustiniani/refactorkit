@@ -35,48 +35,70 @@ internal class CBoundedTranslationUnitAsts(asts: Map<Path, JsonObject>, sources:
 }
 internal sealed interface CBoundedTranslationUnitCompilerResult {
     data class Available(val snapshotHash: String, val facts: CBoundedTranslationUnitAsts,
-        val context: CBoundedTranslationUnitCompilationContext) : CBoundedTranslationUnitCompilerResult
+        val context: CBoundedTranslationUnitCompilationContext,
+        val diagnostics: List<Diagnostic>) : CBoundedTranslationUnitCompilerResult
     data class Unavailable(val diagnostic: Diagnostic) : CBoundedTranslationUnitCompilerResult
 }
 
 /** Read-only acquisition and input ownership; pure binding rules are delegated to the domain. */
 internal class CBoundedTranslationUnitFactsService(private val toolchain: ClangSemanticToolchain,
-    private val processes: ExternalSemanticProcessManager, private val diagnosticPrefix: String) {
-    fun analyze(live: ProjectSnapshot, candidate: ProjectSnapshot): CBoundedTranslationUnitCompilerResult = try {
+    private val processes: ExternalSemanticProcessManager, private val diagnosticPrefix: String,
+    private val allowUnrelatedSources: Boolean = false) {
+    fun analyze(live: ProjectSnapshot, candidate: ProjectSnapshot,
+        cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
+        includeDiagnostics: Boolean = false): CBoundedTranslationUnitCompilerResult = try {
+        requireCCursorActive(cancellation)
         boundedRequire(live.workspace.root == candidate.workspace.root && live.files.map { it.path to it.languageId } ==
             candidate.files.map { it.path to it.languageId } && candidate.copy(files = live.files).hash == live.hash,
             "$diagnosticPrefix.previewBoundaryInvalid", "Compiler analysis may change captured source contents only")
         val root = live.workspace.root.toAbsolutePath().normalize()
-        when (val admission = CHeaderFieldSourcePolicy.check(candidate.files.associate { it.path to it.content })) {
+        val sources = compilationSources(candidate)
+        // Keep the full snapshot for currency and results. The native overlay owns only the C compilation inputs.
+        val compilerInput = if (sources.size == candidate.files.size) candidate else candidate.copy(files = sources)
+        when (val admission = CHeaderFieldSourcePolicy.check(sources.associate { it.path to it.content })) {
             CHeaderFieldSourceAdmission.Admitted -> Unit
             is CHeaderFieldSourceAdmission.Refused -> boundedFailure("$diagnosticPrefix.sourceUnsupported", admission.reason.name)
         }
         requireCurrent(live)
         boundedRequire(toolchain.provenance.clangVersion == "22.1.8" && CCompilationSnapshotCapture.compilerIsCurrent(toolchain),
             "$diagnosticPrefix.compilerUnavailable", "Current retained Clang 22.1.8 and its complete runtime/resources are required")
-        val context = context(live)
-        requireIncludeClosure(candidate, context)
+        val context = context(compilerInput)
+        requireIncludeClosure(compilerInput, context)
         CClangdLaunchContext.capture(root, toolchain.clangExecutable, toolchain.readOnlySdkInputs.requests).use { launch ->
             boundedRequire(launch.isCurrent(), "$diagnosticPrefix.snapshotChanged", "Private compilation context changed")
-            SemanticWorkspaceOverlay.create(candidate, maxFiles = 64, maxBytes = 16 * 1024 * 1024).use { overlay ->
-                val owned = candidate.files.associate { source ->
+            SemanticWorkspaceOverlay.create(compilerInput, maxFiles = 64, maxBytes = 16 * 1024 * 1024).use { overlay ->
+                val owned = sources.associate { source ->
                     requireNotNull(overlay.toOverlayPath(root.resolve(source.path))) to source.content
                 }
                 val trees = linkedMapOf<Path, JsonObject>()
+                val decoder = if (includeDiagnostics) CCompilerDiagnostics(toolchain, processes) else null
+                val diagnostics = mutableListOf<Diagnostic>()
                 var astBytes = 0L
                 context.flags.entries.sortedBy { it.key.toString() }.forEach { (tu, flags) ->
-                    val arguments = remapIncludes(flags, overlay.root) + requireNotNull(overlay.toOverlayPath(root.resolve(tu))).toString()
+                    requireCCursorActive(cancellation)
+                    val workspaceFile = root.resolve(tu)
+                    val overlayFile = requireNotNull(overlay.toOverlayPath(workspaceFile))
+                    val arguments = remapIncludes(flags, overlay.root) + overlayFile.toString()
                     requireCurrent(live)
                     boundedRequire(launch.isCurrent() && CCompilationSnapshotCapture.compilerIsCurrent(toolchain),
                         "$diagnosticPrefix.snapshotChanged", "Native compilation inputs changed before analysis")
-                    val captured = ClangFunctionAstBridge.read(toolchain, arguments, overlay.root, processes)
+                    val captured = ClangFunctionAstBridge.read(toolchain, arguments, overlay.root, processes, cancellation,
+                        captureDiagnostics = includeDiagnostics)
                     boundedRequire(captured.provenance.executableSha256 == toolchain.provenance.evidence.single {
                         it.role == "clang-executable"
                     }.sha256, "$diagnosticPrefix.compilerUnavailable", "AST producer differs from the captured compiler")
                     astBytes += captured.stdoutBytes
                     boundedRequire(astBytes <= 32 * 1024 * 1024, "$diagnosticPrefix.inputLimit", "Combined AST budget exceeded")
-                    trees[requireNotNull(overlay.toOverlayPath(root.resolve(tu)))] = captured.ast
+                    if (decoder != null) {
+                        when (val parsed = decoder.decodeCapturedOutput(requireNotNull(captured.diagnosticOutput),
+                            workspaceFile, overlay, captured.provenance, exitCode = 0)) {
+                            is CDiagnosticsResult.Available -> diagnostics += parsed.diagnostics
+                            is CDiagnosticsResult.Unavailable -> throw CBoundedTranslationUnitFailure(parsed.diagnostic)
+                        }
+                    }
+                    trees[overlayFile] = captured.ast
                 }
+                requireCCursorActive(cancellation)
                 requireCurrent(live)
                 boundedRequire(launch.isCurrent() && CCompilationSnapshotCapture.compilerIsCurrent(toolchain) &&
                     overlay.verifySourcesUnchanged().isEmpty(), "$diagnosticPrefix.snapshotChanged",
@@ -85,10 +107,12 @@ internal class CBoundedTranslationUnitFactsService(private val toolchain: ClangS
                     root.relativize(requireNotNull(overlay.toWorkspacePath(path)))
                 }
                 CBoundedTranslationUnitCompilerResult.Available(candidate.hash,
-                    CBoundedTranslationUnitAsts(trees, owned, logicalPaths, toolchain.readOnlySdkInputs.sources), context)
+                    CBoundedTranslationUnitAsts(trees, owned, logicalPaths, toolchain.readOnlySdkInputs.sources),
+                    context, diagnostics.toList())
             }
         }
     } catch (failure: CBoundedTranslationUnitFailure) { CBoundedTranslationUnitCompilerResult.Unavailable(failure.diagnostic) }
+      catch (failure: CCompilerReadFailure) { throw failure }
       catch (_: Exception) { CBoundedTranslationUnitCompilerResult.Unavailable(Diagnostic("Complete native translation-unit facts are unavailable",
           Diagnostic.Severity.ERROR, code = "$diagnosticPrefix.compilerUnavailable", evidence = DiagnosticEvidence.COMPILER,
           category = DiagnosticCategory.SAFETY)) }
@@ -97,8 +121,9 @@ internal class CBoundedTranslationUnitFactsService(private val toolchain: ClangS
     fun requireCurrent(snapshot: ProjectSnapshot) {
         val code = "$diagnosticPrefix.snapshotChanged"
         val root = snapshot.workspace.root.toAbsolutePath().normalize()
-        boundedRequire(snapshot.copy().hash == snapshot.hash && snapshot.files.isNotEmpty() && snapshot.files.size <= 32 &&
-            snapshot.trackedFiles.size <= 64 && snapshot.files.all { it.languageId == "c" &&
+        val sources = compilationSources(snapshot)
+        boundedRequire(snapshot.copy().hash == snapshot.hash && sources.isNotEmpty() && sources.size <= 32 &&
+            snapshot.trackedFiles.size <= 64 && sources.all { it.languageId == "c" &&
                 (it.path.toString().endsWith(".c") || it.path.toString().endsWith(".h")) }, code,
             "A bounded complete C source/header snapshot is required")
         var component = requireNotNull(root.root)
@@ -106,7 +131,7 @@ internal class CBoundedTranslationUnitFactsService(private val toolchain: ClangS
             component = component.resolve(part)
             boundedRequire(Files.isDirectory(component, LinkOption.NOFOLLOW_LINKS), code, "Workspace is absent or follows a symlink")
         }
-        val expected = snapshot.files.map { it.path.normalize() }.toSet()
+        val expected = sources.map { it.path.normalize() }.toSet()
         val observed = mutableSetOf<Path>()
         var visits = 0
         Files.walkFileTree(root, EnumSet.noneOf(FileVisitOption::class.java), 33, object : SimpleFileVisitor<Path>() {
@@ -147,6 +172,9 @@ internal class CBoundedTranslationUnitFactsService(private val toolchain: ClangS
             boundedRequire(present == snapshot.auxiliaryFiles.any { it.path == path }, code, "Uncaptured or missing compilation database")
         }
     }
+
+    private fun compilationSources(snapshot: ProjectSnapshot): List<SourceFile> =
+        if (allowUnrelatedSources) snapshot.files.filter { it.languageId in C_FAMILY_LANGUAGES } else snapshot.files
 
     private fun context(snapshot: ProjectSnapshot): CBoundedTranslationUnitCompilationContext {
         val root = snapshot.workspace.root.toAbsolutePath().normalize()
@@ -221,6 +249,7 @@ internal class CBoundedTranslationUnitFactsService(private val toolchain: ClangS
             overlayRoot.resolve(value).normalize().toString() else value
     }
     companion object {
+        private val C_FAMILY_LANGUAGES = setOf("c", "cpp", "objective-c")
         private val INCLUDE_FLAGS = setOf("-I", "-iquote", "-isystem")
         private val INCLUDE = Regex("\\s*#\\s*include\\s+\"([A-Za-z_0-9./-]+)\"\\s*")
     }

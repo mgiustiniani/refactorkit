@@ -40,7 +40,12 @@ class JavaCreateMavenModulePlanner {
         private val WINDOWS_DEVICE_NAME = Regex("(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\\..*)?")
     }
 
-    fun preview(snapshot: ProjectSnapshot, moduleName: String, parentPomPath: Path): PatchPlan {
+    fun preview(snapshot: ProjectSnapshot, moduleName: String, parentPomPath: Path): PatchPlan =
+        JavaAdapterRegistration.previewProjectRefactoring(OPERATION, snapshot) {
+            preparePreview(snapshot, moduleName, parentPomPath)
+        }
+
+    private fun preparePreview(snapshot: ProjectSnapshot, moduleName: String, parentPomPath: Path): PatchPlan {
         if (!isSafeModuleSegment(moduleName)) return refused(
             snapshot, INVALID_NAME,
             "Maven module name must be one safe path segment of at most 64 ASCII letters, digits, dot, underscore, or hyphen",

@@ -33,7 +33,16 @@ class ClangGlibcRuntimeResolver {
     private val runtimeInputs = ClangGlibcRuntimeInputCapture()
 
     fun capture(executable: Path, role: ClangArtifactRole, cacheFile: Path = ClangGlibcRuntimeInputCapture.SYSTEM_CACHE,
-        preloadFile: Path = ClangGlibcRuntimeInputCapture.SYSTEM_PRELOAD): ClangGlibcRuntimeResolution = try {
+        preloadFile: Path = ClangGlibcRuntimeInputCapture.SYSTEM_PRELOAD): ClangGlibcRuntimeResolution =
+        capture(executable, role, cacheFile, preloadFile, ClangArtifactReadBuffer())
+
+    internal fun capture(
+        executable: Path,
+        role: ClangArtifactRole,
+        cacheFile: Path,
+        preloadFile: Path,
+        readBuffer: ClangArtifactReadBuffer,
+    ): ClangGlibcRuntimeResolution = try {
         val inputs = when (val read = runtimeInputs.capture(cacheFile, preloadFile)) {
             is ClangGlibcRuntimeInputCaptureResult.Captured -> read
             is ClangGlibcRuntimeInputCaptureResult.Unavailable -> refuse("inputUnavailable", "Runtime data could not be captured", read.diagnostic)
@@ -41,7 +50,8 @@ class ClangGlibcRuntimeResolver {
         var remaining = MAX_TOTAL_BYTES
         fun read(path: Path, artifactRole: ClangArtifactRole): ClangNativePathCaptureResult.Captured {
             if (remaining < 64) refuse("inputLimit", "Runtime acquisition exhausted its byte budget")
-            return when (val result = ClangNativePathCapture(minOf(MAX_OBJECT_BYTES, remaining).toInt()).capture(path, artifactRole)) {
+            val reader = ClangNativePathCapture(minOf(MAX_OBJECT_BYTES, remaining).toInt())
+            return when (val result = reader.capture(path, artifactRole, readBuffer)) {
                 is ClangNativePathCaptureResult.Captured -> result.also { remaining -= it.artifact.evidence.size }
                 is ClangNativePathCaptureResult.Unavailable -> refuse("artifactUnavailable", "Selected runtime object could not be captured", result.diagnostic)
             }

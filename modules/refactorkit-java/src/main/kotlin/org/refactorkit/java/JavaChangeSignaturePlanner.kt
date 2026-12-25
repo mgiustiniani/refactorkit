@@ -127,6 +127,7 @@ class JavaChangeSignaturePlanner(private val adapter: JavaLanguageAdapter) {
                 "Reflection, serialization frameworks, dependency injection, and annotation processors may observe parameter names.",
             ),
             riskLevel = if (method.hoverSignature.contains("public ") || method.hoverSignature.contains("protected ")) RiskLevel.HIGH else RiskLevel.MEDIUM,
+            evidence = RefactoringEvidence.JDT_BINDING,
         )
     }
 

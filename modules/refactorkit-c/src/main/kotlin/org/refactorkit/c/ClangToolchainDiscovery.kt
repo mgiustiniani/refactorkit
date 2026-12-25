@@ -9,7 +9,6 @@ import org.refactorkit.core.SemanticProcessSpec
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.security.MessageDigest
 
 /** Bounded policy for an explicitly configured Clang toolchain. */
 data class ClangToolchainDiscoveryPolicy(
@@ -296,14 +295,14 @@ class ClangToolchainDiscoverer(
             ?: return ClangToolchainDiscovery.Refused(diagnostics)
         if (!runtimeIsCurrent()) return ClangToolchainDiscovery.Refused(diagnostics)
 
-        val evidence = listOf(
-            evidence("clang-executable", clang, policy.maxExecutableBytes),
-            evidence("clangd-executable", clangd, policy.maxExecutableBytes),
-            evidence("clang-format-executable", clangFormat, policy.maxExecutableBytes),
-        ).mapNotNull { result ->
-            result.getOrElse {
-                diagnostics += refusal("clang.toolchainEvidenceUnavailable", it.message ?: "Toolchain evidence unavailable")
-                null
+        // The last runtime check below revalidates the bytes behind this evidence.
+        val evidence = retained.map { capture ->
+            val executable = capture.manifest.executable
+            executable.artifact.evidence.copy(path = executable.requestedPath)
+        }
+        for (file in evidence) {
+            if (file.size !in 1..policy.maxExecutableBytes) {
+                diagnostics += refusal("clang.toolchainEvidenceUnavailable", "${file.role} size is outside the bounded range")
             }
         }
         if (diagnostics.isNotEmpty()) return ClangToolchainDiscovery.Refused(diagnostics)
@@ -451,24 +450,6 @@ class ClangToolchainDiscoverer(
             return null
         }
         return real
-    }
-
-    private fun evidence(role: String, path: Path, maxBytes: Long): Result<ClangToolchainFileEvidence> = runCatching {
-        val size = Files.size(path)
-        check(size in 1..maxBytes) { "$role size is outside the bounded range" }
-        val digest = MessageDigest.getInstance("SHA-256")
-        Files.newInputStream(path).use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            var total = 0L
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                total += count
-                check(total <= maxBytes) { "$role changed or exceeded its evidence limit" }
-                digest.update(buffer, 0, count)
-            }
-        }
-        ClangToolchainFileEvidence(role, path, digest.digest().joinToString("") { "%02x".format(it) }, size)
     }
 
     private fun refusal(code: String, message: String) = Diagnostic(

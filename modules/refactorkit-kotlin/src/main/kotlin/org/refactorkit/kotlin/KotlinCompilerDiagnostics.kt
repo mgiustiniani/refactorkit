@@ -614,8 +614,10 @@ class KotlinCompilerDiagnostics private constructor(
         }
         ephemeralClasspathHash = hashEphemeralClasspath(ephemeralClasspath, friendPath)
         validateToolchain()?.let { return KotlinCompilerDiagnosticsResult.Refused(it, attestation()) }
-        if (snapshot.trackedFiles.any { it.languageId == "kotlin" && it.path.fileName.toString().endsWith(".kts") }) return refused(
-            "kotlin.scriptSemanticsUnsupported", "Kotlin script semantics remain refused", attestation(),
+        if (snapshot.hasStandaloneKotlinScriptInputs() ||
+            model?.diagnostics?.any { it.code == KOTLIN_SCRIPT_SEMANTICS_UNSUPPORTED } == true
+        ) return refused(
+            KOTLIN_SCRIPT_SEMANTICS_UNSUPPORTED, "Kotlin script semantics remain refused", attestation(),
         )
         if (model == null || model.status != BuildModelStatus.AVAILABLE) {
             // A Maven -Xplugin (or declared compiler-plugin) build model is EXECUTION_REFUSED with a

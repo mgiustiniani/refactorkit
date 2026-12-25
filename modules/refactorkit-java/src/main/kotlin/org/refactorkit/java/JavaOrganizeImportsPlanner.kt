@@ -75,7 +75,7 @@ class JavaOrganizeImportsPlanner {
         }
         val edits = mutableListOf<FileEdit>()
         val affected = mutableSetOf<Path>()
-        val analysis = JdtJavaSemanticAnalyzer().analyze(snapshot)
+        val analysis by lazy(LazyThreadSafetyMode.NONE) { JdtJavaSemanticAnalyzer().analyze(snapshot) }
         var removedUnused = 0
         var semanticFiles = 0
         var fallbackFiles = 0

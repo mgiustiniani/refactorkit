@@ -51,6 +51,15 @@ class JavaMoveAcrossMavenModulesPlanner(
         from: Path,
         to: Path,
         dependencyRewrites: List<MavenDependencyRewrite>,
+    ): PatchPlan = JavaAdapterRegistration.previewProjectRefactoring(OPERATION, snapshot) {
+        preparePreview(snapshot, from, to, dependencyRewrites)
+    }
+
+    private fun preparePreview(
+        snapshot: ProjectSnapshot,
+        from: Path,
+        to: Path,
+        dependencyRewrites: List<MavenDependencyRewrite>,
     ): PatchPlan {
         val source = safeRelative(from) ?: return refused(
             snapshot, "mavenOwnership.sourceUnrecognized",

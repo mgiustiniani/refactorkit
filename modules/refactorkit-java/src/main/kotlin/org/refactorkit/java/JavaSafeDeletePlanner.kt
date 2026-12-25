@@ -58,6 +58,11 @@ class JavaSafeDeletePlanner(private val adapter: JavaLanguageAdapter) {
         JavaGeneratedSourcePolicy.reason(declarationFile)?.let { reason ->
             return refused(snapshot, "safeDelete", "Generated source cannot be deleted: ${declarationFile.path} ($reason)")
         }
+        if (!JavaTopLevelDeclarations.ownsSourceFile(declarationFile.content, symbolFqn)) {
+            return refused(snapshot, "safeDelete",
+                "Safe delete requires a source file containing only the selected top-level type: $symbolFqn.",
+                "java.safeDelete.sourceFileOwnershipUnavailable")
+        }
         if (!hasCompleteWorkspaceTextReferenceScan(snapshot)) {
             return refused(
                 snapshot,
@@ -177,6 +182,7 @@ class JavaSafeDeletePlanner(private val adapter: JavaLanguageAdapter) {
             riskLevel = if (managedClosureLease != null || references.isNotEmpty() || frameworkAssessment.hasFindings || mavenPomOnlyReview) RiskLevel.HIGH else RiskLevel.LOW,
             evidence = if (semanticReferences != null && !mavenPomOnlyReview) RefactoringEvidence.JDT_BINDING else RefactoringEvidence.LEXICAL_FALLBACK,
             authorityLease = managedClosureLease,
+            managedWriteEligible = !mavenPomOnlyReview,
         )
     }
 
@@ -431,7 +437,7 @@ class JavaSafeDeletePlanner(private val adapter: JavaLanguageAdapter) {
         return results.distinctBy { "${it.location.path}:${it.location.range.start.line}" }
     }
 
-    private fun refused(snapshot: ProjectSnapshot, operation: String, reason: String) = PatchPlan(
+    private fun refused(snapshot: ProjectSnapshot, operation: String, reason: String, code: String? = null) = PatchPlan(
         operation = operation,
         status = PatchStatus.REFUSED,
         snapshotHash = snapshot.hash,
@@ -442,6 +448,7 @@ class JavaSafeDeletePlanner(private val adapter: JavaLanguageAdapter) {
         workspaceEdit = WorkspaceEdit(),
         warnings = listOf(reason),
         riskLevel = RiskLevel.HIGH,
+        refusalCode = code,
     )
 
     companion object {

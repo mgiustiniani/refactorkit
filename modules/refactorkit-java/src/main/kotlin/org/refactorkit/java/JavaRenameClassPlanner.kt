@@ -71,7 +71,7 @@ class JavaRenameClassPlanner(private val adapter: JavaLanguageAdapter) {
         JavaGeneratedSourcePolicy.reason(declarationFile)?.let { reason ->
             return refused(snapshot, "renameClass", "Generated source cannot be rewritten: ${declarationFile.path} ($reason)")
         }
-        val ownsDeclarationFile = symbol != null || declarationFile.path.fileName.toString() == "$oldSimple.java"
+        val ownsDeclarationFile = declarationFile.path.fileName.toString() == "$oldSimple.java"
         val newFilePath = if (nestedTarget == null && ownsDeclarationFile) {
             declarationFile.path.resolveSibling("$newSimpleName.java")
         } else {
@@ -132,6 +132,11 @@ class JavaRenameClassPlanner(private val adapter: JavaLanguageAdapter) {
             )
         }
 
+        if (newFilePath == null || !JavaTopLevelDeclarations.ownsSourceFile(declarationFile.content, symbolFqn)) {
+            return refused(snapshot, "renameClass",
+                "Renaming a type in a shared or differently named source file requires clean JDT binding evidence: $symbolFqn")
+        }
+
         val edits = mutableListOf<FileEdit>()
         val affectedPaths = mutableSetOf<Path>()
         val warnings = mutableListOf<String>()
@@ -144,11 +149,9 @@ class JavaRenameClassPlanner(private val adapter: JavaLanguageAdapter) {
         }
 
         // 2. Rename the source file itself
-        val topLevelNewFilePath = newFilePath
-            ?: return refused(snapshot, "renameClass", "Nested type rename requires clean JDT binding evidence: $symbolFqn")
-        edits += FileEdit.Rename(declarationFile.path, topLevelNewFilePath)
+        edits += FileEdit.Rename(declarationFile.path, newFilePath)
         affectedPaths.add(declarationFile.path)
-        affectedPaths.add(topLevelNewFilePath)
+        affectedPaths.add(newFilePath)
 
         // 3. Update all other Java files
         for (file in snapshot.files) {

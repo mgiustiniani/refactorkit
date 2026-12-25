@@ -6,9 +6,8 @@ import org.refactorkit.core.PatchPlan
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.RefactoringEvidence
 import org.refactorkit.java.JavaLanguageAdapter
-import org.refactorkit.java.JavaCreateMavenModulePlanner
 import org.refactorkit.java.JavaMoveAcrossMavenModulesPlanner
-import org.refactorkit.java.JavaRenameMavenModulePlanner
+import org.refactorkit.java.JavaProjectApplyDiagnostics
 import org.refactorkit.kotlin.KotlinLanguageAdapter
 import java.util.Objects
 
@@ -73,24 +72,10 @@ object ManagedApplyDiagnosticsGateSelector {
         externalGateResolver: (String) -> DiagnosticsGate,
         providerFunctions: ManagedApplyDiagnosticsProviderFunctions,
     ): DiagnosticsGate = when (languageId) {
-        "java" -> when (plan.operation) {
-            JavaCreateMavenModulePlanner.OPERATION -> DiagnosticsGate.lazyAuthoritative(
-                JavaCreateMavenModulePlanner.DIAGNOSTICS_GATE_ID,
-            ) {
-                JavaCreateMavenModulePlanner().diagnosticsGate(plan)
-            }
-            JavaRenameMavenModulePlanner.OPERATION -> DiagnosticsGate.lazyAuthoritative(
-                JavaRenameMavenModulePlanner.DIAGNOSTICS_GATE_ID,
-            ) {
-                JavaRenameMavenModulePlanner().diagnosticsGate(plan)
-            }
-            JavaMoveAcrossMavenModulesPlanner.OPERATION ->
-                DiagnosticsGate.enabled("java-maven-ownership") { candidate ->
-                    providerFunctions.javaMavenOwnership(javaAdapter, candidate)
-                }
-            else -> DiagnosticsGate.enabled("java-jdt") { candidate ->
-                providerFunctions.javaJdt(javaAdapter, candidate)
-            }
+        "java" -> JavaProjectApplyDiagnostics.forPlan(plan) { candidate ->
+            providerFunctions.javaMavenOwnership(javaAdapter, candidate)
+        } ?: DiagnosticsGate.enabled("java-jdt") { candidate ->
+            providerFunctions.javaJdt(javaAdapter, candidate)
         }
         "kotlin" -> {
             val javaAffected = plan.affectedFiles.any {

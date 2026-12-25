@@ -5,6 +5,7 @@ import org.refactorkit.core.DiagnosticCategory
 import org.refactorkit.core.DiagnosticEvidence
 import org.refactorkit.core.ExternalSemanticProcessManager
 import org.refactorkit.core.ManagedSemanticProcess
+import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SemanticProcessLimits
 import org.refactorkit.core.SemanticProcessSpec
 import kotlinx.serialization.json.Json
@@ -21,6 +22,7 @@ import java.nio.file.Path
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
@@ -91,15 +93,26 @@ internal sealed interface CClangdSymbolInfoResponse {
  * clangd is launched through the shared bounded process manager; all requests are
  * deadline-bound. Unavailable, malformed or timed-out responses are refused.
  */
-class ClangdSemanticClient(
+class ClangdSemanticClient private constructor(
     private val toolchain: ClangSemanticToolchain,
-    private val processManager: ExternalSemanticProcessManager = ExternalSemanticProcessManager(),
-    private val requestTimeoutMillis: Long = DEFAULT_REQUEST_TIMEOUT_MILLIS,
-    private val initializeTimeoutMillis: Long = DEFAULT_INITIALIZE_TIMEOUT_MILLIS,
-    /** Explicit simulation ports are for tests/controlled hosts, never native qualification. */
-    private val runtimeProvider: ClangToolchainRuntimeProvider = ClangToolchainRuntimeCapture(),
-    readOnlySdks: List<CReadOnlySdkRequest> = emptyList(),
+    private val processManager: ExternalSemanticProcessManager,
+    private val requestTimeoutMillis: Long,
+    private val initializeTimeoutMillis: Long,
+    private val runtimeProvider: ClangToolchainRuntimeProvider,
+    readOnlySdks: List<CReadOnlySdkRequest>,
+    private val cancellation: SemanticCancellationToken,
 ) : AutoCloseable {
+    constructor(
+        toolchain: ClangSemanticToolchain,
+        processManager: ExternalSemanticProcessManager = ExternalSemanticProcessManager(),
+        requestTimeoutMillis: Long = DEFAULT_REQUEST_TIMEOUT_MILLIS,
+        initializeTimeoutMillis: Long = DEFAULT_INITIALIZE_TIMEOUT_MILLIS,
+        /** Explicit simulation ports are for tests/controlled hosts, never native qualification. */
+        runtimeProvider: ClangToolchainRuntimeProvider = ClangToolchainRuntimeCapture(),
+        readOnlySdks: List<CReadOnlySdkRequest> = emptyList(),
+    ) : this(toolchain, processManager, requestTimeoutMillis, initializeTimeoutMillis,
+        runtimeProvider, readOnlySdks, SemanticCancellationToken.NONE)
+
     private class StartAttempt {
         @Volatile var cancelled = false
     }
@@ -205,6 +218,7 @@ class ClangdSemanticClient(
     private fun isStartActive(attempt: StartAttempt): Boolean = activeStart === attempt && !attempt.cancelled
 
     private fun ensureStartActive(attempt: StartAttempt) {
+        requireCCursorActive(cancellation)
         if (!synchronized(lifecycleLock) { isStartActive(attempt) }) {
             throw IllegalStateException("clangd startup was cancelled")
         }
@@ -449,13 +463,32 @@ class ClangdSemanticClient(
     private fun <T> withDeadline(timeoutMillis: Long, exchange: () -> T): T? {
         val pending = requestExecutor?.submit<T> { exchange() } ?: return null
         return try {
-            pending.get(timeoutMillis, TimeUnit.MILLISECONDS)
+            awaitReply(pending, timeoutMillis)
+        } catch (failure: CCompilerReadFailure) {
+            pending.cancel(true)
+            close()
+            throw failure
         } catch (_: TimeoutException) {
             pending.cancel(true); close(); null
         } catch (_: ExecutionException) {
             close(); null
         } catch (_: InterruptedException) {
             pending.cancel(true); close(); Thread.currentThread().interrupt(); null
+        }
+    }
+
+    private fun <T> awaitReply(pending: Future<T>, timeoutMillis: Long): T {
+        if (cancellation === SemanticCancellationToken.NONE) return pending.get(timeoutMillis, TimeUnit.MILLISECONDS)
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (true) {
+            requireCCursorActive(cancellation)
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0) throw TimeoutException()
+            try {
+                return pending.get(remaining.coerceAtMost(TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS)
+            } catch (_: TimeoutException) {
+                // Poll the caller's authority while the owned native process is waiting.
+            }
         }
     }
 
@@ -641,6 +674,13 @@ class ClangdSemanticClient(
         ?.takeUnless { it.isString }?.contentOrNull?.toIntOrNull()
 
     companion object {
+        internal fun forRead(
+            toolchain: ClangSemanticToolchain,
+            processManager: ExternalSemanticProcessManager,
+            cancellation: SemanticCancellationToken,
+        ) = ClangdSemanticClient(toolchain, processManager, DEFAULT_REQUEST_TIMEOUT_MILLIS,
+            DEFAULT_INITIALIZE_TIMEOUT_MILLIS, ClangToolchainRuntimeCapture(), emptyList(), cancellation)
+
         private val JSON = Json { isLenient = false; ignoreUnknownKeys = true }
         private val PROCESS_SEQUENCE = AtomicInteger(1)
         private const val DEFAULT_REQUEST_TIMEOUT_MILLIS = 10_000L

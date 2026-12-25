@@ -28,11 +28,14 @@ sealed interface ClangNativePathCurrency {
 class ClangNativePathCapture(maxFileBytes: Int = 512 * 1024 * 1024) {
     private val artifacts = ClangArtifactInputCapture(maxFileBytes)
 
-    fun capture(file: Path, role: ClangArtifactRole): ClangNativePathCaptureResult = try {
+    fun capture(file: Path, role: ClangArtifactRole): ClangNativePathCaptureResult =
+        capture(file, role, ClangArtifactReadBuffer())
+
+    internal fun capture(file: Path, role: ClangArtifactRole, buffer: ClangArtifactReadBuffer): ClangNativePathCaptureResult = try {
         val requested = file.toAbsolutePath()
         validatePath(requested)
         val before = resolve(requested)
-        when (val artifact = artifacts.capture(before.target, role)) {
+        when (val artifact = artifacts.capture(before.target, role, buffer)) {
             is ClangArtifactCaptureResult.Unavailable -> ClangNativePathCaptureResult.Unavailable(
                 diagnostic("artifactUnavailable", "Resolved native artifact is unavailable or outside the ELF profile"), artifact.diagnostic)
             is ClangArtifactCaptureResult.Captured -> {

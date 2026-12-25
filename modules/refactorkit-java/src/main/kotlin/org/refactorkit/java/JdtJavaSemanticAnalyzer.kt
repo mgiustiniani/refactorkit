@@ -271,8 +271,10 @@ class JdtJavaSemanticAnalyzer {
                 throw JavaContextAuthorityException(failure.code, failure.message.orEmpty())
             }
         require(configured is JavaContextAuthority) { "Unsupported Java semantic analysis authority" }
-        configured.requireCurrent()
-        return when (val resolution = analyzeAuthoritatively(snapshot, configured.platforms, cancellation, additionalClasspathEntries, observeUnit)) {
+        val verified = configured.verifyPlatforms(cancellation)
+        return when (val resolution = analyzeAuthoritatively(
+            snapshot, verified.authorities, cancellation, additionalClasspathEntries, observeUnit, verified,
+        )) {
             is JdtAuthoritativeJavaAnalysisResolution.Available -> resolution.analysis
             is JdtAuthoritativeJavaAnalysisResolution.Refused -> throw JavaContextAuthorityException(resolution.code, resolution.message)
         }
@@ -293,8 +295,10 @@ class JdtJavaSemanticAnalyzer {
         cancellation: SemanticCancellationToken,
         additionalClasspathEntries: List<Path>,
         observeUnit: ((SourceFile, CompilationUnit) -> Unit)?,
+        verifiedPlatforms: JavaContextAuthority.VerifiedPlatforms? = null,
     ): JdtAuthoritativeJavaAnalysisResolution {
         val requiredReleases = snapshot.files.filter { it.languageId == "java" }.map { file ->
+            if (cancellation.isCancellationRequested()) throw JdtJavaAnalysisCancelledException()
             val compatibilityOwner = snapshot.modules
                 .filter { module -> module.sourceRoots.any { file.path.normalize().startsWith(it.normalize()) } }
                 .maxByOrNull { module -> module.root.nameCount }
@@ -330,13 +334,15 @@ class JdtJavaSemanticAnalyzer {
             )
             profile
         }.toSet()
+        val resolver = JavaReleasePlatformAuthorityResolver()
         val rebound = requiredReleases.associateWith { release ->
+            verifiedPlatforms?.let { return@associateWith it.authorities.getValue(release) }
             val configured = platformAuthorities[release]
                 ?: return JdtAuthoritativeJavaAnalysisResolution.Refused(
                     "java.platform.authorityUnavailable",
                     "No Java $release platform authority was configured",
                 )
-            val current = JavaReleasePlatformAuthorityResolver().revalidate(configured)
+            val current = resolver.revalidate(configured, cancellation)
             val authority = (current as? JavaReleasePlatformResolution.Available)?.authority
                 ?: return JdtAuthoritativeJavaAnalysisResolution.Refused(
                     (current as JavaReleasePlatformResolution.Refused).code,
@@ -366,7 +372,7 @@ class JdtJavaSemanticAnalyzer {
             projections.values.forEach(JavaReleasePlatformClasspath::close)
         }
         rebound.forEach { (release, configured) ->
-            val after = JavaReleasePlatformAuthorityResolver().revalidate(configured)
+            val after = resolver.revalidate(configured, cancellation)
             if ((after as? JavaReleasePlatformResolution.Available)?.authority?.identitySha256 != configured.identitySha256) {
                 return JdtAuthoritativeJavaAnalysisResolution.Refused(
                     "java.platform.evidenceDrift",

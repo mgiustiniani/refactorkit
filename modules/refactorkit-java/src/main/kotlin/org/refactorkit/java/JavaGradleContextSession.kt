@@ -10,6 +10,7 @@ import java.nio.file.FileVisitResult
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CancellationException
 
 data class GradleJavaSyncRequest(
     val expectedSnapshotHash: String,
@@ -60,15 +61,20 @@ class JavaGradleContextSession {
 
     fun clear() { receipt = null }
 
-    fun modelFor(workspaceRoot: Path): BuildModel? {
+    fun modelFor(workspaceRoot: Path): BuildModel? = modelFor(workspaceRoot, SemanticCancellationToken.NONE)
+
+    fun modelFor(workspaceRoot: Path, cancellation: SemanticCancellationToken): BuildModel? {
         val stored = receipt ?: return null
         val root = workspaceRoot.toAbsolutePath().normalize()
         if (root != stored.root) return null
         val current = runCatching {
-            modelInputs(root, stored.userHome) == stored.inputs && stored.toolInputs.all {
-                ClasspathEvidence.capture(root, it.path, it.kind) == it
+            modelInputs(root, stored.userHome, cancellation) == stored.inputs && stored.toolInputs.all {
+                ClasspathEvidence.capture(root, it.path, it.kind, cancellation) == it
             }
-        }.getOrDefault(false)
+        }.getOrElse { failure ->
+            if (failure is CancellationException && cancellation.isCancellationRequested()) throw failure
+            false
+        }
         return if (current) stored.model else JavaGradleBuildInputInvalidation.invalidate(stored.model)
     }
 
@@ -128,16 +134,26 @@ class JavaGradleContextSession {
         if (distribution != null && Files.isDirectory(distribution)) add(ClasspathEvidence.capture(root, distribution, ClasspathEvidenceKind.JAR_DIRECTORY))
     }.distinct()
 
-    private fun modelInputs(root: Path, userHome: Path): List<ClasspathEvidence> {
+    private fun modelInputs(
+        root: Path,
+        userHome: Path,
+        cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
+    ): List<ClasspathEvidence> {
+        fun checkCapture() {
+            if (cancellation.isCancellationRequested()) throw CancellationException("Gradle input verification cancelled")
+        }
+
         val files = mutableListOf<Path>()
         var visited = 0
         Files.walkFileTree(root, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(path: Path, attributes: BasicFileAttributes): FileVisitResult {
+                checkCapture()
                 if (path != root && path.fileName.toString() in setOf(".git", ".gradle", ".refactorkit", "build", "target", "node_modules")) return FileVisitResult.SKIP_SUBTREE
                 if (++visited > 32_768) fail("gradle.sync.limitExceeded", "Gradle input traversal exceeds its node limit")
                 return FileVisitResult.CONTINUE
             }
             override fun visitFile(path: Path, attributes: BasicFileAttributes): FileVisitResult {
+                checkCapture()
                 if (++visited > 32_768) fail("gradle.sync.limitExceeded", "Gradle input traversal exceeds its node limit")
                 val name = path.fileName.toString()
                 if (attributes.isRegularFile && (name.endsWith(".gradle") || name.endsWith(".gradle.kts") ||
@@ -157,7 +173,10 @@ class JavaGradleContextSession {
         if (external.size > 64) fail("gradle.sync.limitExceeded", "Gradle user initialization inventory exceeds its limit")
         return (files + external).distinct().sortedBy(Path::toString).map { path ->
             if (Files.size(path) > 4L * 1_024 * 1_024) fail("gradle.sync.limitExceeded", "Gradle model input exceeds the byte limit")
-            ClasspathEvidence.capture(root, if (path.startsWith(root)) root.relativize(path) else path, ClasspathEvidenceKind.EFFECTIVE_MODEL_INPUT)
+            ClasspathEvidence.capture(
+                root, if (path.startsWith(root)) root.relativize(path) else path,
+                ClasspathEvidenceKind.EFFECTIVE_MODEL_INPUT, cancellation,
+            )
         }
     }
 

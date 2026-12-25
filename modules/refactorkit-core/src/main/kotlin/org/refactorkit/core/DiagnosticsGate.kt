@@ -59,7 +59,8 @@ private class LazyAuthoritativeDiagnosticsProvider(
 internal val DiagnosticsGate.authoritativeProvider: AuthoritativeDiagnosticsProvider?
     get() = (provider as? AuthoritativeDiagnosticsAdapter)?.delegate
 
-internal fun diagnosticsRegression(
+/** New errors under the managed diagnostics gate's exact identity and multiplicity rules. */
+fun diagnosticsRegression(
     before: List<Diagnostic>,
     after: List<Diagnostic>,
 ): List<Diagnostic> {

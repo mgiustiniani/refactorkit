@@ -30,7 +30,7 @@ import org.junit.platform.suite.api.Suite
         "@REQ-JAVA-PROJECT-CONTEXT-001#versioned-native-discovery-enumerates-launchable-types-and-explicit-construction-exclusions or " +
         "@REQ-JAVA-PROJECT-CONTEXT-001#native-entrypoint-capabilities-separate-versioned-profiles-from-legacy-flags or " +
         "@REQ-JAVA-PREVIEW-COMMAND-001 or " +
-        "@REQ-JAVA-PREVIEW-COMMAND-002 or " +
+        "@REQ-JAVA-PREVIEW-COMMAND-002#generic-java-requests-use-the-canonical-planners or " +
         "@REQ-JAVA-PREVIEW-COMMAND-004 or " +
         "@REQ-JAVA-MAVEN-OWNERSHIP-001 or " +
         "@REQ-JAVA-INLINE-VARIABLE-LITERAL-001#inline-all-binding-matched-reads-of-a-local-primitive-int-literal",

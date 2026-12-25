@@ -56,6 +56,16 @@ class JavaRenameGradleModulePlanner {
         buildRootValue: String,
         oldProjectPath: String,
         newProjectPath: String,
+    ): PatchPlan = JavaAdapterRegistration.previewProjectRefactoring(OPERATION, snapshot) {
+        preparePreview(snapshot, buildModel, buildRootValue, oldProjectPath, newProjectPath)
+    }
+
+    private fun preparePreview(
+        snapshot: ProjectSnapshot,
+        buildModel: BuildModel?,
+        buildRootValue: String,
+        oldProjectPath: String,
+        newProjectPath: String,
     ): PatchPlan {
         val workspaceRoot = snapshot.workspace.root.toAbsolutePath().normalize()
         val workspaceRealRoot = runCatching { workspaceRoot.toRealPath() }.getOrNull()

@@ -4,9 +4,12 @@ import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.DiagnosticCategory
 import org.refactorkit.core.DiagnosticEvidence
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.SeekableByteChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.READ
 import java.nio.file.attribute.BasicFileAttributes
 
 enum class ClangArtifactRole(val evidenceRole: String) {
@@ -29,7 +32,10 @@ sealed interface ClangArtifactCurrency {
 class ClangArtifactInputCapture(maxFileBytes: Int = 512 * 1024 * 1024) {
     private val limits = CElfInputLimits(maxFileBytes = maxFileBytes)
 
-    fun capture(file: Path, role: ClangArtifactRole): ClangArtifactCaptureResult {
+    fun capture(file: Path, role: ClangArtifactRole): ClangArtifactCaptureResult =
+        capture(file, role, ClangArtifactReadBuffer())
+
+    internal fun capture(file: Path, role: ClangArtifactRole, buffer: ClangArtifactReadBuffer): ClangArtifactCaptureResult {
         return try {
             val path = file.toAbsolutePath().normalize()
             val parentsBefore = parents(path) ?: return unavailable("pathInvalid", "Native artifact path must be direct")
@@ -38,18 +44,26 @@ class ClangArtifactInputCapture(maxFileBytes: Int = 512 * 1024 * 1024) {
                 return unavailable("pathInvalid", "Native artifact must be a direct regular file")
             }
             if (before.size() > limits.maxFileBytes) return unavailable("inputLimit", "Native artifact exceeds the input limit")
-            val bytes = Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readNBytes(limits.maxFileBytes + 1) }
-            if (bytes.size > limits.maxFileBytes) return unavailable("inputLimit", "Native artifact exceeds the input limit")
+            val size = before.size().toInt()
+            val bytes = Files.newByteChannel(path, READ, NOFOLLOW_LINKS).use { channel ->
+                val openedSize = channel.size()
+                if (openedSize > limits.maxFileBytes) return unavailable("inputLimit", "Native artifact exceeds the input limit")
+                if (openedSize != before.size()) return changed()
+                val exact = buffer.read(channel, size)
+                val finalSize = channel.size()
+                if (finalSize > limits.maxFileBytes) return unavailable("inputLimit", "Native artifact exceeds the input limit")
+                if (finalSize != before.size() || exact == null) return changed()
+                exact
+            }
             val after = attributes(path)
             if (!after.isRegularFile || after.isSymbolicLink || parents(path) != parentsBefore ||
                 before.fileKey() != after.fileKey() || before.size() != after.size() ||
-                before.lastModifiedTime() != after.lastModifiedTime() || before.creationTime() != after.creationTime() ||
-                bytes.size.toLong() != before.size()) {
-                return unavailable("changed", "Native artifact changed during capture")
+                before.lastModifiedTime() != after.lastModifiedTime() || before.creationTime() != after.creationTime()) {
+                return changed()
             }
-            when (val readout = CElfDynamicInputs.readOwned(bytes, limits)) {
+            when (val readout = CElfDynamicInputs.readOwned(bytes, limits, size)) {
                 is CElfDynamicInputReadout.Found -> ClangArtifactCaptureResult.Captured(role,
-                    ClangToolchainFileEvidence(role.evidenceRole, path, readout.facts.sha256, bytes.size.toLong()), readout.facts)
+                    ClangToolchainFileEvidence(role.evidenceRole, path, readout.facts.sha256, size.toLong()), readout.facts)
                 is CElfDynamicInputReadout.Refused -> unavailable(readout.reason.name.lowercase(),
                     "Native artifact dependency declarations were refused: ${readout.reason.name}")
             }
@@ -85,6 +99,24 @@ class ClangArtifactInputCapture(maxFileBytes: Int = 512 * 1024 * 1024) {
 
     private fun unavailable(code: String, message: String) = ClangArtifactCaptureResult.Unavailable(diagnostic(code, message))
 
+    private fun changed() = unavailable("changed", "Native artifact changed during capture")
+
     private fun diagnostic(code: String, message: String) = Diagnostic(message, Diagnostic.Severity.ERROR,
         code = "clang.artifact.$code", evidence = DiagnosticEvidence.STRUCTURAL, category = DiagnosticCategory.SAFETY)
+}
+
+/** Reused only by sequential reads within one runtime verification. Decoded facts own no buffer data. */
+internal class ClangArtifactReadBuffer {
+    private var bytes = ByteArray(0)
+
+    fun read(channel: SeekableByteChannel, size: Int): ByteArray? {
+        if (bytes.size < size) bytes = ByteArray(size)
+        val target = ByteBuffer.wrap(bytes)
+        while (target.position() < size) {
+            val remaining = size - target.position()
+            target.limit(target.position() + minOf(remaining, 1024 * 1024))
+            if (channel.read(target) <= 0) return null
+        }
+        return bytes
+    }
 }

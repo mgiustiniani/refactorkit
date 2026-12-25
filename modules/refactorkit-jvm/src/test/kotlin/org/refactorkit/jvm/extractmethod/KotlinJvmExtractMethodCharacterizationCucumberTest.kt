@@ -8,7 +8,7 @@ import org.junit.platform.suite.api.SelectClasspathResource
 import org.junit.platform.suite.api.Suite
 
 /**
- * Story BDD runner for features/java-extract-method-characterization.feature
+ * Story BDD runner for the bounded Java Extract Method features
  * (REQ-JAVA-EXTRACT-METHOD-CHAR-001, row C-EXTRACT of the approved finite J1 Java catalogue,
  * baseline b470e6c). The feature is GREEN-start: production already implements
  * JavaExtractMethodPlanner in the Java adapter, so this suite asserts the real behavior rather
@@ -25,6 +25,7 @@ import org.junit.platform.suite.api.Suite
 @Suite
 @IncludeEngines("cucumber")
 @SelectClasspathResource("java-extract-method-characterization.feature")
+@SelectClasspathResource("java-daemon-mcp-extract-method-registry-dispatch.feature")
 @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "org.refactorkit.jvm.extractmethod")
 @ConfigurationParameter(
     key = PLUGIN_PROPERTY_NAME,

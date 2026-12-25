@@ -1,5 +1,6 @@
 package org.refactorkit.java
 
+import org.refactorkit.core.SemanticCancellationToken
 import java.io.BufferedInputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -61,18 +62,23 @@ class JavaReleasePlatformAuthorityResolver(
     private val maximumArchiveEntries: Int = 250_000,
 ) {
     fun resolve(configuredJdkHome: Path, release: Int): JavaReleasePlatformResolution =
-        resolve(configuredJdkHome, release, requireParserSupport = true)
+        resolve(configuredJdkHome, release, requireParserSupport = true, SemanticCancellationToken.NONE)
 
     /** Attests compiler/platform metadata without granting source parser authority. */
     fun resolveMetadata(configuredJdkHome: Path, release: Int): JavaReleasePlatformResolution =
-        resolve(configuredJdkHome, release, requireParserSupport = false)
+        resolve(configuredJdkHome, release, requireParserSupport = false, SemanticCancellationToken.NONE)
 
     /** Native API authority is independent of source grammar, but requires the exact current SDK. */
-    fun resolveNativeCompilerApis(configuredJdkHome: Path, release: Int): JavaReleasePlatformResolution {
+    fun resolveNativeCompilerApis(configuredJdkHome: Path, release: Int): JavaReleasePlatformResolution =
+        resolveNativeCompilerApis(configuredJdkHome, release, SemanticCancellationToken.NONE)
+
+    internal fun resolveNativeCompilerApis(
+        configuredJdkHome: Path, release: Int, cancellation: SemanticCancellationToken,
+    ): JavaReleasePlatformResolution {
         if (!JavaReleasePlatformEligibilityPolicy.isQualifiedNativeApi(release)) return refused(
             "java.platform.compilerApiUnqualified", "The native compiler API profile is not qualified",
         )
-        return when (val resolved = resolveMetadata(configuredJdkHome, release)) {
+        return when (val resolved = resolve(configuredJdkHome, release, requireParserSupport = false, cancellation)) {
             is JavaReleasePlatformResolution.Refused -> resolved
             is JavaReleasePlatformResolution.Available -> when (val eligibility = JavaReleasePlatformEligibilityPolicy.decide(
                 release, parserSupportsRelease = false, resolved.authority.platformRelease,
@@ -87,16 +93,23 @@ class JavaReleasePlatformAuthorityResolver(
 
     /** Re-attest the captured profile without treating a native API number as source grammar. */
     fun revalidate(authority: JavaReleasePlatformAuthority): JavaReleasePlatformResolution =
+        revalidate(authority, SemanticCancellationToken.NONE)
+
+    internal fun revalidate(
+        authority: JavaReleasePlatformAuthority, cancellation: SemanticCancellationToken,
+    ): JavaReleasePlatformResolution =
         if (authority.release == authority.platformRelease &&
             JavaReleasePlatformEligibilityPolicy.isQualifiedNativeApi(authority.release)) {
-            resolveNativeCompilerApis(authority.platformHome, authority.release)
-        } else resolve(authority.platformHome, authority.release)
+            resolveNativeCompilerApis(authority.platformHome, authority.release, cancellation)
+        } else resolve(authority.platformHome, authority.release, requireParserSupport = true, cancellation)
 
-    private fun resolve(
+    internal fun resolve(
         configuredJdkHome: Path,
         release: Int,
         requireParserSupport: Boolean,
+        cancellation: SemanticCancellationToken,
     ): JavaReleasePlatformResolution {
+        cancellation.requireActive()
         val parserSupportsRelease = JavaParserReleaseSupport.supportsRelease(release)
         val compilerSupportsRelease = JavaProjectBuildMetadataSourceLevelPolicy.supportsRelease(release)
         if (requireParserSupport && !parserSupportsRelease) return refused(
@@ -142,11 +155,11 @@ class JavaReleasePlatformAuthorityResolver(
         if (legacyPlatform && !runCatching { JavaLegacy8Platform.safeInput(home, signatures) }.getOrDefault(false)) {
             return refused("java.platform.signaturesUnavailable", "Configured Java 8 symbol archive is unavailable")
         }
-        val metadataHash = stableSha256(releaseMetadata) ?: return refused(
+        val metadataHash = stableSha256(releaseMetadata, cancellation) ?: return refused(
             "java.platform.evidenceDrift",
             "Configured JDK release metadata changed while it was being attested",
         )
-        val signatureHash = stableSha256(signatures) ?: return refused(
+        val signatureHash = stableSha256(signatures, cancellation) ?: return refused(
             "java.platform.evidenceDrift",
             "Configured JDK signatures changed while they were being attested",
         )
@@ -157,6 +170,7 @@ class JavaReleasePlatformAuthorityResolver(
                 var count = 0
                 var found = false
                 while (entries.hasMoreElements()) {
+                    cancellation.requireActive()
                     if (++count > maximumArchiveEntries) return refused(
                         "java.platform.evidenceLimitExceeded",
                         "Configured JDK signature archive exceeds the bounded entry limit",
@@ -168,6 +182,8 @@ class JavaReleasePlatformAuthorityResolver(
                 if (legacyPlatform) release == JavaLegacy8Platform.RELEASE && JavaLegacy8Platform.hasPlatformSignatures(archive)
                 else found
             }
+        } catch (cancelled: JdtJavaAnalysisCancelledException) {
+            throw cancelled
         } catch (_: ZipException) {
             return refused("java.platform.signaturesMalformed", "Configured JDK ct.sym is malformed")
         } catch (_: Exception) {
@@ -201,7 +217,7 @@ class JavaReleasePlatformAuthorityResolver(
                 "java.platform.currentModulesUnavailable",
                 "Configured current-release system module image is unavailable",
             )
-            stableSha256(requireNotNull(systemModules)) ?: return refused(
+            stableSha256(requireNotNull(systemModules), cancellation) ?: return refused(
                 "java.platform.evidenceDrift",
                 "Configured current-release system modules changed while they were being attested",
             )
@@ -212,7 +228,7 @@ class JavaReleasePlatformAuthorityResolver(
                 if (!runCatching { JavaLegacy8Platform.safeInput(home, path) }.getOrDefault(false)) return refused(
                     "java.platform.signaturesUnavailable", "Configured Java 8 security APIs are unavailable",
                 )
-                legacyBoot[path] = stableSha256(path) ?: return refused(
+                legacyBoot[path] = stableSha256(path, cancellation) ?: return refused(
                     "java.platform.evidenceDrift", "Configured Java 8 boot archive changed while it was being attested",
                 )
             }
@@ -238,25 +254,32 @@ class JavaReleasePlatformAuthorityResolver(
         )
     }
 
-    private fun stableSha256(path: Path): String? {
-        val first = hashFile(path) ?: return null
-        val second = hashFile(path) ?: return null
+    private fun stableSha256(path: Path, cancellation: SemanticCancellationToken): String? {
+        val first = hashFile(path, cancellation) ?: return null
+        val second = hashFile(path, cancellation) ?: return null
         return first.takeIf { it == second }
     }
 
-    private fun hashFile(path: Path): String? = try {
+    private fun hashFile(path: Path, cancellation: SemanticCancellationToken): String? = try {
         val digest = MessageDigest.getInstance("SHA-256")
         BufferedInputStream(Files.newInputStream(path)).use { input ->
             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
             while (true) {
+                cancellation.requireActive()
                 val count = input.read(buffer)
                 if (count < 0) break
                 digest.update(buffer, 0, count)
             }
         }
         digest.digest().toHex()
+    } catch (cancelled: JdtJavaAnalysisCancelledException) {
+        throw cancelled
     } catch (_: Exception) {
         null
+    }
+
+    private fun SemanticCancellationToken.requireActive() {
+        if (isCancellationRequested()) throw JdtJavaAnalysisCancelledException()
     }
 
     private fun releaseToken(release: Int): Char = when (release) {

@@ -7,11 +7,11 @@ import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.RefactoringEvidence
 import org.refactorkit.core.RiskLevel
 import org.refactorkit.core.SourceFile
-import org.refactorkit.core.SourceRange
 import org.refactorkit.core.Symbol
 import org.refactorkit.core.TextEdit
 import org.refactorkit.core.TextEdits
 import org.refactorkit.core.WorkspaceEdit
+import org.refactorkit.core.WorkspaceEditSimulator
 import org.refactorkit.core.owningBuildSourceRoots
 import org.eclipse.jdt.core.JavaCore
 import org.eclipse.jdt.core.dom.AST
@@ -21,10 +21,15 @@ import org.eclipse.jdt.core.dom.ASTVisitor
 import org.eclipse.jdt.core.dom.AbstractTypeDeclaration
 import org.eclipse.jdt.core.dom.Comment
 import org.eclipse.jdt.core.dom.CompilationUnit
+import org.eclipse.jdt.core.dom.ExportsDirective
 import org.eclipse.jdt.core.dom.ImportDeclaration
 import org.eclipse.jdt.core.dom.Javadoc
+import org.eclipse.jdt.core.dom.ModuleDeclaration
+import org.eclipse.jdt.core.dom.Name
+import org.eclipse.jdt.core.dom.OpensDirective
 import org.eclipse.jdt.core.dom.PackageDeclaration
 import org.eclipse.jdt.core.dom.QualifiedName
+import org.eclipse.jdt.core.dom.RequiresDirective
 import org.eclipse.jdt.core.dom.StringLiteral
 import java.nio.file.Path
 
@@ -38,11 +43,13 @@ data class JavaMovePackageRequest(
 class JavaMovePackagePlanner(
     private val adapter: JavaLanguageAdapter = JavaLanguageAdapter(),
 ) {
+    private val referenceAuthority = JavaPackageReferenceAuthority(adapter)
+
     fun preview(snapshot: ProjectSnapshot, request: JavaMovePackageRequest): PatchPlan {
         val fromPackage = request.fromPackage
         val toPackage = request.toPackage
-        if (!isValidPackageName(fromPackage) || !isValidPackageName(toPackage)) {
-            return refused(snapshot, "Invalid Java package name: '$fromPackage' -> '$toPackage'.")
+        if (!JavaPackageUtil.isRelocationPackageName(fromPackage) || !JavaPackageUtil.isRelocationPackageName(toPackage)) {
+            return refused(snapshot, "Invalid Java package name: '$fromPackage' -> '$toPackage'.", "java.movePackage.invalidPackageName")
         }
         if (fromPackage == toPackage) {
             return refused(snapshot, "Source and target packages are identical.")
@@ -60,7 +67,16 @@ class JavaMovePackagePlanner(
                 is JavaProjectSourceLevelDecision.Supported -> decision.sourceLevel
                 is JavaProjectSourceLevelDecision.Refused -> return refused(snapshot, decision.message, decision.code)
             }
-            units[file] = parse(file, sourceLevel)
+            val unit = parse(file, sourceLevel)
+            if (unit.`package`?.name?.fullyQualifiedName == fromPackage &&
+                !JavaPackageUtil.isRelocationPackageName(toPackage, sourceLevel)
+            ) {
+                return refused(
+                    snapshot, "Invalid target package for Java $sourceLevel in ${file.path}: $toPackage.",
+                    "java.movePackage.invalidPackageName",
+                )
+            }
+            units[file] = unit
         }
         val movedFiles = javaFiles.filter { units.getValue(it).`package`?.name?.fullyQualifiedName == fromPackage }
         if (movedFiles.isEmpty()) {
@@ -89,16 +105,25 @@ class JavaMovePackagePlanner(
         }
 
         val typeKinds = setOf(Symbol.Kind.CLASS, Symbol.Kind.INTERFACE, Symbol.Kind.ENUM, Symbol.Kind.RECORD, Symbol.Kind.ANNOTATION)
-        val symbolKinds = adapter.buildSymbols(snapshot).symbols
+        val typeSymbols = adapter.buildSymbols(snapshot).symbols.filter { it.kind in typeKinds }
+        val declaredTypes = movedFiles.flatMap { file ->
+            units.getValue(file).types().filterIsInstance<AbstractTypeDeclaration>().map { it.name.identifier }
+        }.toSet()
+        val targetTypes = declaredTypes.mapTo(hashSetOf()) { JavaPackageUtil.fqn(toPackage, it) }
+        val conflictingType = typeSymbols.firstOrNull { it.id.value in targetTypes }
+        if (conflictingType != null) {
+            return refused(
+                snapshot, "Target Java type ${conflictingType.id.value} is already declared in ${conflictingType.location.path}.",
+                "java.movePackage.targetTypeConflict",
+            )
+        }
+        val symbolKinds = typeSymbols
             .filter {
-                it.kind in typeKinds && it.location.path.normalize() in movingSources &&
+                it.location.path.normalize() in movingSources &&
                     it.id.value.substringBeforeLast('.') == fromPackage
             }
             .groupingBy { it.kind.name.lowercase() }
             .eachCount()
-        val declaredTypes = movedFiles.flatMap { file ->
-            units.getValue(file).types().filterIsInstance<AbstractTypeDeclaration>().map { it.name.identifier }
-        }.toSet()
         val sourcePathLiterals = targetBySource.mapNotNull { (source, target) ->
             val oldPath = source.toString().replace('\\', '/')
             val newPath = target.toString().replace('\\', '/')
@@ -107,21 +132,14 @@ class JavaMovePackagePlanner(
             quoted(oldPath.substring(offset)) to quoted(newPath.substring(offset))
         }.toMap()
         val literalReplacements = sourcePathLiterals + (quoted(fromPackage) to quoted(toPackage))
-        val modifications = mutableListOf<FileEdit>()
-        for ((file, unit) in units) {
-            val edits = try {
-                collectEdits(file, unit, request, declaredTypes, literalReplacements)
-            } catch (_: CommentedPackageName) {
-                return refused(
-                    snapshot, "A comment interrupts an affected Java package name in ${file.path}.",
-                    "java.movePackage.commentedPackageName",
-                )
-            }
-            if (edits.isNotEmpty()) modifications += FileEdit.Modify(file.path.normalize(), edits)
+        val workspaceEdit = try {
+            planWorkspaceEdit(snapshot, units, request, declaredTypes, literalReplacements, targetBySource)
+                .also { JavaMovePackageModuleDirectives.requireNoCompilerRegressions(snapshot, it) }
+        } catch (failure: JavaPackageMoveRefusal) {
+            return refused(snapshot, failure.message.orEmpty(), failure.code)
+        } catch (failure: JavaContextAuthorityException) {
+            return refused(snapshot, failure.message.orEmpty(), failure.code)
         }
-        val renames = targetBySource.entries.sortedBy { it.key.toString() }
-            .map { (source, target) -> FileEdit.Rename(source, target) }
-        val workspaceEdit = WorkspaceEdit(modifications + renames)
         val packageInfoCount = movedFiles.count { it.path.fileName.toString() == "package-info.java" }
         val kindSummary = symbolKinds.toSortedMap().entries.joinToString(", ") { "${it.key}=${it.value}" }
             .ifBlank { "types=${declaredTypes.size}" }
@@ -154,13 +172,6 @@ class JavaMovePackagePlanner(
         evidence = RefactoringEvidence.STRUCTURAL,
     )
 
-    private fun isValidPackageName(packageName: String): Boolean =
-        packageName.isNotBlank() && packageName.split('.').all { segment ->
-            segment.isNotEmpty() &&
-                (segment.first().isLetter() || segment.first() == '_' || segment.first() == '$') &&
-                segment.all { it.isLetterOrDigit() || it == '_' || it == '$' }
-        }
-
     private fun packageTargetPath(path: Path, fromPackage: String, toPackage: String): Path? {
         val parent = path.parent ?: return null
         val parentSegments = (0 until parent.nameCount).map { parent.getName(it).toString() }
@@ -176,9 +187,84 @@ class JavaMovePackagePlanner(
         val compliance = if (sourceLevel == 8) JavaCore.VERSION_1_8 else sourceLevel.toString()
         return ASTParser.newParser(AST.getJLSLatest()).apply {
             setKind(ASTParser.K_COMPILATION_UNIT)
+            if (file.path.fileName.toString() == "module-info.java") setUnitName("module-info.java")
             setSource(file.content.toCharArray())
             setCompilerOptions(JavaCore.getOptions().also { JavaCore.setComplianceOptions(compliance, it) })
         }.createAST(null) as CompilationUnit
+    }
+
+    private fun planWorkspaceEdit(
+        snapshot: ProjectSnapshot,
+        units: Map<SourceFile, CompilationUnit>,
+        request: JavaMovePackageRequest,
+        declaredTypes: Set<String>,
+        literalReplacements: Map<String, String>,
+        targetBySource: Map<Path, Path>,
+    ): WorkspaceEdit {
+        val moduleNames = JavaMovePackageModuleDirectives.namesToMove(snapshot, units, targetBySource.keys, request)
+        val changes = units.map { (file, unit) ->
+            collectEdits(file, unit, request, declaredTypes, literalReplacements, moduleNames[file.path].orEmpty())
+        }
+        val candidates = changes.filter { it.references.isNotEmpty() }.associate { change ->
+            change.file.path to change.references.mapTo(mutableSetOf()) { it.site }
+        }
+        val bindings = referenceAuthority.classify(snapshot, request.fromPackage, candidates)
+        val modifications = mutableListOf<FileEdit>()
+        val stagedSites = mutableMapOf<Path, Set<JavaPackageTypeSite>>()
+        for (change in changes) {
+            val file = change.file
+            val selected = change.references.filter { reference ->
+                when (bindings.getValue(file.path).getValue(reference.site)) {
+                    JavaPackageReferenceBinding.PACKAGE_TYPE -> true
+                    JavaPackageReferenceBinding.OTHER -> false
+                    JavaPackageReferenceBinding.UNRESOLVED -> throw JavaPackageMoveRefusal(
+                        "java.movePackage.referenceBindingUnavailable",
+                        "Cannot prove which Java declaration a qualified reference selects in ${file.path}.",
+                    )
+                }
+            }
+            val replacements = (change.replacements + selected.map { it.qualifier }).sortedBy { it.start }
+            if (replacements.isEmpty()) continue
+            if (replacements.any { it.intersectsComment }) throw JavaPackageMoveRefusal(
+                "java.movePackage.commentedPackageName",
+                "A comment interrupts an affected Java package name in ${file.path}.",
+            )
+            val path = file.path.normalize()
+            modifications += FileEdit.Modify(path, replacements.map { it.toTextEdit(file.content) })
+            if (selected.isNotEmpty()) {
+                stagedSites[targetBySource[path] ?: path] = relocatedTypeSites(selected, replacements)
+            }
+        }
+        val renames = targetBySource.entries.sortedBy { it.key.toString() }
+            .map { (source, target) -> FileEdit.Rename(source, target) }
+        val edit = WorkspaceEdit(modifications + renames)
+        if (stagedSites.isNotEmpty()) {
+            val staged = WorkspaceEditSimulator.apply(snapshot, edit)
+            val rechecked = referenceAuthority.classify(staged, request.toPackage, stagedSites)
+            val changed = rechecked.entries.firstOrNull { (_, sites) ->
+                sites.values.any { it != JavaPackageReferenceBinding.PACKAGE_TYPE }
+            }
+            if (changed != null) throw JavaPackageMoveRefusal(
+                "java.movePackage.referenceBindingChanged",
+                "A relocated Java reference would no longer select the moved type in ${changed.key}.",
+            )
+        }
+        return edit
+    }
+
+    private fun relocatedTypeSites(
+        references: List<QualifiedReference>,
+        replacements: List<Replacement>,
+    ): Set<JavaPackageTypeSite> {
+        var index = 0
+        var delta = 0
+        return references.sortedBy { it.site.offset }.mapTo(linkedSetOf()) { (site) ->
+            while (index < replacements.size && replacements[index].end <= site.offset) {
+                delta += replacements[index].delta
+                index++
+            }
+            site.copy(offset = site.offset + delta)
+        }
     }
 
     private fun collectEdits(
@@ -187,42 +273,50 @@ class JavaMovePackagePlanner(
         request: JavaMovePackageRequest,
         declaredTypes: Set<String>,
         literalReplacements: Map<String, String>,
-    ): List<TextEdit> {
-        val edits = mutableListOf<TextEdit>()
+        modulePackageNames: List<Name>,
+    ): FileChanges {
+        val replacements = mutableListOf<Replacement>()
+        val references = mutableListOf<QualifiedReference>()
         val comments = unit.commentList.orEmpty().filterIsInstance<Comment>()
-        fun replace(node: ASTNode, value: String) {
+        fun replacement(node: ASTNode, value: String): Replacement {
             val start = node.startPosition
             val end = start + node.length
-            if (comments.any { comment ->
-                    comment.startPosition < end && start < comment.startPosition + comment.length
-                }) throw CommentedPackageName()
-            edits += TextEdit(
-                SourceRange(
-                    TextEdits.positionForOffset(file.content, start),
-                    TextEdits.positionForOffset(file.content, end),
-                ),
-                value,
-            )
+            val intersects = comments.any { comment ->
+                comment.startPosition < end && start < comment.startPosition + comment.length
+            }
+            return Replacement(start, end, value, intersects)
         }
+        replacements += modulePackageNames.map { replacement(it, request.toPackage) }
         unit.accept(object : ASTVisitor() {
             override fun visit(node: PackageDeclaration): Boolean {
-                if (node.name.fullyQualifiedName == request.fromPackage) replace(node.name, request.toPackage)
+                if (node.name.fullyQualifiedName == request.fromPackage) {
+                    replacements += replacement(node.name, request.toPackage)
+                }
                 return true
             }
 
             override fun visit(node: ImportDeclaration): Boolean {
                 if (!node.isStatic && node.isOnDemand && node.name.fullyQualifiedName == request.fromPackage) {
-                    replace(node.name, request.toPackage)
+                    replacements += replacement(node.name, request.toPackage)
                     return false
                 }
                 return true
             }
 
+            override fun visit(node: RequiresDirective): Boolean = false
+
+            override fun visit(node: ExportsDirective): Boolean = false
+
+            override fun visit(node: OpensDirective): Boolean = false
+
             override fun visit(node: QualifiedName): Boolean {
                 val outer = generateSequence(node as ASTNode) { it.parent as? QualifiedName }.last()
-                if (outer.parent is PackageDeclaration) return false
+                if (outer.parent is PackageDeclaration || outer.locationInParent == ModuleDeclaration.NAME_PROPERTY) return false
                 if (node.qualifier.fullyQualifiedName == request.fromPackage && node.name.identifier in declaredTypes) {
-                    replace(node.qualifier, request.toPackage)
+                    references += QualifiedReference(
+                        JavaPackageTypeSite(node.name.startPosition, node.name.identifier),
+                        replacement(node.qualifier, request.toPackage),
+                    )
                     return false
                 }
                 return true
@@ -230,18 +324,30 @@ class JavaMovePackagePlanner(
 
             override fun visit(node: StringLiteral): Boolean {
                 val spelling = file.content.substring(node.startPosition, node.startPosition + node.length)
-                literalReplacements[spelling]?.let { replace(node, it) }
+                literalReplacements[spelling]?.let { replacements += replacement(node, it) }
                 return false
             }
 
             override fun visit(node: Javadoc): Boolean = false
         })
-        return edits
+        return FileChanges(file, replacements, references)
+    }
+
+    private data class FileChanges(
+        val file: SourceFile,
+        val replacements: List<Replacement>,
+        val references: List<QualifiedReference>,
+    )
+
+    private data class QualifiedReference(val site: JavaPackageTypeSite, val qualifier: Replacement)
+
+    private data class Replacement(val start: Int, val end: Int, val text: String, val intersectsComment: Boolean) {
+        val delta: Int get() = text.length - (end - start)
+
+        fun toTextEdit(content: String): TextEdit = TextEdit(TextEdits.rangeForOffset(content, start, end - start), text)
     }
 
     private fun quoted(value: String): String = "\"$value\""
-
-    private class CommentedPackageName : RuntimeException()
 
     companion object {
         const val OPERATION = "movePackage"

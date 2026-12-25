@@ -54,19 +54,19 @@ public final class KotlinCompilerBridgeMain {
             String xmlBase64 = Base64.getEncoder().encodeToString(diagnosticXml);
             String symbolPayload = "\"symbolsComplete\":false,\"symbolFailure\":\"kotlin.symbolCompilationFailed\"";
             if ("OK".equals(exitName)) {
-                try {
+                try (KotlinCompilerSourceAnalysis analysis = KotlinCompilerSourceAnalysis.successfulCompilation(
+                    inputs.sources, inputs.jdkHome, inputs.classpath, inputs.jvmTarget, inputs.friendPath
+                )) {
                     java.util.Map<String, KotlinCompilerCallableSignatureExtractor.ExtractedCallableSignature> signatures =
-                        KotlinCompilerCallableSignatureExtractor.extract(
-                            inputs.sources, inputs.jdkHome, inputs.classpath, inputs.jvmTarget, inputs.friendPath
-                        );
+                        KotlinCompilerCallableSignatureExtractor.extract(analysis.fir());
                     java.util.List<KotlinCompilerSymbolExtractor.ExtractedSymbol> symbols =
-                        KotlinCompilerSymbolExtractor.extract(inputs.sources, inputs.outputDirectory, signatures);
+                        KotlinCompilerSymbolExtractor.extract(analysis.sourceFiles(), inputs.outputDirectory, signatures);
                     symbolPayload = renderSymbols(
                         symbols,
                         KotlinCompilerSymbolExtractor.verifiedJvmStaticBridgeOwners(symbols, inputs.outputDirectory),
                         Boolean.getBoolean("refactorkit.kotlin.captureDeclarationsOnly") ? null :
                             KotlinCompilerUsageExtractor.extract(
-                                inputs.sources, inputs.jdkHome, inputs.classpath, inputs.jvmTarget, inputs.friendPath, symbols
+                                analysis, inputs.sources, inputs.jdkHome, inputs.classpath, inputs.friendPath, symbols
                             )
                     );
                 } catch (KotlinCompilerSymbolExtractor.SymbolExtractionException failure) {

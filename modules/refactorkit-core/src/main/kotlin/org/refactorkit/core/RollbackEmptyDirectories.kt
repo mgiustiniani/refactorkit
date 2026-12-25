@@ -1,11 +1,17 @@
 package org.refactorkit.core
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.SecureDirectoryStream
 import java.nio.file.attribute.BasicFileAttributeView
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFileAttributes
 
 /** Inspects and removes only operation-authorized directories inside the journaled destination. */
 internal object RollbackEmptyDirectories {
@@ -18,36 +24,128 @@ internal object RollbackEmptyDirectories {
         }) { "Rollback empty-directory authorization escapes the new destination or overlaps a file image" }
     }
 
-    fun observe(root: Path, scope: Set<Path>): Map<Path, String> = scope
-        .filterNot { Files.notExists(root.resolve(it), NOFOLLOW_LINKS) }
-        .associateWith { path -> withParent(root.resolve(path)) { parent -> identity(parent, path.fileName) } }
+    private const val RECEIPT_PREFIX = "directory-v2:"
+
+    @Serializable
+    private data class DirectoryIdentity(
+        val key: String,
+        val creationTime: String,
+        val creationTimeMatchesModifiedTime: Boolean,
+        val owner: String?,
+        val group: String?,
+        val permissions: List<String>?,
+    ) {
+        // Some providers report modification time as creation time. Allow that
+        // value to advance only after an authorized removal changed this directory.
+        fun matches(current: DirectoryIdentity, childRemoved: Boolean = false): Boolean =
+            key == current.key && owner == current.owner && group == current.group && permissions == current.permissions &&
+                (creationTime == current.creationTime ||
+                    childRemoved && creationTimeMatchesModifiedTime && current.creationTimeMatchesModifiedTime)
+
+        fun receipt(): String = RECEIPT_PREFIX + Json.encodeToString(this)
+
+        fun legacyReceipt(): String = listOf(key, creationTime, owner, group, permissions).joinToString("|")
+    }
+
+    fun observe(root: Path, scope: Set<Path>): Map<Path, String> =
+        inspect(root, scope).mapValues { (_, identity) -> identity.receipt() }
 
     fun verifyRecorded(root: Path, identities: Map<Path, String>) {
-        val present = observe(root, identities.keys)
-        require(present.all { (path, identity) -> identities[path] == identity }) {
-            "A directory authorized for rollback has changed identity or metadata"
+        verify(root, identities)
+    }
+
+    /** Upgrades only legacy receipts that still pass their original exact match. */
+    fun verifiedRecoveryReceipts(root: Path, identities: Map<Path, String>): Map<Path, String> {
+        val present = verify(root, identities)
+        return identities.mapValues { (path, receipt) ->
+            if (receipt.startsWith(RECEIPT_PREFIX)) receipt else present[path]?.receipt() ?: receipt
         }
     }
 
     fun remove(root: Path, identities: Map<Path, String>) {
-        verifyRecorded(root, identities)
-        identities.entries.sortedByDescending { it.key.nameCount }.forEach { (path, expected) ->
-            val absolute = root.resolve(path)
-            if (Files.notExists(absolute, NOFOLLOW_LINKS)) return@forEach
-            withParent(absolute) { parent ->
-                require(identity(parent, path.fileName) == expected) { "Rollback directory changed: $path" }
-                parent.deleteDirectory(path.fileName)
+        val present = verify(root, identities)
+        val children = present.keys.groupBy { it.parent }
+        val roots = present.keys.filter { it.parent !in present }.sorted()
+        for (path in roots) {
+            withParent(root.resolve(path)) { parent ->
+                removeDirectory(parent, path, present, children)
             }
         }
     }
 
-    private fun identity(parent: SecureDirectoryStream<Path>, name: Path): String {
-        val attrs = parent.getFileAttributeView(name, BasicFileAttributeView::class.java, NOFOLLOW_LINKS).readAttributes()
-        require(attrs.isDirectory && !attrs.isSymbolicLink) { "Rollback output is not a no-follow directory: $name" }
-        val key = requireNotNull(attrs.fileKey()) { "Filesystem does not expose rollback directory identity: $name" }
-        val posix = parent.getFileAttributeView(name, PosixFileAttributeView::class.java, NOFOLLOW_LINKS)?.readAttributes()
-        return listOf(key, attrs.creationTime(), posix?.owner()?.name, posix?.group()?.name, posix?.permissions()?.sorted())
-            .joinToString("|")
+    private fun verify(root: Path, receipts: Map<Path, String>): Map<Path, DirectoryIdentity> {
+        val present = inspect(root, receipts.keys)
+        require(present.keys.none { it.parent in receipts && it.parent !in present }) {
+            "A recorded rollback directory is missing its authorized parent"
+        }
+        val parentsOfRemovedChildren = (receipts.keys - present.keys).mapTo(hashSetOf()) { it.parent }
+        for ((path, actual) in present) {
+            val receipt = receipts.getValue(path)
+            val matches = if (receipt.startsWith(RECEIPT_PREFIX)) {
+                val expected = Json.decodeFromString<DirectoryIdentity>(receipt.removePrefix(RECEIPT_PREFIX))
+                expected.matches(actual, childRemoved = path in parentsOfRemovedChildren)
+            } else {
+                actual.legacyReceipt() == receipt
+            }
+            require(matches) { "A directory authorized for rollback has changed identity or metadata: $path" }
+        }
+        return present
+    }
+
+    private fun inspect(root: Path, paths: Set<Path>): Map<Path, DirectoryIdentity> =
+        paths.mapNotNull { path ->
+            try {
+                path to withParent(root.resolve(path)) { parent -> identity(parent, path.fileName) }
+            } catch (_: NoSuchFileException) {
+                null
+            }
+        }.toMap()
+
+    private fun removeDirectory(
+        parent: SecureDirectoryStream<Path>,
+        path: Path,
+        verified: Map<Path, DirectoryIdentity>,
+        children: Map<Path?, List<Path>>,
+    ) {
+        val name = path.fileName
+        val expected = verified.getValue(path)
+        require(expected.matches(identity(parent, name))) { "Rollback directory changed: $path" }
+        parent.newDirectoryStream(name, NOFOLLOW_LINKS).use { directory ->
+            require(expected.matches(identity(directory))) { "Opened rollback directory changed: $path" }
+            val descendants = children[path].orEmpty()
+            for (child in descendants.sorted()) {
+                removeDirectory(directory, child, verified, children)
+            }
+            val childRemoved = descendants.isNotEmpty()
+            require(expected.matches(identity(directory), childRemoved) &&
+                expected.matches(identity(parent, name), childRemoved)) {
+                "Rollback directory changed: $path"
+            }
+            parent.deleteDirectory(name)
+        }
+    }
+
+    private fun identity(parent: SecureDirectoryStream<Path>, name: Path): DirectoryIdentity = identity(
+        parent.getFileAttributeView(name, BasicFileAttributeView::class.java, NOFOLLOW_LINKS).readAttributes(),
+        parent.getFileAttributeView(name, PosixFileAttributeView::class.java, NOFOLLOW_LINKS)?.readAttributes(),
+    )
+
+    private fun identity(directory: SecureDirectoryStream<Path>): DirectoryIdentity = identity(
+        directory.getFileAttributeView(BasicFileAttributeView::class.java).readAttributes(),
+        directory.getFileAttributeView(PosixFileAttributeView::class.java)?.readAttributes(),
+    )
+
+    private fun identity(attrs: BasicFileAttributes, posix: PosixFileAttributes?): DirectoryIdentity {
+        require(attrs.isDirectory && !attrs.isSymbolicLink) { "Rollback output is not a no-follow directory" }
+        val key = requireNotNull(attrs.fileKey()) { "Filesystem does not expose rollback directory identity" }
+        return DirectoryIdentity(
+            key.toString(),
+            attrs.creationTime().toString(),
+            attrs.creationTime() == attrs.lastModifiedTime(),
+            posix?.owner()?.name,
+            posix?.group()?.name,
+            posix?.permissions()?.sorted()?.map { it.name },
+        )
     }
 
     private fun <T> withParent(path: Path, action: (SecureDirectoryStream<Path>) -> T): T {

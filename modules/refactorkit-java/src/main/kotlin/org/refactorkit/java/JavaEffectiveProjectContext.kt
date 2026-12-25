@@ -129,13 +129,18 @@ internal object JavaSourceSetPlatformContext {
     fun acquire(set: BuildSourceSet, home: Path, metadataOnly: Boolean): JavaReleasePlatformResolution =
         Acquisition(home).acquire(set, metadataOnly)
 
-    class Acquisition(private val home: Path) {
+    class Acquisition(
+        private val home: Path,
+        private val cancellation: SemanticCancellationToken,
+    ) {
+        constructor(home: Path) : this(home, SemanticCancellationToken.NONE)
+
         private val resolver = JavaReleasePlatformAuthorityResolver()
         private val evidence = linkedMapOf<Pair<Int, Boolean>, JavaReleasePlatformResolution>()
         private val nativeEvidence = linkedMapOf<Int, JavaReleasePlatformResolution>()
         private fun resolve(release: Int, metadataOnly: Boolean): JavaReleasePlatformResolution =
             evidence.getOrPut(release to metadataOnly) {
-                if (metadataOnly) resolver.resolveMetadata(home, release) else resolver.resolve(home, release)
+                resolver.resolve(home, release, requireParserSupport = !metadataOnly, cancellation)
             }
 
         fun acquire(set: BuildSourceSet, metadataOnly: Boolean): JavaReleasePlatformResolution {
@@ -161,7 +166,7 @@ internal object JavaSourceSetPlatformContext {
                 "java.platform.compilerApiUnqualified", "Native compiler API profiles are qualified separately; this SDK profile is not qualified",
             )
             return nativeEvidence.getOrPut(seed.authority.platformRelease) {
-                resolver.resolveNativeCompilerApis(home, seed.authority.platformRelease)
+                resolver.resolveNativeCompilerApis(home, seed.authority.platformRelease, cancellation)
             }
         }
     }
@@ -212,7 +217,16 @@ internal object JavaSourceSetPlatformContext {
 }
 
 /** Caller SDK authority is distinct from the launcher's legacy release fallback. */
-data class JavaDiagnosticsPlatformSelection(val projectSdkHome: Path? = null, val releaseFallbackHome: Path? = null)
+data class JavaDiagnosticsPlatformSelection(val projectSdkHome: Path? = null, val releaseFallbackHome: Path? = null) {
+    companion object {
+        fun withConfiguredReleaseFallback(projectSdkHome: Path?): JavaDiagnosticsPlatformSelection {
+            if (projectSdkHome != null) return JavaDiagnosticsPlatformSelection(projectSdkHome = projectSdkHome)
+            val fallback = System.getProperty("refactorkit.java.platform.home")
+                ?: System.getenv("REFACTORKIT_JAVA_PLATFORM_HOME")
+            return JavaDiagnosticsPlatformSelection(releaseFallbackHome = fallback?.let(Path::of))
+        }
+    }
+}
 
 internal data class JavaSourceSetDiagnosticsFailure(val moduleId: String, val sourceSetId: String, val code: String, val message: String)
 internal data class JavaDiagnosticsPlatformEvaluation(
@@ -595,13 +609,6 @@ data class JavaProjectContextView(
     val effective: Boolean get() = metadataAvailable && analysis != null
 }
 
-/** Detached saved-source analysis. A fresh acquisition must reproduce its complete authority. */
-internal class JavaSavedContextAnalysis(
-    val contextHash: String,
-    val schemaVersion: String,
-    val result: JdtAuthoritativeJavaAnalysisResolution.Available,
-)
-
 sealed interface JavaProjectContextResolution {
     data class Available(val view: JavaProjectContextView) : JavaProjectContextResolution
     data class Refused(val snapshotHash: String?, val code: String, val message: String) : JavaProjectContextResolution
@@ -766,7 +773,7 @@ class JavaEffectiveProjectContextProvider {
         if (configuredCompilerHomes.any { Path.of(it).toRealPath() != home.toRealPath() }) return refused(snapshot.hash,
             "java.context.sdkMismatch", "Requested SDK differs from the compiler SDK in the effective Gradle model; synchronize explicitly")
         val sdk = mutableListOf<JavaReleasePlatformAuthority>()
-        val platformAcquisition = JavaSourceSetPlatformContext.Acquisition(home)
+        val platformAcquisition = JavaSourceSetPlatformContext.Acquisition(home, cancellation)
         for (set in sets) {
             val source = set.attributes["java.release"]?.toIntOrNull() ?: set.attributes["java.sourceLevel"]?.toIntOrNull()
             val resolution = platformAcquisition.acquire(set, source in metadataOnlyReleases)
@@ -831,10 +838,8 @@ class JavaEffectiveProjectContextProvider {
         }
         val analysisResolution = if (metadataOnlyReleases.isEmpty() && supportedBuildModels &&
             (semanticSourceSelectionRequested || jpmsAllowsOrdinaryAnalysis)) {
-            previous?.takeIf {
-                it.contextHash == hash && it.schemaVersion == request.contextSchemaVersion &&
-                    it.result.analysis.snapshotHash == snapshot.hash
-            }?.result ?: JdtJavaSemanticAnalyzer().analyzeAuthoritatively(snapshot, sdk.associateBy { it.release }, cancellation)
+            previous?.takeIf { it.key.matches(snapshot, hash, request.contextSchemaVersion) }?.result
+                ?: JdtJavaSemanticAnalyzer().analyzeAuthoritatively(snapshot, sdk.associateBy { it.release }, cancellation)
         } else null
         val analysis = analysisResolution as? JdtAuthoritativeJavaAnalysisResolution.Available
         if (analysisResolution is JdtAuthoritativeJavaAnalysisResolution.Refused) return refused(snapshot.hash,
@@ -873,8 +878,8 @@ class JavaEffectiveProjectContextProvider {
         for (authority in sdk) {
             val resolver = JavaReleasePlatformAuthorityResolver()
             val rebound = if (authority.release in metadataOnlyReleases) {
-                resolver.resolveMetadata(authority.platformHome, authority.release)
-            } else resolver.revalidate(authority)
+                resolver.resolve(authority.platformHome, authority.release, requireParserSupport = false, cancellation)
+            } else resolver.revalidate(authority, cancellation)
             if ((rebound as? JavaReleasePlatformResolution.Available)?.authority?.identitySha256 != authority.identitySha256) {
                 return refused(after.hash, "java.context.contextStale", "SDK evidence changed during context acquisition")
             }

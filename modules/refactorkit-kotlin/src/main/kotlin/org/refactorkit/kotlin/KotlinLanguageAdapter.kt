@@ -23,6 +23,7 @@ import org.refactorkit.core.RefactoringEvidence
 import org.refactorkit.core.RefactoringRequest
 import org.refactorkit.core.RegisteredLanguageAdapter
 import org.refactorkit.core.RiskLevel
+import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SemanticEvidenceKind
 import org.refactorkit.core.SourceFile
 import org.refactorkit.core.SourceLocation
@@ -62,10 +63,18 @@ class KotlinLanguageAdapter(
     }
 
     fun compilerSymbols(project: ProjectSnapshot): KotlinCompilerSymbolsResult = compilerSession?.symbols(project)
-        ?: KotlinCompilerSymbolsResult.Refused(
-            compilerNotConfigured(),
-            unconfiguredAttestation(project, KotlinCompilerDiagnostics.SYMBOL_BACKEND),
-        )
+        ?: compilerSymbolsUnavailable(project)
+
+    fun compilerOutline(
+        project: ProjectSnapshot,
+        cancellation: SemanticCancellationToken,
+    ): KotlinCompilerSymbolsResult = compilerDiagnostics?.withSourceOutline()?.withCancellation(cancellation)
+        ?.analyzeSymbols(project) ?: compilerSymbolsUnavailable(project)
+
+    private fun compilerSymbolsUnavailable(project: ProjectSnapshot) = KotlinCompilerSymbolsResult.Refused(
+        compilerNotConfigured(),
+        unconfiguredAttestation(project, KotlinCompilerDiagnostics.SYMBOL_BACKEND),
+    )
 
     fun findSymbol(project: ProjectSnapshot, symbolId: SymbolId) = when (val result = compilerSymbols(project)) {
         is KotlinCompilerSymbolsResult.Available -> result.index.symbols.singleOrNull { it.id == symbolId }
@@ -80,7 +89,11 @@ class KotlinLanguageAdapter(
     override fun findReferences(symbolId: SymbolId): List<Reference> = emptyList()
 
     override fun diagnostics(project: ProjectSnapshot): List<Diagnostic> = when {
-        project.trackedFiles.none { it.languageId == languageId() } -> emptyList()
+        project.trackedFiles.none { it.languageId == languageId() } &&
+            project.buildModels.none { model ->
+                model.providerId == KotlinJvmBuildModelProjector.PROVIDER_ID &&
+                    model.diagnostics.any { it.code == KOTLIN_SCRIPT_SEMANTICS_UNSUPPORTED }
+            } -> emptyList()
         compilerDiagnostics == null -> listOf(compilerNotConfigured())
         else -> requireNotNull(compilerSession).analyze(project).diagnostics
     }

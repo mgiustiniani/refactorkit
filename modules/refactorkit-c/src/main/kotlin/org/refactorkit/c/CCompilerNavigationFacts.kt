@@ -1,6 +1,7 @@
 package org.refactorkit.c
 
 import kotlinx.serialization.json.*
+import org.refactorkit.core.SourcePosition
 import org.refactorkit.core.SourceRange
 import org.refactorkit.core.TextEdits
 import java.nio.file.Path
@@ -12,6 +13,11 @@ internal class CCompilerNavigationFacts(val selected: CCompilerDeclaration,
     val definitions: List<CCompilerNavigationSite> = Collections.unmodifiableList(ArrayList(definitions))
     val declarations: List<CCompilerNavigationSite> = Collections.unmodifiableList(ArrayList(declarations))
     val references: List<CCompilerNavigationSite> = Collections.unmodifiableList(ArrayList(references))
+
+    fun hasOccurrenceAt(file: Path, position: SourcePosition): Boolean =
+        (declarations.asSequence() + references.asSequence()).any { site ->
+            site.file == file && file in site.translationUnits && position >= site.range.start && position < site.range.end
+        }
 }
 internal enum class CCompilerNavigationRefusal { PROJECTION_UNAVAILABLE, INPUT_LIMIT, INVALID_AST, UNBOUND_REFERENCE, UNSUPPORTED_FAMILY, DEFINITION_UNAVAILABLE, AMBIGUOUS_DEFINITION }
 internal sealed interface CCompilerNavigationReadout {

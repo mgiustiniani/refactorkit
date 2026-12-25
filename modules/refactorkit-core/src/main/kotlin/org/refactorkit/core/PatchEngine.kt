@@ -2322,7 +2322,9 @@ class PatchEngine(
             require(record.rollbackEmptyDirectories.containsAll(recorded.keys)) { "Rollback cleanup receipt exceeds its authorization" }
             if (interruptedApply && recorded.isEmpty()) {
                 RollbackEmptyDirectories.observe(normalizedRoot, record.rollbackEmptyDirectories)
-            } else recorded.also { RollbackEmptyDirectories.verifyRecorded(normalizedRoot, it) }
+            } else {
+                RollbackEmptyDirectories.verifiedRecoveryReceipts(normalizedRoot, recorded)
+            }
         } catch (error: Exception) {
             markRecoveryRequired(record, "$reason; cannot verify optional rollback directories: ${error.message}")
             return false

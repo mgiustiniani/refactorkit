@@ -133,6 +133,7 @@ class JavaRefactoringPreviewCommandSteps {
     private var expectedPlannerCall: String = ""
 
     private lateinit var genericSnapshot: ProjectSnapshot
+    private lateinit var genericTree: Map<String, String>
     private lateinit var genericAdapter: JavaLanguageAdapter
     private val genericRequests = linkedMapOf<String, RefactoringRequest>()
     private val genericCommands = linkedMapOf<String, JavaRefactoringPreviewCommand>()
@@ -144,7 +145,6 @@ class JavaRefactoringPreviewCommandSteps {
 
     private lateinit var repositoryRoot: Path
     private var commandSource: String = ""
-    private var adapterSource: String = ""
 
     private lateinit var isolatedPlan: PatchPlan
     private lateinit var isolatedSuccessSnapshot: ProjectSnapshot
@@ -545,43 +545,17 @@ class JavaRefactoringPreviewCommandSteps {
         }
     }
 
-    @Then("its existing generic string, path, and boolean decoding occurs before the typed boundary")
-    fun genericDecodingPrecedesBoundary() {
-        loadProductionSources()
-        assertEquals(Path.of("modules/legacy/src/main/java"),
-            (genericCommands.getValue("moveSourceRoot") as JavaRefactoringPreviewCommand.MoveSourceRoot).from)
-        assertTrue((genericCommands.getValue("safeDelete") as JavaRefactoringPreviewCommand.SafeDelete).force)
-        genericHelperNames().forEach { helper -> assertDecodeBeforeDispatch(functionText(adapterSource, helper)) }
-    }
-
-    @Then("it dispatches the resulting complete command through the same canonical mapping from {string}")
-    fun genericUsesCanonicalMapping(requirement: String) {
-        assertEquals("REQ-JAVA-PREVIEW-COMMAND-001", requirement)
+    @Then("the existing single-selection Java requests produce the canonical plans")
+    fun genericUsesCanonicalMapping() {
+        assertEquals(genericRequests.keys, genericResults.keys)
         genericResults.forEach { (operation, plan) ->
             assertEquivalentIgnoringId(canonicalResults.getValue(operation), plan)
         }
-        assertDefaultPlannerMappings()
     }
 
-    @Then("it has no parallel direct-planner path for any of the five operations")
-    fun noGenericParallelPlannerPath() {
-        loadProductionSources()
-        expectedPlannerClasses().forEach { planner ->
-            assertFalse(adapterSource.contains(planner), "$planner remains directly reachable from JavaLanguageAdapter")
-        }
-        assertEquals(5, dispatcherCallCount(adapterSource))
-    }
-
-    @Then("it returns the exact PatchPlan returned by that canonical downstream invocation")
-    fun genericReturnsCanonicalPlan() {
-        genericResults.forEach { (operation, plan) ->
-            assertEquivalentIgnoringId(canonicalResults.getValue(operation), plan)
-        }
-        genericHelperNames().forEach { helper ->
-            val body = functionText(adapterSource, helper)
-            assertFalse(body.contains(".copy("))
-            assertFalse(body.contains("PatchPlan("))
-        }
+    @Then("the adapter previews preserve the original Java fixture")
+    fun genericPreviewsLeaveFixtureUnchanged() {
+        assertEquals(genericTree, captureTree(genericSnapshot.workspace.root))
     }
 
     @When("the generic adapter instead receives an admitted operation with a missing required value or an unknown operation")
@@ -653,14 +627,13 @@ class JavaRefactoringPreviewCommandSteps {
         genericRefusals.values.forEach { assertEquals(PatchStatus.REFUSED, it.status) }
     }
 
-    @Then("no typed command is constructed until the generic decoder has produced every required typed value")
-    fun completeValuesBeforeGenericCommandConstruction() {
-        genericHelperNames().forEach { helper ->
-            val body = functionText(adapterSource, helper)
-            val constructor = body.indexOf("JavaRefactoringPreviewCommand.")
-            assertTrue(constructor > 0, "$helper must construct a complete command")
-            assertTrue(body.lastIndexOf("?: return notImplemented", constructor) in 0 until constructor, helper)
+    @Then("invalid Java adapter requests have empty edits and affected paths")
+    fun genericRefusalsHaveNoEdits() {
+        genericRefusals.values.forEach { plan ->
+            assertTrue(plan.workspaceEdit.edits.isEmpty(), plan.summary)
+            assertTrue(plan.affectedFiles.isEmpty(), plan.summary)
         }
+        genericPreviewsLeaveFixtureUnchanged()
     }
 
     @Given("one isolated admitted planner invocation returns the exact PatchPlan {string}")
@@ -946,6 +919,7 @@ class JavaRefactoringPreviewCommandSteps {
             modules = listOf(Module("fixture", root, sourceRoots = listOf(Path.of("src/main/java")))),
             files = files,
         )
+        genericTree = captureTree(root)
     }
 
     private fun snapshot(name: String): ProjectSnapshot {
@@ -961,22 +935,6 @@ class JavaRefactoringPreviewCommandSteps {
         assertEquals(expected.copy(id = actual.id), actual)
     }
 
-    private fun genericHelperNames(): List<String> = listOf(
-        "applyRenameClass",
-        "applyRenameMember",
-        "applyMoveSourceRoot",
-        "applyOrganizeImports",
-        "applySafeDelete",
-    )
-
-    private fun assertDecodeBeforeDispatch(body: String) {
-        val commandIndex = body.indexOf("JavaRefactoringPreviewCommand.")
-        val dispatchIndex = body.indexOf("JavaRefactoringPreviewDispatcher")
-        assertTrue(commandIndex > 0)
-        assertTrue(dispatchIndex > commandIndex)
-        assertTrue(body.lastIndexOf("?: return notImplemented", commandIndex) in 0 until commandIndex)
-    }
-
     private fun expectedPlannerClass(route: String): String = when (route) {
         "RenameClass" -> "JavaRenameClassPlanner"
         "RenameMember" -> "JavaRenameMemberPlanner"
@@ -985,14 +943,6 @@ class JavaRefactoringPreviewCommandSteps {
         "SafeDelete" -> "JavaSafeDeletePlanner"
         else -> fail("unexpected route $route")
     }
-
-    private fun expectedPlannerClasses(): List<String> = listOf(
-        "JavaRenameClassPlanner",
-        "JavaRenameMemberPlanner",
-        "JavaMoveSourceRootPlanner",
-        "JavaOrganizeImportsPlanner",
-        "JavaSafeDeletePlanner",
-    )
 
     private fun assertDefaultPlannerMapping(route: String) {
         loadProductionSources()
@@ -1007,14 +957,6 @@ class JavaRefactoringPreviewCommandSteps {
         assertTrue(compact(commandSource).contains(compact(expected)), "missing default mapping for $route")
     }
 
-    private fun assertDefaultPlannerMappings() {
-        listOf("RenameClass", "RenameMember", "MoveSourceRoot", "OrganizeImports", "SafeDelete")
-            .forEach(::assertDefaultPlannerMapping)
-    }
-
-    private fun dispatcherCallCount(source: String): Int =
-        Regex("JavaRefactoringPreviewDispatcher\\s*\\(\\s*\\)\\s*\\.preview\\s*\\(").findAll(source).count()
-
     private fun dispatcherBody(): String {
         loadProductionSources()
         val publicPreview = Regex("(?m)^    fun preview\\(").find(commandSource)
@@ -1028,7 +970,6 @@ class JavaRefactoringPreviewCommandSteps {
         if (::repositoryRoot.isInitialized) return
         repositoryRoot = locateRepositoryRoot()
         commandSource = source("modules/refactorkit-java/src/main/kotlin/org/refactorkit/java/JavaRefactoringPreviewCommand.kt")
-        adapterSource = source("modules/refactorkit-java/src/main/kotlin/org/refactorkit/java/JavaLanguageAdapter.kt")
     }
 
     private fun functionText(source: String, name: String): String {

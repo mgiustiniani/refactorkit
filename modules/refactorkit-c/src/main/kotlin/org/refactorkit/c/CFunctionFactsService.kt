@@ -9,6 +9,7 @@ import org.refactorkit.core.DiagnosticCategory
 import org.refactorkit.core.DiagnosticEvidence
 import org.refactorkit.core.ExternalSemanticProcessManager
 import org.refactorkit.core.ProjectSnapshot
+import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SemanticProcessLimits
 import org.refactorkit.core.SemanticProcessProvenance
 import org.refactorkit.core.SemanticProcessSpec
@@ -535,27 +536,10 @@ object CCompilationSnapshotCapture {
     internal fun compilerIsCurrent(toolchain: ClangSemanticToolchain): Boolean = runCatching {
         if (toolchain.provenance.readOnlySdkIdentity != toolchain.readOnlySdkInputs.identity ||
             !toolchain.readOnlySdkInputs.isCurrent()) return@runCatching false
-        if (ClangToolchainRuntimeCapture().checkCurrent(toolchain) != ClangToolchainRuntimeCurrency.Current) return@runCatching false
         val resources = (toolchain.resources as? ClangResourceCaptureResult.Captured)?.snapshot ?: return@runCatching false
         val declaredRoot = Path.of(toolchain.provenance.resourceDir ?: return@runCatching false)
-        if (!declaredRoot.isAbsolute || declaredRoot.normalize() != resources.root ||
-            ClangResourceDirectoryCapture().checkCurrent(resources) != ClangResourceCurrency.Current) return@runCatching false
-        val evidence = toolchain.provenance.evidence.single { it.role == "clang-executable" }
-        val path = toolchain.clangExecutable
-        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) != evidence.size || evidence.size > 512L * 1024L * 1024L) return@runCatching false
-        val digest = MessageDigest.getInstance("SHA-256")
-        Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { stream ->
-            val buffer = ByteArray(65_536)
-            var count = 0L
-            while (true) {
-                val size = stream.read(buffer)
-                if (size < 0) break
-                count += size
-                if (count > evidence.size) return@runCatching false
-                digest.update(buffer, 0, size)
-            }
-        }
-        digest.digest().joinToString("") { "%02x".format(it) } == evidence.sha256
+        if (!declaredRoot.isAbsolute || declaredRoot.normalize() != resources.root) return@runCatching false
+        ClangToolchainRuntimeCapture().checkCompilerCurrent(toolchain, resources) == ClangToolchainRuntimeCurrency.Current
     }.getOrDefault(false)
 
     private sealed interface CapturedInput {
@@ -575,9 +559,16 @@ object CCompilationSnapshotCapture {
 
 /** Thin native transport: bounded process/output extraction, then pure AST delegation by the service. */
 internal object ClangFunctionAstBridge {
-    data class CapturedAst(val ast: JsonObject, val provenance: SemanticProcessProvenance, val stdoutBytes: Int)
+    data class CapturedAst(
+        val ast: JsonObject,
+        val provenance: SemanticProcessProvenance,
+        val stdoutBytes: Int,
+        val diagnosticOutput: String?,
+    )
 
-    fun read(toolchain: ClangSemanticToolchain, arguments: List<String>, directory: Path, manager: ExternalSemanticProcessManager): CapturedAst {
+    fun read(toolchain: ClangSemanticToolchain, arguments: List<String>, directory: Path, manager: ExternalSemanticProcessManager,
+        cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE, captureDiagnostics: Boolean = false): CapturedAst {
+        requireCCursorActive(cancellation)
         val resourceRoot = (toolchain.resources as ClangResourceCaptureResult.Captured).snapshot.root
         val execution = manager.launch(SemanticProcessSpec(id = "clang-function-${UUID.randomUUID()}",
             executable = toolchain.clangExecutable, arguments = listOf("-fsyntax-only", "--no-default-config", "-resource-dir", resourceRoot.toString(),
@@ -585,12 +576,17 @@ internal object ClangFunctionAstBridge {
             workingDirectory = directory, limits = SemanticProcessLimits(maxStdoutBytes = 16 * 1024 * 1024, maxStderrBytes = 64 * 1024, gracefulShutdownMillis = 500)))
         val reader = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "refactorkit-clang-function-output").apply { isDaemon = true } }
         try {
+            requireCCursorActive(cancellation)
             val future = reader.submit<String> { execution.output.bufferedReader(Charsets.UTF_8).readText() }
-            check(execution.awaitExit(30_000)) { "Compiler function analysis timed out" }
+            val completed = execution.awaitExit(30_000, cancellation)
+            requireCCursorActive(cancellation)
+            check(completed) { "Compiler function analysis timed out" }
             val text = future.get(2, TimeUnit.SECONDS)
             check(execution.exitCode == 0 && !execution.stderrTruncated()) { "Compiler function analysis did not complete cleanly" }
+            val diagnosticOutput = if (captureDiagnostics) execution.completeStderrText(2_000) else null
             requireBoundedJsonNesting(text)
-            return CapturedAst(Json.parseToJsonElement(text) as JsonObject, execution.provenance, text.toByteArray(Charsets.UTF_8).size)
+            return CapturedAst(Json.parseToJsonElement(text) as JsonObject, execution.provenance,
+                text.toByteArray(Charsets.UTF_8).size, diagnosticOutput)
         } finally {
             reader.shutdownNow()
             execution.close()

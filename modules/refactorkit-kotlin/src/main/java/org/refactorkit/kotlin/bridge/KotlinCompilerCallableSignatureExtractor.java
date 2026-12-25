@@ -2,25 +2,7 @@ package org.refactorkit.kotlin.bridge;
 
 import org.jetbrains.kotlin.KtPsiSourceElement;
 import org.jetbrains.kotlin.KtSourceElement;
-import org.jetbrains.kotlin.cli.common.CLIConfigurationKeys;
-import org.jetbrains.kotlin.cli.common.config.KotlinSourceRoot;
-import org.jetbrains.kotlin.cli.common.messages.MessageCollector;
-import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles;
-import org.jetbrains.kotlin.cli.jvm.compiler.FirKotlinToJvmBytecodeCompiler;
-import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment;
-import org.jetbrains.kotlin.cli.jvm.compiler.VfsBasedProjectEnvironment;
-import org.jetbrains.kotlin.cli.jvm.config.JvmContentRootsKt;
-import org.jetbrains.kotlin.com.intellij.openapi.Disposable;
-import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer;
-import org.jetbrains.kotlin.com.intellij.openapi.vfs.VirtualFileManager;
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement;
-import org.jetbrains.kotlin.config.ApiVersion;
-import org.jetbrains.kotlin.config.CommonConfigurationKeys;
-import org.jetbrains.kotlin.config.CompilerConfiguration;
-import org.jetbrains.kotlin.config.JVMConfigurationKeys;
-import org.jetbrains.kotlin.config.JvmTarget;
-import org.jetbrains.kotlin.config.LanguageVersion;
-import org.jetbrains.kotlin.config.LanguageVersionSettingsImpl;
 import org.jetbrains.kotlin.fileClasses.JvmFileClassUtil;
 import org.jetbrains.kotlin.fir.FirElement;
 import org.jetbrains.kotlin.fir.FirSession;
@@ -75,35 +57,8 @@ final class KotlinCompilerCallableSignatureExtractor {
 
     private KotlinCompilerCallableSignatureExtractor() {}
 
-    static Map<String, ExtractedCallableSignature> extract(
-        List<Path> sources,
-        Path jdkHome,
-        List<Path> classpath,
-        String jvmTarget,
-        Path friendPath
-    ) {
-        Disposable disposable = Disposer.newDisposable("refactorkit-kotlin-callable-signatures");
+    static Map<String, ExtractedCallableSignature> extract(FirResult result) {
         try {
-            CompilerConfiguration configuration = configuration(sources, jdkHome, classpath, jvmTarget);
-            KotlinCoreEnvironment environment = KotlinCoreEnvironment.createForProduction(
-                disposable, configuration, EnvironmentConfigFiles.JVM_CONFIG_FILES
-            );
-            VfsBasedProjectEnvironment projectEnvironment = new VfsBasedProjectEnvironment(
-                environment.getProject(),
-                VirtualFileManager.getInstance().getFileSystem("file"),
-                scope -> environment.createPackagePartProvider(scope)
-            );
-            FirKotlinToJvmBytecodeCompiler.FrontendContextForMultiChunkMode context =
-                new FirKotlinToJvmBytecodeCompiler.FrontendContextForMultiChunkMode(
-                    projectEnvironment, environment, configuration, environment.getProject()
-                );
-            FirResult result = FirKotlinToJvmBytecodeCompiler.INSTANCE.runFrontend(
-                context,
-                environment.getSourceFiles(),
-                FirKotlinToJvmBytecodeCompiler.INSTANCE.createPendingReporter(MessageCollector.Companion.getNONE()),
-                "refactorkit-callable-signatures",
-                friendPath == null ? Collections.emptyList() : Collections.singletonList(friendPath.toString())
-            );
             if (result == null) throw failure("kotlin.symbolCallableFirResolutionFailed");
 
             final Map<String, ExtractedCallableSignature> signatures =
@@ -150,37 +105,7 @@ final class KotlinCompilerCallableSignatureExtractor {
             throw failure;
         } catch (Throwable failure) {
             throw failure("kotlin.symbolCallableFirResolutionFailed");
-        } finally {
-            Disposer.dispose(disposable);
         }
-    }
-
-    private static CompilerConfiguration configuration(
-        List<Path> sources,
-        Path jdkHome,
-        List<Path> classpath,
-        String jvmTarget
-    ) {
-        CompilerConfiguration configuration = new CompilerConfiguration();
-        configuration.put(CommonConfigurationKeys.MODULE_NAME, "refactorkit-callable-signatures");
-        configuration.put(CommonConfigurationKeys.USE_FIR, true);
-        configuration.put(
-            CommonConfigurationKeys.LANGUAGE_VERSION_SETTINGS,
-            new LanguageVersionSettingsImpl(LanguageVersion.KOTLIN_2_0, ApiVersion.KOTLIN_2_0)
-        );
-        configuration.put(CommonConfigurationKeys.MESSAGE_COLLECTOR_KEY, MessageCollector.Companion.getNONE());
-        configuration.put(JVMConfigurationKeys.JDK_HOME, jdkHome.toFile());
-        JvmTarget target = JvmTarget.fromString(jvmTarget);
-        if (target == null) throw failure("kotlin.usageJvmTargetInvalid");
-        configuration.put(JVMConfigurationKeys.JVM_TARGET, target);
-        for (Path source : sources) {
-            configuration.add(CLIConfigurationKeys.CONTENT_ROOTS, new KotlinSourceRoot(source.toString(), false, null));
-        }
-        List<java.io.File> classpathFiles = new ArrayList<java.io.File>();
-        for (Path entry : classpath) classpathFiles.add(entry.toFile());
-        JvmContentRootsKt.addJvmClasspathRoots(configuration, classpathFiles);
-        JvmContentRootsKt.configureJdkClasspathRoots(configuration);
-        return configuration;
     }
 
     private static void collectClassSupertypes(

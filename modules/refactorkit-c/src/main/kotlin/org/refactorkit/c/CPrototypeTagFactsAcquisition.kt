@@ -5,6 +5,7 @@ import org.refactorkit.core.DiagnosticCategory
 import org.refactorkit.core.DiagnosticEvidence
 import org.refactorkit.core.ExternalSemanticProcessManager
 import org.refactorkit.core.ProjectSnapshot
+import org.refactorkit.core.SemanticCancellationToken
 
 internal sealed interface CPrototypeTagAcquisitionResult {
     data object NotRequired : CPrototypeTagAcquisitionResult
@@ -16,7 +17,8 @@ internal sealed interface CPrototypeTagAcquisitionResult {
 internal object CPrototypeTagFactsAcquisition {
     fun capture(snapshot: ProjectSnapshot, captured: CBoundedTranslationUnitAsts,
         toolchain: ClangSemanticToolchain, processes: ExternalSemanticProcessManager,
-        diagnosticPrefix: String): CPrototypeTagAcquisitionResult {
+        diagnosticPrefix: String, cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE): CPrototypeTagAcquisitionResult {
+        requireCCursorActive(cancellation)
         fun unavailable(detail: String) = CPrototypeTagAcquisitionResult.Unavailable(Diagnostic(
             "Native prototype tag binding evidence is unavailable: $detail", Diagnostic.Severity.ERROR,
             code = "$diagnosticPrefix.prototypeBindingUnavailable", evidence = DiagnosticEvidence.COMPILER,
@@ -30,7 +32,7 @@ internal object CPrototypeTagFactsAcquisition {
         return try {
             val root = snapshot.workspace.root.toAbsolutePath().normalize()
             val inputs = captured.logicalPaths.entries.associate { it.value to captured.sources.getValue(it.key) }
-            val responses = ClangdSemanticClient(toolchain, processes).use { client ->
+            val responses = ClangdSemanticClient.forRead(toolchain, processes, cancellation).use { client ->
                 client.start(root)
                 val producer = client.processProvenance() ?: return unavailable("MISSING_PROCESS_PROVENANCE")
                 val retained = toolchain.provenance.evidence.singleOrNull { it.role == "clangd-executable" }
@@ -54,6 +56,8 @@ internal object CPrototypeTagFactsAcquisition {
             }
         } catch (failure: CClangdConfigurationException) {
             CPrototypeTagAcquisitionResult.Unavailable(failure.diagnostic)
+        } catch (failure: CCompilerReadFailure) {
+            throw failure
         } catch (_: Exception) {
             unavailable("NATIVE_ACQUISITION_FAILED")
         }

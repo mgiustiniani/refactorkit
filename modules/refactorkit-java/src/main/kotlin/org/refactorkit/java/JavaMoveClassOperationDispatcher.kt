@@ -1,9 +1,12 @@
 package org.refactorkit.java
 
+import org.refactorkit.core.LanguageAdapterRegistry
 import org.refactorkit.core.PatchPlan
 import org.refactorkit.core.PatchStatus
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.RefactoringEvidence
+import org.refactorkit.core.RefactoringRequest
+import org.refactorkit.core.SymbolId
 import org.refactorkit.core.WorkspaceEdit
 
 /** Operation-specific dispatch keeps managed plans and structurally non-managed results disjoint. */
@@ -32,6 +35,8 @@ class JavaMoveClassOperationDispatcher(
     private val lexicalReviewAuditCache: JavaMoveClassLexicalReviewAuditCache =
         JavaMoveClassLexicalReviewAuditCache(),
 ) {
+    private val registry = LanguageAdapterRegistry(listOf(JavaAdapterRegistration.create(javaAdapter)))
+
     fun preview(
         snapshot: ProjectSnapshot,
         symbolFqn: String,
@@ -114,6 +119,7 @@ class JavaMoveClassOperationDispatcher(
                             snapshot,
                             symbolFqn,
                             targetPackage,
+                            targetModuleId,
                         )
                     }
                 }
@@ -131,9 +137,21 @@ class JavaMoveClassOperationDispatcher(
         snapshot: ProjectSnapshot,
         symbolFqn: String,
         targetPackage: String,
+        targetModuleId: String? = null,
     ): JavaMoveClassOperationOutcome {
         if (preview.plan.evidence != RefactoringEvidence.LEXICAL_FALLBACK) {
-            return JavaMoveClassOperationOutcome.Plan(preview)
+            val request = RefactoringRequest(
+                operation = "moveClass",
+                symbolId = SymbolId(symbolFqn),
+                arguments = buildMap {
+                    put("targetPackage", targetPackage)
+                    targetModuleId?.let { put("targetModuleId", it) }
+                },
+                snapshot = snapshot,
+            )
+            val admitted = registry.admitPreparedRefactoring("java", request, preview.plan)
+            val outcome = if (admitted === preview.plan) preview else JavaMoveClassPreview(admitted, null)
+            return JavaMoveClassOperationOutcome.Plan(outcome)
         }
         val envelope = JavaMoveClassLexicalFallbackReviewFactory.create(
             snapshot,

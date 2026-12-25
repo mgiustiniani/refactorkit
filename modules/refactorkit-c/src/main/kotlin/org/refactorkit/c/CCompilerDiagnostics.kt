@@ -119,7 +119,11 @@ class CCompilerDiagnostics(
                 if (!runtimeIsCurrent() || execution.provenance.executableSha256 != expectedExecutableHash) {
                     return runtimeUnavailable()
                 }
-                val stderrText = execution.stderrText()
+                val stderrText = try {
+                    execution.completeStderrText(2_000)
+                } catch (_: IllegalStateException) {
+                    return unavailable("clang.compilerDiagnosticsIncomplete", "Compiler stderr did not finish within its capture limits")
+                }
                 val text = when {
                     stdoutText.isNotBlank() && stderrText.isNotBlank() -> stdoutText + "\n" + stderrText
                     stdoutText.isNotBlank() -> stdoutText
@@ -127,16 +131,7 @@ class CCompilerDiagnostics(
                 }
                 val mutations = overlay.verifySourcesUnchanged()
                 if (mutations.isNotEmpty()) return CDiagnosticsResult.Unavailable(mutations.first())
-                when (val result = parse(text, overlay.toWorkspacePath(overlayFile) ?: normalized,
-                    execution.provenance, execution.exitCode ?: 0)) {
-                    is CDiagnosticsResult.Unavailable -> result
-                    is CDiagnosticsResult.Available -> result.copy(diagnostics = result.diagnostics.map { diagnostic ->
-                        val location = diagnostic.location
-                        val workspacePath = location?.let { overlay.toWorkspacePath(it.path) }
-                        if (location == null || workspacePath == null) diagnostic
-                        else diagnostic.copy(location = location.copy(path = workspacePath))
-                    })
-                }
+                decodeCapturedOutput(text, normalized, overlay, execution.provenance, execution.exitCode ?: 0)
             } finally {
                 reader.shutdownNow()
                 execution.close()
@@ -161,6 +156,22 @@ class CCompilerDiagnostics(
     private fun runtimeIsCurrent() = runtimeProvider.checkCurrent(toolchain) == ClangToolchainRuntimeCurrency.Current
     private fun runtimeUnavailable() = unavailable("clang.compilerRuntimeUnavailable", "Retained native runtime inputs or toolchain binding are unavailable or changed")
 
+    internal fun decodeCapturedOutput(
+        output: String,
+        file: Path,
+        overlay: SemanticWorkspaceOverlay,
+        provenance: SemanticProcessProvenance,
+        exitCode: Int,
+    ): CDiagnosticsResult = when (val result = parse(output, file, provenance, exitCode)) {
+        is CDiagnosticsResult.Unavailable -> result
+        is CDiagnosticsResult.Available -> result.copy(diagnostics = result.diagnostics.map { diagnostic ->
+            val location = diagnostic.location
+            val workspacePath = location?.let { overlay.toWorkspacePath(it.path) }
+            if (location == null || workspacePath == null) diagnostic
+            else diagnostic.copy(location = location.copy(path = workspacePath))
+        })
+    }
+
     internal fun parseForTest(
         output: String,
         file: Path,
@@ -175,11 +186,16 @@ class CCompilerDiagnostics(
         exitCode: Int,
     ): CDiagnosticsResult {
         val parsed = mutableListOf<Diagnostic>()
-        var sawErrorSummary = false
-        var sawWarningSummary = false
+        var summary: MatchResult? = null
+        var trailingOutput = false
         output.lineSequence().forEach { line ->
+            if (line.isBlank()) return@forEach
+            if (summary != null) trailingOutput = true
             val match = DIAGNOSTIC_LINE.find(line)
             if (match != null) {
+                if (parsed.size == MAX_DIAGNOSTICS) {
+                    return unavailable("clang.compilerDiagnosticsLimit", "Compiler diagnostics exceed $MAX_DIAGNOSTICS entries")
+                }
                 val groups = match.groupValues
                 val severity = when (groups[4]) {
                     "error", "fatal error" -> Diagnostic.Severity.ERROR
@@ -200,14 +216,9 @@ class CCompilerDiagnostics(
                     evidence = DiagnosticEvidence.COMPILER,
                     category = DiagnosticCategory.TYPE_RESOLUTION,
                 )
-            } else if (line.contains("errors generated") || line.contains("error generated") ||
-                line.contains("warnings generated") || line.contains("warning generated")) {
-                if (line.contains("error")) sawErrorSummary = true
-                if (line.contains("warning")) sawWarningSummary = true
+            } else if (summary == null) {
+                summary = DIAGNOSTIC_SUMMARY.matchEntire(line)
             }
-        }
-        if (parsed.size > MAX_DIAGNOSTICS) {
-            return unavailable("clang.compilerDiagnosticsLimit", "Compiler diagnostics exceed $MAX_DIAGNOSTICS entries")
         }
         if (output.isBlank()) {
             // No output: clean iff the syntax check exited successfully.
@@ -217,12 +228,21 @@ class CCompilerDiagnostics(
         if (parsed.isEmpty()) {
             return unavailable("clang.compilerDiagnosticsMalformed", "Compiler diagnostics output was malformed")
         }
-        if (!sawErrorSummary && !sawWarningSummary) {
-            return unavailable("clang.compilerDiagnosticsIncomplete", "Compiler diagnostics were incomplete")
-        }
         if (exitCode != 0 && parsed.none { it.severity == Diagnostic.Severity.ERROR }) {
             return unavailable("clang.compilerDiagnosticsIncomplete",
                 "Compiler exited with code $exitCode without an error diagnostic")
+        }
+        if (trailingOutput) {
+            return unavailable("clang.compilerDiagnosticsIncomplete", "Compiler output followed the terminal diagnostics summary")
+        }
+        val counts = summary?.groupValues
+            ?: return unavailable("clang.compilerDiagnosticsIncomplete", "Compiler diagnostics were incomplete")
+        val expectedWarnings = counts[1].ifEmpty { "0" }.toInt()
+        val expectedErrors = counts[2].ifEmpty { counts[3] }.ifEmpty { "0" }.toInt()
+        if (parsed.count { it.severity == Diagnostic.Severity.WARNING } != expectedWarnings ||
+            parsed.count { it.severity == Diagnostic.Severity.ERROR } != expectedErrors
+        ) {
+            return unavailable("clang.compilerDiagnosticsIncomplete", "Compiler diagnostic totals do not match the Clang summary")
         }
         return CDiagnosticsResult.Available(parsed, provenance)
     }
@@ -259,5 +279,6 @@ class CCompilerDiagnostics(
         private const val MAX_DIAGNOSTICS = 512
         private const val MAX_DIAGNOSTIC_MESSAGE = 512
         private val DIAGNOSTIC_LINE = Regex("""^(.+):(\d+):(\d+): (error|warning|note|fatal error): (.+)$""")
+        private val DIAGNOSTIC_SUMMARY = Regex("""(?:([0-9]{1,6}) warnings?(?: and ([0-9]{1,6}) errors?)?|([0-9]{1,6}) errors?) generated\.""")
     }
 }

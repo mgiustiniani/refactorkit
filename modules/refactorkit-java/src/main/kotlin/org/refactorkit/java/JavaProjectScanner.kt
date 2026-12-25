@@ -9,6 +9,7 @@ import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.OwnedSourceInventoryReader
 import org.refactorkit.core.ProtocolLimits
 import org.refactorkit.core.ProtocolPath
+import org.refactorkit.core.SemanticCancellationToken
 import org.refactorkit.core.SourceFile
 import org.refactorkit.core.SourceSetKind
 import org.refactorkit.core.Workspace
@@ -21,6 +22,7 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
+import java.util.concurrent.CancellationException
 import java.util.stream.Collectors
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
@@ -51,6 +53,19 @@ class JavaProjectScanner(
     fun scan(root: Path, mavenRuntime: MavenRuntimeSelection?): ProjectSnapshot =
         scanInternal(root, includeBuildModels = true, mavenRuntime = mavenRuntime)
 
+    fun scan(root: Path, mavenRuntime: MavenRuntimeSelection?, cancellation: SemanticCancellationToken): ProjectSnapshot =
+        scanInternal(root, includeBuildModels = true, mavenRuntime = mavenRuntime, cancellation = cancellation)
+
+    fun scan(
+        root: Path,
+        mavenRuntime: MavenRuntimeSelection?,
+        cancellation: SemanticCancellationToken,
+        readEffectiveGradleModel: (Path, SemanticCancellationToken) -> BuildModel?,
+    ): ProjectSnapshot = scanInternal(
+        root, includeBuildModels = true, mavenRuntime = mavenRuntime, cancellation = cancellation,
+        readEffectiveGradleModel = readEffectiveGradleModel,
+    )
+
     internal fun scanWithoutBuildModels(root: Path): ProjectSnapshot =
         scanInternal(root, includeBuildModels = false)
 
@@ -58,15 +73,31 @@ class JavaProjectScanner(
         root: Path,
         includeBuildModels: Boolean,
         mavenRuntime: MavenRuntimeSelection? = null,
+        cancellation: SemanticCancellationToken = SemanticCancellationToken.NONE,
+        readEffectiveGradleModel: ((Path, SemanticCancellationToken) -> BuildModel?)? = null,
     ): ProjectSnapshot {
+        fun checkCapture() {
+            if (cancellation.isCancellationRequested()) throw CancellationException("Workspace capture cancelled")
+        }
+
+        checkCapture()
         val normalizedRoot = root.toAbsolutePath().normalize()
-        DeclaredJavaProjectProvider().captureIfDeclared(normalizedRoot, includeBuildModels)?.let { return it }
+        DeclaredJavaProjectProvider().captureIfDeclared(normalizedRoot, includeBuildModels)?.let {
+            checkCapture()
+            return it
+        }
+        checkCapture()
         val discoveredModuleRoots = detectModuleRoots(normalizedRoot)
         val pomFiles = findBuildFiles(normalizedRoot, "pom.xml")
         val gradleBuildModel = if (
             findBuildFiles(normalizedRoot, "build.gradle").isNotEmpty() ||
             findBuildFiles(normalizedRoot, "build.gradle.kts").isNotEmpty()
-        ) effectiveGradleModelProvider?.invoke(normalizedRoot) ?: GradleDeclarativeModelBuilder().build(normalizedRoot) else null
+        ) {
+            val evaluated = if (readEffectiveGradleModel != null) readEffectiveGradleModel(normalizedRoot, cancellation)
+                else effectiveGradleModelProvider?.invoke(normalizedRoot)
+            evaluated ?: GradleDeclarativeModelBuilder().build(normalizedRoot)
+        } else null
+        checkCapture()
         val mavenReactor = if (pomFiles.isNotEmpty()) {
             MavenEffectiveReactorBuilder(
                 localMavenRepository,
@@ -77,6 +108,7 @@ class JavaProjectScanner(
                 mavenRuntime = mavenRuntime,
             ).build(normalizedRoot, pomFiles)
         } else null
+        checkCapture()
         val mavenByRoot = mavenReactor?.modules.orEmpty()
         val moduleRoots = (
             discoveredModuleRoots +
@@ -99,6 +131,7 @@ class JavaProjectScanner(
         }
 
         val initialModules = moduleRoots.map { moduleRoot ->
+            checkCapture()
             val maven = mavenByRoot[moduleRoot]
             val gradle = gradleBuildModel?.modules?.firstOrNull { it.root == moduleRoot }
             val mainRoots = if (maven != null) effectiveMavenSourceRoots(
@@ -520,26 +553,32 @@ class JavaProjectScanner(
             (baseFiles + kotlinFiles).distinctBy(SourceFile::path).sortedBy { it.path.toString() }
         }
 
+        checkCapture()
         val systemPathArtifacts = mavenReactor?.modules?.values.orEmpty()
             .flatMap(MavenModuleModel::systemPathArtifacts).map { it.toAbsolutePath().normalize() }.toSet()
-        val classpathEvidence = buildList {
-            addAll(effectiveGradleEvidenceProvider?.invoke(normalizedRoot).orEmpty())
+        val classpathEvidence = JavaClasspathEvidenceCapture(normalizedRoot, cancellation).apply {
+            fun captureCurrent(path: Path, kind: ClasspathEvidenceKind) {
+                checkCapture()
+                capture(path, kind)
+            }
+
+            retain(effectiveGradleEvidenceProvider?.invoke(normalizedRoot).orEmpty())
             gradleBuildModel?.takeIf { it.providerId == "gradle-effective-v1" }?.modules.orEmpty().flatMap { it.sourceSets }
                 .flatMap { it.classpathEntries + it.runtimeClasspathEntries }.distinct().forEach { path ->
-                    add(ClasspathEvidence.capture(normalizedRoot, path, ClasspathEvidenceKind.ENTRY))
+                    captureCurrent(path, ClasspathEvidenceKind.ENTRY)
                 }
             gradleBuildModel?.takeIf { it.providerId == "gradle-effective-v1" }?.modules.orEmpty().forEach { module ->
                 module.sourceSets.flatMap { sourceSet ->
                     compilerModulePathEntries(sourceSet.compilerOptions, module.root)
                 }.distinct().forEach { path ->
-                    add(ClasspathEvidence.capture(normalizedRoot, path, ClasspathEvidenceKind.ENTRY))
+                    captureCurrent(path, ClasspathEvidenceKind.ENTRY)
                 }
                 module.sourceSets.flatMap { sourceSet ->
                     sourceSet.annotationProcessors?.let { processors ->
                         processors.processorPathEntries + processors.processorPath.map { it.path }
                     }.orEmpty()
                 }.distinct().forEach { path ->
-                    add(ClasspathEvidence.capture(normalizedRoot, path, ClasspathEvidenceKind.ENTRY))
+                    captureCurrent(path, ClasspathEvidenceKind.ENTRY)
                 }
             }
             modules.flatMap(Module::classpathEntries).forEach { path ->
@@ -549,7 +588,7 @@ class JavaProjectScanner(
                     path.isAbsolute -> ClasspathEvidenceKind.LOCAL_REPOSITORY_ARTIFACT
                     else -> ClasspathEvidenceKind.ENTRY
                 }
-                add(ClasspathEvidence.capture(normalizedRoot, path, kind))
+                captureCurrent(path, kind)
             }
             mavenReactor?.modules?.values.orEmpty().forEach { maven ->
                 (maven.mainAnnotationProcessors.processorPathEntries + maven.testAnnotationProcessors.processorPathEntries +
@@ -558,7 +597,7 @@ class JavaProjectScanner(
                     compilerModulePathEntries(maven.mainCompilerOptions, maven.root) +
                     compilerModulePathEntries(maven.testCompilerOptions, maven.root))
                     .distinct().forEach { path ->
-                        add(ClasspathEvidence.capture(normalizedRoot, path, ClasspathEvidenceKind.ENTRY))
+                        captureCurrent(path, ClasspathEvidenceKind.ENTRY)
                     }
             }
             moduleRoots.forEach { moduleRoot ->
@@ -566,20 +605,20 @@ class JavaProjectScanner(
                     listOfNotNull(maven.mainOutputDirectory, maven.testOutputDirectory)
                 } ?: conventionalOutputDirectories(moduleRoot)
                 declaredOutputs.forEach { path ->
-                    add(ClasspathEvidence.capture(normalizedRoot, normalizedRoot.relativize(path), ClasspathEvidenceKind.ENTRY))
+                    captureCurrent(normalizedRoot.relativize(path), ClasspathEvidenceKind.ENTRY)
                 }
                 localJarDirectories(moduleRoot).forEach { path ->
-                    add(ClasspathEvidence.capture(normalizedRoot, normalizedRoot.relativize(path), ClasspathEvidenceKind.JAR_DIRECTORY))
+                    captureCurrent(normalizedRoot.relativize(path), ClasspathEvidenceKind.JAR_DIRECTORY)
                 }
                 (classpathDeclarationFiles(moduleRoot) + buildDescriptorFiles(moduleRoot) + formatterConfigurationFiles(moduleRoot)).forEach { path ->
-                    add(ClasspathEvidence.capture(normalizedRoot, normalizedRoot.relativize(path), ClasspathEvidenceKind.DECLARATION_FILE))
+                    captureCurrent(normalizedRoot.relativize(path), ClasspathEvidenceKind.DECLARATION_FILE)
                 }
             }
             val reactorPoms = mavenReactor?.reactorPomFiles.orEmpty()
             // Aggregator and parent POMs remain authoritative even without a source module.
             reactorPoms.forEach { pom ->
-                add(ClasspathEvidence.capture(normalizedRoot, evidencePath(normalizedRoot, pom),
-                    ClasspathEvidenceKind.DECLARATION_FILE))
+                captureCurrent(evidencePath(normalizedRoot, pom),
+                    ClasspathEvidenceKind.DECLARATION_FILE)
             }
             val evaluatedGradle = gradleBuildModel?.takeIf { it.providerId == "gradle-effective-v1" }
             val gradleRoots = if (evaluatedGradle == null) emptyList()
@@ -591,16 +630,16 @@ class JavaProjectScanner(
                 .filter { it.startsWith(normalizedRoot) }.distinct()
                 .filter { Files.isRegularFile(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) }
                 .forEach { style ->
-                    add(ClasspathEvidence.capture(normalizedRoot, normalizedRoot.relativize(style), ClasspathEvidenceKind.DECLARATION_FILE))
+                    captureCurrent(normalizedRoot.relativize(style), ClasspathEvidenceKind.DECLARATION_FILE)
                 }
             mavenReactor?.modules?.values.orEmpty().flatMap { it.modelInputs }
                 .filterNot { it.toAbsolutePath().normalize() in reactorPoms }.forEach { input ->
                     val path = evidencePath(normalizedRoot, input)
-                    add(ClasspathEvidence.capture(normalizedRoot, path, ClasspathEvidenceKind.EFFECTIVE_MODEL_INPUT))
+                    captureCurrent(path, ClasspathEvidenceKind.EFFECTIVE_MODEL_INPUT)
                 }
             mavenReactor?.modules?.values.orEmpty().flatMap { it.importedBoms }.forEach { bom ->
                 val path = evidencePath(normalizedRoot, bom)
-                add(ClasspathEvidence.capture(normalizedRoot, path, ClasspathEvidenceKind.IMPORTED_BOM))
+                captureCurrent(path, ClasspathEvidenceKind.IMPORTED_BOM)
             }
             mavenReactor?.modules?.values.orEmpty().flatMap { it.missingArtifactEvidence }.forEach { missing ->
                 val path = evidencePath(normalizedRoot, missing.expectedPath)
@@ -610,16 +649,15 @@ class JavaProjectScanner(
                     MavenMissingArtifactEvidenceKind.LOCAL_REPOSITORY_SELECTED_LEAF ->
                         ClasspathEvidenceKind.LOCAL_REPOSITORY_ARTIFACT
                 }
-                add(ClasspathEvidence.capture(normalizedRoot, path, kind))
+                captureCurrent(path, kind)
                 missing.expectedIdentityManifest?.let { manifest ->
                     val manifestPath = evidencePath(normalizedRoot, manifest)
-                    add(ClasspathEvidence.capture(normalizedRoot, manifestPath, ClasspathEvidenceKind.DECLARATION_FILE))
+                    captureCurrent(manifestPath, ClasspathEvidenceKind.DECLARATION_FILE)
                 }
             }
-        }.distinctBy { it.path.normalize() to it.kind }.sortedWith(
-            compareBy<ClasspathEvidence> { it.path.toString() }.thenBy { it.kind.name },
-        )
+        }.ordered()
 
+        checkCapture()
         val expectedEvidenceFiles = moduleRoots.flatMap { moduleRoot ->
             EXPECTED_EVIDENCE_MANIFEST_NAMES.map(moduleRoot::resolve).mapNotNull { evidence ->
                 readExpectedEvidence(evidence)?.let { content -> evidence to content }

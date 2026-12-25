@@ -27,7 +27,7 @@ object LanguageCapabilityProtocol {
             put("vocabulary", buildJsonObject {
                 put("stability", values<CapabilityStability>())
                 put("evidence", values<SemanticEvidenceKind>())
-                put("mutationAuthority", values<MutationAuthority>())
+                put("mutationAuthority", renderMutationAuthorities(descriptors))
                 put("executionMode", values<AdapterExecutionMode>())
                 put("diagnosticSnapshotMode", values<DiagnosticSnapshotMode>())
                 put("diagnosticRangeCapability", values<DiagnosticRangeCapability>())
@@ -79,6 +79,15 @@ object LanguageCapabilityProtocol {
 
     private fun kotlinx.serialization.json.JsonObjectBuilder.nullableLong(name: String, value: Long?) {
         put(name, value?.let(::JsonPrimitive) ?: JsonNull)
+    }
+
+    private fun renderMutationAuthorities(descriptors: Collection<LanguageAdapterDescriptor>): JsonArray {
+        val conditionalDeclared = descriptors.any { adapter ->
+            adapter.capabilities.any { it.mutationAuthority == MutationAuthority.MANAGED_CONDITIONAL }
+        }
+        return JsonArray(MutationAuthority.entries
+            .filter { conditionalDeclared || it != MutationAuthority.MANAGED_CONDITIONAL }
+            .map { JsonPrimitive(it.protocolName()) })
     }
 
     private inline fun <reified T : Enum<T>> values() = JsonArray(enumValues<T>().map { JsonPrimitive(it.protocolName()) })
