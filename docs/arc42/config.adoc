@@ -5,3 +5,4 @@
 :icons: font
 :sectlinks:
 :sectnums:
+:imagesdir: images

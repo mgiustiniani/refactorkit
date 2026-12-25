@@ -8,7 +8,11 @@ ifndef::imagesdir[:imagesdir: ../images]
 The editable C4 view (`ContainerAndBuildingBlockView`) is defined in
 link:../../c4/workspace.dsl[docs/c4/workspace.dsl].
 
-NOTE: TODO (PDF export): export `ContainerAndBuildingBlockView` from `docs/c4/workspace.dsl` to `docs/c4/images/ContainerAndBuildingBlockView.png` via `structurizr-cli` and embed it here.
+.Containers and Building Blocks (`ContainerAndBuildingBlockView`)
+image::../../c4/images/ContainerAndBuildingBlockView.png[C4 Containers and Building Blocks for RefactorKit,width=560]
+
+.C Language Adapter Components (`CAdapterComponents`)
+image::../../c4/images/CAdapterComponents.png[C4 C Language Adapter Components for RefactorKit,width=600]
 
 === Level 2 — Gradle Modules
 
