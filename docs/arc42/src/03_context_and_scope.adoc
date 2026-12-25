@@ -1,0 +1,52 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-context-and-scope]]
+== Context and Scope
+
+=== Business Context
+
+RefactorKit provides deterministic code intelligence and refactoring services to
+developers, editors, AI agents, and CI automation operating on a local
+source workspace.
+
+The editable C4 model (`SystemContext` view) lives in
+link:../../c4/workspace.dsl[docs/c4/workspace.dsl].
+
+NOTE: TODO (PDF export): export `SystemContext` from `docs/c4/workspace.dsl` to `docs/c4/images/SystemContext.png` via `structurizr-cli` and embed it here.
+
+=== Technical Context
+
+[cols="2,3,3,2",options="header"]
+|===
+|External Actor / System |Input (to RefactorKit) |Output (from RefactorKit) |Protocol
+
+|Developer / CI CLI
+|Commands, project roots, plan approvals, recipe paths
+|Structured JSON/text results, previews, exit codes
+|CLI (`refactorkit`)
+
+|IDE / Editor (Paranoid IDE, LSP)
+|Document sync, cursor queries, review/Apply/Undo
+|Diagnostics, symbols, navigation, edits, transaction status
+|Daemon NDJSON JSON-RPC, LSP over stdio
+
+|Local LLM Agent / MCP client
+|Scoped context requests, tool invocations
+|Bounded context, preview plans, typed refusals
+|MCP (JSON-RPC over stdio)
+
+|Embedding JVM app
+|Typed domain requests
+|Immutable plans and query results
+|Kotlin/JVM library API
+
+|Target source workspace
+|Saved files, build descriptors, compilation DB, `.refactorkit` journals
+|Revision-checked atomic writes and rollback logs
+|Local filesystem
+
+|Build tools & compilers (Maven, Gradle, JDK/JDT, Clang)
+|Metadata export / compiler worker queries
+|Effective classpaths, source sets, AST/diagnostics
+|Owned external processes
+|===

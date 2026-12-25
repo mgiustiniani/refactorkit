@@ -1,0 +1,44 @@
+ifndef::imagesdir[:imagesdir: ../images]
+
+[[section-technical-risks]]
+== Risks and Technical Debt
+
+[cols="1,3,2,1,4,2",options="header"]
+|===
+|# |Risk / Debt |Impact |Priority |Mitigation |Reference
+
+|R1
+|Semantic drift across language adapters
+|Callers assume uniform depth across Java, Kotlin, TS/JS, and C
+|High
+|Expose operation-level capability discovery and explicit refusal codes; never infer parity from shared protocols.
+|link:../../compatibility-policy.md[Compatibility policy]
+
+|R2
+|Build-model incompleteness (Maven/Gradle/CMake)
+|Wrong classpaths, missing generated roots, or stale diagnostics
+|High
+|Require authoritative captured models; refuse partial/ambiguous inputs instead of guessing.
+|link:../../java-project-context-protocol.md[Project context protocol]
+
+|R3
+|C11/C17 portability and qualification scope
+|Linux x86-64 Clang behavior may differ across platforms/toolchains
+|Medium
+|Qualify `v0.8.0` C workflows independently per toolchain and keep unverified hosts explicitly marked.
+|link:../../releases/v0.8.0-plan.md[v0.8.0 plan]
+
+|R4
+|Documentation sprawl across legacy `.adoc` and `.md` files
+|Conflicting status claims and oversized review diffs
+|Medium
+|Adopt modular `docs/arc42/src/` + `13_appendices.adoc` as single structural authority; reconcile legacy baseline chapters after active worktree merges.
+|link:13_appendices.adoc[Appendices]
+
+|R5
+|Public JVM API and `1.0` contract stabilization
+|Breaking changes for library/daemon consumers before `1.0`
+|Medium
+|Keep API versioned at `0.2` with explicit migration gates until `1.0` acceptance.
+|link:../../releases/v1.0.0-plan.md[v1.0.0 plan]
+|===

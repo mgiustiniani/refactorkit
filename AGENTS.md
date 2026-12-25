@@ -1668,3 +1668,12 @@ RefactorKit applies safely.
 ```
 
 The project succeeds if it makes AI-assisted development faster, safer, and less dependent on fragile text edits.
+
+<!-- arc42-docs-standard -->
+## Documentation Layout Standard (arc42-docs)
+
+- **Follow the official modular AsciiDoc arc42 layout** in [`docs/arc42/arc42-template.adoc`](docs/arc42/arc42-template.adoc) (`src/01_*.adoc` through `12_glossary.adoc`), compatible with `asciidoctor-pdf`.
+- **Route non-architectural documents to Appendices** in [`docs/arc42/src/13_appendices.adoc`](docs/arc42/src/13_appendices.adoc) (executable requirements, release plans, schemas, protocols, testing, audits).
+- **Link the User Manual directly from `README.md`** alongside arc42: [`docs/usermanual/index.adoc`](docs/usermanual/index.adoc) is the sole exception to the appendices rule, illustrated with real captures in `docs/usermanual/images/`.
+- Keep `README.md` concise and GitHub-standard.
+- Index every ADR in [`docs/arc42/src/09_architecture_decisions.adoc`](docs/arc42/src/09_architecture_decisions.adoc) with its `Status`; do not duplicate ADR rationale inside §4, §6, or §8.
