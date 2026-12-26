@@ -827,7 +827,11 @@
             "contextSchemaVersion": {
               "enum": [
                 "java-project-context-v2",
-                "java-project-context-v3"
+                "java-project-context-v3",
+                "java-project-context-v4",
+                "java-project-context-v5",
+                "java-project-context-v6",
+                "java-project-context-v7"
               ]
             },
             "platformIdentities": {
@@ -994,7 +998,11 @@
             "contextSchemaVersion": {
               "enum": [
                 "java-project-context-v2",
-                "java-project-context-v3"
+                "java-project-context-v3",
+                "java-project-context-v4",
+                "java-project-context-v5",
+                "java-project-context-v6",
+                "java-project-context-v7"
               ]
             },
             "platformIdentities": {
@@ -1189,7 +1197,11 @@
             "contextSchemaVersion": {
               "enum": [
                 "java-project-context-v2",
-                "java-project-context-v3"
+                "java-project-context-v3",
+                "java-project-context-v4",
+                "java-project-context-v5",
+                "java-project-context-v6",
+                "java-project-context-v7"
               ]
             },
             "platformIdentities": {
@@ -1530,7 +1542,11 @@
             "contextSchemaVersion": {
               "enum": [
                 "java-project-context-v2",
-                "java-project-context-v3"
+                "java-project-context-v3",
+                "java-project-context-v4",
+                "java-project-context-v5",
+                "java-project-context-v6",
+                "java-project-context-v7"
               ]
             },
             "platformIdentities": {
@@ -2172,7 +2188,11 @@
             "contextSchemaVersion": {
               "enum": [
                 "java-project-context-v2",
-                "java-project-context-v3"
+                "java-project-context-v3",
+                "java-project-context-v4",
+                "java-project-context-v5",
+                "java-project-context-v6",
+                "java-project-context-v7"
               ]
             },
             "platformIdentities": {
@@ -2331,7 +2351,11 @@
             "contextSchemaVersion": {
               "enum": [
                 "java-project-context-v2",
-                "java-project-context-v3"
+                "java-project-context-v3",
+                "java-project-context-v4",
+                "java-project-context-v5",
+                "java-project-context-v6",
+                "java-project-context-v7"
               ]
             },
             "platformIdentities": {
@@ -2461,7 +2485,11 @@
             "contextSchemaVersion": {
               "enum": [
                 "java-project-context-v2",
-                "java-project-context-v3"
+                "java-project-context-v3",
+                "java-project-context-v4",
+                "java-project-context-v5",
+                "java-project-context-v6",
+                "java-project-context-v7"
               ]
             },
             "platformIdentities": {
@@ -2613,7 +2641,11 @@
             "contextSchemaVersion": {
               "enum": [
                 "java-project-context-v2",
-                "java-project-context-v3"
+                "java-project-context-v3",
+                "java-project-context-v4",
+                "java-project-context-v5",
+                "java-project-context-v6",
+                "java-project-context-v7"
               ]
             },
             "platformIdentities": {
@@ -2807,7 +2839,11 @@
             "contextSchemaVersion": {
               "enum": [
                 "java-project-context-v2",
-                "java-project-context-v3"
+                "java-project-context-v3",
+                "java-project-context-v4",
+                "java-project-context-v5",
+                "java-project-context-v6",
+                "java-project-context-v7"
               ]
             },
             "platformIdentities": {
@@ -3113,7 +3149,11 @@
             "contextSchemaVersion": {
               "enum": [
                 "java-project-context-v2",
-                "java-project-context-v3"
+                "java-project-context-v3",
+                "java-project-context-v4",
+                "java-project-context-v5",
+                "java-project-context-v6",
+                "java-project-context-v7"
               ]
             },
             "platformIdentities": {
