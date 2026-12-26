@@ -1381,6 +1381,26 @@
                 }
               }
             },
+            "sourceSetKind": {
+              "enum": [
+                "main",
+                "test"
+              ]
+            },
+            "javaEvidence": {
+              "type": "string",
+              "minLength": 1
+            },
+            "draftMainDependencyScope": {
+              "$ref": "#/$defs/kotlinMainDependencyScope"
+            },
+            "draftMainDependencyScopes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/kotlinGraphScope"
+              }
+            },
             "sourceAuthority": {
               "type": "object"
             }
@@ -1673,6 +1693,26 @@
                 }
               }
             },
+            "sourceSetKind": {
+              "enum": [
+                "main",
+                "test"
+              ]
+            },
+            "javaEvidence": {
+              "type": "string",
+              "minLength": 1
+            },
+            "draftMainDependencyScope": {
+              "$ref": "#/$defs/kotlinMainDependencyScope"
+            },
+            "draftMainDependencyScopes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/kotlinGraphScope"
+              }
+            },
             "sourceAuthority": {
               "type": "object"
             }
@@ -1822,6 +1862,26 @@
                 }
               }
             },
+            "sourceSetKind": {
+              "enum": [
+                "main",
+                "test"
+              ]
+            },
+            "javaEvidence": {
+              "type": "string",
+              "minLength": 1
+            },
+            "draftMainDependencyScope": {
+              "$ref": "#/$defs/kotlinMainDependencyScope"
+            },
+            "draftMainDependencyScopes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/kotlinGraphScope"
+              }
+            },
             "sourceAuthority": {
               "type": "object"
             }
@@ -1897,6 +1957,26 @@
             "provenanceHash": {
               "type": "string",
               "pattern": "^[0-9a-f]{64}$"
+            },
+            "sourceSetKind": {
+              "enum": [
+                "main",
+                "test"
+              ]
+            },
+            "javaEvidence": {
+              "type": "string",
+              "minLength": 1
+            },
+            "draftMainDependencyScope": {
+              "$ref": "#/$defs/kotlinMainDependencyScope"
+            },
+            "draftMainDependencyScopes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/kotlinGraphScope"
+              }
             },
             "sourceAuthority": {
               "$ref": "#/$defs/javaEditorOverlayAuthority"
@@ -3760,6 +3840,90 @@
             "range": {
               "$ref": "#/$defs/entryPointRange"
             }
+          }
+        }
+      }
+    },
+    "kotlinMainDependencyScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "buildModelProviderId",
+        "ownerModuleId",
+        "ownerSourceSetId",
+        "consumerModuleId",
+        "javaSourceSetId",
+        "kotlinSourceSetId"
+      ],
+      "properties": {
+        "buildModelProviderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ownerModuleId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ownerSourceSetId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "consumerModuleId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "javaSourceSetId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kotlinSourceSetId": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "kotlinGraphScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "buildModelProviderId",
+        "ownerModuleId",
+        "ownerSourceSetId",
+        "consumerModuleId",
+        "javaSourceSetId",
+        "kotlinSourceSetId",
+        "compileModuleIds"
+      ],
+      "properties": {
+        "buildModelProviderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ownerModuleId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ownerSourceSetId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "consumerModuleId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "javaSourceSetId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kotlinSourceSetId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "compileModuleIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
           }
         }
       }
