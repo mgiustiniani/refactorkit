@@ -138,6 +138,35 @@
                 },
                 "message": {
                   "type": "string"
+                },
+                "cause": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "message",
+                    "evidence"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "gradle.sync.cause.cacheReadOnly",
+                        "gradle.sync.cause.cachePermissionDenied",
+                        "gradle.sync.cause.filesystemReadOnly",
+                        "gradle.sync.cause.filesystemPermissionDenied",
+                        "gradle.sync.cause.offlinePluginResolutionFailed",
+                        "gradle.sync.cause.offlineDependencyUnavailable",
+                        "gradle.sync.cause.unknown"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "evidence": {
+                      "const": "process-output"
+                    }
+                  }
                 }
               }
             }
