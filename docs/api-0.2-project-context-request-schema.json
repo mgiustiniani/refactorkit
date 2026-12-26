@@ -21,6 +21,22 @@
       "type": "boolean",
       "description": "Opt in to evaluated Kotlin JVM source ownership after explicit project.sync on project.context.aggregate or project.context.v7 when the method advertises gradleKotlinSourceOwnership. Omission and false preserve the default response shape."
     },
+    "includeGradleKotlinBuildScripts": {
+      "type": "boolean",
+      "description": "Opt in to evaluated Gradle Kotlin build script ownership on project.context.aggregate or project.context.v7 when advertised."
+    },
+    "includeGradleKotlinBuildScriptDependencies": {
+      "type": "boolean",
+      "description": "Opt in to evaluated Gradle Kotlin build script dependency metadata when includeGradleKotlinBuildScripts is true."
+    },
+    "includeGradleKotlinSettingsNavigation": {
+      "type": "boolean",
+      "description": "Opt in to evaluated Gradle settings.gradle.kts navigation metadata when includeGradleKotlinBuildScripts is true."
+    },
+    "includeGradleKotlinIncludedBuildNavigation": {
+      "type": "boolean",
+      "description": "Opt in to evaluated Gradle included-build navigation metadata when includeGradleKotlinBuildScripts is true."
+    },
     "expectedContextHash": {
       "type": "string",
       "pattern": "^[a-f0-9]{64}$"
