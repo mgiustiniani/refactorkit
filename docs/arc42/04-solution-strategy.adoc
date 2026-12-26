@@ -87,14 +87,14 @@ Maven parent in the local repository and an evaluated Gradle user's
 `architecture.snapshotStale` with the observed hash. An evaluated Gradle
 graph can be acquired again through explicitly authorized synchronization.
 The inspection uses the existing capture and report services.
-link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-dependency-cycle-recapture-r001/qualification.json[Saved graph authority qualification].
+Saved graph authority qualification (historical run artifact, not in repo).
 
 Java workspace capture fingerprints each selected classpath input once per
 normalized path and evidence kind. It retains the existing precedence for
 provider evidence and the same ordered evidence records. The collector lives
 for one capture. A later request reads and verifies the bytes again, including
 an external artifact whose length and modification time stayed the same.
-link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-java-classpath-evidence-capture-r001/qualification.json[Classpath capture qualification].
+Classpath capture qualification (historical run artifact, not in repo).
 
 Schema 1 always includes `providerId`, `snapshotHash` and
 `dependencyScope: "main-compile"`. A `ready` result includes
@@ -131,7 +131,7 @@ refused the old hash and reported the new cycle under the new hash. Separate
 requests can observe different captures. Packaged Maven and Gradle Inline
 Method replays also verified the old hash is refused after managed Apply and
 answers as before after exact rollback.
-See the link:../../.refactorkit/runs/strategic-realignment/integration/project-module-dependency-cycles-r001/qualification.json[scoped qualification record].
+See the scoped qualification record (historical run artifact, not in repo).
 
 The IDE Java Project view consumes the daemon result through the existing
 synchronized session. The Linux AppImage `9dc75a39…559b5e` with daemon ZIP
@@ -159,7 +159,7 @@ another workspace module. The separate MCP session still reported the
 declarative model as partial. Only the authorized evaluation generated
 the Gradle problems report. Sources stayed intact and no journal was
 created. See the
-link:../../.refactorkit/runs/strategic-realignment/integration/mcp-dependency-cycle-inspection-r001/qualification.json[scoped MCP and dogfood qualification].
+scoped MCP and dogfood qualification (historical run artifact, not in repo).
 
 Linux x86-64 ZIP `64eeb1d7` adds the CLI command. The new Story passed all
 six examples against the in-process daemon service, and the previous daemon
@@ -171,12 +171,12 @@ mutation/build-execution flags. The replay preserved all project files and
 created no transaction state. The same ZIP started all four launchers on
 Ubuntu 24.04 and inspected a read-only Maven project there. The daemon, LSP
 and MCP archives and protocol schemas are unchanged from `dd47a83d`. See the
-link:../../.refactorkit/runs/strategic-realignment/integration/cli-dependency-cycle-inspection-r001/qualification.json[scoped CLI qualification record].
+scoped CLI qualification record (historical run artifact, not in repo).
 An independent offline rebuild used the 2,354-file source manifest and a
 fresh Gradle output tree. It reproduced the ZIP byte for byte, including
 the contents and modes of all 226 files. The SPDX check reconciled those
 members with 50 resolved component records.
-See link:../../.refactorkit/runs/strategic-realignment/integration/64ee-exact-clean-package-reproduction-r001/qualification.json[rebuild and SPDX evidence].
+See rebuild and SPDX evidence (historical run artifact, not in repo).
 
 === Current Audit Revalidation
 
@@ -228,7 +228,7 @@ CLI, daemon and MCP results matched `e51f299c` on the same captured source.
 The explicit daemon outline matched independently. Discovery stayed
 identical on the tested daemon and MCP routes. Only the JVM, daemon and
 MCP JARs changed in the 226-file archive.
-link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-saved-declaration-registry-r001/qualification.json[Scoped Kotlin registry qualification].
+Scoped Kotlin registry qualification (historical run artifact, not in repo).
 
 The private Linux candidate `544ce42e` qualifies the separate outline
 registration. The Story checks the two distinct overloads, UTF-16 ranges,
@@ -237,7 +237,7 @@ is absent. The packaged comparison checks the same saved Maven root on both
 archives, identical declarations and discovery, preserved workspace bytes
 and an unchanged index generation. The CLI, daemon and MCP declaration
 regression retains the existing routes.
-link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-saved-outline-registry-r001/qualification.json[Saved Kotlin outline qualification].
+Saved Kotlin outline qualification (historical run artifact, not in repo).
 
 [[kotlin-evaluated-workspace-registry]]
 Evaluated Kotlin workspace search and JVM launcher discovery use separate
@@ -255,7 +255,7 @@ saved digests, UTF-16 locations, the JVM launcher descriptor and stale
 refusals. The source Story also checks cancellation and independent
 admission of the two operations. The packaged daemon retains the public
 method descriptors and payloads.
-link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-evaluated-workspace-registry-r001/qualification.json[Evaluated Kotlin reads qualification].
+Evaluated Kotlin reads qualification (historical run artifact, not in repo).
 
 [[kotlin-mixed-saved-document-outline-registry]]
 The saved outline that accepts `javaContext` also binds `documentSymbols`.
@@ -270,13 +270,13 @@ multi-module Gradle with K2 2.0.21 and JDK 21. Both report Java evidence from sa
 classes and the exact UTF-16 ranges for the selected Kotlin source.
 Stale document, lease and context refusals retain their typed responses.
 The source Story also exercises cancellation and absence of the document
-capability. See link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-mixed-outline-registry-r001/qualification.json[the mixed outline qualification].
+capability. See the mixed outline qualification (historical run artifact, not in repo).
 
 The local CI profiles with an isolated clean installation passed C Search
 with 171 scenarios and 691 steps, and C Rename with 140 scenarios and 560
 steps. Both profiles replayed the 2,377-file frozen source for `159b22da`.
-The link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-mixed-outline-exact-ci-r001/qualified-clean-c-search.json[C Search receipt]
-and link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-mixed-outline-exact-ci-r001/qualified-clean-c-rename.json[C Rename receipt]
+The C Search receipt (historical run artifact, not in repo)
+and C Rename receipt (historical run artifact, not in repo)
 record the exact selection and report.
 
 [[kotlin-saved-diagnostics-registry]]
@@ -289,7 +289,7 @@ context, with the original context and snapshot rechecks. The daemon
 projects the existing protocol fields and typed failures. Capability
 admission happens before either compiler read. The immutable editor
 diagnostics and document outline retain their own read paths.
-link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-saved-diagnostics-registry-r001/qualification.json[Saved Kotlin diagnostics qualification].
+Saved Kotlin diagnostics qualification (historical run artifact, not in repo).
 
 [[kotlin-cursor-navigation-registry]]
 Evaluated Kotlin cursor navigation resolves definition, references,
@@ -300,20 +300,20 @@ companion and named functions, and downstream callers. The daemon keeps
 snapshot, lease and immutable-editor authority checks, and projects the
 existing wire responses. Structural reads use the same service for saved
 sources and captured editor overlays.
-link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-cursor-navigation-registry-r001/qualification.json[Kotlin cursor navigation qualification].
+Kotlin cursor navigation qualification (historical run artifact, not in repo).
 
 The saved upstream-definition Story also verifies a second, same-module
 Java call. Its evaluated Gradle fixture attests `local-java-saved`, the JVM
 callable identity, and the saved target digest. Its Maven fixture keeps the
 compiler-bound local location with the origin field absent. The upstream,
 ambiguous, and stale cases run under the same Story selector.
-link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-definition-provenance-story-r001/qualification.json[Definition provenance Story qualification].
+Definition provenance Story qualification (historical run artifact, not in repo).
 
 Five warm saved reads per operation on one Maven fixture still start a fresh
 K2 process for every request. Median wire time was 4.62 s for definition and
 4.39 s for references. The sampled compiler lifetimes accounted for about
 2.65 s and 2.61 s respectively. The JVM remained bound to the same snapshot
-and context across the ten reads. The link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-definition-provenance-story-r001/navigation-process-profile/result.json[process profile]
+and context across the ten reads. The process profile (historical run artifact, not in repo)
 records request latency and observed process lifetimes separately.
 
 The five Kotlin cursor operations share the existing project-context session
@@ -324,7 +324,7 @@ same Java analysis policy and context hash. Other schema versions keep
 separate cache keys. The application service rechecks authority after
 navigation and retains Java analysis only after a current, uncancelled read.
 Kotlin compiler and editor-capture checks remain in the registered operation.
-link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-cursor-context-reuse-r001/qualification.json[Shared context qualification].
+Shared context qualification (historical run artifact, not in repo).
 
 The local comparison alternated six warm definition and references pairs
 per archive on each Maven fixture, with identical semantic responses. The
@@ -338,7 +338,7 @@ FIR environment. The existing K2 invocation still produces diagnostics and
 bytecode first. A compiler error still uses the separate candidate-evidence
 path when requested. The bridge disposes the frontend before replying. Each request owns a
 fresh frontend.
-link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-kotlin-single-fir-frontend-r001/qualification.json[Shared FIR analysis qualification].
+Shared FIR analysis qualification (historical run artifact, not in repo).
 
 Saved Java `batchCleanup` now uses registered daemon and MCP dispatch.
 The registry receives the language separately from the cleanup action arguments.
@@ -457,7 +457,7 @@ aggregator POM reviews over daemon and MCP stdio. The checks cover the
 SDK-bound MCP route, stale-context refusal after a POM edit, the Java-source
 reference refusal and exact managed daemon rollback for a package-private
 type with qualified reference closure. Discovery matches the predecessor.
-See the link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-ci-followup-r001/qualification.json[scoped Safe Delete qualification].
+See the scoped Safe Delete qualification (historical run artifact, not in repo).
 
 A controlled fixture verifies that a registered lexical rename result
 keeps its identity and that a lexical result carrying a lease cannot escape
@@ -486,8 +486,8 @@ and snapshot exactly. The fixture used JDK 21 with Java release 17 and
 The same Maven fixture with a public class retained a review and refused
 Apply with `java.safeDelete.referenceClosureIncomplete`. Files and
 transaction state remained intact.
-link:../../.refactorkit/runs/strategic-realignment/integration/java-safe-delete-managed-packaged-r001/result.json[Packaged daemon replay] and
-link:../../.refactorkit/runs/strategic-realignment/integration/java-safe-delete-managed-packaged-r001/public-control/result.json[Public class control].
+Packaged daemon replay (historical run artifact, not in repo) and
+Public class control (historical run artifact, not in repo).
 
 The prior X11 run `FcIdkW` received the qualified Maven preview from
 `43b1e00c` and stopped at IDE preview admission. AppImage `780a8fc5`
@@ -497,7 +497,7 @@ offline with Maven and preserved an external replacement during the IDE
 rollback preflight. After removing the replacement, the IDE sent one
 correlated rollback request and restored the original source bytes.
 Both runs exited with zero surviving processes.
-link:../../.refactorkit/runs/strategic-realignment/integration/java-safe-delete-managed-packaged-r001/ide-consumer-qualification.json[IDE consumer replay].
+IDE consumer replay (historical run artifact, not in repo).
 
 The evaluated Gradle probe on `03ed237d` acquired `gradle-effective-v1`
 and the saved `:app/main` scope. JDT bound the unused package-private class
@@ -507,7 +507,7 @@ Changing only `build.gradle` invalidated the old preview request with
 `java.context.snapshotStale`. Compiler ownership and the saved snapshot
 are necessary for managed Gradle support. Reactor-wide closure for this
 operation remains actionable.
-link:../../.refactorkit/runs/strategic-realignment/integration/java-safe-delete-gradle-closure-r001/qualification.json[Evaluated Gradle probe].
+Evaluated Gradle probe (historical run artifact, not in repo).
 
 In a local Maven fixture with 33 Java files and 24 timed calls per
 operation and archive, lexical member rename moved from 40.92 to 35.53 ms
@@ -515,7 +515,7 @@ median and from 56.51 to 50.18 ms p95. The POM advisory moved from
 84.68 to 71.36 ms median and from 115.96 to 88.22 ms p95. The timings
 use the packaged runtime and exclude workspace scanning and JVM startup.
 See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-symbol-preview-single-authority-r001/qualification.json[scoped Linux qualification].
+scoped Linux qualification (historical run artifact, not in repo).
 
 [[c-toolchain-request-boundary]]
 === Shared C toolchain request validation
@@ -582,7 +582,7 @@ warm search JVM counters moved from 9.40 to 4.43 GB of logical reads.
 Cold search remained near 6 seconds on this host. The fixture establishes
 local transport behavior and measured latency. Interactive latency and
 parallel query throughput remain open.
-link:../../.refactorkit/runs/strategic-realignment/integration/c-read-toolchain-reuse-r001/qualification.json[Warm C toolchain evidence].
+Warm C toolchain evidence (historical run artifact, not in repo).
 
 The final compiler check now validates the captured native runtime and
 resources together. It verifies the other native objects and inputs first,
@@ -632,7 +632,7 @@ two independent warm daemons. The local median time to receive both
 responses was 6.09 seconds on one daemon and 3.07 seconds across two
 processes. This establishes the cost of serial dispatch on the
 two-translation-unit fixture before the per-session opt-in.
-link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-cursor-concurrency-baseline-r001/result.json[Paired measurement].
+Paired measurement (historical run artifact, not in repo).
 
 Linux x86-64 candidate `dd47a83d` runs both reads on one daemon with
 Clang 22.1.8. Across six warm pairs per mode on the same captured C11/C17
@@ -647,7 +647,7 @@ The ZIP passed 24 packaged navigation cases, exact parity for four
 cursor results with the option omitted, and the C relocation recovery
 check. The measurements cover the local daemon fixture. IDE latency and
 the aggregate release gate remain open.
-link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-cursor-parallel-r001/qualification.json[Scoped candidate qualification].
+Scoped candidate qualification (historical run artifact, not in repo).
 
 For a saved cursor on a source-local static function, the daemon can use
 the captured declaration and reference family directly. The shared proof
@@ -681,8 +681,8 @@ The source-built formatting Story passed six cases across CLI, daemon and
 MCP. It checks read-only preview, Apply, rollback, stale style and ambiguous
 style refusal. The Linux ZIP `03ed237d` passed the packaged smoke and the
 12-case direct formatting replay through CLI, daemon, MCP and LSP.
-link:../../.refactorkit/runs/strategic-realignment/integration/c-managed-operation-registry-r001/story-verification.json[Source Story] and
-link:../../.refactorkit/runs/strategic-realignment/integration/c-managed-operation-registry-r001/package-verification.json[Candidate ZIP evidence].
+Source Story (historical run artifact, not in repo) and
+Candidate ZIP evidence (historical run artifact, not in repo).
 
 Retiring an owned formatter at the preview return point leaves the
 candidate proposal available for review. Apply returns `-32015`
@@ -692,7 +692,7 @@ byte-exact rollback. On one C17 fixture, the median MCP preview time moved
 from 12.79 to 9.22 seconds across eight timed requests per archive.
 Both classpaths ran on the same packaged Java 21 runtime. These timings
 include native verification and exclude session opening. See the
-link:../../.refactorkit/runs/strategic-realignment/integration/c-managed-preview-toolchain-r001/qualification.json[scoped qualification].
+scoped qualification (historical run artifact, not in repo).
 
 The link:../../features/c-toolchain-runtime-discovery.feature[C toolchain
 Story] exercises six malformed preview requests across the three JSON
@@ -701,7 +701,7 @@ state. Runtime discovery retains its separate qualification for explicit
 Clang 22.1.8 files and changed or unqualified runtime inputs. The Linux
 candidate preserves the C17 formatting preview, Apply and byte-exact
 rollback through CLI, daemon, MCP and LSP. See the
-link:../../.refactorkit/runs/strategic-realignment/integration/c-toolchain-request-boundary-r001/qualification.json[scoped qualification].
+scoped qualification (historical run artifact, not in repo).
 
 [[java-overlay-navigation-capture]]
 === Java navigation within the editor capture
@@ -717,12 +717,12 @@ An interface declaration can have an overriding method, while a call bound to
 that concrete method can have a complete result containing zero overrides.
 Saved-source and draft stdio replays on `2a991b78` and `018859ee` verify both
 root identities and both values of `includeDeclaration`. See the
-link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-ci-followup-r001/java-implementation-root/summary.json[implementation lookup replay].
+implementation lookup replay (historical run artifact, not in repo).
 The IDE AppImage with `2a991b78` passed the saved shortcut workflow on X11 and
 KWin Wayland. The interface declaration used the engine result. On a concrete root
 with a complete empty result and zero warnings, the IDE applied its JDT LS
 fallback. Overlay and controlled cancellation regressions passed on the same
-AppImage. See the link:../../.refactorkit/runs/strategic-realignment/integration/java-compiler-sdk-verification-r001/ide-implementation-shortcut-2a991b78.json[consumer evidence].
+AppImage. See the consumer evidence (historical run artifact, not in repo).
 
 A controlled Cucumber fixture changed a saved peer during navigation.
 The previous code returned `ready` in all four cases. The new code
@@ -739,7 +739,7 @@ were 507–517 ms on the predecessor and 475–478 ms on the candidate.
 These timings include authority checks and exclude process startup.
 They describe this fixture on one host. The controlled saved-input
 change was exercised through the source-built daemon session. See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-overlay-navigation-capture-r001/qualification.json[scoped Linux qualification].
+scoped Linux qualification (historical run artifact, not in repo).
 
 [[java-editor-sdk-evidence-cancellation]]
 === Cancellation during Java editor SDK evidence reads
@@ -764,13 +764,13 @@ describe cancellation during the qualified SDK reads on this fixture. A
 blocked filesystem read and other compiler phases can still delay completion.
 The original IDE cancellation deadline did not recur in the isolated
 baseline. See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-overlay-definition-interactive-r001/qualification.json[scoped Linux qualification].
+scoped Linux qualification (historical run artifact, not in repo).
 
 The IDE team replayed both archives on one Linux AppImage under X11 and
 KWin Wayland. A proxy forwarded the daemon's original cancellation response
 after 1,400 ms. The IDE opened the exact overload on a subsequent request in
 the same process and preserved the saved files. See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-draft-definition-saved-analysis-r001/prior-archives-ide-consumer.json[checked consumer reports].
+checked consumer reports (historical run artifact, not in repo).
 
 [[java-editor-definition-compiler-capture]]
 === Repeated Java definitions in the same editor capture
@@ -794,7 +794,7 @@ changes to a saved peer or SDK metadata were refused with preserved bytes,
 even with the original modification time. The exact definition was
 available again after the original bytes were restored. GUI timing and
 cold-start latency remain open. See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-draft-definition-saved-analysis-r001/qualification.json[scoped Linux qualification].
+scoped Linux qualification (historical run artifact, not in repo).
 
 [[java-synchronized-context-read-session]]
 === Saved Java analysis shared by project context and definition
@@ -822,7 +822,7 @@ daemon, the subsequent IDE AppImage replay passed Maven stale-context
 recovery with JDT LS 1.61 and JDK 21 on X11 and KWin Wayland. The cursor,
 Gradle completion and Maven assistance-switching profiles also passed on
 X11. The aggregate release gate remains open. See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-draft-definition-context-session-r001/qualification.json[scoped Linux qualification].
+scoped Linux qualification (historical run artifact, not in repo).
 
 [[java-compiler-sdk-verification]]
 === Verified Java SDK authority at the compiler boundary
@@ -862,9 +862,9 @@ controlled cancellation and explicit Maven resynchronization before static
 completion. The cancellation proxy held the existing daemon reply for
 1,400 ms. All six GUI runs ended without surviving processes. The aggregate
 release gate remains open. See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-compiler-sdk-verification-r001/qualification.json[scoped Linux qualification]
+scoped Linux qualification (historical run artifact, not in repo)
 and
-link:../../.refactorkit/runs/strategic-realignment/integration/java-compiler-sdk-verification-r001/ide-consumer-2a991b78.json[IDE consumer evidence].
+IDE consumer evidence (historical run artifact, not in repo).
 
 [[kotlin-gradle-script-host-refusal]]
 === Kotlin compiler admission for Gradle script hosts
@@ -887,7 +887,7 @@ diagnostics for a real Gradle 8.10.2 Kotlin DSL project built offline with
 JDK 21. The positive replay preserves inputs and compiler outputs. The same
 archive passes the packaged Kotlin managed regression, including cross-language
 rename, add-parameter, package move and rollback. See the
-link:../../.refactorkit/runs/strategic-realignment/integration/kotlin-gradle-script-host-refusal-r001/qualification.json[scoped qualification].
+scoped qualification (historical run artifact, not in repo).
 
 AppImage `63366ffd` with Linux daemon archive `018859ee` qualified the
 script presentation on X11 and KWin Wayland. The IDE displays the
@@ -897,7 +897,7 @@ navigates to the UTF-16 diagnostic range. The trace shows four script
 queries per display and no Gradle synchronization. Separate runs verify
 standalone K2 diagnostics and definition with the same package. All four
 runs preserved sources and exited without surviving processes.
-link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-ci-followup-r001/ide-kotlin-scripts-018859ee.json[IDE consumer evidence].
+IDE consumer evidence (historical run artifact, not in repo).
 
 [[kotlin-evaluated-symbol-and-launcher-queries]]
 === Kotlin workspace symbols and JVM launchers
@@ -916,7 +916,7 @@ visibility and output directories match. Passing the custom ID as the
 request scope returns `kotlin.entryPointScopeUnavailable`. Both surfaces
 refused stale authority after a saved edit and preserved the edit without
 creating a transaction journal.
-link:../../.refactorkit/runs/strategic-realignment/integration/kotlin-workspace-launcher-packaged-r003/qualification.json[Packaged Maven and Gradle traces].
+Packaged Maven and Gradle traces (historical run artifact, not in repo).
 
 The IDE replay used the exact `018859ee` daemon in local AppImage
 `cd973d6f…f9df`. On X11 and KWin Wayland, Maven and Gradle workspace
@@ -927,7 +927,7 @@ evaluated MAIN scopes `app/main` and `:app/main` and returned
 `pkg.KotlinLauncher`. All four runs closed with zero surviving
 processes. This compatibility result is scoped to the pinned daemon
 and the local AppImage assembled from the retained AppDir and cache.
-link:../../.refactorkit/runs/strategic-realignment/integration/kotlin-workspace-launcher-ide-consumer-r001/qualification.json[IDE trace and package verification].
+IDE trace and package verification (historical run artifact, not in repo).
 
 [[java-recipe-registry-dispatch]]
 === Registered Java recipe previews
@@ -958,7 +958,7 @@ archive measured 47.05 ms versus 7.99 ms median and 86.78 ms versus
 13.01 ms p95. The trials alternate archive order and use a distinct saved
 snapshot per measured call. They include scanning and exclude JVM startup.
 See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-recipe-registry-dispatch-r001/qualification.json[scoped Linux qualification].
+scoped Linux qualification (historical run artifact, not in repo).
 
 [[java-organize-imports-registry-multifile-r001-2026-12-23]]
 === Registered Java organize imports
@@ -976,7 +976,7 @@ preview and one managed transaction. A selection containing a missing file
 was refused before writing either target. A conflicting rollback preserved
 both files and the journal. Retrying after the external edit was removed
 restored the exact pre-image. The same archive passed the CLI, daemon, MCP
-and LSP single-file parity replay. See the link:../../.refactorkit/runs/strategic-realignment/integration/java-organize-imports-registry-multifile-r001/qualification.json[qualification record].
+and LSP single-file parity replay. See the qualification record (historical run artifact, not in repo).
 
 The extracted CLI also previewed both Java classes in the RefactorKit CLI's
 main source tree. JDT checked both import lists and produced an empty patch.
@@ -1024,7 +1024,7 @@ The completion strategy is *authority before aggregation*:
 * Recipes preserve the exact authority of every admitted child. A recipe cannot turn an operation-owned plan into a generic `recipe:<id>` plan with weaker evidence or diagnostics. Until a recipe-wide authoritative evaluator is proven, composition is limited to one authority-owning mutation plus non-mutating projection/summary steps.
 * Release qualification joins operation evidence and native artifacts through one immutable release evidence identity and independently verifies the final published assets. A local run, source-built test, queued/running CI job, or intermediate artifact is not a release claim.
 
-The immediate local sequencing gate was build scaffolding and is now resolved for production admission on the corrected working tree. The authorized slice reproduced the OpenJDK 21 `testClasses` RED (SHA-256 `72d7920f6e7609f3d7c3855c8c946f8fb7498cd5c1a4f625a29b149181145917`), changed only `modules/refactorkit-kotlin/build.gradle.kts` by deferring `testRuntimeClasspath` resolution into `tasks.test.doFirst`, and passed the GREEN rerun (SHA-256 `1c9819e09ec44341b708fd747f5ee1b2656cae296a5edcb3d2d3b8ef66c3b745`). Full OpenJDK 21 `check goldenTest` then passed 82/82 tasks and 1,062 tests with 228 skipped and zero failures/errors (log SHA-256 `48ac4ede4257552295b41c824721f845c609af6a58b3bb1bcd3e0a7924a02286`). This is bounded source-built scaffold evidence, not product qualification. Actions runs `30746237578` and `30749086970` remain failed historical observations. Their shared Linux `build` archive-verification cause is separately corrected on the working tree by changing only root `build.gradle.kts`: root `distCliRuntimeZip` now depends on the ZIP-producing `:modules:refactorkit-cli:refactorkitRuntimeZip` task instead of directory-only `refactorkitRuntimeDist`. The JDK 21 clean-output archive/checksum/launcher receipt is bounded local packaging-scaffold evidence only. Final JDK 21 source-built verification with `./gradlew --no-daemon --rerun-tasks check goldenTest` reported `BUILD SUCCESSFUL` in 7m 28s with 82/82 tasks; log `/tmp/refactorkit-runtime-zip-task-final-check.log`, SHA-256 `009dd3940c1042cc6d1d97e18709795760d6eb4025b685f1be4c71e7e1fccae4`. This receipt remains source-built evidence and does not qualify CI, native, or release behavior. Post-commit CI and all unqualified K5/T5/J1/I1 work remain open.
+The immediate local sequencing gate was build scaffolding and is now resolved for production admission on the corrected working tree. The authorized slice reproduced the OpenJDK 21 `testClasses` RED (SHA-256 `72d7920f6e7609f3d7c3855c8c946f8fb7498cd5c1a4f625a29b149181145917`), changed only `modules/refactorkit-kotlin/build.gradle.kts` by deferring `testRuntimeClasspath` resolution into `tasks.test.doFirst`, and passed the GREEN rerun (SHA-256 `1c9819e09ec44341b708fd747f5ee1b2656cae296a5edcb3d2d3b8ef66c3b745`). Full OpenJDK 21 `check goldenTest` then passed 82/82 tasks and 1,062 tests with 228 skipped and zero failures/errors (log SHA-256 `48ac4ede4257552295b41c824721f845c609af6a58b3bb1bcd3e0a7924a02286`). This is bounded source-built scaffold evidence, not product qualification. Actions runs `30746237578` and `30749086970` remain failed historical observations. Their shared Linux `build` archive-verification cause is separately corrected on the working tree by changing only root `build.gradle.kts`: root `distCliRuntimeZip` now depends on the ZIP-producing `:modules:refactorkit-cli:refactorkitRuntimeZip` task instead of directory-only `refactorkitRuntimeDist`. The JDK 21 clean-output archive/checksum/launcher receipt is bounded local packaging-scaffold evidence only. Final JDK 21 source-built verification with `./gradlew --no-daemon --rerun-tasks check goldenTest` reported `BUILD SUCCESSFUL` in 7m 28s with 82/82 tasks; log `refactorkit-runtime-zip-task-final-check.log` (ephemeral local log), SHA-256 `009dd3940c1042cc6d1d97e18709795760d6eb4025b685f1be4c71e7e1fccae4`. This receipt remains source-built evidence and does not qualify CI, native, or release behavior. Post-commit CI and all unqualified K5/T5/J1/I1 work remain open.
 
 These rules refine capability admission, evidence, and release qualification inside existing building blocks. They add no actor, bounded context, deployable container, durable store, protocol version, or runtime relationship. They implement accepted ADR 0002/0004/0005/0008/0009 directions rather than selecting a new architecture. Consequently this scaffolding-only LATE reconciliation requires neither an ADR update nor a C4 change.
 

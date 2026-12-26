@@ -36,7 +36,7 @@ RefactorKit provides deterministic code-intelligence and refactoring capabilitie
 |JSON-RPC Daemon
 |Kotlin/JVM application
 |Long-running stdio JSON-RPC session for pre-project version/capability discovery, read-only project open/summary, symbols, diagnostics, explicit mutating patch recovery, refactor preview/apply, and rollback. Capability discovery describes method stability, project requirements, workspace-write behavior, and safety guarantees without opening a workspace. `DaemonMethodCatalogue` owns the ordered JSON-RPC method metadata. `DaemonCapabilities` projects that catalogue and the current adapter descriptors, including daemon cancellation limits and Java mutation authority. `DaemonSession` delegates discovery and continues to own workspace state. Read-only open inspects WAL state without creating `.refactorkit` or the writer lock. Java `moveClass` now dispatches through the operation outcome boundary: lexical preview returns the canonical envelope without `pendingPlans`; the bounded Java-owned audit cache holds envelopes only and is lifecycle-cleared. Shared exactly-one apply-identity parsing returns a known `operationId` as `PLAN_VALIDATION_FAILED (-32008)` with blocker/envelope in JSON-RPC error `data`, while unknown/evicted operation IDs and unknown plan IDs are `INVALID_PARAMS`.
-|`modules/refactorkit-daemon`, `DaemonSession`, `DaemonRequestScheduler`, `DaemonMethodCatalogue`, `DaemonCapabilities`, `RefactoringApplyIdentity`, and `JavaMavenMoveClassLexicalFallbackReviewCucumberTest`; implemented-and-validated REQ-JAVA-MAVEN-MOVE-AUTH-004. The discovery extraction preserves the 64 methods and complete NDJSON response on a runtime with only the source-built daemon JAR replaced. The source-built Java entrypoint discovery Story and two daemon contract regressions passed. link:../../.refactorkit/runs/strategic-realignment/integration/daemon-capability-catalogue-extraction-r001/result.json[Discovery compatibility evidence].
+|`modules/refactorkit-daemon`, `DaemonSession`, `DaemonRequestScheduler`, `DaemonMethodCatalogue`, `DaemonCapabilities`, `RefactoringApplyIdentity`, and `JavaMavenMoveClassLexicalFallbackReviewCucumberTest`; implemented-and-validated REQ-JAVA-MAVEN-MOVE-AUTH-004. The discovery extraction preserves the 64 methods and complete NDJSON response on a runtime with only the source-built daemon JAR replaced. The source-built Java entrypoint discovery Story and two daemon contract regressions passed. Discovery compatibility evidence (historical run artifact, not in repo).
 |implementation-informed for the bounded in-process daemon-session contract; packaged stdio/runtime/native qualification remains open
 
 |LSP Server
@@ -224,8 +224,8 @@ Six warm cursor pairs per mode returned the same bindings. An interactive
 peer completed while a controlled compiler was paused. Cancellation reaped
 that compiler, Apply ran after the read drain, both fixture translation
 units compiled, and rollback restored the exact bytes.
-link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-compiler-query-session-r001/result.json[Shared query session qualification].
-link:../../.refactorkit/runs/strategic-realignment/integration/c-saved-compiler-query-session-r001/mcp-wire-parity.json[MCP discovery parity].
+Shared query session qualification (historical run artifact, not in repo).
+MCP discovery parity (historical run artifact, not in repo).
 
 The private Linux rebuild passed twelve framed LSP cases covering
 declaration families, missing bindings, unsupported drafts and typed
@@ -237,7 +237,7 @@ link:07-deployment-view.adoc#linux-saved-c-shared-query-rehearsal[Private Linux 
 The model was validated with Structurizr and exported as Mermaid and JSON.
 The verified relationships match the evaluated MAIN dependency graph for
 the C and TypeScript adapters and their transport callers.
-link:../../.refactorkit/runs/strategic-realignment/integration/c4-compiler-adapter-reconciliation-r001/qualification.json[Model validation and exports].
+Model validation and exports (historical run artifact, not in repo).
 
 === Remaining component views
 

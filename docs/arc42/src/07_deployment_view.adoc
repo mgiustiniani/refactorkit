@@ -20,4 +20,4 @@ Packaging, trust checks, and release preparation details live in
 link:../../packaging.md[Packaging] and
 link:../../distribution-trust.md[Distribution trust] (indexed in <<section-appendices>>).
 
-NOTE: TODO (PDF export): add deployment view to `docs/c4/workspace.dsl` and embed exported PNG here.
+image::../../c4/images/DeveloperWorkstationDeployment.png[RefactorKit developer workstation deployment view,width=100%]
