@@ -34,7 +34,7 @@ Always inspect advertised capabilities before invoking a refactoring: an
 unsupported language feature or incomplete toolchain returns a typed refusal
 instead of applying an unsafe edit.
 
-NOTE: TODO (Screenshot / capture): save a clean terminal output capture `images/01-cli-capabilities.png` from a released build.
+NOTE: TODO: capture screenshot — save a clean terminal output capture `images/01-cli-capabilities.png` from a released build.
 
 == Integration Modes
 
@@ -45,7 +45,7 @@ NOTE: TODO (Screenshot / capture): save a clean terminal output capture `images/
 3. Apply only the exact reviewed plan.
 4. Roll back via the recorded transaction journal if needed.
 
-NOTE: TODO (Screenshot / capture): save `images/02-preview-apply-flow.png` illustrating a reviewed refactoring preview and rollback in a clean demo project.
+NOTE: TODO: capture screenshot — save `images/02-preview-apply-flow.png` illustrating a reviewed refactoring preview and rollback in a clean demo project.
 
 === Local Daemon (JSON-RPC over NDJSON)
 
@@ -63,7 +63,7 @@ actions within each language adapter's qualified scope.
 Local LLM harnesses connect via MCP over stdio to request focused semantic
 context and deterministic refactoring plans rather than making raw text edits.
 
-NOTE: TODO (Screenshot / capture): save `images/03-ide-refactorkit-review.png` showing RefactorKit consumed inside Paranoid IDE's review panel.
+NOTE: TODO: capture screenshot — save `images/03-ide-refactorkit-review.png` showing RefactorKit consumed inside Paranoid IDE's review panel.
 
 == Supported Languages
 

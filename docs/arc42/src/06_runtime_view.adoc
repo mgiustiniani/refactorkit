@@ -35,4 +35,4 @@ link:../../safety-model.md[Safety model]
 |link:../../external-class-importer.md[External class importer]
 |===
 
-NOTE: TODO (PDF export): add C4 dynamic diagrams to `docs/c4/workspace.dsl` and embed exported PNGs for the preview/apply/rollback and project-context flows.
+image::../../c4/images/PreviewApplyRollbackRuntime.png[RefactorKit preview apply rollback runtime flow,width=100%]

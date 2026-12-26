@@ -216,7 +216,7 @@ decision lifecycle.
 
 Independent read-only final review used OpenJDK 21.0.11 and returned
 `PASS_FOR_PROMOTION`. The evidence root is
-`/tmp/refactorkit-final-promotion-review-iluBkK`; the `SHA256SUMS` manifest has
+`<tmp>/refactorkit-final-promotion-review-iluBkK`; the `SHA256SUMS` manifest has
 SHA-256 `6633a8de15a320024f76311575d99f7c6d3bec877bb07ba6f05177efcc5d58d1`,
 and `REVIEW_SUMMARY.txt` has SHA-256
 `76a2d8d508fbec9786abfb30bc25a0953f41cf6c163a0508e25433a6530d3b02`.

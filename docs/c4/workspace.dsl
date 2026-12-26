@@ -180,6 +180,26 @@ workspace "RefactorKit" "Deterministic refactoring and code-intelligence engine 
         kotlinAdapter -> buildToolchain "Executes the explicitly supplied hash-bound JDK/K2 compiler in a bounded external process for read-only diagnostics and regular-class symbols" "External Java process"
         cli -> externalCodeSources "Accepts file, URL, clipboard, snippet, or LLM-provided Java source for import preview" "User-provided source"
         mcp -> externalCodeSources "Accepts agent-provided Java source for import preview" "MCP tool input"
+
+        deploymentEnvironment "Workstation" {
+            developerWorkstation = deploymentNode "Developer Workstation" "Local Linux, macOS, or Windows machine hosting the workspace and RefactorKit processes." "OS host" {
+                deploymentNode "User Runtime" "Isolated stdio processes launched by user shell, IDE, or agent harness." "Process boundary" {
+                    containerInstance cli
+                    containerInstance daemon
+                    containerInstance lsp
+                    containerInstance mcp
+                }
+                deploymentNode "Workspace Storage" "Local filesystem owning user source files and transaction rollback journals." "Filesystem" {
+                    softwareSystemInstance targetWorkspace
+                    containerInstance transactionLog
+                }
+                deploymentNode "Explicit External Toolchains" "Caller-selected JDK, Maven/Gradle, TypeScript, and Clang installations." "Local toolchains" {
+                    softwareSystemInstance buildToolchain
+                    softwareSystemInstance clangToolchain
+                    softwareSystemInstance typeScriptToolchain
+                }
+            }
+        }
     }
 
     views {
@@ -195,6 +215,23 @@ workspace "RefactorKit" "Deterministic refactoring and code-intelligence engine 
 
         component cAdapter "CAdapterComponents" "Saved C authority, compiler evidence and managed preview boundaries." {
             include cInputs cTools cNavigation cPlanning cNative daemon lsp mcp embeddedRuntime core clangToolchain
+            autolayout lr
+        }
+
+        dynamic refactorKit "PreviewApplyRollbackRuntime" "Reviewed refactoring lifecycle: preview, explicit Apply, transaction journal, and guarded rollback." {
+            ide -> daemon "1. Request refactoring preview (snapshot / overlay bound)"
+            daemon -> javaAdapter "2. Compute semantic plan & diagnostics"
+            javaAdapter -> core "3. Emit immutable PatchPlan with exact revision hashes"
+            daemon -> ide "4. Return preview diff & eligibility gates"
+            ide -> daemon "5. Apply reviewed plan after explicit user approval"
+            daemon -> core "6. Recheck exact file hashes & stage atomic writes"
+            core -> transactionLog "7. Record rollback metadata"
+            core -> targetWorkspace "8. Commit verified file edits"
+            autolayout lr
+        }
+
+        deployment refactorKit "Workstation" "DeveloperWorkstationDeployment" "Local workstation deployment of CLI, daemon, LSP, MCP, workspace storage, and explicit external toolchains." {
+            include *
             autolayout lr
         }
 

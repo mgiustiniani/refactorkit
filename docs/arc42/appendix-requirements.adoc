@@ -1137,7 +1137,7 @@ Independent supplied-evidence follow-up accepts J1 and T5 local catalogue/packag
 and bounded I1 prepublication integration/regression; K5 completion and move-next
 receive `PASS_FOR_PROMOTION`. See
 link:../releases/v0.7.0-final-local-acceptance.md[acceptance report] and
-link:../../.refactorkit/runs/v070-final-acceptance-r007/summary.md[exact local evidence].
+exact local evidence (historical run artifact, not in repo).
 Native runs bind `43105037`; the reviewed four-file CLI test-only successor is
 `9acd759f3bf7cd29e0c58b9e6a2df7b33942fa30`. Full source/build and ZIP-member joins
 preserve the unchanged `6ae7d451...` runtime identity without relabeling executions.
@@ -1173,7 +1173,7 @@ from `io.cucumber:messages:24.1.0`; the resolved JVM/CLI test classpaths use tha
 JAR, not the repository root. The approved reversible archive preserves bytes,
 inodes, modes and timestamps. No ignore rule or dependency was changed. See
 link:../releases/v0.7.0-candidate-corrections.md[correction and preservation report]
-and link:../../.refactorkit/runs/v070-acceptance-corrections-r006/summary.md[local evidence].
+and local evidence (historical run artifact, not in repo).
 
 Nine single-scenario J1 oracle slices now cover exact import/fallback/family edits
 and pre-preview no-write baselines. The generated-summary expectation explicitly
@@ -1207,7 +1207,7 @@ Kotlin test infrastructure, the five J1 oracles, the complete inherited T5
 implementation, K5 integration005 and I1 creation-owned recovery now have
 separate commits; integrated documentation follows in its own commit. See the
 link:../releases/v0.7.0-candidate-consolidation.md[bounded consolidation record]
-and link:../../.refactorkit/runs/v070-candidate-consolidation-r004/summary.md[local integrity evidence].
+and local integrity evidence (historical run artifact, not in repo).
 Implementation, test, feature and frozen-requirement bytes are unchanged from
 r003; only this integrated status and the release-plan pointer receive new prose.
 Earlier statements that no commit occurred describe their original runs.
@@ -1224,7 +1224,7 @@ status or release checkbox is promoted by consolidation.
 
 == Earlier packaged corrective continuation — r003
 
-The link:../../.refactorkit/runs/v070-native-closure-r003/summary.md[r003 execution record]
+The r003 execution record (historical run artifact, not in repo)
 adds actual local packaged CLI/daemon/MCP execution of the existing TypeScript
 Stories: 26 cases/95 steps. Eight separate I1 cases/31 steps exercise a real
 public daemon crash during a 517-edit module-directory migration, exact recovery,
@@ -1261,7 +1261,7 @@ integrated status; run and release reports remain evidence satellites.
 
 == Earlier bounded closure — 2026-09-09
 
-The link:../../.refactorkit/runs/v070-direct-closure-r002/summary.md[current bounded run]
+The current bounded run (historical run artifact, not in repo)
 supersedes the unresolved corrective findings below, not the original approved
 requirements or final-candidate gates. Separate read-only reviewers accepted the
 five J1 exact-oracle corrections and the T5 restart, migration, null-evidence,
@@ -1358,7 +1358,7 @@ final-candidate/recovery/shipped-asset integrity remain open.
 
 See link:../releases/v0.7.0-j1-acceptance.md[J1 execution evidence],
 link:../releases/v0.7.0-t5-local-safety.md[T5 execution evidence] and the
-link:../../.refactorkit/runs/v070-direct-fixes-r001/summary.md[hash-bound local run].
+hash-bound local run (historical run artifact, not in repo).
 Those reports are evidence satellites; this appendix remains the integrated narrative.
 
 == Earlier bounded acceptance records
@@ -1593,7 +1593,7 @@ The following stable IDs decompose the user-confirmed completion program. They a
 |Before production completion work, a clean OpenJDK 21 checkout must pass `./gradlew --no-daemon testClasses` for all modules. The prerequisite fix is scaffolding-only and must not hide the RED with selective compilation/tests.
 |UC-V07-QUALIFY
 |confirmed P0 gate
-|resolved for local admission on the corrected working tree: historical clean `HEAD=origin/main=2b5aa7234cc385214acb6958834763288aefc527` failed with log SHA-256 `408d45e7e2c1bea4152c220af283455421a3bee84dca2b3f069832e9541983d5`; the authorized slice reproduced RED (`72d7920f6e7609f3d7c3855c8c946f8fb7498cd5c1a4f625a29b149181145917`), changed only `modules/refactorkit-kotlin/build.gradle.kts` to defer `testRuntimeClasspath` resolution into `tasks.test.doFirst`, passed GREEN (`1c9819e09ec44341b708fd747f5ee1b2656cae296a5edcb3d2d3b8ef66c3b745`), and passed full OpenJDK 21 `check goldenTest` with 82/82 tasks, 1,062 tests, 228 skipped, and zero failures/errors (log SHA-256 `48ac4ede4257552295b41c824721f845c609af6a58b3bb1bcd3e0a7924a02286`). Actions runs `30746237578` and `30749086970` remain failed historical observations. Their shared Linux archive-verification cause is separately corrected locally by changing only root `build.gradle.kts` so `distCliRuntimeZip` depends on `:modules:refactorkit-cli:refactorkitRuntimeZip`; the resulting archive is 72,030,777 bytes with SHA-256 `afcd65b0a800ed21f4c46d3b47e0fb569f81fb9c913c5d2965a5189edd3a0b85` and passed checksum plus Linux x86-64 archive/launcher verification. Final JDK 21 source-built verification with `./gradlew --no-daemon --rerun-tasks check goldenTest` reported `BUILD SUCCESSFUL` in 7m 28s with 82/82 tasks; log `/tmp/refactorkit-runtime-zip-task-final-check.log`, SHA-256 `009dd3940c1042cc6d1d97e18709795760d6eb4025b685f1be4c71e7e1fccae4`. This remains packaging-scaffold/source-built evidence only and does not qualify CI, native, or release behavior; post-commit CI and every other unqualified row remain open
+|resolved for local admission on the corrected working tree: historical clean `HEAD=origin/main=2b5aa7234cc385214acb6958834763288aefc527` failed with log SHA-256 `408d45e7e2c1bea4152c220af283455421a3bee84dca2b3f069832e9541983d5`; the authorized slice reproduced RED (`72d7920f6e7609f3d7c3855c8c946f8fb7498cd5c1a4f625a29b149181145917`), changed only `modules/refactorkit-kotlin/build.gradle.kts` to defer `testRuntimeClasspath` resolution into `tasks.test.doFirst`, passed GREEN (`1c9819e09ec44341b708fd747f5ee1b2656cae296a5edcb3d2d3b8ef66c3b745`), and passed full OpenJDK 21 `check goldenTest` with 82/82 tasks, 1,062 tests, 228 skipped, and zero failures/errors (log SHA-256 `48ac4ede4257552295b41c824721f845c609af6a58b3bb1bcd3e0a7924a02286`). Actions runs `30746237578` and `30749086970` remain failed historical observations. Their shared Linux archive-verification cause is separately corrected locally by changing only root `build.gradle.kts` so `distCliRuntimeZip` depends on `:modules:refactorkit-cli:refactorkitRuntimeZip`; the resulting archive is 72,030,777 bytes with SHA-256 `afcd65b0a800ed21f4c46d3b47e0fb569f81fb9c913c5d2965a5189edd3a0b85` and passed checksum plus Linux x86-64 archive/launcher verification. Final JDK 21 source-built verification with `./gradlew --no-daemon --rerun-tasks check goldenTest` reported `BUILD SUCCESSFUL` in 7m 28s with 82/82 tasks; log `refactorkit-runtime-zip-task-final-check.log` (ephemeral local log), SHA-256 `009dd3940c1042cc6d1d97e18709795760d6eb4025b685f1be4c71e7e1fccae4`. This remains packaging-scaffold/source-built evidence only and does not qualify CI, native, or release behavior; post-commit CI and every other unqualified row remain open
 
 |RPK-V07-KOT-COMPANION-MOVE-001
 |functional with safety refusal
@@ -2125,7 +2125,7 @@ UC_APPLY ..> UC_ROLLBACK : after complete success
 
 |UC-V07-QUALIFY
 |RPK-V07-COMPLETION-001; RPK-V07-SCAFFOLD-001; RPK-V07-RELEASE-EVIDENCE-001
-|Completion contract; historical clean-baseline RED SHA-256 `408d45e7e2c1bea4152c220af283455421a3bee84dca2b3f069832e9541983d5`; scaffold-slice RED/GREEN SHA-256 `72d7920f6e7609f3d7c3855c8c946f8fb7498cd5c1a4f625a29b149181145917` / `1c9819e09ec44341b708fd747f5ee1b2656cae296a5edcb3d2d3b8ef66c3b745`; full OpenJDK 21 source-built aggregate log SHA-256 `48ac4ede4257552295b41c824721f845c609af6a58b3bb1bcd3e0a7924a02286`. Actions runs `30746237578` and `30749086970` remain separate historical `failure` observations. Their shared Linux archive-task cause is corrected only on the local working tree; the 72,030,777-byte archive SHA-256 is `afcd65b0a800ed21f4c46d3b47e0fb569f81fb9c913c5d2965a5189edd3a0b85`, and checksum plus extracted-launcher verification passed. Final JDK 21 source-built verification with `./gradlew --no-daemon --rerun-tasks check goldenTest` reported `BUILD SUCCESSFUL` in 7m 28s with 82/82 tasks; log `/tmp/refactorkit-runtime-zip-task-final-check.log`, SHA-256 `009dd3940c1042cc6d1d97e18709795760d6eb4025b685f1be4c71e7e1fccae4`. This receipt remains source-built evidence and does not qualify CI, native, or release behavior. Post-commit CI, the canonical release manifest, and independently downloaded final native-asset verification remain open. No source-built/local/intermediate subject is promoted into release evidence.
+|Completion contract; historical clean-baseline RED SHA-256 `408d45e7e2c1bea4152c220af283455421a3bee84dca2b3f069832e9541983d5`; scaffold-slice RED/GREEN SHA-256 `72d7920f6e7609f3d7c3855c8c946f8fb7498cd5c1a4f625a29b149181145917` / `1c9819e09ec44341b708fd747f5ee1b2656cae296a5edcb3d2d3b8ef66c3b745`; full OpenJDK 21 source-built aggregate log SHA-256 `48ac4ede4257552295b41c824721f845c609af6a58b3bb1bcd3e0a7924a02286`. Actions runs `30746237578` and `30749086970` remain separate historical `failure` observations. Their shared Linux archive-task cause is corrected only on the local working tree; the 72,030,777-byte archive SHA-256 is `afcd65b0a800ed21f4c46d3b47e0fb569f81fb9c913c5d2965a5189edd3a0b85`, and checksum plus extracted-launcher verification passed. Final JDK 21 source-built verification with `./gradlew --no-daemon --rerun-tasks check goldenTest` reported `BUILD SUCCESSFUL` in 7m 28s with 82/82 tasks; log `refactorkit-runtime-zip-task-final-check.log` (ephemeral local log), SHA-256 `009dd3940c1042cc6d1d97e18709795760d6eb4025b685f1be4c71e7e1fccae4`. This receipt remains source-built evidence and does not qualify CI, native, or release behavior. Post-commit CI, the canonical release manifest, and independently downloaded final native-asset verification remain open. No source-built/local/intermediate subject is promoted into release evidence.
 
 |UC-PACKAGE-CLI
 |REQ-PACKAGE-001
@@ -2517,7 +2517,7 @@ refused an authorized empty output directory after removal of its children
 changed the parent's reported `creationTime` on local tmpfs and Btrfs. The
 file key and permissions stayed stable. Packaged cleanup reproduced the
 refusal on `051cc8f4` and `45d8d76b`. See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-visibility-compiler-diagnostics-reuse-r001/java-standard-diagnosis/qualification-gap.json[previous regression and filesystem evidence].
+previous regression and filesystem evidence (historical run artifact, not in repo).
 
 Rollback now holds the authorized directories open while removing their named
 children. It matches file identity, ownership and permissions before removal.
@@ -2547,7 +2547,7 @@ also restores the fixture from a transaction applied by the packaged
 `45d8d76b` CLI. Only the Core JAR differs between the two archives. The
 four-host release matrix remains open.
 See the
-link:../../.refactorkit/runs/strategic-realignment/integration/maven-empty-output-rollback-identity-r001/qualification.json[scoped qualification].
+scoped qualification (historical run artifact, not in repo).
 
 The IDE separately replayed this same provider ZIP with Linux AppImage
 `a06ff3fa`. X11 run `AgAGJo` and KWin Wayland run `vuiRfm` each pass
@@ -3037,7 +3037,7 @@ The Maven module-rename feature's `Business Need` addresses `UC-JAVA-RENAME-MAVE
 
 The managed-surface `Business Need` adds five definitions/six cases with one five-step Background. Four ordinary scenarios carry SURFACE-001/002/004/005; the two-row outline carries dual-classified `@implemented-and-validated` SURFACE-003. Its 135 declared scenario steps expand to 192 case steps. Per definition, declared scenario steps/cases are SURFACE-001 25/1, SURFACE-002 29/1, SURFACE-003 27/2, SURFACE-004 12/1, and SURFACE-005 42/1. All five definitions/six cases are implemented-and-validated. Under baseline `REQ002-WHOLE-TREE-REGRESSION-001` SHA-256 `387520937b1fc2922b146652ed18b545b508cd33d95189806178d3b5fb91bbfe`, two RED logs remain historical proof of the missing local child-process/socket observation step and `authorityObservationRequested=false`; the feature-only correction restored that exact step only inside SURFACE-002. Independent review returned `PASS`, and the status-only promotion preserved the scenario-local step and produced current feature SHA-256 `1c29ad27146f06072c9815a1e056e2702cd25b8975ea2f0307385091e9859ad3`. Final post-promotion focused evidence passed one case and all 29 scenario plus five Background results; the final 87-task whole-tree gate also passed. The historical final official JDK 21 focused rerun for SURFACE-001 passed the then-current six-step Background plus 25 scenario steps (31 expanded) and two hooks, with no failures, skips, or undefined results (log/Cucumber-JSON SHA-256 `4e826737d94150bcebe0a38d3fee970e84339532f3fe4ef07189da2506bdedef` / `2cf337ab1f963b133222b941df0fd577b9518794e60d23dde81390ba6e760a4c`). The subsequent required `check goldenTest` gate was authoritative for that promoted tree and remains historical: `BUILD SUCCESSFUL` in 7m 31s with 82/82 tasks and standard-test totals 146 XML files/1,068 discovered/835 executed/233 skipped-tag-filtered/zero failures or errors, excluding the intentionally separate stale packaged Maven task (log/XML-manifest SHA-256 `663ddcf3cb836fa2058d65160b57df19202b2f1908a0331faeb96ee6ca66209d` / `bca4e1f718f56ce3095ef9168267b42506f467ec5b1046408e764b1948502905`). Static analysis remains configured non-blocking, and no aggregate numerical coverage is claimed. The older 7m 29s scoped receipt immediately below remains historical and is not authoritative for this promoted tree. The official five-definition/six-case inventory is unchanged; all five definitions/six cases are implemented-and-validated. Against baseline `REQ004-BDD-EVIDENCE-001` SHA-256 `61079d0aba9a9bf156faa80eadb937cca20155eeab47006df746cbd677123c1c`, independent review returned `PASS` with no findings for reviewed HEAD `db25c9af2d62c8e9e90f93792a6c6593e6e13698` plus scoped boundary manifest SHA-256 `e797994c103d960546c32547de01ad6182b080dafdba52599854eaa74656c8ee`. Gherkin promotion changed only SURFACE-004 and produced feature SHA-256 `20d3df5193586bfe0b3db202bf48295c1c8cfd9b41bfcaa3f71ce76846be0e81`; the subsequent SURFACE-005 refinement produced historical SHA-256 `25b71b2630590db5034cd58755fd0892dad800b1c3f199946770a003e668f3a8`, and the final SURFACE-005-only promotion produced historical feature SHA-256 `793e02aa42e0f4d90f4a85382910b1e684bb80e3f8547d9c02080c4d8b6a8a17`. The later SURFACE-002 feature-only correction produced historical pre-promotion feature SHA-256 `7df1e5ab23804def6fa7d633df66fd6a42423b1c913ec12170b8fcca1715bf36`; its status-only promotion after independent `PASS` produced current feature SHA-256 `1c29ad27146f06072c9815a1e056e2702cd25b8975ea2f0307385091e9859ad3` while preserving the scenario-local observation step. Its post-promotion JDK 21 source-built/in-process focused rerun through public `LspSession.dispatch` was `BUILD SUCCESSFUL`; Cucumber JSON SHA-256 `79234761252fdcb07845a34eda0581c7f4b53beecbe21e1eb294d00c552731ff` contains one scenario and 17/17 passed results. The exact independent five-entry/null-version oracle, harness-side client application outside LSP, absent RefactorKit engine/journal state, and fail-closed test-only legacy-refusal/zero-retention observations remain the bounded acceptance surface. No production source changed and no numerical coverage is claimed. The title does not itself establish every public surface: the production selector/direct `PatchEngine` row, bounded CLI row, bounded source-built/in-process daemon/MCP rows, bounded LSP proposal row, and bounded implemented-and-validated SURFACE-005 managed row have separate evidence. Independent SURFACE-005 review returned `PASS` with no findings for AC-005-01 through AC-005-11, and its post-promotion public-dispatch JSON SHA-256 is `4ade22bb82466b27e7f265f29e7070a6d8f0aa6c5004a35cccee1d30a4204e54`; all external transport/editor, packaged/native/platform, concurrency/crash, general-Maven, release, numerical-coverage, and broad-support behavior remains unqualified.
 
-Final post-promotion whole-working-tree verification on OpenJDK 21.0.11 used `./gradlew --no-daemon --rerun-tasks check goldenTest`: `BUILD SUCCESSFUL` in 7m 29s; 82 tasks executed; 144 standard-test XML files; 1,062 tests discovered, 834 executed, 228 skipped/tag-filtered; zero failures/errors. The full log is `/tmp/refactorkit-authoritative-module-rename-final-check.log` with SHA-256 `c3a7b2a902b45267b60179da887c143d9e79f180f9e7ee4043e7631d4e66326d`; the standard-test XML checksum-manifest SHA-256 is `951f7bd281fc4900a096a2295937ee73784294f0ecb2a5c63f469d0c1dea907a`. SpotBugs remains configured non-blocking with `ignoreFailures=true`. The independent receipt classified the slice as reviewed/non-blocking: the five corrected module-rename contract target classes have zero EI/EI2; the authoritative-evaluation EI is non-real on a defensive unmodifiable diagnostics list; relevant BC/Bx reports are Kotlin compiler collection-cast/non-correctness-boxing artifacts; and the 47 authoritative glue findings (27 BC, 11 MS, 6 NP, 1 RCN, 2 UrF) plus 113 module-rename glue findings (37 BC, 19 MS, 46 NP, 10 RCN, 1 REC) are test/glue lifecycle-nullability or generated-bytecode/static-field reports. No slice defect remained unclassified. PMD has no Kotlin source input for this slice and supplies no Kotlin finding claim. No aggregate numerical coverage is available; these totals are not coverage. The existing dedicated packaged Maven task `:modules:refactorkit-cli:packagedMavenMoveClassAuthorityTest` is intentionally excluded from the standard totals. This source-built receipt does not qualify packaged, native, cross-platform, or general Maven support.
+Final post-promotion whole-working-tree verification on OpenJDK 21.0.11 used `./gradlew --no-daemon --rerun-tasks check goldenTest`: `BUILD SUCCESSFUL` in 7m 29s; 82 tasks executed; 144 standard-test XML files; 1,062 tests discovered, 834 executed, 228 skipped/tag-filtered; zero failures/errors. The full log is `refactorkit-authoritative-module-rename-final-check.log` (ephemeral local log) with SHA-256 `c3a7b2a902b45267b60179da887c143d9e79f180f9e7ee4043e7631d4e66326d`; the standard-test XML checksum-manifest SHA-256 is `951f7bd281fc4900a096a2295937ee73784294f0ecb2a5c63f469d0c1dea907a`. SpotBugs remains configured non-blocking with `ignoreFailures=true`. The independent receipt classified the slice as reviewed/non-blocking: the five corrected module-rename contract target classes have zero EI/EI2; the authoritative-evaluation EI is non-real on a defensive unmodifiable diagnostics list; relevant BC/Bx reports are Kotlin compiler collection-cast/non-correctness-boxing artifacts; and the 47 authoritative glue findings (27 BC, 11 MS, 6 NP, 1 RCN, 2 UrF) plus 113 module-rename glue findings (37 BC, 19 MS, 46 NP, 10 RCN, 1 REC) are test/glue lifecycle-nullability or generated-bytecode/static-field reports. No slice defect remained unclassified. PMD has no Kotlin source input for this slice and supplies no Kotlin finding claim. No aggregate numerical coverage is available; these totals are not coverage. The existing dedicated packaged Maven task `:modules:refactorkit-cli:packagedMavenMoveClassAuthorityTest` is intentionally excluded from the standard totals. This source-built receipt does not qualify packaged, native, cross-platform, or general Maven support.
 
 The Maven move-class feature's `Business Need` addresses `UC-JAVA-MOVE-CLASS` for a multi-module Maven workspace maintainer. Its `Background` is not a production scenario. Each of thirteen requirement-bearing definitions has one repository-unique stable `@REQ-*` ID, at least one classification, and exactly one effective status. All thirteen are `@implemented-and-validated`; example rows inherit their owning definition's ID/classification/status, producing 31 validated executable cases. Focused REQ-008 evidence discovered 22, executed/passed six, skipped sixteen, and had zero failures/errors; independent log SHA-256 `ba7dda54ba85904ddde200982fbc41613b4a48f95bd8481bdccfad3427de6edc`, with `gherkin-writer` execution log `6f7e2d8a9c767f265a117853267a37ab31ec31d0878637870b37202ec8ba2c71`. Independent final mutable-working-tree verification on OpenJDK 21.0.11 used `./gradlew --no-daemon --rerun-tasks check goldenTest`: `BUILD SUCCESSFUL` in 7m 33s; 1000 discovered, 780 executed, 220 skipped/tag-filtered, 0 failures, 0 errors; 77 tasks executed; full log SHA-256 `243b66895d262a03945e7f0c32431ccc0dd02055613ec555a2b6f359ac92491b`. Those execution totals do not alter the Maven subset and do not imply packaged-process/runtime/native-platform/general authority or numerical coverage qualification; the SpotBugs baseline remains configured non-blocking. Magrathea field evidence remains separate and bounded. The public packaged Cucumber mode selects the same REQ-001 pickle as a second validation mode; the complete matrix selects all thirteen IDs without changing 13 definitions, 31 cases, classifications, or effective statuses. The historical local OpenJDK 21.0.11/Linux `amd64` run observed: the dedicated task reported `BUILD SUCCESSFUL` in 22s with 35 tasks; JUnit 22 discovered/one executed/21 tag-filtered/zero failures or errors; and Cucumber five background plus fourteen scenario steps (19/19) with 2/2 hooks; packaged log SHA-256 `1fa8cf358882196659abd76e9793214d906383cf780124580ed9f64fb3d643c2`, JSON SHA-256 `9ea18b8638846c08a63c78c6201ef44c7205bb7a62a21da7fd184688e5ada955`. The separate final whole-tree source-built gate passed 1045 discovered/817 executed/228 skipped or tag-filtered standard tests with zero failures/errors, 140 XML files, and 82 tasks (log SHA-256 `89438b03d5228f8ff8173b82a5dc587a36b0907d476dd2adffceff54bca874ef`); it intentionally excludes the packaged task. Targeted custom-source-set PMD/SpotBugs tasks passed (log SHA-256 `2cf542051224e2e81f81b5f7ec8132a59ef04258ff2902346076ab39b25c0ff2`) with an intentionally non-zero classification of 99 reviewed/non-blocking packaged test/deployment glue/harness findings (57 NP, 14 MS, 12 BC, 6 AT, 9 RCN, 1 UrF), no production source addition/modification by this slice, and no aggregate-static-cleanliness or numerical/child-JVM-coverage claim. Exact run `31336067318` passed the public and complete-matrix modes on all four hosts; every native row is `PASSED`. The separate source-built REQ-001 review rerun passed 22/one/21/zero with log SHA-256 `96ad297a087aa9790f00353c8647351c28d563420867f1cd66c64d91ffd3a01e`.
 
@@ -4961,7 +4961,7 @@ Visible absence, preflight rejection, engine refusal, lookup journal failure, an
 |Gap |Impact |Status
 
 |Historical P0 build-scaffolding regression
-|At clean pushed revision `2b5aa7234cc385214acb6958834763288aefc527`, OpenJDK 21 all-module `testClasses` failed before compilation because Kotlin test dependencies were mutated after runtime classpath resolution. The isolated correction and its RED/GREEN plus full-suite receipts resolve local production admission only. Actions runs `30746237578` and `30749086970` remain failed historical observations; both Linux `build` jobs also exposed the separate root ZIP-task wiring defect. The bounded `build.gradle.kts` correction now makes root `distCliRuntimeZip` invoke `:modules:refactorkit-cli:refactorkitRuntimeZip`, and the local clean-output archive/checksum/launcher gate passes. Final JDK 21 source-built verification with `./gradlew --no-daemon --rerun-tasks check goldenTest` reported `BUILD SUCCESSFUL` in 7m 28s with 82/82 tasks; log `/tmp/refactorkit-runtime-zip-task-final-check.log`, SHA-256 `009dd3940c1042cc6d1d97e18709795760d6eb4025b685f1be4c71e7e1fccae4`. This receipt remains source-built evidence and does not qualify CI, native, or release behavior. Post-commit CI, product qualification, packaged/native/cross-platform evidence, and release qualification remain open.
+|At clean pushed revision `2b5aa7234cc385214acb6958834763288aefc527`, OpenJDK 21 all-module `testClasses` failed before compilation because Kotlin test dependencies were mutated after runtime classpath resolution. The isolated correction and its RED/GREEN plus full-suite receipts resolve local production admission only. Actions runs `30746237578` and `30749086970` remain failed historical observations; both Linux `build` jobs also exposed the separate root ZIP-task wiring defect. The bounded `build.gradle.kts` correction now makes root `distCliRuntimeZip` invoke `:modules:refactorkit-cli:refactorkitRuntimeZip`, and the local clean-output archive/checksum/launcher gate passes. Final JDK 21 source-built verification with `./gradlew --no-daemon --rerun-tasks check goldenTest` reported `BUILD SUCCESSFUL` in 7m 28s with 82/82 tasks; log `refactorkit-runtime-zip-task-final-check.log` (ephemeral local log), SHA-256 `009dd3940c1042cc6d1d97e18709795760d6eb4025b685f1be4c71e7e1fccae4`. This receipt remains source-built evidence and does not qualify CI, native, or release behavior. Post-commit CI, product qualification, packaged/native/cross-platform evidence, and release qualification remain open.
 |test compilation resolved locally under `RPK-V07-SCAFFOLD-001`; Linux ZIP-task wiring corrected separately and locally; preserve both gates and require post-commit CI
 
 |Kotlin standalone companion movement contradicts the confirmed ownership rule
@@ -5059,10 +5059,10 @@ generated Maven source. Changes inside the ignored copy preserve snapshot and
 captured build-model/classpath evidence.
 
 The installed BDD project analyzer's
-link:../../.refactorkit/runs/java-scan-output-r001/pre-edit-inventory.json[pre-edit inventory]
+pre-edit inventory (historical run artifact, not in repo)
 classified four new required steps with zero effective-runner ambiguities; the
 existing `previewcommand` runner and glue root were reused. The
-link:../../.refactorkit/runs/java-scan-output-r001/gherkin-receipt.json[hash-bound receipt]
+hash-bound receipt (historical run artifact, not in repo)
 records the exact scenario identity and unchanged feature SHA-256
 `aa43e147723ba759b8ac3ccb2755d3f6c2cb81513d0295c3d03c8ef126ddcf97`.
 
@@ -5093,7 +5093,7 @@ source-root move refused because its destination had no recognized owner.
 `REQ-JAVA-SCAN-DECLARED-001#a-declared-output-named-maven-module-retains-only-its-declared-authority`
 binds the link:../../features/java-scan-declared-output-module.feature[separate Story]
 to six cases and four new steps in the existing shared runner/glue. Its
-link:../../.refactorkit/runs/java-scan-declared-output-r001/gherkin-receipt.json[receipt]
+receipt (historical run artifact, not in repo)
 and installed-analyzer pre-edit inventory bind the exact scenario. Tests-only
 RED reproduced five missing-module failures with the inactive-profile control
 passing. All six cases pass after declaration-driven discovery. Effective Maven
@@ -5120,7 +5120,7 @@ catalogue remains open.
 
 `REQ-C-CLANGD-LAUNCH-001#a-c-semantic-query-uses-only-admitted-launch-configuration`
 binds link:../../features/c-clangd-launch-configuration.feature[one six-case Story].
-Its link:../../.refactorkit/runs/v080-clangd-launch-r001/gherkin-receipt.json[receipt]
+Its receipt (historical run artifact, not in repo)
 and installed-analyzer inventory authorize four new steps in the existing shared
 runner/glue. Valid RED reproduced direct workspace-database use, a `.clangd`
 override changing the captured define's binding, and four unsupported-input
@@ -5149,7 +5149,7 @@ Status: bounded operational evidence, `@partial`, not full C03 acceptance.
 
 `REQ-C-COMPILE-DIRECTORY-001#a-c-compilation-record-retains-its-directory-relative-input-identity`
 binds link:../../features/c-compilation-record-working-directory.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-compile-directory-r001/gherkin-receipt.json[receipt]
+The receipt (historical run artifact, not in repo)
 and installed-analyzer inventory bind four new steps in the existing shared
 runner/glue. Three RED failures reproduced incorrect nested-source identity,
 parent-relative containment and include-directory identity. Root-layout and two
@@ -5170,7 +5170,7 @@ Status: bounded operational evidence, `@partial`, not C17 release acceptance.
 
 `REQ-C-INTERIM-HOST-001#interim-workflow-selection-preserves-qualification-on-the-admitted-host`
 binds link:../../features/interim-linux-qualification-selection.feature[one six-case Story].
-Its link:../../.refactorkit/runs/v080-interim-host-r001/gherkin-receipt.json[receipt]
+Its receipt (historical run artifact, not in repo)
 and installed-analyzer inventory bind four new steps in the existing shared
 runner/glue. Valid RED exposes non-Linux selection for push, pull request,
 dispatch and 0.8.0 tags, together with absent unsupported-dispatch refusal.
@@ -5194,7 +5194,7 @@ Status: bounded operational evidence, `@partial`, not new native acceptance.
 
 `REQ-C-HOST-RECONCILE-001#interim-support-reconciliation-retains-historical-evidence-and-current-guards`
 binds link:../../features/interim-host-support-reconciliation.feature[one six-case Story].
-Its link:../../.refactorkit/runs/v080-host-reconcile-r001/gherkin-receipt.json[receipt]
+Its receipt (historical run artifact, not in repo)
 and installed-analyzer inventory bind four new steps in the existing shared
 runner/glue. RED reproduces refusal of the intact Linux workflow and missing
 specific refusals for foreign hosts and bypassed prerequisites. Source identity,
@@ -5219,7 +5219,7 @@ Status: bounded operational evidence, `@partial`, not complete input closure.
 
 `REQ-C-WARM-CONFIG-001#a-warm-c-query-cannot-outlive-its-captured-compilation-database`
 binds link:../../features/c-warm-configuration-invalidation.feature[one six-case Story].
-Its link:../../.refactorkit/runs/v080-warm-configuration-r001/gherkin-receipt.json[receipt]
+Its receipt (historical run artifact, not in repo)
 and installed-analyzer inventory bind four new steps in the existing shared
 runner/glue. Four RED cases returned stale definitions, references or rename
 edits after a root/build database change, deletion or competing database arrival.
@@ -5244,7 +5244,7 @@ Status: bounded language-neutral SPI evidence, `@partial`, not complete C03 acce
 
 `REQ-C-COMPILE-UNIT-MODEL-001#build-model-retains-distinct-per-translation-unit-configuration`
 binds link:../../features/c-build-model-compilation-units.feature[one Story scenario].
-The link:../../.refactorkit/runs/c-build-model-compilation-units-r001/gherkin-receipt.json[hash-bound receipt],
+The hash-bound receipt (historical run artifact, not in repo),
 pre/post installed-analyzer inventories and test reports retain the exact qualification.
 The existing shared CLI runner contributes four exact step bindings; the analyzer
 reports one runner, zero duplicate expressions and zero ambiguity.
@@ -5270,7 +5270,7 @@ Status: bounded transport evidence, `@partial`, not compiler identity acceptance
 
 `REQ-C-DEFINITION-RESPONSE-001#c-definition-lookup-preserves-response-identity-and-evidence-disposition`
 binds link:../../features/c-definition-response-identity.feature[one six-case Story].
-Its link:../../.refactorkit/runs/v080-definition-response-r001/gherkin-receipt.json[receipt]
+Its receipt (historical run artifact, not in repo)
 and installed-analyzer inventory bind four new steps in the existing shared
 runner/glue. RED reproduces unencoded file URI requests, string-range coercion,
 first-location guessing and nonfile URI acceptance. Null/empty controls pass.
@@ -5296,7 +5296,7 @@ The user explicitly approved Kotest 5.9.1 under AGENTS section 18.5. Two
 C-module test-only dependencies and the specification engine are verified on
 the existing Kotlin/Java build; the former `KOTLIN_SPEC_TOOL_UNAVAILABLE`
 framework prerequisite is satisfied. Approval and the dependency preview remain
-in link:../../.refactorkit/runs/v080-kotlin-spec-framework-proposal/[local evidence].
+in local evidence (historical run artifact, not in repo).
 
 == C10 Pure Parameter-Reordering Policy (2026-10-02)
 
@@ -5313,7 +5313,7 @@ retain typed refusals. Accepted orders are immutable copies.
 
 The link:../requirements/c-parameter-reordering.md[requirement satellite] owns
 this pure decision contract; this appendix owns integrated status. Local
-link:../../.refactorkit/runs/v080-parameter-reorder-policy-r001/[RED/GREEN evidence]
+RED/GREEN evidence (historical run artifact, not in repo)
 separately classifies absent-subject and dependency setup failures. The policy
 does not construct compiler facts, source edits or a `COMPILER_PROVEN` plan.
 Those integrations, added parameters and full C01-C17 acceptance remain
@@ -5329,7 +5329,7 @@ normalized consistently; declaration/reference ancestry and byte ranges remain
 intact. Thirteen specifications pass. Ten initial semantic failures, one
 separately corrected fixture-selector failure and two later consumer-closure
 RED failures with eleven passing controls are retained in
-link:../../.refactorkit/runs/v080-function-family-facts-r001/[local evidence].
+local evidence (historical run artifact, not in repo).
 
 The decoder joins prototype/definition/calls by complete compiler identities,
 never by spelling, and keeps unrelated same-name variables outside the family.
@@ -5351,7 +5351,7 @@ Status: bounded operational compiler evidence, `@partial`, not a refactoring.
 
 `REQ-C-FUNCTION-EXECUTION-001#captured-c-function-facts-preserve-compiler-identity-and-input-authority`
 binds link:../../features/c-function-facts-captured-execution.feature[one six-case Story].
-Its link:../../.refactorkit/runs/v080-function-execution-r001/gherkin-receipt.json[receipt]
+Its receipt (historical run artifact, not in repo)
 and installed-analyzer inventory admit four new steps in the existing shared
 runner. Six semantic RED cases precede implementation. Four first-implementation
 failures identify a wrong provenance role; the corrected six cases and 24 steps
@@ -5391,7 +5391,7 @@ Returned edits are immutable and the renderer does not write files.
 
 The link:../requirements/c-parameter-reordering-edits.md[requirement satellite]
 owns rendering rules; this appendix owns integrated status. Local
-link:../../.refactorkit/runs/v080-parameter-reorder-edits-r001/[admission and RED/GREEN]
+admission and RED/GREEN (historical run artifact, not in repo)
 do not qualify exact-context staging, managed preview/apply/rollback, transport
 or added parameters. Those C10 obligations remain `actionable`.
 
@@ -5402,7 +5402,7 @@ Status: bounded operational compiler evidence, `@partial`, not managed apply.
 `REQ-C-FUNCTION-STAGE-001#c-function-preview-evaluation-keeps-saved-authority-and-staged-content-distinct`
 binds link:../../features/c-function-facts-preview-evaluation.feature[one six-case Story].
 Six semantic RED failures precede six GREEN cases with real configured 22.1.8.
-The link:../../.refactorkit/runs/v080-function-stage-r001/[receipt and inventories]
+The receipt and inventories (historical run artifact, not in repo)
 admit four steps in the existing runner; post inventory has no ambiguity.
 
 The application boundary keeps saved bytes/configuration authoritative while
@@ -5425,7 +5425,7 @@ Status: bounded library preview evidence, `@partial`, not managed apply.
 `REQ-C-PARAMETER-REORDER-PREVIEW-001#c-parameter-reordering-previews-a-complete-compiler-family-or-refuses-without-edits`
 binds link:../../features/c-parameter-reordering-preview.feature[one six-case Story].
 Six missing-contract RED failures precede six GREEN cases with real configured
-22.1.8. The link:../../.refactorkit/runs/v080-parameter-reorder-preview-r001/[receipt and inventories]
+22.1.8. The receipt and inventories (historical run artifact, not in repo)
 admit four steps in the existing shared runner without effective ambiguity.
 
 The planner delegates existing pure policy/rendering, evaluates baseline and
@@ -5447,7 +5447,7 @@ Status: bounded library transaction evidence, `@partial`.
 
 `REQ-C-PARAMETER-REORDER-APPLY-001#c-parameter-reordering-applies-only-an-approved-unchanged-preview-and-rolls-back-exactly`
 binds link:../../features/c-parameter-reordering-managed-apply.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-parameter-reorder-apply-r001/[receipt and inventories]
+The receipt and inventories (historical run artifact, not in repo)
 admit four new steps in the shared runner within eight repository files.
 The first RED also had one incorrect expectation of an existing under-lock
 refusal code; correcting that fixture leaves four implementation failures and
@@ -5481,7 +5481,7 @@ Status: bounded public protocol evidence, `@partial`.
 
 `REQ-C-PARAMETER-REORDER-SURFACE-001#c-parameter-reorder-protocols-retain-preview-authority-through-apply-refusal-and-rollback`
 binds link:../../features/c-parameter-reordering-managed-surfaces.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-parameter-reorder-surface-r001/[receipt and inventories]
+The receipt and inventories (historical run artifact, not in repo)
 admit four steps in the shared runner. A fixture import setup error is separate
 from six valid missing-route RED failures. The first implementation then exposed
 lost compilation-database authority in composed snapshots; its five failures
@@ -5510,7 +5510,7 @@ Status: bounded public in-process CLI evidence, `@partial`.
 
 `REQ-C-PARAMETER-REORDER-CLI-001#c-parameter-reorder-cli-delegates-preview-apply-rollback-and-argument-refusals`
 binds link:../../features/c-parameter-reordering-cli.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-parameter-reorder-cli-r001/[receipt and inventories]
+The receipt and inventories (historical run artifact, not in repo)
 admit four steps in the shared runner within seven repository files. Six valid
 RED cases now pass with real configured 22.1.8. Explicit reorder mode delegates
 to daemon; no compiler/domain/transaction rule is implemented in CLI.
@@ -5556,7 +5556,7 @@ The existing shared `JavaPreviewCommandSurfaceCucumberTest` runner is reused.
 Pre-edit and post-edit installed-analyzer inventories bind the same feature hash;
 all three steps are exact reuses after implementation, with no duplicate
 expressions or effective-runner ambiguity. Receipt and reports are in
-link:../../.refactorkit/runs/v080-c-parameter-rename-cli-r001/[the local evidence directory].
+the local evidence directory (historical run artifact, not in repo).
 
 This qualifies CLI preview only for the captured integer/file-static family.
 Parameter-rename managed Apply/rollback, broader declaration/configuration
@@ -5587,7 +5587,7 @@ are verified after every outcome. The pre-edit inventory classified four steps
 as `new required`; the post-edit inventory finds four exact reuses, with no
 selected-scenario duplicate expressions or runner ambiguity. Receipt and raw
 reports are in
-link:../../.refactorkit/runs/v080-c-parameter-rename-managed-apply-r001/[the local evidence directory].
+the local evidence directory (historical run artifact, not in repo).
 
 This qualifies managed library Apply/rollback only for one captured C17 source,
 the closed file-static integer function family and the configured LLVM bundle.
@@ -5646,7 +5646,7 @@ without failures or skips.
 
 The link:../requirements/c-parameter-insertion-facts.md[requirement satellite]
 owns pure rules; this appendix owns integrated status. The locally authored
-fixture/22.1.8 capture and link:../../.refactorkit/runs/v080-parameter-insertion-facts-r001/[RED/GREEN]
+fixture/22.1.8 capture and RED/GREEN (historical run artifact, not in repo)
 do not qualify an insertion operation. Source rendering, exact staged argument
 evidence, managed authority and public surfaces remain `actionable`; full C10
 and the C01-C17 catalogue remain open.
@@ -5669,7 +5669,7 @@ and requires absent new/old argument effects. Compilation alone cannot accept
 escaped expression content or an incomplete family. The
 link:../requirements/c-parameter-insertion.md[requirement satellite] owns these
 rules; this appendix owns integrated status. Locally authored compiler fixtures
-and link:../../.refactorkit/runs/v080-parameter-insertion-edits-r001/[RED/GREEN]
+and RED/GREEN (historical run artifact, not in repo)
 do not qualify native planner, managed transaction or public operations. Those
 remain `actionable`; full C10 and C01-C17 remain open.
 
@@ -5679,7 +5679,7 @@ Status: bounded compiler-bound library preview, `@partial`.
 
 `REQ-C-PARAMETER-INSERTION-PREVIEW-001#c-parameter-insertion-previews-exact-declarations-and-callers-or-refuses-unsafe-evidence`
 binds link:../../features/c-parameter-insertion-preview.feature[one six-case Story].
-Its link:../../.refactorkit/runs/v080-parameter-insertion-preview-r001/[receipt and inventories]
+Its receipt and inventories (historical run artifact, not in repo)
 admit four steps in the existing runner. Six contract RED failures precede six
 GREEN cases with explicitly configured real 22.1.8. C17 integer and C11 void
 families retain independent source and locally authored execution oracles.
@@ -5699,7 +5699,7 @@ Status: bounded library transaction evidence, `@partial`.
 
 `REQ-C-PARAMETER-INSERTION-APPLY-001#c-parameter-insertion-applies-approved-unchanged-authority-and-rolls-back-exact-bytes`
 binds link:../../features/c-parameter-insertion-managed-apply.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-parameter-insertion-apply-r001/[receipt and inventories]
+The receipt and inventories (historical run artifact, not in repo)
 admit four steps in the shared runner within eight files. Three implementation
 RED failures and three existing passing controls precede six GREEN cases with
 real configured 22.1.8.
@@ -5716,7 +5716,7 @@ A separate one-case Story binds the resolved native runtime identity into the
 insertion lease and refuses managed apply before WAL when that identity changes.
 It reuses the four existing steps in the shared runner with no duplicate
 expressions. The hash-bound receipt and test report are in
-link:../../.refactorkit/runs/c02-c10-insertion-runtime-lease-r001/[the runtime-identity evidence].
+the runtime-identity evidence (historical run artifact, not in repo).
 
 The link:../c-language.md[C satellite] owns the library contract; this appendix
 owns integrated status. Public insertion commands, broader types/families/
@@ -5730,7 +5730,7 @@ Status: bounded source-built native lifecycle evidence, `@partial`.
 
 `REQ-C-PARAMETER-INSERTION-SURFACE-001#c-parameter-insertion-surfaces-retain-explicit-caller-expressions-through-preview-apply-and-rollback`
 binds link:../../features/c-parameter-insertion-managed-surfaces.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-parameter-insertion-managed-surfaces-r001/[fresh receipt and installed inventories]
+The fresh receipt and installed inventories (historical run artifact, not in repo)
 admit four new definitions in the existing shared runner and eight repository
 files. Six contract RED cases precede six GREEN cases with configured 22.1.8
 and 340 module regressions; unrelated runner exclusions are not qualification.
@@ -5757,7 +5757,7 @@ Status: bounded in-process CLI native lifecycle evidence, `@partial`.
 
 `REQ-C-PARAMETER-INSERTION-CLI-001#c-parameter-insertion-cli-delegates-explicit-arguments-preview-apply-rollback-and-refusals`
 binds link:../../features/c-parameter-insertion-cli.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-parameter-insertion-cli-r001/[fresh receipt and installed inventories]
+The fresh receipt and installed inventories (historical run artifact, not in repo)
 admit four new definitions in the shared runner and seven repository files.
 Six RED cases precede six GREEN cases with configured 22.1.8.
 
@@ -5795,7 +5795,7 @@ UTF8 refuse. Facts and name/input/range collections are immutable.
 
 The link:../requirements/c-statement-extraction-facts.md[requirement satellite]
 owns pure decoder rules; this appendix owns integrated acceptance. Evidence is in
-link:../../.refactorkit/runs/v080-statement-extraction-facts-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 Helper edit generation, exact native before/after validation, mandatory managed
 apply/rollback, surfaces and broader type/control/lifetime/context/resource
 closure remain `actionable`. The C11 positive target and every C01-C17 row remain
@@ -5821,7 +5821,7 @@ ranges and bounded source/statement limits refuse.
 
 The link:../requirements/c-statement-extraction-edits.md[requirement satellite]
 owns pure rendering; this appendix owns integrated acceptance. Evidence is in
-link:../../.refactorkit/runs/v080-statement-extraction-edits-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 Exact native before/after validation, approval-bound preview, mandatory managed
 apply/rollback, public surfaces and broader closure remain `actionable`.
 C11 and every C01-C17 row remain required; no release is qualified.
@@ -5832,7 +5832,7 @@ Status: bounded source-built native read evidence, `@partial`.
 
 `REQ-C-STATEMENT-EXECUTION-001#c-statement-facts-use-captured-compiler-authority-for-saved-and-staged-selections`
 binds link:../../features/c-statement-facts-captured-execution.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-statement-execution-r001/[fresh receipt and installed inventories]
+The fresh receipt and installed inventories (historical run artifact, not in repo)
 admit four steps in the shared runner and seven repository files. Six contract
 RED failures precede six GREEN cases with actual configured 22.1.8 C11/C17.
 
@@ -5869,7 +5869,7 @@ parameter/output remapping, missing/extra/indirect calls and effects refuse.
 
 The link:../requirements/c-statement-post-model.md[requirement satellite] owns
 pure validation; this appendix owns integrated acceptance. Evidence is in
-link:../../.refactorkit/runs/v080-statement-post-model-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 Native helper preview, mandatory apply/rollback, surfaces and broader closure
 remain `actionable`. C11 and every C01-C17 row remain required.
 
@@ -5879,7 +5879,7 @@ Status: bounded native library preview evidence, `@partial`.
 
 `REQ-C-STATEMENT-PREVIEW-001#c-statement-helper-preview-preserves-input-output-and-runtime-outcomes-or-refuses-unproven-facts`
 binds link:../../features/c-statement-helper-preview.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-statement-preview-r001/[fresh receipt and installed inventories]
+The fresh receipt and installed inventories (historical run artifact, not in repo)
 admit four new steps in the shared runner and seven repository files. Six
 meaningful RED failures precede six GREEN native cases. Missing mandatory refusal
 fields initially failed compilation and are retained separately, not as RED.
@@ -5903,7 +5903,7 @@ Status: bounded native library preview/apply/rollback evidence, `@partial`.
 
 `REQ-C-STATEMENT-APPLY-001#c-statement-helper-applies-approved-unchanged-authority-and-rolls-back-exact-source`
 binds link:../../features/c-statement-helper-managed-apply.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-statement-apply-r001/[fresh receipt and installed inventories]
+The fresh receipt and installed inventories (historical run artifact, not in repo)
 admit four new steps in the shared runner and eight repository files. Three
 meaningful RED defects and three existing controls precede six native GREEN cases.
 The application rebuilds exact compiler-bound preview, compares lease/edit/helper/
@@ -5917,7 +5917,7 @@ A separate one-case Story binds the resolved native runtime identity into the
 statement-helper lease and refuses managed apply before WAL when that identity
 changes. It reuses four exact steps in the shared runner. The hash-bound receipt
 and test report are in
-link:../../.refactorkit/runs/c02-c11-statement-runtime-lease-r001/[the runtime-identity evidence].
+the runtime-identity evidence (historical run artifact, not in repo).
 
 The link:../c-language.md[C satellite] owns the bounded library contract;
 this appendix owns integrated status. Public helper dispatch, post-commit faults,
@@ -5930,7 +5930,7 @@ Status: bounded native public lifecycle evidence, `@partial`.
 
 `REQ-C-STATEMENT-SURFACE-001#c-statement-helper-surfaces-retain-explicit-selection-and-native-authority-through-the-managed-lifecycle`
 binds link:../../features/c-statement-helper-managed-surfaces.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-statement-surfaces-r001/[fresh receipt and installed inventories]
+The fresh receipt and installed inventories (historical run artifact, not in repo)
 admit four new steps/shared runner/eight repository files. Six meaningful RED
 failures precede six GREEN native cases. Public library/daemon/MCP delegate
 explicit file/function/helper/UTF-8 byte selection to the native planner, retaining
@@ -5951,7 +5951,7 @@ Status: bounded native CLI lifecycle evidence, `@partial`.
 
 `REQ-C-STATEMENT-CLI-001#c-statement-helper-cli-delegates-selection-preview-apply-rollback-and-explicit-refusals`
 binds link:../../features/c-statement-helper-cli.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-statement-cli-r001/[fresh receipt and installed inventories]
+The fresh receipt and installed inventories (historical run artifact, not in repo)
 admit four new steps/shared runner/seven repository files. Six meaningful RED
 failures precede six GREEN native cases. `c extract --operation extract-statements`
 extracts explicit file/function/helper and UTF-8 byte extent, delegating daemon
@@ -5981,7 +5981,7 @@ inputs refuse. Source/AST/name/identity budgets and 64 declarations apply.
 
 The link:../requirements/c-scalar-expression-facts.md[requirement satellite] owns
 pure rules; this appendix owns integrated status. Evidence is in
-link:../../.refactorkit/runs/v080-scalar-expression-facts-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 Product native scalar capture, edits/post-model, preview/apply/rollback and full
 C11 remain `actionable`. Every C01-C17 row remains required.
 
@@ -5991,7 +5991,7 @@ Status: bounded compiler readout evidence, `@partial`.
 
 `REQ-C-SCALAR-EXECUTION-001#c-scalar-facts-retain-native-type-and-captured-authority-for-saved-and-staged-selections`
 binds link:../../features/c-scalar-facts-captured-execution.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-scalar-execution-r001/[fresh receipt and installed inventories]
+The fresh receipt and installed inventories (historical run artifact, not in repo)
 admit four new steps/shared runner/seven repository files. Six meaningful RED
 boundary failures precede six GREEN cases with configured 22.1.8. Saved C17/C11
 Unicode/CRLF and source-only staged const initializers retain selected `int` type
@@ -6023,7 +6023,7 @@ unrelated changes or altered fact identity refuse.
 The link:../requirements/c-scalar-extraction-edits.md[requirement satellite] owns
 pure rules; this appendix owns integrated status. Our after AST is captured with
 22.1.8, normalizing path/opaque IDs only. Evidence is in
-link:../../.refactorkit/runs/v080-scalar-edits-r001/[the dated run]. Native scalar
+the dated run (historical run artifact, not in repo). Native scalar
 preview/apply/rollback, surfaces and full C11 remain `actionable`. All C01-C17
 remain required.
 
@@ -6045,7 +6045,7 @@ rules remain; signature and statement-helper families are unchanged. The
 link:../requirements/c-scalar-expression-origin.md[origin satellite] extends
 link:../requirements/c-scalar-expression-facts.md[scalar facts]; this appendix
 owns integrated status. Evidence is in
-link:../../.refactorkit/runs/v080-scalar-origin-r001/[the dated run]. Native origin
+the dated run (historical run artifact, not in repo). Native origin
 execution, scalar preview/apply/rollback and full C11 remain `actionable`. Every
 C01-C17 acceptance remains required.
 
@@ -6055,7 +6055,7 @@ Status: bounded native library planner evidence, `@partial`.
 
 `REQ-C-SCALAR-PREVIEW-001#c-scalar-preview-preserves-native-type-placement-and-runtime-outcomes-or-refuses-unavailable-authority`
 binds link:../../features/c-scalar-extraction-preview.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-scalar-preview-r001/[fresh receipt and installed inventories]
+The fresh receipt and installed inventories (historical run artifact, not in repo)
 admit four new steps/shared runner/eight repository files. Six meaningful RED
 failures precede six native GREEN cases with configured 22.1.8. Compiler-resolved
 owner/type, captured before/staged facts, minimal edits and exact const/input/
@@ -6077,7 +6077,7 @@ Status: bounded native library transaction evidence, `@partial`.
 
 `REQ-C-SCALAR-APPLY-001#c-scalar-extraction-applies-approved-unchanged-authority-and-rolls-back-exact-source`
 binds link:../../features/c-scalar-extraction-managed-apply.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-scalar-apply-r001/[fresh receipt and installed inventories]
+The fresh receipt and installed inventories (historical run artifact, not in repo)
 admit four new steps/shared runner/eight repository files. Three meaningful RED
 failures and three existing controls precede six native GREEN cases. Retained
 and disabled caller gates apply independent expected source and restore exact
@@ -6091,7 +6091,7 @@ A separate one-case Story binds the resolved native runtime identity into the
 scalar lease and refuses managed apply before WAL when that identity changes.
 It reuses four exact steps in the shared runner. The hash-bound receipt and test
 report are in
-link:../../.refactorkit/runs/c02-c11-scalar-runtime-lease-r001/[the runtime-identity evidence].
+the runtime-identity evidence (historical run artifact, not in repo).
 
 The link:../c-language.md[C satellite] owns the bounded contract; this appendix
 owns integrated acceptance. Facade preview/public routing, post-commit faults
@@ -6104,7 +6104,7 @@ Status: bounded library/daemon/MCP evidence, `@partial`.
 
 `REQ-C-SCALAR-SURFACE-001#c-scalar-public-routes-preserve-native-preview-apply-and-exact-rollback`
 binds link:../../features/c-scalar-extraction-managed-surfaces.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-scalar-surface-r001/[receipt and installed inventories]
+The receipt and installed inventories (historical run artifact, not in repo)
 admit four new steps/shared runner/eight repository files. Six meaningful RED
 failures precede six native GREEN cases. Library C17 division, daemon C11
 Unicode/CRLF with an emoji on the selected line and MCP void/const parameters
@@ -6127,7 +6127,7 @@ complete C11/C16/C17 remain `actionable`. Every C01-C17 acceptance remains requi
 `REQ-C16-LSP-MANAGED-002#c-scalar-extraction-completes-its-managed-lsp-transaction-or-returns-a-compiler-refusal`
 binds link:../../features/c-lsp-managed-operation.feature[one two-case Story]. The
 hash-bound receipt and installed pre/post glue inventories are in
-link:../../.refactorkit/runs/v080-c16-lsp-scalar-r001/[the evidence directory].
+the evidence directory (historical run artifact, not in repo).
 The scenario reuses the existing C LSP runner and all four step expressions; the
 pre-edit inventory had one new step and no selected ambiguity, while the post-edit
 inventory has four exact reuses, no duplicate expression and no ambiguity. A
@@ -6147,7 +6147,7 @@ shape. Statement-helper LSP, process-fault coverage and full C11/C16/C17 remain
 `REQ-C16-LSP-MANAGED-003#c-statement-helper-completes-its-managed-lsp-transaction-or-returns-a-compiler-refusal`
 binds link:../../features/c-lsp-managed-statement-helper.feature[one two-case Story].
 The hash-bound receipt and installed pre/post glue inventories are in
-link:../../.refactorkit/runs/v080-c16-lsp-statement-r001/[the evidence directory].
+the evidence directory (historical run artifact, not in repo).
 The pre-edit inventory had three exact step reuses and one new operation step,
 with no ambiguity; the post-edit inventory records four exact reuses, no duplicate
 expression and no ambiguity. The C17 positive example extracts two integer
@@ -6179,7 +6179,7 @@ The Story reuses all four effective steps, adds one step definition, and adds no
 runner, duplicate expression, or ambiguous glue. The exact-scenario receipt,
 installed pre/post inventory projection, RED/GREEN reports, failed redundant
 `-I .` fixture attempt, and checksums are under
-`link:../../.refactorkit/runs/c16-c14-lsp-managed-r001/[the evidence directory]`;
+`the evidence directory (historical run artifact, not in repo)`;
 the executable contract is
 `link:../../features/c-lsp-managed-include-order.feature[the C LSP feature]`.
 This qualifies one two-TU C17 LSP lifecycle cell only. Broader C14 and C16
@@ -6199,7 +6199,7 @@ cases/60 steps, with no skips, failures or errors.
 
 The exact-scenario receipt, pre/post effective-glue inventory, RED/GREEN test
 logs, reports, and checksums are in
-`link:../../.refactorkit/runs/c16-c14-lsp-refusal-r001/[the evidence directory]`.
+`the evidence directory (historical run artifact, not in repo)`.
 The selected Story has four steps: the pre-edit inventory found three exact
 reuses and one required step; post-edit inventory found four exact reuses, no
 duplicate expression, and no runner ambiguity. This adds one refusal cell only.
@@ -6212,7 +6212,7 @@ Status: bounded CLI evidence, `@partial`.
 
 `REQ-C-SCALAR-CLI-001#c-scalar-cli-retains-native-selection-approval-and-rollback-or-refuses-invalid-inputs`
 binds link:../../features/c-scalar-extraction-cli.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-scalar-cli-r001/[receipt and installed inventories]
+The receipt and installed inventories (historical run artifact, not in repo)
 admit four new steps/shared runner/seven repository files. The existing CLI
 already conforms after public native routing; all six cases pass on first
 execution, with no manufactured RED. C17 and C11 Unicode/CRLF preview is read-only.
@@ -6231,7 +6231,7 @@ Status: bounded core transaction/public C gate evidence, `@partial`.
 
 `REQ-C-NATIVE-POST-COMMIT-001#native-c-transaction-restores-source-after-committed-authority-revocation-or-completes-its-unchanged-control`
 binds link:../../features/c-native-managed-post-commit.feature[one six-case Story].
-The link:../../.refactorkit/runs/v080-native-post-commit-r001/[receipt and installed inventories]
+The receipt and installed inventories (historical run artifact, not in repo)
 admit four new steps/shared runner/seven repository files. Four core fault-hook
 cases observe independent expected reorder/insertion/helper/scalar source after
 atomic replacement, then change the captured define. Post-commit success is
@@ -6272,7 +6272,7 @@ Dependencies are immutable and neither filesystem access nor execution occurs.
 
 The link:../requirements/c-elf-dynamic-inputs.md[requirement satellite] owns pure
 rules and primary ELF sources; this appendix owns integrated acceptance. Evidence
-is in link:../../.refactorkit/runs/v080-elf-dynamic-inputs-r001/[the dated run].
+is in the dated run (historical run artifact, not in repo).
 Native artifact capture, actual loader resolution, resource/sysroot identity and
 full C02 remain `actionable`. Every C01-C17 acceptance remains required.
 
@@ -6295,7 +6295,7 @@ bytes remain intact. This does not qualify a released package.
 
 The link:../c-language.md[C satellite] owns the bounded library contract; this
 appendix owns integrated acceptance. Evidence is in
-link:../../.refactorkit/runs/v080-elf-artifact-capture-r001/[the dated run]. Actual
+the dated run (historical run artifact, not in repo). Actual
 loader/search/alias/environment resolution, resource/sysroot manifests, product
 admission and full C02 remain `actionable`. Capture is not an execution lease or
 live replacement-race guarantee. Every C01-C17 acceptance remains required.
@@ -6328,7 +6328,7 @@ modification time. The extracted archive passes C11/C17 relocation recovery,
 TypeScript restart recovery and SPDX validation against all 200 files.
 The release-wide Linux gates remain open.
 See the
-link:../../.refactorkit/runs/strategic-realignment/integration/c-native-capture-allocation-r001/qualification.json[scoped qualification].
+scoped qualification (historical run artifact, not in repo).
 
 The Linux follow-up `3403f6dd` extends the same buffer ownership to the
 initial acquisition of the Clang, clangd and formatter dependency graphs
@@ -6351,7 +6351,7 @@ CLI, daemon, LSP and MCP discovery matched the earlier archive. The packaged
 daemon recovered interrupted C11 and C17 relocation, preserving a conflicting
 C11 edit until the operator could retry. The aggregate release gate remains
 open.
-link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-c-runtime-acquisition-buffer-r001/qualification.json[Scoped acquisition qualification].
+Scoped acquisition qualification (historical run artifact, not in repo).
 
 == C02 Complete Provenance Field Identity (2026-10-03)
 
@@ -6370,7 +6370,7 @@ Python golden digest. A supplementary malformed-text assertion reproduces one
 RED failure before the final six GREEN cases. The
 link:../requirements/clang-toolchain-identity.md[requirement satellite] owns pure
 encoding rules; this appendix owns integrated acceptance. Evidence is in
-link:../../.refactorkit/runs/v080-clang-provenance-identity-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 Every supplied field is bound, but actual loader/resource/sysroot capture and
 product admission remain `actionable`. The earlier pure ELF satellite's
 artifact-capture gap is now `stale`, with its bounded native Story recorded above.
@@ -6398,7 +6398,7 @@ implementation retains six canonical behavioral RED failures, followed by six
 GREEN cases with independent fixed content/tree digests. The
 link:../requirements/clang-resource-directory.md[requirement] owns pure rules;
 this appendix owns integrated acceptance. Evidence is in
-link:../../.refactorkit/runs/v080-clang-resource-facts-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 Native acquisition/currency, compiler guard integration, actual loader/sysroot
 closure and full C02 remain `actionable`. Facts alone grant no execution or
 mutation authority. Every C01-C17 acceptance remains required.
@@ -6420,7 +6420,7 @@ lowered entry budget refuse without executing content. Original private SDK
 bytes remain intact. The
 link:../requirements/clang-resource-directory.md[requirement] owns the bounded
 library contract; this appendix owns integrated acceptance. Evidence is in
-link:../../.refactorkit/runs/v080-clang-resource-capture-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 Compiler/preview integration, actual loader/sysroot closure, replacement-race
 guarantees and full C02 remain `actionable`. Every C01-C17 acceptance is required.
 
@@ -6443,7 +6443,7 @@ Header-byte changes, an empty addition, deletion, link insertion and missing
 capture refuse. Project/SDK bytes and process ownership remain intact. The
 link:../c-language.md[C satellite] owns this bounded compiler-fact contract;
 this appendix owns integrated acceptance. Evidence is in
-link:../../.refactorkit/runs/v080-compiler-resource-context-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 Discovery availability still describes executable/version metadata, with a
 separate typed resource outcome. Preview lease binding, other process paths,
 actual loader/sysroot closure and full C02 remain `actionable`. Every C01-C17
@@ -6467,7 +6467,7 @@ even with a caller-disabled gate. Unchanged scalar/helper controls apply exact
 independently expected source and restore byte/project identity via explicit
 approval and rollback records. SDK/configuration and process ownership are intact.
 The feature owns this bounded contract; this appendix owns integrated acceptance.
-Evidence is in link:../../.refactorkit/runs/v080-resource-preview-authority-r001/[the dated run].
+Evidence is in the dated run (historical run artifact, not in repo).
 The earlier C/resource satellites' preview-binding gap is reconciled by the
 following post-commit resource slice. Other operations/process paths, actual
 loader/sysroot closure and full C02 remain `actionable`. Every C01-C17 acceptance
@@ -6503,7 +6503,7 @@ The link:../../features/c-native-resource-post-commit.feature[feature] owns the
 bounded contract. The link:../requirements/clang-resource-directory.md[resource
 requirement] and link:../c-language.md[C satellite] now reconcile their earlier
 compiler/preview integration gaps; this appendix owns integrated acceptance.
-Evidence is in link:../../.refactorkit/runs/v080-native-resource-post-commit-r001/[the dated run].
+Evidence is in the dated run (historical run artifact, not in repo).
 Other operation/process paths, actual loader/sysroot closure, replacement races
 and complete C02 remain `actionable`. Every C01-C17 acceptance is required.
 
@@ -6533,7 +6533,7 @@ The link:../../features/c-syntax-resource-context.feature[feature] owns this
 bounded contract. The link:../requirements/clang-resource-directory.md[resource
 requirement] and link:../c-language.md[C satellite] record its limits; this
 appendix owns integrated acceptance. Evidence is in
-link:../../.refactorkit/runs/v080-syntax-resource-context-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 Server/formatter and other process paths, complete TU/configuration/source/header
 authority, actual loader/sysroot closure, replacement races and complete C02/C05
 remain `actionable`. Every C01-C17 acceptance remains required.
@@ -6620,7 +6620,7 @@ no new JUnit behavior assertion. System tooling is legacy regression, never
 reference-version qualification. The
 link:../../features/c-clangd-resource-context.feature[feature] owns the bounded
 contract; this appendix owns integrated acceptance. Evidence is in
-link:../../.refactorkit/runs/v080-clangd-resource-context-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 
 The separate startup Story below proves missing/unavailable/mismatched/stale
 input refusals before launch. Faults during startup/exchange,
@@ -6645,8 +6645,8 @@ native warm-resource Story owns that bounded evidence.
 Fresh C (272, including 106 approved Kotest specifications), daemon (63), MCP (32),
 golden (33) and six original native warm-database cases pass, with 398 deliberate
 CLI exclusions. The earlier ten failures remain preserved. Evidence is in
-link:../../.refactorkit/runs/v080-clangd-legacy-resource-fixtures-r001/[the fixture run]
-and link:../../.refactorkit/runs/v080-clangd-resource-context-r001/[the native/regression run].
+the fixture run (historical run artifact, not in repo)
+and the native/regression run (historical run artifact, not in repo).
 This appendix owns integrated acceptance. No full C01-C17 or unfiltered release
 qualification is inferred.
 
@@ -6696,7 +6696,7 @@ The link:../../features/c-clangd-resource-admission.feature[feature] owns the
 bounded contract. The link:../requirements/clang-resource-directory.md[resource
 requirement] and link:../c-language.md[C satellite] reconcile their earlier generic
 server-resource gap and link to this integrated narrative. Evidence is in
-link:../../.refactorkit/runs/v080-clangd-resource-admission-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 Faults during startup/exchange, other native/formatter inputs, actual loader/
 library/sysroot closure, restart/race and broader descendant cells, and complete
 source/header/configuration authority remain `actionable`. Full C02 and every
@@ -6718,7 +6718,7 @@ expressions. The selected scenario passes all four steps on Linux x86-64 with
 the pinned LLVM 22.1.8 toolchain; four sibling scenarios are filtered in the JUnit suite.
 The hash-bound receipt, inventories, implementation manifest and acceptance
 reports for requalification against the current shared-feature hash are in
-link:../../.refactorkit/runs/v080-clangd-process-tree-timeout-r005/[the final shared-feature run record], bound to SHA-256 `ec49a19409b57352b8bfc564d64926b65edeaf731f01c8cca1965a7f6d43d949`.
+the final shared-feature run record (historical run artifact, not in repo), bound to SHA-256 `ec49a19409b57352b8bfc564d64926b65edeaf731f01c8cca1965a7f6d43d949`.
 
 This qualifies initialize-timeout descendant closure only. Cancellation,
 restart and one concurrent-close interleaving are qualified by separate
@@ -6746,7 +6746,7 @@ scenario passes all four steps on Linux x86-64 using LLVM 22.1.8. Its JUnit suit
 report has four filtered sibling scenarios marked skipped; those siblings are
 not counted as active acceptance cases. The hash-bound receipt, inventories and
 test reports for the final shared-feature hash are in
-link:../../.refactorkit/runs/v080-clangd-initialize-cancel-r004/[the run record], bound to the current feature hash above.
+the run record (historical run artifact, not in repo), bound to the current feature hash above.
 
 This qualifies cancellation during initialization only. The bounded restart
 and one simultaneous-close case are covered separately below; other close
@@ -6768,7 +6768,7 @@ The exact-scenario run passes four steps with four sibling scenarios filtered.
 Its pre/post inventories show four exact step matches, one runner, no ambiguity
 and no duplicate expressions. The final-feature receipt, implementation
 manifest and acceptance reports are in
-link:../../.refactorkit/runs/v080-clangd-restart-r003/[the run record], bound to
+the run record (historical run artifact, not in repo), bound to
 feature SHA-256 `ec49a19409b57352b8bfc564d64926b65edeaf731f01c8cca1965a7f6d43d949`.
 
 This qualifies one restart after cancellation only. Other close interleavings,
@@ -6789,7 +6789,7 @@ The selected scenario passes all four steps; its JUnit suite filters the four
 sibling scenarios. The current pre/post inventory finds four exact reuses, one
 runner, no ambiguity and no duplicate expressions. The receipt, inventories and
 test reports are in
-link:../../.refactorkit/runs/v080-clangd-concurrent-close-r002/[the final shared-feature run record],
+the final shared-feature run record (historical run artifact, not in repo),
 bound to feature SHA-256
 `ec49a19409b57352b8bfc564d64926b65edeaf731f01c8cca1965a7f6d43d949`.
 
@@ -6812,7 +6812,7 @@ behavior; after correcting the fixture, the exact scenario passed all four
 steps, with four sibling scenarios filtered. No production code changed.
 
 The receipt, pre/post inventories and test reports are in
-link:../../.refactorkit/runs/v080-clangd-malformed-initialize-race-r001/[the run record],
+the run record (historical run artifact, not in repo),
 bound to feature SHA-256
 `ec49a19409b57352b8bfc564d64926b65edeaf731f01c8cca1965a7f6d43d949`.
 This qualifies one malformed initialize response only. Other close interleavings,
@@ -6836,7 +6836,7 @@ expression groups remained at 79 before and after this slice.
 
 The receipt, pre/post inventories, source/effective-glue manifests and test
 reports are in
-link:../../.refactorkit/runs/c02-clangd-oversized-frame-r001/[the run record],
+the run record (historical run artifact, not in repo),
 bound to feature SHA-256
 `7788b9e8f2c8004f2b4411b25d84a94098959b337dee98110f4e6a0b0a36789a`. No
 production code changed. This qualifies only the oversized initialize-frame
@@ -6863,7 +6863,7 @@ inventory finds one effective runner, four exact step matches and no selected
 ambiguity; repository-wide duplicate-expression groups remain unchanged at 79.
 The receipt, initial attempt, pre/post inventories, source/effective-glue
 manifests and test reports are in
-link:../../.refactorkit/runs/c02-clangd-truncated-frame-r001/[the run record],
+the run record (historical run artifact, not in repo),
 bound to feature SHA-256
 `732a2d114a16d0002e88db487054ccc48d47a5deb069bffea25796a13173af5c`. No
 production code changed. This qualifies only the truncated initialize-body
@@ -6887,7 +6887,7 @@ The fresh analyzer inventory finds one effective runner, four exact reuses, and
 no selected ambiguity; repository-wide duplicate-expression groups remain
 unchanged at 79. The receipt, pre/post inventories, source/effective-glue
 manifests and test reports are in
-link:../../.refactorkit/runs/c02-clangd-stdout-overflow-r001/[the run record],
+the run record (historical run artifact, not in repo),
 bound to feature SHA-256
 `368a017dff60ece13b07cfe917cc513a3f7af317a19bd3c26e9d26c41a101f66`. No
 production code changed. This qualifies stdout overflow only; stderr bounds,
@@ -6910,7 +6910,7 @@ analyzer inventory finds one effective runner, four exact reuses, and no
 selected ambiguity; repository-wide duplicate-expression groups remain
 unchanged at 79. Its receipt, pre/post inventories, source/effective-glue
 manifests and reports are in
-link:../../.refactorkit/runs/c02-clangd-stderr-overflow-r001/[the run record],
+the run record (historical run artifact, not in repo),
 bound to feature SHA-256
 `c157bf734b0618592dac46f5b411d36295627950236d588fa463e374b8feabc8`. No
 production code changed. This qualifies stderr truncation/termination only;
@@ -6953,7 +6953,7 @@ tool fixtures are legacy regression, not reference-version qualification.
 The link:../../features/c-format-source-context.feature[feature] owns the bounded
 contract; link:../requirements/c-formatting-source.md[the source requirement]
 records limits and links to this integrated narrative. Evidence is in
-link:../../.refactorkit/runs/v080-format-source-context-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 The C satellite's source-specific behavior/error gap was reported as `actionable`
 and is reconciled by the separate documentation maintenance below, not inferred
 from this eight-file Story.
@@ -6972,7 +6972,7 @@ exact acquired-source selection, direct bounded current-input checks, typed
 refusal codes, two actual native controls and four explicit preflight witnesses.
 Its links identify the source requirement's bounded authority and this appendix's
 integrated acceptance. Evidence is in
-link:../../.refactorkit/runs/v080-format-source-documentation-r001/[the documentation run].
+the documentation run (historical run artifact, not in repo).
 No production rule, test, dependency, capability or release status changes.
 Full C07 and every C01-C17 acceptance remain required.
 
@@ -7013,7 +7013,7 @@ contract. The link:../requirements/c-native-runtime-paths.md[path requirement]
 records bounds and links to this integrated narrative. The
 link:../requirements/c-elf-dynamic-inputs.md[ELF requirement] reconciles the
 earlier generic native-capture gap. Evidence is in
-link:../../.refactorkit/runs/v080-native-runtime-paths-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 Actual recursive dependency/loader/library/sysroot selection, runtime manifest/
 admission/lease identities, licence/provisioning authority, additional path/
 budget/race cases and complete process/protocol closure remain `actionable`.
@@ -7035,7 +7035,7 @@ system-library aliases and cache/default/hardware-dependent search remain inputs
 
 The JSON research manifest links to this integrated narrative and identifies its
 observational authority boundary. Evidence is in
-link:../../.refactorkit/runs/v080-runtime-resolution-research-r001/[the dated research].
+the dated research (historical run artifact, not in repo).
 This is not a production resolver, atomic capture, semantic execution admission,
 signature/licence closure, preview lease or independent release acceptance.
 Validated recursive graph composition, cache/search/alias/CPU/environment
@@ -7069,7 +7069,7 @@ this is not an unfiltered release check.
 
 The link:../requirements/c-runtime-manifest.md[manifest requirement] owns the
 bounded domain contract and links back to this integrated narrative. Evidence
-is in link:../../.refactorkit/runs/v080-runtime-manifest-domain-r001/[the dated run].
+is in the dated run (historical run artifact, not in repo).
 Capture from verified loader selection, cache/search/environment/CPU/preload
 inputs, execution admission, preview leases, post-commit guards and full C02
 remain `actionable`. Every C01-C17 acceptance remains required. Source/build
@@ -7104,7 +7104,7 @@ remain separate from semantic evidence; all corrected native-data cases pass.
 Fresh C (278, including 112 Kotest specifications), golden (33) and eighteen
 native ELF/path/manifest cases pass: 329 selected tests, 410 deliberate CLI
 exclusions. Evidence, including graph identities, is in
-link:../../.refactorkit/runs/v080-runtime-manifest-capture-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 The link:../../features/c-runtime-manifest-capture.feature[feature] owns the
 bounded operational contract; the link:../requirements/c-runtime-manifest.md[manifest satellite]
 links back to this narrative. Caller-selected capture is not verified loader
@@ -7131,7 +7131,7 @@ Native/cache identities match earlier evidence; preload is absent at research
 checks. The server is terminated and a follow-up check finds its recorded PID
 absent. The cache is standalone glibc 1.1 little-endian with 4464 records, native/
 foreign flags `0x303`/`3`, zero hwcap entries and a generator section. Evidence is
-in link:../../.refactorkit/runs/v080-runtime-pin-research-r001/[the dated research].
+in the dated research (historical run artifact, not in repo).
 It records actual execution, not production pinning, atomic capture, admission,
 leases or full C02. Cache acquisition/currency and preload absence precede
 resolver/launch integration. Direct-loader launch also requires a declared-tool
@@ -7159,7 +7159,7 @@ primary glibc format/architecture headers, without importing glibc code.
 
 The link:../requirements/c-glibc-loader-cache.md[cache requirement] owns the pure
 contract and links back to this narrative. Evidence is in
-link:../../.refactorkit/runs/v080-glibc-cache-domain-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 Native cache/preload acquisition, recursive search and candidate ELF/alias
 validation, extension/hardware profiles, runtime/host/provisioning/licence inputs
 and execution/lease/post-commit guards remain `actionable`. Full C02 and every
@@ -7196,7 +7196,7 @@ specifications), golden (33) and 24 native cases pass: 341 selected tests,
 The link:../../features/c-glibc-runtime-inputs.feature[feature] owns the bounded
 operational contract; link:../requirements/c-glibc-runtime-inputs.md[the satellite]
 links back to this narrative. Evidence is in
-link:../../.refactorkit/runs/v080-glibc-runtime-inputs-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 The selected cache/preload acquisition gap is `stale`; actual recursive search,
 candidate ELF/alias/hardware selection, remaining host/provisioning/licence/
 sysroot inputs, execution admission, preview leases, post-commit integration and
@@ -7222,7 +7222,7 @@ First implementation passes without missing-API RED. Fresh C (290, including
 124 approved Kotest specifications) and golden (33) pass: 323 tests, no selected
 skips. The link:../requirements/c-glibc-dependency-search.md[search satellite]
 owns the pure contract and cites primary glibc loader rules. Evidence is in
-link:../../.refactorkit/runs/v080-glibc-search-domain-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 Actual directory/absence/hardware inspection, recursive ELF/alias capture,
 runtime/host/provisioning/licence/sysroot identities, execution/lease/post-commit
 integration and broader loader profiles remain `actionable`. Full C02 and every
@@ -7240,7 +7240,7 @@ fails against strict raw equality, then passes after comparison with normalized
 raw spelling. Fresh C (290, including 124 Kotest specifications) and golden
 (33) pass: 323 tests, no selected skips. Evidence and the independent five-file
 Spec slice are in
-link:../../.refactorkit/runs/v080-glibc-search-origin-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 Native recursive IO remains a separate Story; full C02 and every C01-C17
 acceptance remain required. Source/build stays 0.7.0 and API 0.2.
 
@@ -7280,7 +7280,7 @@ selected tests, 410 deliberate CLI exclusions; not unfiltered release acceptance
 The link:../../features/c-glibc-runtime-resolution.feature[feature] owns the
 operational contract; link:../requirements/c-glibc-runtime-resolution.md[the satellite]
 links back to this narrative. Evidence is in
-link:../../.refactorkit/runs/v080-glibc-runtime-resolution-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 The generic static recursive-IO gap is `stale` for this reference profile.
 Broader loader/hardware/default/RPATH profiles, host/environment/CPU/provisioning/
 licence/sysroot and combined runtime identities, admission before all native
@@ -7347,7 +7347,7 @@ check. Eight repository files change.
 
 The link:../requirements/clang-toolchain-identity.md[identity satellite] owns both
 pure contracts and links back to this narrative. Evidence is in
-link:../../.refactorkit/runs/v080-toolchain-runtime-identity-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 Supplied identity does not prove freshness or native admission. Before-probe IO,
 all native-consumer/currency/lease/post-commit integrations, remaining host/CPU/
 environment/provisioning/licence/sysroot inputs, broader loader and fault/budget/
@@ -7369,7 +7369,7 @@ The initial preservation script stops before writing the fixture; a premature
 run of unchanged fake-file fixtures produces six preparation failures, retained
 separately from semantic RED. Corrected fixture qualification passes ten tests.
 This independently classified four-file maintenance is in
-link:../../.refactorkit/runs/v080-runtime-discovery-fixtures-r001/[the dated run].
+the dated run (historical run artifact, not in repo).
 Full C02 and every C01-C17 acceptance remain required. Source/build stays 0.7.0
 and API 0.2.
 
@@ -7540,8 +7540,8 @@ passes with actual clang-format 22.1.8, confirms the process receives
 unchanged source bytes/no patch/no WAL. Both reuse the existing suite and four exact
 step definitions; pre/post installed-analyzer receipts report zero ambiguity and no
 selected glue duplication. Evidence is in
-link:../../.refactorkit/runs/v080-c07-format-failure-r002/[the failure Story run] and
-link:../../.refactorkit/runs/v080-c07-include-order-r002/[the include-order Story run].
+the failure Story run (historical run artifact, not in repo) and
+the include-order Story run (historical run artifact, not in repo).
 Native process failures/output budgets, full style/range behavior, staged validation,
 preview leases, managed apply/rollback and the remaining C02/C07/C01-C17 acceptance
 remain `actionable`. Source/build remains 0.7.0, API 0.2; no publication is inferred.
@@ -7560,7 +7560,7 @@ whole-file preview is nonempty, workspace bytes remain unchanged, no transaction
 record is created, and the C module passes 301 tests. The empty/partial failure,
 six-case source-admission and include-order Stories also pass after the change.
 The receipt, full analyzer inventories, RED/GREEN logs and test reports are in
-link:../../.refactorkit/runs/c-format-snapshot-stdin-r001/[the local evidence run].
+the local evidence run (historical run artifact, not in repo).
 
 The input-channel/scratch-file cell is bounded only. The formatter still uses
 `-style=file`, so style configuration is read from its live location and is not
@@ -7577,7 +7577,7 @@ line/block comments. The four-case
 link:../../features/c-include-order-independence.feature[Story] first reproduced
 loss of a `/* ... */` comment and indentation, then passed after the planner began
 moving the original lines as units. The receipt and RED/GREEN logs are in
-link:../../.refactorkit/runs/c14-comment-preservation-r001/[the local evidence run].
+the local evidence run (historical run artifact, not in repo).
 This is a source-preservation safeguard. A later narrow repeated-include preview
 cell is recorded below; declaration-only group independence, configuration
 coverage and full C14 behavior remain `actionable`.
@@ -7636,8 +7636,8 @@ applies that preview and rolls it back; all four steps pass, `main.c` is restore
 byte-for-byte, `api.h` remains unchanged and the transaction record is present.
 Four Kotest pure-domain examples pass for the positive case and refusal
 boundaries. Receipts, pre/post inventories, source manifests and reports are in
-link:../../.refactorkit/runs/c14-once-header-r001/[the preview run] and
-link:../../.refactorkit/runs/c14-once-header-apply-r001/[the Apply/rollback run].
+the preview run (historical run artifact, not in repo) and
+the Apply/rollback run (historical run artifact, not in repo).
 
 The exact
 `REQ-C-INCLUDE-ORDER-001#repeated-local-pragma-once-include-preserves-other-unique-includes`
@@ -7650,9 +7650,9 @@ checks byte-exact source restoration and the rollback transaction. Both Stories
 reuse four existing step definitions. The pure-domain Spec verifies retention
 of the unique include and refusal when two different targets are both repeated.
 Six Kotest examples pass. Evidence is in
-link:../../.refactorkit/runs/c14-once-header-unique-r001/[the unique-include preview run].
+the unique-include preview run (historical run artifact, not in repo).
 The Apply/rollback Story and receipt are in
-link:../../.refactorkit/runs/c14-once-header-unique-apply-r001/[the unique-include Apply run].
+the unique-include Apply run (historical run artifact, not in repo).
 The full C module regression suite also passes 312 tests with no skips, failures
 or errors after the planner was broadened; its log and report manifest are in
 that run.
@@ -7680,7 +7680,7 @@ step definitions, zero ambiguity and no duplicate expression in the effective
 glue root. The selected Cucumber case passes all four steps. The Kotlin domain
 Spec asserts the refusal reason, and the complete C module suite passes all 312
 tests with no skips, failures or errors. Evidence is in
-link:../../.refactorkit/runs/c14-multiple-pragmas-refusal-r001/[the local run].
+the local run (historical run artifact, not in repo).
 Broader declaration-only forms, comment/style matrices, multi-TU/configuration
 coverage and full C14 remain `actionable`.
 
@@ -7706,7 +7706,7 @@ Cucumber case passes all four steps. The Kotest domain Spec also verifies that
 a prototype depending on another header's typedef remains refused; all eight
 organize-includes domain examples and all 314 C module tests pass without skips,
 failures or errors. Evidence is in
-link:../../.refactorkit/runs/c14-independent-prototypes-r001/[the local run].
+the local run (historical run artifact, not in repo).
 This does not qualify broader declaration forms, all configurations or full
 C14; those remain `actionable`.
 
@@ -7725,7 +7725,7 @@ remain byte-identical and no transaction journal is created.
 The selected Cucumber case passes all four steps. A fresh pre-edit inventory
 finds four exact reused expressions, no new step definitions, no ambiguity and
 no additional runner; the post-edit inventory confirms the same. Evidence is in
-link:../../.refactorkit/runs/c14-typedef-dependent-refusal-r001/[the local run].
+the local run (historical run artifact, not in repo).
 This adds one refusal cell only; broader declaration forms, additional TU
 counts/configurations, and full C14 remain `actionable`.
 
@@ -7749,7 +7749,7 @@ before `zeta.h`, while source, headers and compilation-database bytes remain
 unchanged and no transaction journal is created. The Story passes all four
 reused steps; the Kotest domain Spec has nine passing cases, and the complete C
 module suite passes 315 tests with no skips, failures or errors. Evidence is in
-link:../../.refactorkit/runs/c14-builtin-prototypes-r001/[the local run]. This
+the local run (historical run artifact, not in repo). This
 does not qualify arbitrary declaration independence, broader multi-TU/configuration
 coverage or full C14; those remain `actionable`.
 
@@ -7769,7 +7769,7 @@ Story passes all four reused steps. Pre/post analyzer inventories match with no
 ambiguity, new glue or additional runner. The Kotest domain Spec has ten passing
 cases, and the full C module suite passes 316 cases without skips, failures or
 errors. Evidence is in
-link:../../.refactorkit/runs/c14-blank-lines-r001/[the local run]. This refusal
+the local run (historical run artifact, not in repo). This refusal
 protects source spacing; it does not broaden include-order authority or close
 full C14.
 
@@ -7791,7 +7791,7 @@ the source, both headers, the second consumer source and compilation-database
 bytes; no transaction journal is created. One scenario and all four existing
 steps pass, with no new glue, ambiguity or runner. The full C module suite passes
 316 cases with no skips, failures or errors. Evidence is in
-link:../../.refactorkit/runs/c14-multi-tu-r001/[the local run]. This qualifies
+the local run (historical run artifact, not in repo). This qualifies
 only this two-TU preview shape; broader TU counts, compiler configurations,
 header semantics and full C14 remain `actionable`.
 
@@ -7812,10 +7812,10 @@ CLI refusal with `c.includeOrderCompilationContextUnavailable`, no preview
 workspace edit, no authority lease and no journal. The exact standard/custom
 include outline also passes all four examples through the CLI where compiler
 context is required. Evidence, receipts, inventories and reports are in
-link:../../.refactorkit/runs/c14-three-tu-r001/[the three-TU run],
-link:../../.refactorkit/runs/c14-eight-tu-r001/[the eight-TU run],
-link:../../.refactorkit/runs/c14-over-limit-tu-r001/[the over-limit run], and
-link:../../.refactorkit/runs/c14-standard-preview-cli-r001/[the standard-preview run].
+the three-TU run (historical run artifact, not in repo),
+the eight-TU run (historical run artifact, not in repo),
+the over-limit run (historical run artifact, not in repo), and
+the standard-preview run (historical run artifact, not in repo).
 The complete C module suite passes 314 cases with no skips, failures or errors
 after two superseded direct JUnit behavior tests were removed. This qualifies
 only the sampled 1/2/3/8-TU preview shapes and the over-limit refusal; broader
@@ -7843,9 +7843,9 @@ Story passes with `main.c` compiled as C11 and its consumer compiled as C17;
 both exact per-unit standard flags are asserted in the captured compilation
 database, and current/staged diagnostics cover both units. Its sources, headers
 and database remain unchanged. Evidence, manifests, reports and checksums are in
-link:../../.refactorkit/runs/c14-c11-context-r001/[the C11 run] and
-link:../../.refactorkit/runs/c14-c17-c11-gate-compatibility-r001/[the C17 control],
-and link:../../.refactorkit/runs/c14-mixed-standards-r001/[the mixed-standard run].
+the C11 run (historical run artifact, not in repo) and
+the C17 control (historical run artifact, not in repo),
+and the mixed-standard run (historical run artifact, not in repo).
 This closes only one captured C11 prototype-preview cell and one two-TU mixed
 standard cell. The three-example outline
 `REQ-C-INCLUDE-ORDER-001#c11-captured-translation-unit-bound-is-applied-before-preview`
@@ -7854,7 +7854,7 @@ preview is returned. All three examples pass; source, consumer, header and
 compilation-database bytes remain unchanged, with no transaction journal. The
 pre-edit receipt, pre/post analyzer inventories and source manifests, selected
 Cucumber/JUnit reports and checksums are in
-link:../../.refactorkit/runs/c14-c11-tu-bound-matrix-r001/[the C11 TU-bound run].
+the C11 TU-bound run (historical run artifact, not in repo).
 This closes only the sampled C11 2/8 preview and 9-TU refusal matrix; broader
 C11/C17 counts, other configurations, additional header forms and full C14
 remain `actionable`.
@@ -7880,7 +7880,7 @@ journal. All three examples pass through four exact-reused steps in the existing
 shared Cucumber runner; no step definition or runner is added, with zero
 ambiguities. The C module suite passes 314 cases with no skips or failures.
 Receipts, analyzer inventories, source manifests, reports, and checksums are in
-link:../../.refactorkit/runs/c14-c11-literal-defines-r001/[the C11 literal-defines run].
+the C11 literal-defines run (historical run artifact, not in repo).
 
 This closes only the sampled distinct numeric-define C11 preview and two
 refusal controls. Other macro forms, configurations, broader C11/C17 matrices,
@@ -7914,7 +7914,7 @@ effective-glue inventories show zero ambiguity, new steps, duplicate expressions
 within the effective glue or added runners. The 11-case Kotest Spec passes, and
 the full C module suite passes 315 tests with no skips, failures or errors.
 Receipts, inventories, source manifests, test logs/reports and checksums are in
-link:../../.refactorkit/runs/c14-multiple-prototypes-r001/[the local evidence run].
+the local evidence run (historical run artifact, not in repo).
 The result qualifies one C17 positive preview shape only. Broader header forms,
 all compiler/configuration combinations, full C14, C02-C17 and release 0.8.0
 remain `actionable`.
@@ -7926,7 +7926,7 @@ applied source contains one `alpha.h` include before one `zeta.h` include, then
 checks byte-exact restoration of the original source and headers, the journal's
 `ROLLED_BACK` terminal state and a matching rollback history event. All four
 reused Cucumber steps pass; the run is in
-link:../../.refactorkit/runs/c14-multiple-prototypes-apply-r001/[the Apply/rollback evidence].
+the Apply/rollback evidence (historical run artifact, not in repo).
 This adds the bounded transaction cell only; it does not generalize C14
 independence proof or close C02-C17/release acceptance.
 
@@ -7950,7 +7950,7 @@ no added runner. The Kotest Spec passes 12 cases; the full C module suite passes
 316 tests with no skips, failures or errors. The receipt notes that its exact
 pre-edit source hashes were reconstructed from the copied feature and prior
 post-edit source manifest. Evidence is in
-link:../../.refactorkit/runs/c14-duplicate-prototype-names-r001/[the refusal run].
+the refusal run (historical run artifact, not in repo).
 
 This closes one negative facade-preview cell only. The wider header/configuration
 matrix, full C14, C02-C17 and release 0.8.0 remain `actionable`. See the
@@ -8997,7 +8997,7 @@ diagnostics, and preserves the endpoint result across watcher updates. Native GU
 acceptance passes 1 scenario/11 steps; the preview diagnostic clears, source/build
 inputs remain unchanged, the application exits cleanly, and process cleanup finds
 no survivors. Raw trace and cleanup evidence are in
-`/home/paperboy/workspace/ide/test-results/native-desktop-story/run-lL55Kz/artifacts/`.
+`<workspace>/ide/test-results/native-desktop-story/run-lL55Kz/artifacts/`.
 This reconciles the bounded Linux/source-built consumer report; it does not close
 broader M2 or 0.8.0 release qualification.
 
@@ -10280,13 +10280,13 @@ The Story is
 `REQ-JAVA-RUNTIME-BOUNDS-001#stdio-admits-only-unambiguous-bounded-input-frames`.
 Its qualification record also tracks the oversized diagnostics warning after
 the client's `initialized` notification.
-See link:../../.refactorkit/runs/strategic-realignment/integration/lsp-stdio-input-frame-bounds-r001/qualification.json[stdio bounds evidence].
+See stdio bounds evidence (historical run artifact, not in repo).
 A saved Java fixture exercised `didOpen` after the handshake on both
 `0bb96e07` and `49a515f3`. A 1,048,575-byte JSON body opens the draft and
 allows the following request. A 1,048,577-byte body produces `-32600` and
 terminates the stream before the next request. The source text in both
 cases is about 512 KiB. Initialize capabilities are identical.
-See link:../../.refactorkit/runs/strategic-realignment/integration/lsp-stdio-input-frame-bounds-r001/ide-didopen-wire-budget/result.json[packaged didOpen compatibility evidence].
+See packaged didOpen compatibility evidence (historical run artifact, not in repo).
 Its synchronous JDT reads remain non-cancellable. Oversized notifications are
 replaced by a bounded `window/logMessage` warning without publishing partial
 diagnostics. This branch is accepted by
@@ -11023,7 +11023,7 @@ now covers this backend gap; full M2/release/C roadmap remains open and IDE requ
 retain priority.
 
 Consumer-reported acceptance of this delivery is now recorded: the IDE froze the
-package at `/tmp/ide-java-project-execution-provider-om61bo0g/refactorkit`, compared
+package at `ide-java-project-execution-provider-om61bo0g/refactorkit` (ephemeral local log), compared
 all thirteen project JARs against the delivery manifest and verified the complete
 Java JAR SHA-256 `ecc932dec29cbcc2282ef3e4fc30a2c8857f32b2d53acca13b9311d37b53eb62`.
 Its real consumer Run passes SDK21/25 with inherited custom Maven outputs and an
@@ -11320,7 +11320,7 @@ Btrfs ENOSPC prevented ordinary workspace test-result/cache writes. Those failed
 attempts are retained as environmental failures, not qualification. Final test/cache,
 BDD analyzer and native fixtures use owned /tmp locations. Recipe behavior is unchanged.
 The final separate immutable package and sealed evidence are at
-`/tmp/refactorkit-sdk-source-delivery-r001/refactorkit`; its delivery manifest binds
+`refactorkit-sdk-source-delivery-r001/refactorkit` (ephemeral local log); its delivery manifest binds
 all 216 package files, thirteen fresh owned JARs, launcher and four documentation
 artifacts. Four previously delivered packages and their sealed documentation copies
 remain byte-identical. No default provider upgrade or global roadmap completion is
@@ -11613,7 +11613,7 @@ combinations. Applied fixtures compile at Java release 8. The parameter
 object and delegate fixtures also return the original result, and every
 transaction rolls back to the exact saved image.
 See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-managed-inline-and-composition-registry-r001/qualification.json[scoped qualification].
+scoped qualification (historical run artifact, not in repo).
 The IDE replayed this exact daemon on Linux AppImage `e473c801` with
 project JDK 21. X11 and KWin each passed 27 steps for Inline Variable,
 Constant and Method, eight for Introduce Parameter Object, and 16 for
@@ -11653,9 +11653,9 @@ on evaluated Gradle. Applied copies passed offline builds, rollback
 restored the originals, and both runs exited with zero surviving
 processes. The full CLI and remaining Linux release gates stay open.
 See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-move-class-registry-admission-r001/qualification.json[scoped qualification].
+scoped qualification (historical run artifact, not in repo).
 The two
-link:../../.refactorkit/runs/strategic-realignment/integration/java-move-class-registry-admission-r001/ide-linux-consumer-qualification.json[IDE consumer reports]
+IDE consumer reports (historical run artifact, not in repo)
 bind the native replay to the 200 verified archive files.
 
 [[java-maven-project-registry-admission]]
@@ -11701,9 +11701,9 @@ The interrupted recovery succeeds and both runs leave zero processes.
 Add Module and ownership migration retain their separate provider evidence.
 The aggregate Linux release gate remains open.
 See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-maven-project-registry-admission-r001/qualification.json[scoped qualification].
+scoped qualification (historical run artifact, not in repo).
 The two
-link:../../.refactorkit/runs/strategic-realignment/integration/java-maven-project-registry-admission-r001/ide-linux-module-rename-qualification.json[IDE consumer reports]
+IDE consumer reports (historical run artifact, not in repo)
 name the exact provider and AppImage.
 
 [[java-gradle-project-registry-admission]]
@@ -11748,9 +11748,9 @@ exercise dirty-buffer refusal, Apply, an offline applied-copy build and run,
 and exact rollback with physical directory and source preservation.
 The aggregate Linux release gate remains open.
 See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-gradle-project-registry-admission-r001/qualification.json[scoped provider qualification].
+scoped provider qualification (historical run artifact, not in repo).
 The
-link:../../.refactorkit/runs/strategic-realignment/integration/java-gradle-project-registry-admission-r001/ide-linux-gradle-application-rename-qualification.json[IDE evidence]
+IDE evidence (historical run artifact, not in repo)
 binds both replays to the 200 verified extracted provider files.
 
 [[java-extract-method-shared-preview]]
@@ -11783,7 +11783,7 @@ median 19.49 ms and p95 26.89 ms for the predecessor, and median 13.93 ms
 and p95 16.83 ms for the candidate. The alternating four-process trial
 includes the local stdio round trip for this fixture.
 See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-extract-method-shared-preview-r001/qualification.json[scoped qualification].
+scoped qualification (historical run artifact, not in repo).
 
 The IDE replay uses the same `991ec8ee` archive with Linux AppImage
 `bff3d108`. All 200 extracted runtime files matched the archive.
@@ -11793,7 +11793,7 @@ on each backend. The reports cover review, managed Apply, offline
 builds and tests on copies, exact rollback and cleanup with zero
 surviving processes. The IDE reused an existing AppDir with a rebuilt
 executable. See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-extract-method-shared-preview-r001/ide-extract-method-native-qualification.json[native replay receipt].
+native replay receipt (historical run artifact, not in repo).
 
 [[cli-source-output-attestation]]
 === Source-built CLI release checks on an isolated Gradle layout
@@ -11818,7 +11818,7 @@ The historical CLI recheck R001 finished with 65 failures on its isolated
 source snapshot. The three Story reruns resolve the corresponding catalogue
 and result failures on the working tree. The aggregate Linux gate retains
 the other reported failures and requires a complete recheck. See the
-link:../../.refactorkit/runs/strategic-realignment/integration/cli-source-output-attestation-r001/qualification.json[scoped CLI qualification].
+scoped CLI qualification (historical run artifact, not in repo).
 
 [[java-recipe-preserved-authority]]
 === Java recipes retain Maven project authority
@@ -11857,7 +11857,7 @@ The 200-file ZIP changes the Java and JVM JARs. C11/C17 relocation
 recovery, TypeScript restart recovery and SPDX inventory checks pass
 on this candidate. Aggregate Linux release qualification remains open.
 See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-recipe-preserved-authority-r001/qualification.json[scoped qualification].
+scoped qualification (historical run artifact, not in repo).
 
 [[java-maven-output-topology-context]]
 === Maven output directories and saved Java context
@@ -11879,7 +11879,7 @@ the initial snapshot. Saved sources and POM remain exact with no journal
 entries. The replay verifies the provider's reaction to these changes.
 The origin of the directories in the IDE run remains open.
 See the
-link:../../.refactorkit/runs/strategic-realignment/integration/ide-maven-output-topology-r001/assessment.json[comparison and refusal evidence].
+comparison and refusal evidence (historical run artifact, not in repo).
 The IDE also verifies explicit synchronization recovery on Linux AppImage
 `9fb6fe45` with the pinned `45d8d76b` daemon and LSP. X11 and KWin each
 pass 22 steps with JDT LS 1.62 active and another 22 steps with only
@@ -11888,7 +11888,7 @@ drift and resumes draft review after explicit synchronization. The
 separate POM-drift check preserves the external edit and all four drafts.
 All runs compile the applied Java 8 copies and exit with no survivors.
 See the
-link:../../.refactorkit/runs/strategic-realignment/integration/ide-maven-output-topology-r001/consumer-recovery-qualification.json[IDE consumer replay records].
+IDE consumer replay records (historical run artifact, not in repo).
 
 [[java-inline-method-managed-saved-cursor]]
 === Java Inline Method from a saved cursor — 2026-11-21
@@ -12136,7 +12136,7 @@ refusal, both hierarchy moves, and the retained type-extraction and field
 controls. The applied move copies verify offline with Maven, and both
 sessions exit without surviving processes.
 See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-managed-member-moves-registry-r001/qualification.json[scoped qualification].
+scoped qualification (historical run artifact, not in repo).
 
 === Java pullUpMember bounded operation — 2026-10-24
 
@@ -12229,7 +12229,7 @@ edit for dirty document versions 11 and 12 without retaining a managed plan.
 In one local run the median of five warm LSP requests was 433 ms, compared with
 461 ms on the predecessor. IDE GUI and other platforms remain unqualified for
 this archive.
-See the link:../../.refactorkit/runs/strategic-realignment/integration/java-change-visibility-registry-r001/qualification.json[scoped compatibility record].
+See the scoped compatibility record (historical run artifact, not in repo).
 
 === Java changeVisibility dirty-buffer LSP preview — 2026-10-26
 
@@ -12276,7 +12276,7 @@ fixture accepts the base, type-repair-only, field-encapsulation-only, and
 combined captures. Each returns the same version-14 visibility edit, and every
 accepted Java post-image compiles. The deliberately broken draft still refuses
 with `java.changeVisibility.bindingIncomplete`. Saved bytes and the patch
-journal are untouched. See the link:../../.refactorkit/runs/strategic-realignment/integration/java-lsp-visibility-dirty-peers-r001/qualification.json[scoped compatibility record].
+journal are untouched. See the scoped compatibility record (historical run artifact, not in repo).
 
 The IDE validated the original command order on `b98fd3f6` with AppImage
 `2cb0b1ad` (X11 run `4fYRq3`, KWin Wayland run `Khh6ZX`, ten steps each).
@@ -12322,7 +12322,7 @@ The candidate was faster in twelve and eleven pairs respectively. A separate
 grouped sequence measured 561 to 438 ms with four sources and 759 to 782 ms with
 twenty-eight sources. Both measurements used an effective Maven model, Java 8
 source on JDK 21, four dirty documents, and a host running the frozen aggregate
-suites. See the link:../../.refactorkit/runs/strategic-realignment/integration/java-visibility-compiler-diagnostics-reuse-r001/qualification.json[scoped compatibility and performance record].
+suites. See the scoped compatibility and performance record (historical run artifact, not in repo).
 Native IDE replay with this exact candidate and the aggregate release gates
 remain open.
 
@@ -12655,7 +12655,7 @@ declaration edit, preserved draft text and saved-build-model
 drift refusal. The managed replay compiles and executes the applied sources,
 checks that rollback preserves an external edit to a created type when it
 refuses, and verifies byte-exact rollback after retry. See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-editor-type-extraction-authority-r001/qualification.json[scoped compatibility record].
+scoped compatibility record (historical run artifact, not in repo).
 Broader extraction shapes, other platforms, native IDE consumption and the
 aggregate release gates remain open.
 
@@ -13044,7 +13044,7 @@ source-only refusal identity]. The installed BDD analyzer's bounded
 reuses plus one new `Given` before editing, four exact reuses after editing,
 zero ambiguity and no duplicate expressions. Receipt, inventories and source
 manifests are in
-link:../../.refactorkit/runs/c-source-only-context-refusal-r001/[the local run].
+the local run (historical run artifact, not in repo).
 A direct Clang 22.1.8 probe succeeds with `-fsyntax-only` and no project
 standard/flags, confirming that host-default syntax success is not sufficient
 compiler authority.
@@ -13138,9 +13138,9 @@ regression examples and full C module suite pass. The installed analyzer reports
 four exact step matches, no new or ambiguous steps, no selected-root duplicate and
 no runner ambiguity for the conflict scenario. Receipts, inventories, source
 manifests and reports are in
-link:../../.refactorkit/runs/c-format-style-snapshot-r001/[the captured-style run],
-link:../../.refactorkit/runs/c-format-style-conflict-r001/[the conflict run], and
-link:../../.refactorkit/runs/c-format-style-inherit-r001/[the inherited-style refusal run].
+the captured-style run (historical run artifact, not in repo),
+the conflict run (historical run artifact, not in repo), and
+the inherited-style refusal run (historical run artifact, not in repo).
 This is a bounded style-capture/refusal cell; it does not prove immunity from
 filesystem replacement races, complete style-language semantics or ranges. One
 separate single-TU staged-diagnostics/Apply/rollback cell is recorded below;
@@ -13380,7 +13380,7 @@ original workspace. It checks both workspaces and continues through the
 existing document open, change, save, and close controls. Production LSP
 behavior and the packaged runtime remain as qualified.
 
-See link:../../.refactorkit/runs/strategic-realignment/integration/pending-plan-lsp-initialize-policy-r001/qualification.json[scoped Gherkin and snapshot evidence].
+See scoped Gherkin and snapshot evidence (historical run artifact, not in repo).
 
 === C17 full-worktree check attempt — 2026-10-23
 
@@ -14256,7 +14256,7 @@ The IDE handoff issue reported against the prior package did not reproduce in
 native GUI run `run-CwCLO8`. Both selected Maven module/source-set pairs were
 available, and the app and library Failsafe tasks each reported one passed test,
 zero failures/errors/skips and `BUILD SUCCESS`. The GUI evidence is
-`/home/paperboy/workspace/ide/test-results/native-desktop-story/run-CwCLO8/artifacts/java-project-tests-maven-native-evidence.json`
+`<workspace>/ide/test-results/native-desktop-story/run-CwCLO8/artifacts/java-project-tests-maven-native-evidence.json`
 (SHA-256 `74b27672cddf55d01f73055d439161796e84ef29c24b1168761c879f58a26822`).
 It consumed runtime ZIP
 `modules/refactorkit-cli/build/distributions/refactorkit-runtime.zip` (SHA-256
@@ -14557,7 +14557,7 @@ source inputs and exits cleanly. This profile did not invoke JDT LS; the
 `JDT_BINDING` in a separate trace came from a RefactorKit v3 response and is not
 external JDT LS evidence. Java 27 source-language qualification remains
 `actionable`. Native GUI evidence is under
-`/home/paperboy/workspace/ide/test-results/native-desktop-story/run-NskjKB/artifacts/`.
+`<workspace>/ide/test-results/native-desktop-story/run-NskjKB/artifacts/`.
 The full RefactorKit evidence is in
 `.refactorkit/runs/java27-jdt-v7-rebase-r003/`,
 `.refactorkit/runs/java27-v7-source-ownership-r001/`, and
@@ -14612,8 +14612,8 @@ The package archive and focused protocol evidence are recorded in
 `.refactorkit/candidates/refactorkit-project-context-v7-r002/` and
 `.refactorkit/runs/ide-java27-reactor-package-r002/`. Native evidence and its
 snapshot traces are in the corresponding IDE run directories, including
-`/home/paperboy/workspace/ide/test-results/native-desktop-story/run-fV9RoP/artifacts/`
-and `/home/paperboy/workspace/ide/test-results/native-desktop-story/run-M1EOj1/artifacts/`.
+`<workspace>/ide/test-results/native-desktop-story/run-fV9RoP/artifacts/`
+and `<workspace>/ide/test-results/native-desktop-story/run-M1EOj1/artifacts/`.
 These are two consumer cells; broader M2, Java 27 source-analysis, C02-C17 and
 0.8.0 acceptance remain open.
 See the [central Java analysis narrative](08-crosscutting-concepts.adoc#java-analysis-and-refactoring)
@@ -15022,7 +15022,7 @@ shared glue root. Fresh pre-edit inventories classify every selected step with
 zero ambiguity; post-edit inventories find no duplicate expressions in the
 effective glue root. The scoped pre-edit receipts, source manifests, analyzer
 inventories and focused reports are under
-`link:../../.refactorkit/runs/ide-java27-semantic-analysis-refusal-r001/[the local evidence directory]`.
+`the local evidence directory (historical run artifact, not in repo)`.
 The repository-wide receipt gate remains blocked: it cannot express the
 unrelated global status gaps as `BLOCKED`, and the full-root scan also includes
 the uncompiled top-level `refactorkit-cli/` mirror. The selected module source
@@ -15042,9 +15042,9 @@ evidence and do not qualify RefactorKit semantics. See the
 === IDE JDT LS 1.63 GUI attempt did not reach F12 — 2026-11-12
 
 The IDE consumer reports a locally verified JDT LS 1.63.0 archive at
-`/tmp/ide-jdtls-1.63.0/jdt-language-server-1.63.0-202610191322.tar.gz`,
+`ide-jdtls-1.63.0/jdt-language-server-1.63.0-202610191322.tar.gz` (ephemeral local log),
 SHA-256 `b1f2abe0b3cccb462cf64fb4a5587c7d09df60cf8be7748b152cbd89d018bdc4`,
-installed under `/tmp/ide-jdtls-1.63.0/server` with server JDK 25. The latest
+installed under `ide-jdtls-1.63.0/server` (ephemeral local log) with server JDK 25. The latest
 GUI attempt did not reach F12: the `project.context.v7` Gradle context was
 available and attested, but the Java Run panel disabled Build because it did not
 detect Gradle. This is an inconclusive native consumer attempt and is not
@@ -15053,7 +15053,7 @@ navigation nor contradicts the separately recorded earlier JDT LS F12 result.
 The archive is under `/tmp`; its checksum and JDT LS bundle entry were verified
 locally. Native GUI logs remain in the IDE workspace; the relayed summary is
 recorded at
-`link:../../.refactorkit/runs/ide-jdtls-1.63-gui-r001/evidence.json[the evidence record]`.
+`the evidence record (historical run artifact, not in repo)`.
 Keep the native follow-up `actionable`; RefactorKit Java 27 source parsing,
 binding and refactoring remain unqualified under `REQ-JAVA-PROJECT-CONTEXT-001`.
 See the [integration contract](../integration-contracts.md) and the
@@ -15069,7 +15069,7 @@ and Gradle-sync attestations, while source analysis is still unqualified. In thi
 run F12 invoked RefactorKit and did not open the declaration; Ctrl+Alt+J invoked
 JDT LS 1.63.0 and opened it. Gradle Build, Run, and Tests passed with Gradle
 runtime JDK 21, project JDK 27, and JDT LS server JDK 25. Native evidence is at
-`/home/paperboy/workspace/ide/test-results/native-desktop-story/run-Rn5LH0/artifacts/java-project-java27-gradle-context-native-evidence.json`.
+`<workspace>/ide/test-results/native-desktop-story/run-Rn5LH0/artifacts/java-project-java27-gradle-context-native-evidence.json`.
 That GUI story does not persist the raw F12 JSON-RPC payload or status.
 
 A separate repository regression Story reproduces the saved-snapshot
@@ -15137,7 +15137,7 @@ analyzer inventory has one exact step reuse and three new required steps; the
 post-edit inventory has four exact reuses, seven existing runners in the shared
 glue root, and zero ambiguous or duplicate expressions. Hash-bound receipts,
 source manifests, independent parser audits and RED/GREEN reports are under
-link:../../.refactorkit/runs/c17-c-story-source-discovery-r001/[the local evidence directory].
+the local evidence directory (historical run artifact, not in repo).
 
 This scheduling repair adds no C semantic capability. Compiler-proven function
 inline, broader C02-C16 acceptance, exact-source CI, independent review,
@@ -15156,7 +15156,7 @@ used that same alternative profile, so its local selected-test result is not
 qualification of the pinned archive. The mismatch and verified cancellation are
 recorded under `.refactorkit/runs/c17-c-story-source-discovery-r001/`.
 
-The already-present official profile at `/tmp/refactorkit-clang-22.1.8.eC7ZWK`
+The already-present official profile at `refactorkit-clang-22.1.8.eC7ZWK` (ephemeral local log)
 matches all three executable SHA-256 identities in
 `scripts/prepare-clang-qualification-toolchain.sh`. Its complete resource tree
 has 385 files; the alternative profile has 413. The resource fixture's 385-file
@@ -15166,7 +15166,7 @@ Story now passes all 24 steps against the official profile, checking complete
 bytes/directory capture, changed/add/remove refusals, indirect-input refusal,
 entry limits and preservation/no execution. The independent resource manifest,
 tool hashes, inventory and report are in
-link:../../.refactorkit/runs/c17-qualified-resource-capture-r001/[the qualified-resource evidence].
+the qualified-resource evidence (historical run artifact, not in repo).
 This is bounded local qualification; exact-source CI and release publication
 remain `actionable`.
 
@@ -15186,7 +15186,7 @@ Story passes two cases/eight steps, preserves the source and creates no journal.
 The approved Kotest Spec passes 15 cases, including its existing C-positive
 fixtures and the two new classification refusals. Four existing Story steps
 are reused, with no ambiguity, duplicate expression or new runner. Evidence:
-link:../../.refactorkit/runs/c14-non-c-language-boundary-r001/[C14 language-boundary receipt and RED/GREEN reports].
+C14 language-boundary receipt and RED/GREEN reports (historical run artifact, not in repo).
 This closes only the supplied source-classification boundary; complete mixed
 consumer/configuration closure and C14 release qualification remain open.
 
@@ -15705,7 +15705,7 @@ counterexample and missing transition rule each have a retained actual RED.
 These are pure-domain facts, not permission to Apply. Service/managed-lease
 integration and native preview/Apply/rollback remain actionable under the same
 REQ-C-SEMANTIC-RENAME-001. Source: isolated project
-/tmp/refactorkit-batch-profile-r001. Evidence:
+<tmp>/refactorkit-batch-profile-r001. Evidence:
 .refactorkit/runs/c06-variable-domain-admission-r001/ in the main workspace.
 Seven source/fixture files plus this ARC42 update fit the eight-file budget;
 there is no dependency change or handwritten JUnit behavior test.
@@ -15734,7 +15734,7 @@ preceding slice. The actual Story RED was six semantic missing-authority failure
 GREEN retains all three successful lifecycle and three refusal cases.
 
 Evidence: `.refactorkit/runs/c06-variable-managed-r001/` in the main workspace;
-source remains isolated at `/tmp/refactorkit-batch-profile-r001`. Four new thin
+source remains isolated at `refactorkit-batch-profile-r001` (ephemeral local log). Four new thin
 steps reuse the existing runner, with one Story and at most eight changed files;
 there is no new dependency. Main integration, transport-specific variable
 qualification, externally linked/multiple-file/header/tag/typedef/enumerator/field
@@ -15830,7 +15830,7 @@ repaired root is a separate pending gate.
 
 The next C06 domain slice preserves the explicit multifile/header positive
 target, including designated initializers. Twelve approved Kotest specifications
-pass in the isolated workspace /tmp/refactorkit-header-fields-r001. Actual Clang
+pass in the isolated workspace <tmp>/refactorkit-header-fields-r001. Actual Clang
 22.1.8 before/after ASTs bind one header field, its out-of-order designator and
 its member access across two C translation units; a different record's same-named
 field, comments and strings remain outside that family. Physical header edits
@@ -15860,7 +15860,7 @@ remain actionable; these facts alone grant no managed write authority.
 
 The exact Story
 REQ-C-SEMANTIC-RENAME-001#header-field-rename-retains-the-complete-managed-consumer-family
-passes six native cases/24 steps in /tmp/refactorkit-header-fields-r001. C11 and
+passes six native cases/24 steps in <tmp>/refactorkit-header-fields-r001. C11 and
 C17 perform real preview/explicit Apply/rollback of the header declaration,
 out-of-order designator and member use in two translation units, preserving
 another record's same-named field, comments and strings. Incomplete configured
@@ -18633,7 +18633,7 @@ Exactly four existing steps and the existing runner are reused; eight changed fi
 no new dependency, framework, build/processor/application execution or workspace
 writes. Final-source/candidate reports, not this initial narrative, govern acceptance.
 
-The peer's original source evidence is /tmp/ide-declared-tests-jdk21-testng.log
+The peer's original source evidence is <tmp>/ide-declared-tests-jdk21-testng.log
 against preceding candidate118; its live Rust/TestNG consumer acceptance must be
 repeated against the new isolated candidate. Standalone source/target diagnostics,
 platform/dependency source selection, Gradle API matrices, advanced entry points
@@ -21517,7 +21517,7 @@ exact function, typedef, and field bindings, typed refusals, and the empty
 result for a number cursor. Each case verifies saved inputs and process cleanup.
 The CLI, daemon, and MCP cases exercise the corresponding captured-family
 reads and refusal boundaries. See
-link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-package-recipe-c04-c16-r001/story-qualification.json[the candidate replay].
+the candidate replay (historical run artifact, not in repo).
 Final clean-revision and hosted release qualification remain open.
 
 [[c04-original-contract-review-2026-11-15]]
@@ -22849,7 +22849,7 @@ five SDK cells67 replies including30 stale refusals,14 protocol frames,
 two outside-workspace activity cells16 replies with all eight queries overlapping
 observed activity, SDK25/26 Rust/TypeScript decoding4+4 frames and unchanged GUI
 expectations2 scenarios26 steps. The consumer consolidated report is
-/home/paperboy/workspace/ide/test-results/refactorkit/combined-6e6e-consumer-r001/verification.json;
+<workspace>/ide/test-results/refactorkit/combined-6e6e-consumer-r001/verification.json;
 producer readback is .refactorkit/runs/v080-consumer-evidence-reconciliation-20261119-r001/.
 The source/mirror224-file payload remains identical and read-only; no adoption
 or installation change occurred. This is bounded consumer acceptance, not C17 approval.
@@ -23182,7 +23182,7 @@ authority. Its real stdio replay also preserved a C17 format preview
 across a refused duplicate. Explicit Apply in the original workspace
 compiled with Clang 22.1.8 and exact rollback restored the saved bytes.
 The alternate workspace retained its files and had no journal.
-See link:../../.refactorkit/runs/strategic-realignment/integration/lsp-initialize-session-authority-r001/qualification.json[scoped LSP qualification].
+See scoped LSP qualification (historical run artifact, not in repo).
 
 The stdio launcher now responds to `initialize` before publishing
 diagnostics. It publishes the initial diagnostics after the client's
@@ -23196,7 +23196,7 @@ twelve C16 packaged navigation examples passed after the missing
 toolchain fixture omitted toolchain configuration on its first
 handshake. The initial fixture's second `initialize` was correctly
 refused. The test-only correction used the same ZIP.
-See link:../../.refactorkit/runs/strategic-realignment/integration/lsp-stdio-initialization-diagnostics-r001/qualification.json[stdio lifecycle and C16 evidence].
+See stdio lifecycle and C16 evidence (historical run artifact, not in repo).
 
 [[java-import-leading-source-comments]]
 === Managed Java import preserves leading source comments
@@ -23922,19 +23922,19 @@ Apply with `java.safeDelete.referenceClosureIncomplete`, and discarded a
 second review. The captured files and transaction state were preserved.
 The source-built Story covers both the ineligible review and the Java
 reference refusal. The existing managed daemon Apply/rollback and MCP
-Apply refusal also passed. See the link:../../.refactorkit/runs/strategic-realignment/integration/java-daemon-safe-delete-pom-review-r001/qualification.json[scoped review qualification].
+Apply refusal also passed. See the scoped review qualification (historical run artifact, not in repo).
 The same ZIP passed the existing three-story Java class refactoring profile on
 Linux AppImage `2c876ad3…71617`. X11 and KWin Wayland each passed 27 steps,
 including Maven moves and rollback, the bound Java-reference refusal, the
 POM-only review with Apply disabled, and Gradle move/build/rollback. Both runs
 preserved the expected workspace and left no processes.
-See the link:../../.refactorkit/runs/strategic-realignment/integration/java-daemon-safe-delete-pom-review-r001/ide-f10-consumer-matrix.json[IDE evidence matrix].
+See the IDE evidence matrix (historical run artifact, not in repo).
 The later Linux candidate `018859ee` restored the same advisory on the
 existing MCP preview route through the shared registered planner. Its stdio
 replay covers module and aggregator POMs, SDK-bound refusal of stale input,
 and the existing preview-only Apply policy. The daemon control verifies
 managed apply and exact rollback for the compiler-proven package-private
-case. See the link:../../.refactorkit/runs/strategic-realignment/integration/current-linux-ci-followup-r001/qualification.json[follow-up qualification].
+case. See the follow-up qualification (historical run artifact, not in repo).
 
 
 [[java-daemon-mcp-organize-imports-registry-dispatch-2026-12-13]]
@@ -24271,7 +24271,7 @@ restart recovery, and SPDX schema and file inventory verification also pass.
 The recorded provider scope is saved Maven source and local Linux transport.
 The cross-host release qualification remains open.
 See the
-link:../../.refactorkit/runs/strategic-realignment/integration/java-managed-extraction-registry-r001/qualification.json[scoped qualification].
+scoped qualification (historical run artifact, not in repo).
 
 The IDE subsequently qualified ZIP `1ccb8096` with Linux AppImage
 `a06ff3fa`. X11 run `E6YDJv` and KWin Wayland run `3c2AY0` each pass
@@ -24790,7 +24790,7 @@ single- and multi-module fixtures compile and run offline with JDK 21. Six
 focused CLI cases pass, covering the two previously failing source-root
 ownership cases, saved diagnostics, and Java definitions with current, stale
 and ambiguous Kotlin outputs. These inputs are staged for the next CLI run.
-See the link:../../.refactorkit/runs/strategic-realignment/integration/kotlin-gradle-offline-fixture-recovery-r001/qualification.json[fixture recovery record].
+See the fixture recovery record (historical run artifact, not in repo).
 
 The subsequent ZIP `f10a5918…6161ea3` passes the Maven POM-only safe-delete
 review and the Maven/Gradle dependency-cycle regression. C11 and C17
@@ -24800,13 +24800,13 @@ same 50 resolved Gradle runtime components. The full LSP run on the earlier
 source had one failure in the CMake diagnostics budget assertion. Its corrected
 fixture passes focused source and packaged replays, and a new full run is in
 progress. The CLI aggregate remains open.
-See the link:../../.refactorkit/runs/strategic-realignment/integration/java-daemon-safe-delete-pom-review-r001/qualification.json[scoped candidate record].
+See the scoped candidate record (historical run artifact, not in repo).
 
 The next Linux ZIP `e68ac89b…31a5a` differs from `f10a5918…6161ea3` in the
 daemon, MCP and LSP JARs. It passes the same C11/C17 and TypeScript recovery
 controls, the exact 200-file and 50-component SPDX verification, and the
 daemon's Maven POM-only safe-delete review and Apply refusal.
-See the link:../../.refactorkit/runs/strategic-realignment/integration/java-change-visibility-registry-r001/qualification.json[exact ZIP record].
+See the exact ZIP record (historical run artifact, not in repo).
 
 [[java-lsp-ordered-cleanup-r001-2026-12-23]]
 ==== Versioned ordered Java cleanup through LSP — 2026-12-23
@@ -24866,4 +24866,4 @@ within the budget remain ignored.
 
 The release Story is
 `REQ-C-RELEASE-EVIDENCE-001#native-ndjson-enforces-the-request-byte-ceiling`.
-See link:../../.refactorkit/runs/strategic-realignment/integration/ndjson-stdio-input-frame-bounds-r001/qualification.json[NDJSON qualification record].
+See NDJSON qualification record (historical run artifact, not in repo).
