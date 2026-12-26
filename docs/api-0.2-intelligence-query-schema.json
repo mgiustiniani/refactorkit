@@ -2183,6 +2183,7 @@
             "record",
             "annotation",
             "method",
+            "constructor",
             "field",
             "variable"
           ]
