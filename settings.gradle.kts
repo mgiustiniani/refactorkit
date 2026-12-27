@@ -27,6 +27,7 @@ include(
     ":modules:refactorkit-c",
     ":modules:refactorkit-cpp",
     ":modules:refactorkit-python",
+    ":modules:refactorkit-go",
     ":modules:refactorkit-rust",
     ":modules:refactorkit-kotlin",
     ":modules:refactorkit-jvm",
