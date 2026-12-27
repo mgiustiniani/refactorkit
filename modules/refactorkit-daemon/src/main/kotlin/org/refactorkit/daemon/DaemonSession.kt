@@ -344,8 +344,13 @@ class DaemonSession(
         "patch.rollback"    -> patchRollback(params)
         "java.importExternalClass" -> javaImportExternalClass(params)
         "c.preview"         -> cPreview(params)
-        "rust.capabilities" -> rustCapabilities()
-        "python.capabilities" -> pythonCapabilities()
+        "rust.capabilities" -> DaemonRustPythonHandler.rustCapabilities()
+        "rust.diagnostics"  -> DaemonRustPythonHandler.rustDiagnostics(requireSnapshot(), params)
+        "rust.format.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.rustFormatPreview(requireSnapshot(), params))
+        "rust.rename.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.rustRenamePreview(requireSnapshot(), params))
+        "python.capabilities" -> DaemonRustPythonHandler.pythonCapabilities()
+        "python.diagnostics"  -> DaemonRustPythonHandler.pythonDiagnostics(requireSnapshot(), params)
+        "python.rename.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.pythonRenamePreview(requireSnapshot(), params))
         else -> throw JsonRpcException(JsonRpcErrorCodes.METHOD_NOT_FOUND, "Method not found: $method")
         }
     }
@@ -358,35 +363,15 @@ class DaemonSession(
         put("apiVersion", RefactorKitVersion.API_VERSION)
     }
 
-    private fun rustCapabilities(): JsonElement {
-        val toolchain = org.refactorkit.rust.RustToolchain.fromPathOrNull()
-        val versions = toolchain?.probeVersions()
-        val descriptor = org.refactorkit.rust.RustLanguageAdapter.descriptor(
-            hasRustfmt = toolchain?.rustfmtExecutable != null,
-        )
-        return buildJsonObject {
-            put("available", toolchain != null)
-            put("schema", org.refactorkit.core.LanguageCapabilityProtocol.render(listOf(descriptor)))
-            put("toolchains", buildJsonObject {
-                put("rustc", versions?.rustc?.let(::JsonPrimitive) ?: JsonNull)
-                put("cargo", versions?.cargo?.let(::JsonPrimitive) ?: JsonNull)
-                put("rustfmt", versions?.rustfmt?.let(::JsonPrimitive) ?: JsonNull)
-                put("rustAnalyzer", versions?.rustAnalyzer?.let(::JsonPrimitive) ?: JsonNull)
-            })
+    private fun registerRustPythonPreview(outcome: DaemonRustPythonHandler.PreviewOutcome): JsonElement {
+        val snap = requireSnapshot()
+        if (outcome.plan.workspaceEdit.edits.isNotEmpty()) {
+            pendingPlans.insert(
+                outcome.plan.id,
+                PendingPlan(outcome.plan, languageId = outcome.languageId, diagnosticsGate = outcome.diagnosticsGate),
+            )
         }
-    }
-
-    private fun pythonCapabilities(): JsonElement {
-        val toolchain = org.refactorkit.python.PythonToolchain.fromPathOrNull()
-        val version = toolchain?.probeVersion()
-        val descriptor = org.refactorkit.python.PythonLanguageAdapter.descriptor()
-        return buildJsonObject {
-            put("available", toolchain != null)
-            put("schema", org.refactorkit.core.LanguageCapabilityProtocol.render(listOf(descriptor)))
-            put("toolchains", buildJsonObject {
-                put("python", version?.let(::JsonPrimitive) ?: JsonNull)
-            })
-        }
+        return planToJson(outcome.plan, providerName = outcome.providerName, saved = snap)
     }
 
     private fun projectOpen(params: JsonObject?): JsonElement {
@@ -7795,6 +7780,9 @@ class DaemonSession(
             // C is the admitted 0.8.0 language: its sources/headers must enter the
             // workspace inventory so c.preview runs against the real scanner snapshot.
             "c" to "c", "h" to "c",
+            // Rust and Python enter the workspace inventory for managed daemon preview/apply/rollback.
+            "rs" to "rust",
+            "py" to "python", "pyi" to "python",
         )
     }
 }
