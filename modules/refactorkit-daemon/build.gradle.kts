@@ -26,6 +26,7 @@ dependencies {
     implementation(project(":modules:refactorkit-scala"))
     implementation(project(":modules:refactorkit-swift"))
     implementation(project(":modules:refactorkit-groovy"))
+    implementation(project(":modules:refactorkit-csharp"))
     implementation(project(":modules:refactorkit-rust"))
     implementation(project(":modules:refactorkit-web-importer"))
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")

@@ -281,7 +281,7 @@ class DaemonSession(
         val isolatedInspection = method == "project.dependencyCycles" && params?.containsKey("requestId") == true
         if (!isolatedInspection && method !in setOf(
                 "server.version", "server.capabilities", "cpp.capabilities", "objc.capabilities", "go.capabilities",
-                "scala.capabilities", "swift.capabilities", "groovy.capabilities", "rust.capabilities", "python.capabilities",
+                "scala.capabilities", "swift.capabilities", "groovy.capabilities", "csharp.capabilities", "rust.capabilities", "python.capabilities",
                 "project.open", "workspace.watch.status", "workspace.refresh", "patch.recover",
             )) refreshSavedWorkspaceIfDirty()
         return when (method) {
@@ -365,6 +365,9 @@ class DaemonSession(
         "swift.rename.preview" -> registerRustPythonPreview(DaemonSwiftHandler.swiftRenamePreview(requireSnapshot(), params))
         "groovy.capabilities" -> DaemonGroovyHandler.groovyCapabilities()
         "groovy.diagnostics"  -> DaemonGroovyHandler.groovyDiagnostics(requireSnapshot(), params)
+        "csharp.capabilities" -> DaemonCSharpHandler.csharpCapabilities()
+        "csharp.diagnostics"  -> DaemonCSharpHandler.csharpDiagnostics(requireSnapshot(), params)
+        "csharp.rename.preview" -> registerRustPythonPreview(DaemonCSharpHandler.csharpRenamePreview(requireSnapshot(), params))
         "rust.capabilities" -> DaemonRustPythonHandler.rustCapabilities()
         "rust.diagnostics"  -> DaemonRustPythonHandler.rustDiagnostics(requireSnapshot(), params)
         "rust.format.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.rustFormatPreview(requireSnapshot(), params))
@@ -7813,6 +7816,7 @@ class DaemonSession(
             "scala" to "scala", "sc" to "scala",
             "swift" to "swift",
             "groovy" to "groovy", "gradle" to "groovy",
+            "cs" to "csharp", "csx" to "csharp",
             "rs" to "rust",
             "py" to "python", "pyi" to "python",
         )
