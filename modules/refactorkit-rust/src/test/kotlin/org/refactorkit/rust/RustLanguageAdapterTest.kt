@@ -77,10 +77,15 @@ class RustLanguageAdapterTest {
         assertEquals(PatchStatus.PREVIEW, cleanPlan.status)
         assertTrue(cleanPlan.affectedFiles.isEmpty())
 
-        // Semantic mutation refuses honestly.
+        // Semantic mutation refuses honestly whether or not rust-analyzer is present on the host.
         val renamePlan = adapter.applyRefactoring(RefactoringRequest(operation = "renameSymbol", snapshot = snapshot))
         assertEquals(PatchStatus.REFUSED, renamePlan.status)
-        assertEquals("rust.rustAnalyzerUnavailable", renamePlan.refusalCode)
+        val expectedRefusal = if (toolchain.rustAnalyzerExecutable == null) {
+            "rust.rustAnalyzerUnavailable"
+        } else {
+            "rust.operationUnsupported"
+        }
+        assertEquals(expectedRefusal, renamePlan.refusalCode)
     }
 
     @Test
