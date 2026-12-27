@@ -23,6 +23,7 @@ dependencies {
     implementation(project(":modules:refactorkit-cpp"))
     implementation(project(":modules:refactorkit-python"))
     implementation(project(":modules:refactorkit-go"))
+    implementation(project(":modules:refactorkit-scala"))
     implementation(project(":modules:refactorkit-rust"))
     implementation(project(":modules:refactorkit-web-importer"))
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
