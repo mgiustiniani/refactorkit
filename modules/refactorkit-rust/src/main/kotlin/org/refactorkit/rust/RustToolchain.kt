@@ -49,6 +49,9 @@ data class RustToolchain(
                 env[key] = value
             }
         }
+        if (env["HOME"].isNullOrBlank()) {
+            System.getProperty("user.home")?.takeIf { it.isNotBlank() }?.let { env["HOME"] = it }
+        }
     }
 
     private fun probeLine(executable: Path, arg: String, timeoutMs: Long): String? {
@@ -98,12 +101,21 @@ data class RustToolchain(
         }
 
         private fun findInPath(name: String, pathEnv: String?): Path? {
-            val raw = pathEnv ?: return null
-            val separator = System.getProperty("path.separator") ?: ":"
-            for (dir in raw.split(separator)) {
-                if (dir.isBlank()) continue
-                val base = runCatching { Path.of(dir) }.getOrNull() ?: continue
-                if (!base.isAbsolute) continue
+            val dirs = mutableListOf<Path>()
+            if (!pathEnv.isNullOrBlank()) {
+                val separator = System.getProperty("path.separator") ?: ":"
+                for (dir in pathEnv.split(separator)) {
+                    if (dir.isBlank()) continue
+                    val base = runCatching { Path.of(dir) }.getOrNull() ?: continue
+                    if (base.isAbsolute) dirs.add(base)
+                }
+            }
+            val cargoHome = System.getenv("CARGO_HOME")?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { Path.of(it, "bin") }.getOrNull() }
+                ?: System.getProperty("user.home")?.takeIf { it.isNotBlank() }
+                    ?.let { runCatching { Path.of(it, ".cargo", "bin") }.getOrNull() }
+            if (cargoHome != null && cargoHome.isAbsolute) dirs.add(cargoHome)
+            for (base in dirs) {
                 val candidate = base.resolve(name)
                 if (Files.isRegularFile(candidate) && Files.isExecutable(candidate)) {
                     return candidate.normalize()
@@ -120,6 +132,9 @@ data class RustToolchain(
             for (key in ALLOWED_ENV_KEYS) {
                 val value = inherited[key]
                 if (!value.isNullOrBlank()) env[key] = value
+            }
+            if (env["HOME"].isNullOrBlank()) {
+                System.getProperty("user.home")?.takeIf { it.isNotBlank() }?.let { env["HOME"] = it }
             }
             builder.redirectErrorStream(true)
             val process = runCatching { builder.start() }.getOrNull() ?: return false
