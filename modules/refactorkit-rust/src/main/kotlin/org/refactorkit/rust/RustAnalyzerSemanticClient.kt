@@ -1,0 +1,133 @@
+package org.refactorkit.rust
+
+import org.refactorkit.core.Diagnostic
+import org.refactorkit.core.PatchPlan
+import org.refactorkit.core.PatchStatus
+import org.refactorkit.core.ProjectSnapshot
+import org.refactorkit.core.RefactoringEvidence
+import org.refactorkit.core.RefactoringPlan
+import org.refactorkit.core.RiskLevel
+import org.refactorkit.core.SourceLocation
+import org.refactorkit.core.SourcePosition
+import org.refactorkit.core.StdioLspClient
+import org.refactorkit.core.WorkspaceEdit
+import java.io.Closeable
+import java.nio.file.Path
+
+/**
+ * Semantic Rust navigation and refactoring proposal client backed by
+ * `rust-analyzer` over stdio LSP. Never writes directly to workspace files:
+ * `previewRename` returns a validated `PatchPlan` ready for approval and
+ * managed execution.
+ */
+class RustAnalyzerSemanticClient private constructor(
+    private val workspaceRoot: Path,
+    private val lsp: StdioLspClient,
+) : Closeable {
+    fun openDocument(relativePath: Path, content: String, version: Int = 1) {
+        lsp.didOpen(workspaceRoot.resolve(relativePath), RustLanguageAdapter.LANGUAGE_ID, content, version)
+    }
+
+    fun definition(relativePath: Path, position: SourcePosition, timeoutMs: Long = StdioLspClient.DEFAULT_TIMEOUT_MS): List<SourceLocation> =
+        lsp.definition(workspaceRoot.resolve(relativePath), position, workspaceRoot, timeoutMs)
+
+    fun references(
+        relativePath: Path,
+        position: SourcePosition,
+        includeDeclaration: Boolean = true,
+        timeoutMs: Long = StdioLspClient.DEFAULT_TIMEOUT_MS,
+    ): List<SourceLocation> =
+        lsp.references(workspaceRoot.resolve(relativePath), position, workspaceRoot, includeDeclaration, timeoutMs)
+
+    fun previewRename(
+        snapshot: ProjectSnapshot,
+        relativePath: Path,
+        position: SourcePosition,
+        newName: String,
+        timeoutMs: Long = StdioLspClient.DEFAULT_TIMEOUT_MS,
+    ): RefactoringPlan {
+        val edit = runCatching {
+            lsp.rename(workspaceRoot.resolve(relativePath), position, newName, workspaceRoot, timeoutMs)
+        }.getOrElse { ex ->
+            return PatchPlan(
+                operation = "renameSymbol",
+                status = PatchStatus.REFUSED,
+                snapshotHash = snapshot.hash,
+                confidence = 0.0,
+                requiresUserApproval = false,
+                summary = ex.message ?: "rust-analyzer rename failed",
+                affectedFiles = emptySet(),
+                workspaceEdit = WorkspaceEdit(),
+                diagnosticsAfterPreview = listOf(
+                    Diagnostic(ex.message ?: "rust-analyzer rename failed", Diagnostic.Severity.ERROR, code = "rust.renameFailed"),
+                ),
+                warnings = emptyList(),
+                riskLevel = RiskLevel.HIGH,
+                evidence = RefactoringEvidence.STRUCTURAL,
+                refusalCode = "rust.renameFailed",
+            )
+        } ?: return PatchPlan(
+            operation = "renameSymbol",
+            status = PatchStatus.REFUSED,
+            snapshotHash = snapshot.hash,
+            confidence = 0.0,
+            requiresUserApproval = false,
+            summary = "rust-analyzer returned no rename edits for $relativePath:${position.line}:${position.character}",
+            affectedFiles = emptySet(),
+            workspaceEdit = WorkspaceEdit(),
+            diagnosticsAfterPreview = listOf(
+                Diagnostic("No rename edits available", Diagnostic.Severity.ERROR, code = "rust.renameUnavailable"),
+            ),
+            warnings = emptyList(),
+            riskLevel = RiskLevel.HIGH,
+            evidence = RefactoringEvidence.STRUCTURAL,
+            refusalCode = "rust.renameUnavailable",
+        )
+        val affected = edit.edits.map { it.path }.toSet()
+        return PatchPlan(
+            operation = "renameSymbol",
+            status = PatchStatus.PREVIEW,
+            snapshotHash = snapshot.hash,
+            confidence = 1.0,
+            requiresUserApproval = true,
+            summary = "Preview rust-analyzer rename to '$newName' across ${affected.size} file(s)",
+            affectedFiles = affected,
+            workspaceEdit = edit,
+            diagnosticsAfterPreview = emptyList(),
+            warnings = listOf("Proposal from rust-analyzer; run staged cargo check before apply."),
+            riskLevel = RiskLevel.MEDIUM,
+            evidence = RefactoringEvidence.LANGUAGE_SERVER,
+        )
+    }
+
+    override fun close() {
+        lsp.close()
+    }
+
+    companion object {
+        fun start(
+            toolchain: RustToolchain,
+            workspaceRoot: Path,
+            initTimeoutMs: Long = StdioLspClient.DEFAULT_TIMEOUT_MS,
+        ): RustAnalyzerSemanticClient {
+            val analyzer = requireNotNull(toolchain.rustAnalyzerExecutable) {
+                "rust-analyzer executable is not configured in RustToolchain"
+            }
+            val inherited = System.getenv()
+            val env = buildMap {
+                for (key in listOf("HOME", "RUSTUP_HOME", "CARGO_HOME", "PATH")) {
+                    val value = inherited[key]
+                    if (!value.isNullOrBlank()) put(key, value)
+                }
+            }
+            val normalizedRoot = workspaceRoot.toAbsolutePath().normalize()
+            val lsp = StdioLspClient(
+                command = listOf(analyzer.toString()),
+                workingDirectory = normalizedRoot,
+                environment = env,
+            )
+            lsp.initialize(normalizedRoot, initTimeoutMs)
+            return RustAnalyzerSemanticClient(normalizedRoot, lsp)
+        }
+    }
+}
