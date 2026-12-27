@@ -32,6 +32,7 @@ include(
     ":modules:refactorkit-swift",
     ":modules:refactorkit-groovy",
     ":modules:refactorkit-csharp",
+    ":modules:refactorkit-clojure",
     ":modules:refactorkit-rust",
     ":modules:refactorkit-kotlin",
     ":modules:refactorkit-jvm",
