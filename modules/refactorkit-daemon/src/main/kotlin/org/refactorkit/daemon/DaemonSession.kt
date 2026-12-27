@@ -281,7 +281,7 @@ class DaemonSession(
         val isolatedInspection = method == "project.dependencyCycles" && params?.containsKey("requestId") == true
         if (!isolatedInspection && method !in setOf(
                 "server.version", "server.capabilities", "cpp.capabilities", "objc.capabilities", "go.capabilities",
-                "scala.capabilities", "swift.capabilities", "rust.capabilities", "python.capabilities",
+                "scala.capabilities", "swift.capabilities", "groovy.capabilities", "rust.capabilities", "python.capabilities",
                 "project.open", "workspace.watch.status", "workspace.refresh", "patch.recover",
             )) refreshSavedWorkspaceIfDirty()
         return when (method) {
@@ -363,6 +363,8 @@ class DaemonSession(
         "swift.capabilities" -> DaemonSwiftHandler.swiftCapabilities()
         "swift.diagnostics"  -> DaemonSwiftHandler.swiftDiagnostics(requireSnapshot(), params)
         "swift.rename.preview" -> registerRustPythonPreview(DaemonSwiftHandler.swiftRenamePreview(requireSnapshot(), params))
+        "groovy.capabilities" -> DaemonGroovyHandler.groovyCapabilities()
+        "groovy.diagnostics"  -> DaemonGroovyHandler.groovyDiagnostics(requireSnapshot(), params)
         "rust.capabilities" -> DaemonRustPythonHandler.rustCapabilities()
         "rust.diagnostics"  -> DaemonRustPythonHandler.rustDiagnostics(requireSnapshot(), params)
         "rust.format.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.rustFormatPreview(requireSnapshot(), params))
@@ -7810,6 +7812,7 @@ class DaemonSession(
             "go" to "go",
             "scala" to "scala", "sc" to "scala",
             "swift" to "swift",
+            "groovy" to "groovy", "gradle" to "groovy",
             "rs" to "rust",
             "py" to "python", "pyi" to "python",
         )
