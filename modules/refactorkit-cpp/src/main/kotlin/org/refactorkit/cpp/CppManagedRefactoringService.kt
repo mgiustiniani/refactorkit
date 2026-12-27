@@ -28,13 +28,14 @@ object CppManagedRefactoringService {
             materializeCandidate(candidateSnapshot, tempRoot)
             val units = candidateSnapshot.trackedFiles.filter { file ->
                 val ext = CLanguageStandards.extensionOf(file.path)
-                val isCOrCpp = file.languageId in setOf("c", "cpp") ||
+                val isCOrCpp = file.languageId in setOf("c", "cpp", "objective-c", "objective-c++") ||
                     ext in CLanguageStandards.C_EXTENSIONS ||
-                    ext in CLanguageStandards.CPP_EXTENSIONS
+                    ext in CLanguageStandards.CPP_EXTENSIONS ||
+                    ext in CLanguageStandards.OBJC_FAMILY_EXTENSIONS
                 isCOrCpp && !CLanguageStandards.isHeader(file.path)
             }
             val targets = units.ifEmpty {
-                candidateSnapshot.trackedFiles.filter { it.languageId in setOf("c", "cpp") }
+                candidateSnapshot.trackedFiles.filter { it.languageId in setOf("c", "cpp", "objective-c", "objective-c++") }
             }
             targets.flatMap { source ->
                 CppCompilerDiagnostics.analyzeFile(

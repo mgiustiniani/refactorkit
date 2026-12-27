@@ -207,8 +207,10 @@ class CppSemanticClient private constructor(
                     add(src.toString())
                 }
             }
+            val nonHeaders = trackedRelativePaths.filterNot { CLanguageStandards.isHeader(it) }
+            val compDbPaths = nonHeaders.ifEmpty { trackedRelativePaths }
             val array = buildJsonArray {
-                for (rel in trackedRelativePaths) {
+                for (rel in compDbPaths) {
                     val normalizedRel = rel.normalize()
                     if (normalizedRel.isAbsolute || normalizedRel.startsWith("..")) continue
                     val abs = root.resolve(normalizedRel).normalize()
@@ -221,6 +223,7 @@ class CppSemanticClient private constructor(
                         put("arguments", buildJsonArray {
                             add(JsonPrimitive(compiler.toString()))
                             add(JsonPrimitive("-std=$std"))
+                            for (flag in CLanguageStandards.objcRuntimeFlags(family)) add(JsonPrimitive(flag))
                             for (flag in includeFlags) add(JsonPrimitive(flag))
                             add(JsonPrimitive("-c"))
                             add(JsonPrimitive(abs.toString()))

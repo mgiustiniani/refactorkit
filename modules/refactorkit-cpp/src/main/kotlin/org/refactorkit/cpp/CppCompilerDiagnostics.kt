@@ -52,12 +52,17 @@ object CppCompilerDiagnostics {
             "-x",
             modeFlag,
             "-std=$resolvedStd",
-            "-fsyntax-only",
-            "-fno-color-diagnostics",
-            "-fno-caret-diagnostics",
-            "-fdiagnostics-show-option",
-            "-I",
-            normalizedRoot.toString(),
+        )
+        args.addAll(CLanguageStandards.objcRuntimeFlags(family))
+        args.addAll(
+            listOf(
+                "-fsyntax-only",
+                "-fno-color-diagnostics",
+                "-fno-caret-diagnostics",
+                "-fdiagnostics-show-option",
+                "-I",
+                normalizedRoot.toString(),
+            ),
         )
         val includeSubdir = normalizedRoot.resolve("include")
         if (Files.isDirectory(includeSubdir)) {
