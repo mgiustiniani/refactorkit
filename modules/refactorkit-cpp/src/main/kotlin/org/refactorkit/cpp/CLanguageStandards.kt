@@ -5,6 +5,8 @@ import java.nio.file.Path
 enum class CppDialectFamily(val languageId: String, val clangMode: String) {
     C("c", "c"),
     CPP("cpp", "c++"),
+    OBJC("objective-c", "objective-c"),
+    OBJCXX("objective-c++", "objective-c++"),
 }
 
 /**
@@ -46,6 +48,10 @@ object CLanguageStandards {
 
     val CPP_EXTENSIONS: Set<String> = CPP_SOURCE_EXTENSIONS + CPP_HEADER_EXTENSIONS
 
+    val OBJC_EXTENSIONS: Set<String> = setOf("m")
+    val OBJCXX_EXTENSIONS: Set<String> = setOf("mm")
+    val OBJC_FAMILY_EXTENSIONS: Set<String> = OBJC_EXTENSIONS + OBJCXX_EXTENSIONS
+
     const val DEFAULT_C_STANDARD: String = "c17"
     const val DEFAULT_CPP_STANDARD: String = "c++20"
 
@@ -75,13 +81,15 @@ object CLanguageStandards {
     }
 
     fun familyForPath(path: Path, explicitStandard: String? = null): CppDialectFamily {
+        val fileName = path.fileName?.toString().orEmpty()
+        val ext = extensionOf(path)
+        if (fileName.endsWith(".M") || ext in OBJCXX_EXTENSIONS) return CppDialectFamily.OBJCXX
+        if (ext in OBJC_EXTENSIONS) return CppDialectFamily.OBJC
         if (!explicitStandard.isNullOrBlank()) {
             return familyForStandard(explicitStandard.trim())
         }
-        val fileName = path.fileName?.toString().orEmpty()
         // Case-sensitive `.C` is traditional Unix C++ source.
         if (fileName.endsWith(".C")) return CppDialectFamily.CPP
-        val ext = extensionOf(path)
         return when {
             ext in CPP_EXTENSIONS -> CppDialectFamily.CPP
             ext in C_EXTENSIONS -> CppDialectFamily.C
@@ -90,17 +98,34 @@ object CLanguageStandards {
     }
 
     fun resolveStandard(path: Path, explicitStandard: String? = null): Pair<CppDialectFamily, String> {
+        val pathFamily = familyForPath(path)
         if (!explicitStandard.isNullOrBlank()) {
             val std = explicitStandard.trim().lowercase()
-            return familyForStandard(std) to std
+            val stdFamily = familyForStandard(std)
+            val effectiveFamily = when (pathFamily) {
+                CppDialectFamily.OBJC, CppDialectFamily.OBJCXX -> pathFamily
+                else -> stdFamily
+            }
+            return effectiveFamily to std
         }
-        val family = familyForPath(path)
         val std = when {
-            family == CppDialectFamily.C -> DEFAULT_C_STANDARD
+            pathFamily == CppDialectFamily.C || pathFamily == CppDialectFamily.OBJC -> DEFAULT_C_STANDARD
             isCppModuleUnit(path) -> "c++20"
             else -> DEFAULT_CPP_STANDARD
         }
-        return family to std
+        return pathFamily to std
+    }
+
+    fun objcRuntimeFlags(family: CppDialectFamily): List<String> = when (family) {
+        CppDialectFamily.OBJC, CppDialectFamily.OBJCXX -> {
+            val os = System.getProperty("os.name").orEmpty().lowercase()
+            if (os.contains("mac") || os.contains("darwin")) {
+                listOf("-fobjc-arc")
+            } else {
+                listOf("-fobjc-runtime=gnustep-2.0", "-fobjc-arc")
+            }
+        }
+        else -> emptyList()
     }
 
     fun extensionOf(path: Path): String {

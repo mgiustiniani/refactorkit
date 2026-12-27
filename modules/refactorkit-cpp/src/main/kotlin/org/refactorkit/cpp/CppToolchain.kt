@@ -31,8 +31,8 @@ data class CppToolchain(
     }
 
     fun compilerFor(family: CppDialectFamily): Path = when (family) {
-        CppDialectFamily.C -> clangExecutable
-        CppDialectFamily.CPP -> clangxxExecutable
+        CppDialectFamily.C, CppDialectFamily.OBJC -> clangExecutable
+        CppDialectFamily.CPP, CppDialectFamily.OBJCXX -> clangxxExecutable
     }
 
     fun probeVersions(timeoutMs: Long = DEFAULT_TIMEOUT_MS): CppToolchainVersions = CppToolchainVersions(

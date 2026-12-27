@@ -26,6 +26,7 @@ import org.refactorkit.cpp.CppLanguageAdapter
 import org.refactorkit.cpp.CppManagedRefactoringService
 import org.refactorkit.cpp.CppSemanticClient
 import org.refactorkit.cpp.CppToolchain
+import org.refactorkit.cpp.ObjcLanguageAdapter
 import java.nio.file.Path
 
 /**
@@ -61,6 +62,34 @@ internal object DaemonCppHandler {
             put("extensions", buildJsonObject {
                 put("c", buildJsonArray { CLanguageStandards.C_EXTENSIONS.sorted().forEach { add(JsonPrimitive(it)) } })
                 put("cpp", buildJsonArray { CLanguageStandards.CPP_EXTENSIONS.sorted().forEach { add(JsonPrimitive(it)) } })
+                put("objc", buildJsonArray { CLanguageStandards.OBJC_FAMILY_EXTENSIONS.sorted().forEach { add(JsonPrimitive(it)) } })
+            })
+            put("toolchains", buildJsonObject {
+                put("clang", versions?.clang?.let(::JsonPrimitive) ?: JsonNull)
+                put("clangxx", versions?.clangxx?.let(::JsonPrimitive) ?: JsonNull)
+                put("clangd", versions?.clangd?.let(::JsonPrimitive) ?: JsonNull)
+                put("clangFormat", versions?.clangFormat?.let(::JsonPrimitive) ?: JsonNull)
+            })
+        }
+    }
+
+    fun objcCapabilities(): JsonElement {
+        val toolchain = CppToolchain.fromPathOrNull()
+        val versions = toolchain?.probeVersions()
+        val descriptor = ObjcLanguageAdapter.descriptor(
+            hasClangFormat = toolchain?.clangFormatExecutable != null,
+            hasClangd = toolchain?.clangdExecutable != null,
+        )
+        return buildJsonObject {
+            put("available", toolchain != null)
+            put("schema", LanguageCapabilityProtocol.render(listOf(descriptor)))
+            put("operations", buildJsonArray {
+                if (toolchain != null) add(JsonPrimitive("objc.diagnostics"))
+                if (toolchain?.clangFormatExecutable != null) add(JsonPrimitive("objc.format.preview"))
+                if (toolchain?.clangdExecutable != null) add(JsonPrimitive("objc.rename.preview"))
+            })
+            put("extensions", buildJsonArray {
+                CLanguageStandards.OBJC_FAMILY_EXTENSIONS.sorted().forEach { add(JsonPrimitive(it)) }
             })
             put("toolchains", buildJsonObject {
                 put("clang", versions?.clang?.let(::JsonPrimitive) ?: JsonNull)
@@ -205,9 +234,10 @@ internal object DaemonCppHandler {
 
     private fun isCOrCppFile(file: SourceFile): Boolean {
         val ext = CLanguageStandards.extensionOf(file.path)
-        return file.languageId in setOf("c", "cpp") ||
+        return file.languageId in setOf("c", "cpp", "objective-c", "objective-c++") ||
             ext in CLanguageStandards.C_EXTENSIONS ||
-            ext in CLanguageStandards.CPP_EXTENSIONS
+            ext in CLanguageStandards.CPP_EXTENSIONS ||
+            ext in CLanguageStandards.OBJC_FAMILY_EXTENSIONS
     }
 
     private fun findTrackedFile(snapshot: ProjectSnapshot, rawPath: String): SourceFile {

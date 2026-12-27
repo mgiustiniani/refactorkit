@@ -280,7 +280,7 @@ class DaemonSession(
     ): JsonElement {
         val isolatedInspection = method == "project.dependencyCycles" && params?.containsKey("requestId") == true
         if (!isolatedInspection && method !in setOf(
-                "server.version", "server.capabilities", "cpp.capabilities", "go.capabilities", "scala.capabilities",
+                "server.version", "server.capabilities", "cpp.capabilities", "objc.capabilities", "go.capabilities", "scala.capabilities",
                 "rust.capabilities", "python.capabilities",
                 "project.open", "workspace.watch.status", "workspace.refresh", "patch.recover",
             )) refreshSavedWorkspaceIfDirty()
@@ -349,6 +349,10 @@ class DaemonSession(
         "cpp.diagnostics"   -> DaemonCppHandler.cppDiagnostics(requireSnapshot(), params)
         "cpp.format.preview" -> registerRustPythonPreview(DaemonCppHandler.cppFormatPreview(requireSnapshot(), params))
         "cpp.rename.preview" -> registerRustPythonPreview(DaemonCppHandler.cppRenamePreview(requireSnapshot(), params))
+        "objc.capabilities"  -> DaemonCppHandler.objcCapabilities()
+        "objc.diagnostics"   -> DaemonCppHandler.cppDiagnostics(requireSnapshot(), params)
+        "objc.format.preview" -> registerRustPythonPreview(DaemonCppHandler.cppFormatPreview(requireSnapshot(), params))
+        "objc.rename.preview" -> registerRustPythonPreview(DaemonCppHandler.cppRenamePreview(requireSnapshot(), params))
         "go.capabilities"   -> DaemonGoHandler.goCapabilities()
         "go.diagnostics"    -> DaemonGoHandler.goDiagnostics(requireSnapshot(), params)
         "go.format.preview" -> registerRustPythonPreview(DaemonGoHandler.goFormatPreview(requireSnapshot(), params))
@@ -7797,6 +7801,8 @@ class DaemonSession(
             "hh" to "cpp", "hpp" to "cpp", "hxx" to "cpp", "h++" to "cpp",
             "ipp" to "cpp", "tpp" to "cpp",
             "ixx" to "cpp", "cppm" to "cpp", "ccm" to "cpp", "cxxm" to "cpp",
+            // Objective-C and Objective-C++
+            "m" to "objective-c", "mm" to "objective-c++",
             // Rust, Python, Go, and Scala enter the workspace inventory for managed daemon preview/apply/rollback.
             "go" to "go",
             "scala" to "scala", "sc" to "scala",
