@@ -289,7 +289,7 @@ internal class CManagedCMakeIncludeContext(private val toolchain: ClangSemanticT
     private fun verify(snapshot: ProjectSnapshot) {
         currency.requireCurrent(snapshot)
         require(!CMakeManifestCapture.hasUncapturedCMakeAuthority(snapshot)) { "Uncaptured nested CMake authority" }
-        require(toolchain.provenance.clangVersion == "22.1.8" && CCompilationSnapshotCapture.compilerIsCurrent(toolchain))
+        require(ClangQualificationTarget.isQualified(toolchain.provenance.clangVersion) && CCompilationSnapshotCapture.compilerIsCurrent(toolchain))
     }
     private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     private class OutsideScope : RuntimeException()

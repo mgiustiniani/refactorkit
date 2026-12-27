@@ -28,7 +28,7 @@ internal object CPrototypeTagFactsAcquisition {
             is CPrototypeTagQueriesReadout.Refused -> return unavailable(result.reason.name)
         }
         if (queries.isEmpty()) return CPrototypeTagAcquisitionResult.NotRequired
-        if (toolchain.provenance.clangdVersion != "22.1.8") return unavailable("CLANGD_VERSION_UNQUALIFIED")
+        if (!ClangQualificationTarget.isQualified(toolchain.provenance.clangdVersion)) return unavailable("CLANGD_VERSION_UNQUALIFIED")
         return try {
             val root = snapshot.workspace.root.toAbsolutePath().normalize()
             val inputs = captured.logicalPaths.entries.associate { it.value to captured.sources.getValue(it.key) }
