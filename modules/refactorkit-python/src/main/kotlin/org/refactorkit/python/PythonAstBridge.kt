@@ -106,6 +106,15 @@ def emit(name, kind, scope, node):
         "endCharacter": e_col,
     })
 
+def emit_params(args, scope):
+    params = list(getattr(args, "posonlyargs", ())) + list(args.args) + list(args.kwonlyargs)
+    if args.vararg is not None:
+        params.append(args.vararg)
+    if args.kwarg is not None:
+        params.append(args.kwarg)
+    for arg in params:
+        emit(arg.arg, "PARAMETER", scope, arg)
+
 def walk_body(body, scope, inside_class):
     for node in body:
         if isinstance(node, ast.ClassDef):
@@ -115,6 +124,9 @@ def walk_body(body, scope, inside_class):
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             kind = "METHOD" if inside_class else "FUNCTION"
             emit(node.name, kind, scope, node)
+            next_scope = f"{scope}.{node.name}" if scope else node.name
+            emit_params(node.args, next_scope)
+            walk_body(node.body, next_scope, False)
         elif isinstance(node, ast.Assign):
             for target in node.targets:
                 if isinstance(target, ast.Name):
