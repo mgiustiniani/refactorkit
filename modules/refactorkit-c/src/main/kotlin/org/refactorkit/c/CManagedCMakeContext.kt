@@ -358,9 +358,9 @@ internal class CManagedCMakeContext(
                 "c.compilationCommandUnsupported: arguments must be complete literal strings")
         }
         val clangPath = toolchain.clangExecutable.toAbsolutePath().normalize()
-        requireContext(toolchain.provenance.clangVersion == "22.1.8" &&
+        requireContext(ClangQualificationTarget.isQualified(toolchain.provenance.clangVersion) &&
             Files.isRegularFile(clangPath, LinkOption.NOFOLLOW_LINKS) && Files.isExecutable(clangPath),
-            "c.compilationContextUnavailable: reference Clang 22.1.8 executable is unavailable")
+            "c.compilationContextUnavailable: qualified reference Clang executable is unavailable")
         val compilerIdentity = toolchain.provenance.evidence.singleOrNull { it.role == "clang-executable" }
         requireContext(compilerIdentity != null && compilerIdentity.path.toAbsolutePath().normalize() == clangPath &&
             compilerIdentity.size == Files.size(clangPath) && compilerIdentity.sha256 == hashFile(clangPath),

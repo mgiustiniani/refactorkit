@@ -27,7 +27,7 @@ class CCompilerDiagnosticsIntegrationTest {
             files = listOf(SourceFile(Path.of("main.c"), content, "c")),
         )
         val result = CCompilerDiagnostics(toolchain()).analyze(snapshot, Path.of("main.c"))
-        val available = assertIs<CDiagnosticsResult.Available>(result)
+        val available = assertIs<CDiagnosticsResult.Available>(result, "Unexpected result: $result")
         assertTrue(available.diagnostics.any { it.severity == Diagnostic.Severity.ERROR && it.message.contains("undeclared identifier") })
     }
 
@@ -44,31 +44,30 @@ class CCompilerDiagnosticsIntegrationTest {
             files = listOf(SourceFile(Path.of("main.c"), content, "c")),
         )
         val result = CCompilerDiagnostics(toolchain()).analyze(snapshot, Path.of("main.c"))
-        val available = assertIs<CDiagnosticsResult.Available>(result)
+        val available = assertIs<CDiagnosticsResult.Available>(result, "Unexpected result: $result")
         assertTrue(available.diagnostics.isEmpty())
     }
 
     private fun toolchain(): ClangSemanticToolchain {
         val configured = System.getProperty("refactorkit.c.qualificationToolchain")?.let(Path::of)
-        if (configured != null) return when (val discovered = ClangToolchainDiscoverer().discover(ClangToolchainRequest(
-            Path.of(System.getProperty("java.io.tmpdir")), configured.resolve("usr/bin/clang-22"),
-            configured.resolve("usr/bin/clangd"), configured.resolve("usr/bin/clang-format"),
-        ))) {
-            is ClangToolchainDiscovery.Available -> discovered.toolchain
-            is ClangToolchainDiscovery.Refused -> error("Explicit test toolchain is unavailable: ${discovered.diagnostics}")
+        val request = if (configured != null) {
+            ClangToolchainRequest(
+                Path.of(System.getProperty("java.io.tmpdir")),
+                configured.resolve("usr/bin/clang-22"),
+                configured.resolve("usr/bin/clangd"),
+                configured.resolve("usr/bin/clang-format"),
+            )
+        } else {
+            ClangToolchainRequest(
+                Path.of(System.getProperty("java.io.tmpdir")),
+                clang.toRealPath(),
+                Path.of("/usr/bin/clangd").toRealPath(),
+                Path.of("/usr/bin/clang-format").toRealPath(),
+            )
         }
-        val legacy = ClangSemanticToolchain(
-        clangExecutable = clang,
-        clangdExecutable = Path.of("/usr/bin/clangd"),
-        clangFormatExecutable = Path.of("/usr/bin/clang-format"),
-        provenance = ClangToolchainProvenance(
-            clangVersion = "22.1.8", clangdVersion = "22.1.8", clangFormatVersion = "22.1.8",
-            targetTriple = "x86_64-pc-linux-gnu", resourceDir = "/usr/lib/clang/22", evidence = emptyList(),
-        ),
-        )
-        if (!Files.isExecutable(legacy.clangExecutable)) return legacy
-        val resources = Path.of(ManagedClangResourceDirProbe().probe(legacy.clangExecutable).getOrThrow())
-        return legacy.copy(provenance = legacy.provenance.copy(resourceDir = resources.toString()),
-            resources = ClangResourceDirectoryCapture().capture(resources))
+        return when (val discovered = ClangToolchainDiscoverer().discover(request)) {
+            is ClangToolchainDiscovery.Available -> discovered.toolchain
+            is ClangToolchainDiscovery.Refused -> error("Host Clang toolchain is unavailable: ${discovered.diagnostics}")
+        }
     }
 }

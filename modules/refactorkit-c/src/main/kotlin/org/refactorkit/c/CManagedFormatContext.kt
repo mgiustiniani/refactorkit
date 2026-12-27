@@ -221,12 +221,12 @@ internal class CManagedFormatContext(
         val clangIdentity = toolchain.provenance.evidence.singleOrNull { it.role == "clang-executable" }
         val runtime = toolchain.runtime as? ClangToolchainRuntimeCaptureResult.Captured
         val runtimeIdentity = toolchain.provenance.nativeRuntimeIdentity
-        require(toolchain.provenance.clangVersion == "22.1.8" &&
+        require(ClangQualificationTarget.isQualified(toolchain.provenance.clangVersion) &&
             clangIdentity != null && clangIdentity.path.toAbsolutePath().normalize() == clangPath &&
             clangIdentity.sha256 == hashFile(clangPath) && runtime != null &&
             runtime.facts.identity == runtimeIdentity &&
             ClangToolchainRuntimeCapture().checkCurrent(toolchain) == ClangToolchainRuntimeCurrency.Current) {
-            "${codePrefix}CompilerChanged: configured Clang 22.1.8 runtime identity is unavailable or changed"
+            "${codePrefix}CompilerChanged: configured qualified Clang runtime identity is unavailable or changed"
         }
 
         if (isIncludeOrder) {

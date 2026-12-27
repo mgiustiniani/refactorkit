@@ -409,8 +409,8 @@ class CFunctionFactsService(
             return fail("sourceUnsupported", "This compiler-facts cell requires one owned C source without preprocessing inputs")
         }
         if (!CCompilationSnapshotCapture.isCurrent(before)) return fail("snapshotChanged", "Captured source or compilation configuration changed or is unavailable")
-        if (toolchain.provenance.clangVersion != "22.1.8" || !CCompilationSnapshotCapture.compilerIsCurrent(toolchain)) {
-            return fail("compilerUnavailable", "The captured explicit Clang 22.1.8 executable or complete resource inputs are unavailable or changed")
+        if (!ClangQualificationTarget.isQualified(toolchain.provenance.clangVersion) || !CCompilationSnapshotCapture.compilerIsCurrent(toolchain)) {
+            return fail("compilerUnavailable", "The captured explicit qualified Clang executable or complete resource inputs are unavailable or changed")
         }
         val context = try { CClangdLaunchContext.capture(workspace, toolchain.clangExecutable, toolchain.readOnlySdkInputs.requests) }
         catch (_: Exception) { return fail("configurationRefused", "Compiler input configuration is outside the admitted boundary") }

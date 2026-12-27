@@ -60,8 +60,8 @@ internal class CBoundedTranslationUnitFactsService(private val toolchain: ClangS
             is CHeaderFieldSourceAdmission.Refused -> boundedFailure("$diagnosticPrefix.sourceUnsupported", admission.reason.name)
         }
         requireCurrent(live)
-        boundedRequire(toolchain.provenance.clangVersion == "22.1.8" && CCompilationSnapshotCapture.compilerIsCurrent(toolchain),
-            "$diagnosticPrefix.compilerUnavailable", "Current retained Clang 22.1.8 and its complete runtime/resources are required")
+        boundedRequire(ClangQualificationTarget.isQualified(toolchain.provenance.clangVersion) && CCompilationSnapshotCapture.compilerIsCurrent(toolchain),
+            "$diagnosticPrefix.compilerUnavailable", "Current retained qualified Clang (${ClangQualificationTarget.QUALIFIED_VERSIONS.sorted().joinToString("/")}) and its complete runtime/resources are required")
         val context = context(compilerInput)
         requireIncludeClosure(compilerInput, context)
         CClangdLaunchContext.capture(root, toolchain.clangExecutable, toolchain.readOnlySdkInputs.requests).use { launch ->
