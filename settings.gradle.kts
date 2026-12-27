@@ -31,6 +31,7 @@ include(
     ":modules:refactorkit-scala",
     ":modules:refactorkit-swift",
     ":modules:refactorkit-groovy",
+    ":modules:refactorkit-csharp",
     ":modules:refactorkit-rust",
     ":modules:refactorkit-kotlin",
     ":modules:refactorkit-jvm",
