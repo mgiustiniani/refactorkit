@@ -137,3 +137,32 @@ the deferred matrix is tracked explicitly. C still requires conservative handlin
 of preprocessor configurations, shared headers, external consumers and API/ABI
 boundaries. Reusing Clang reduces later duplication but does not qualify other
 Clang-family languages automatically.
+
+== Amendment 2026-12-27: Clang 23.1.5 Target, Full Python Scope, and Rust Priority
+
+Status: accepted product direction.
+The product owner directed three adjustments for ongoing pre-`1.0` work:
+
+* *C reference toolchain (`0.8.0`):* admit the latest installed Clang release
+  (`23.1.5`) in `ClangQualificationTarget` alongside historical `22.1.8`
+  fixtures. Distro-packaged resource directories containing symlinks (such as
+  Arch/CachyOS `/usr/lib/clang/23/lib/linux/*`) remain honestly refused by
+  `ClangResourceDirectoryCapture` (`NOFOLLOW_LINKS`) until a standalone
+  symlink-free resource directory is supplied.
+* *Python:* full semantic refactoring support remains mandatory prior to `1.0`.
+  The current `modules/refactorkit-python` module provides isolated stdlib `ast`
+  syntax diagnostics and declaration lookup only (`STRUCTURAL`, `NONE` mutation
+  authority). Full semantic navigation, type-checked diagnostics, cross-file
+  references, rename, and formatting require a qualified semantic backend (e.g.
+  `pyright`/`basedpyright` or `pylsp` plus `ruff`) wrapped behind the managed
+  `PatchPlan`/WAL/rollback boundary.
+* *Rust:* Rust priority is elevated. The initial `modules/refactorkit-rust`
+  foundation provides real `rustc --error-format=json` compiler diagnostics
+  (UTF-16 ranges) and `rustfmt --emit stdout` formatting previews. Semantic
+  symbol navigation, references, and rename remain conservatively refused
+  (`rust.rustAnalyzerUnavailable`) until `rust-analyzer` is installed and
+  qualified.
+
+No language is removed from the pre-`1.0` catalogue, Clojure remains the final
+planned integration before global `1.0` stabilization, and multi-host
+qualification remains scheduled at `1.0.0`.
