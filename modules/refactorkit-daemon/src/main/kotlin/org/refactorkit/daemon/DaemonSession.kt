@@ -280,8 +280,8 @@ class DaemonSession(
     ): JsonElement {
         val isolatedInspection = method == "project.dependencyCycles" && params?.containsKey("requestId") == true
         if (!isolatedInspection && method !in setOf(
-                "server.version", "server.capabilities", "project.open", "workspace.watch.status",
-                "workspace.refresh", "patch.recover",
+                "server.version", "server.capabilities", "rust.capabilities", "python.capabilities",
+                "project.open", "workspace.watch.status", "workspace.refresh", "patch.recover",
             )) refreshSavedWorkspaceIfDirty()
         return when (method) {
         "server.version"      -> serverVersion()
@@ -344,6 +344,8 @@ class DaemonSession(
         "patch.rollback"    -> patchRollback(params)
         "java.importExternalClass" -> javaImportExternalClass(params)
         "c.preview"         -> cPreview(params)
+        "rust.capabilities" -> rustCapabilities()
+        "python.capabilities" -> pythonCapabilities()
         else -> throw JsonRpcException(JsonRpcErrorCodes.METHOD_NOT_FOUND, "Method not found: $method")
         }
     }
@@ -354,6 +356,37 @@ class DaemonSession(
         put("name", RefactorKitVersion.NAME)
         put("version", RefactorKitVersion.VERSION)
         put("apiVersion", RefactorKitVersion.API_VERSION)
+    }
+
+    private fun rustCapabilities(): JsonElement {
+        val toolchain = org.refactorkit.rust.RustToolchain.fromPathOrNull()
+        val versions = toolchain?.probeVersions()
+        val descriptor = org.refactorkit.rust.RustLanguageAdapter.descriptor(
+            hasRustfmt = toolchain?.rustfmtExecutable != null,
+        )
+        return buildJsonObject {
+            put("available", toolchain != null)
+            put("schema", org.refactorkit.core.LanguageCapabilityProtocol.render(listOf(descriptor)))
+            put("toolchains", buildJsonObject {
+                put("rustc", versions?.rustc?.let(::JsonPrimitive) ?: JsonNull)
+                put("cargo", versions?.cargo?.let(::JsonPrimitive) ?: JsonNull)
+                put("rustfmt", versions?.rustfmt?.let(::JsonPrimitive) ?: JsonNull)
+                put("rustAnalyzer", versions?.rustAnalyzer?.let(::JsonPrimitive) ?: JsonNull)
+            })
+        }
+    }
+
+    private fun pythonCapabilities(): JsonElement {
+        val toolchain = org.refactorkit.python.PythonToolchain.fromPathOrNull()
+        val version = toolchain?.probeVersion()
+        val descriptor = org.refactorkit.python.PythonLanguageAdapter.descriptor()
+        return buildJsonObject {
+            put("available", toolchain != null)
+            put("schema", org.refactorkit.core.LanguageCapabilityProtocol.render(listOf(descriptor)))
+            put("toolchains", buildJsonObject {
+                put("python", version?.let(::JsonPrimitive) ?: JsonNull)
+            })
+        }
     }
 
     private fun projectOpen(params: JsonObject?): JsonElement {
