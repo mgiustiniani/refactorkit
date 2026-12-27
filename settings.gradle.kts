@@ -26,6 +26,7 @@ include(
     ":modules:refactorkit-typescript",
     ":modules:refactorkit-c",
     ":modules:refactorkit-python",
+    ":modules:refactorkit-rust",
     ":modules:refactorkit-kotlin",
     ":modules:refactorkit-jvm",
     ":modules:refactorkit-testkit",
