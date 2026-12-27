@@ -280,7 +280,7 @@ class DaemonSession(
     ): JsonElement {
         val isolatedInspection = method == "project.dependencyCycles" && params?.containsKey("requestId") == true
         if (!isolatedInspection && method !in setOf(
-                "server.version", "server.capabilities", "rust.capabilities", "python.capabilities",
+                "server.version", "server.capabilities", "cpp.capabilities", "rust.capabilities", "python.capabilities",
                 "project.open", "workspace.watch.status", "workspace.refresh", "patch.recover",
             )) refreshSavedWorkspaceIfDirty()
         return when (method) {
@@ -344,6 +344,10 @@ class DaemonSession(
         "patch.rollback"    -> patchRollback(params)
         "java.importExternalClass" -> javaImportExternalClass(params)
         "c.preview"         -> cPreview(params)
+        "cpp.capabilities"  -> DaemonCppHandler.cppCapabilities()
+        "cpp.diagnostics"   -> DaemonCppHandler.cppDiagnostics(requireSnapshot(), params)
+        "cpp.format.preview" -> registerRustPythonPreview(DaemonCppHandler.cppFormatPreview(requireSnapshot(), params))
+        "cpp.rename.preview" -> registerRustPythonPreview(DaemonCppHandler.cppRenamePreview(requireSnapshot(), params))
         "rust.capabilities" -> DaemonRustPythonHandler.rustCapabilities()
         "rust.diagnostics"  -> DaemonRustPythonHandler.rustDiagnostics(requireSnapshot(), params)
         "rust.format.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.rustFormatPreview(requireSnapshot(), params))
@@ -7780,6 +7784,11 @@ class DaemonSession(
             // C is the admitted 0.8.0 language: its sources/headers must enter the
             // workspace inventory so c.preview runs against the real scanner snapshot.
             "c" to "c", "h" to "c",
+            // C++ (legacy through C++26, including C++20 module interface units).
+            "cc" to "cpp", "cpp" to "cpp", "cxx" to "cpp", "c++" to "cpp",
+            "hh" to "cpp", "hpp" to "cpp", "hxx" to "cpp", "h++" to "cpp",
+            "ipp" to "cpp", "tpp" to "cpp",
+            "ixx" to "cpp", "cppm" to "cpp", "ccm" to "cpp", "cxxm" to "cpp",
             // Rust and Python enter the workspace inventory for managed daemon preview/apply/rollback.
             "rs" to "rust",
             "py" to "python", "pyi" to "python",

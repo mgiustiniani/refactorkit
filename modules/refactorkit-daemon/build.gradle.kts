@@ -20,6 +20,7 @@ dependencies {
     implementation(project(":modules:refactorkit-kotlin"))
     implementation(project(":modules:refactorkit-jvm"))
     implementation(project(":modules:refactorkit-c"))
+    implementation(project(":modules:refactorkit-cpp"))
     implementation(project(":modules:refactorkit-python"))
     implementation(project(":modules:refactorkit-rust"))
     implementation(project(":modules:refactorkit-web-importer"))
