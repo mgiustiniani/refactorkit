@@ -25,6 +25,7 @@ include(
     ":modules:refactorkit-tree-sitter",
     ":modules:refactorkit-typescript",
     ":modules:refactorkit-c",
+    ":modules:refactorkit-cpp",
     ":modules:refactorkit-python",
     ":modules:refactorkit-rust",
     ":modules:refactorkit-kotlin",
