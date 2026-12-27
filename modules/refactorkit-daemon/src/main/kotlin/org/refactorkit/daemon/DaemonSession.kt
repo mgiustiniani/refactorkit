@@ -280,8 +280,8 @@ class DaemonSession(
     ): JsonElement {
         val isolatedInspection = method == "project.dependencyCycles" && params?.containsKey("requestId") == true
         if (!isolatedInspection && method !in setOf(
-                "server.version", "server.capabilities", "cpp.capabilities", "objc.capabilities", "go.capabilities", "scala.capabilities",
-                "rust.capabilities", "python.capabilities",
+                "server.version", "server.capabilities", "cpp.capabilities", "objc.capabilities", "go.capabilities",
+                "scala.capabilities", "swift.capabilities", "rust.capabilities", "python.capabilities",
                 "project.open", "workspace.watch.status", "workspace.refresh", "patch.recover",
             )) refreshSavedWorkspaceIfDirty()
         return when (method) {
@@ -360,6 +360,9 @@ class DaemonSession(
         "scala.capabilities" -> DaemonScalaHandler.scalaCapabilities()
         "scala.diagnostics"  -> DaemonScalaHandler.scalaDiagnostics(requireSnapshot(), params)
         "scala.rename.preview" -> registerRustPythonPreview(DaemonScalaHandler.scalaRenamePreview(requireSnapshot(), params))
+        "swift.capabilities" -> DaemonSwiftHandler.swiftCapabilities()
+        "swift.diagnostics"  -> DaemonSwiftHandler.swiftDiagnostics(requireSnapshot(), params)
+        "swift.rename.preview" -> registerRustPythonPreview(DaemonSwiftHandler.swiftRenamePreview(requireSnapshot(), params))
         "rust.capabilities" -> DaemonRustPythonHandler.rustCapabilities()
         "rust.diagnostics"  -> DaemonRustPythonHandler.rustDiagnostics(requireSnapshot(), params)
         "rust.format.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.rustFormatPreview(requireSnapshot(), params))
@@ -7806,6 +7809,7 @@ class DaemonSession(
             // Rust, Python, Go, and Scala enter the workspace inventory for managed daemon preview/apply/rollback.
             "go" to "go",
             "scala" to "scala", "sc" to "scala",
+            "swift" to "swift",
             "rs" to "rust",
             "py" to "python", "pyi" to "python",
         )
