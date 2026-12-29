@@ -110,9 +110,9 @@ class DaemonRustPythonOperationsTest {
 
         val root = Files.createTempDirectory("refactorkit-daemon-python-ops-")
         try {
-            val helperSrc = "def compute(value: int) -> int:\n    return value + 1\n"
+            val helperUnformatted = "def compute( value:int )->int:\n    return value+1\n"
             val appSrc = "from helper import compute\n\nresult: int = compute(41)\n"
-            Files.writeString(root.resolve("helper.py"), helperSrc)
+            Files.writeString(root.resolve("helper.py"), helperUnformatted)
             Files.writeString(root.resolve("app.py"), appSrc)
 
             val session = DaemonSession()
@@ -123,6 +123,24 @@ class DaemonRustPythonOperationsTest {
             assertTrue(diagRes.getValue("available").jsonPrimitive.boolean)
             assertEquals("pyright", diagRes.getValue("provider").jsonPrimitive.content)
             assertEquals(0, diagRes.getValue("diagnostics").jsonArray.size)
+
+            // 1b. Optional live ruff formatting preview -> apply if ruff is installed
+            val helperSrc = if (toolchain.ruffExecutable != null) {
+                val fmtPreview = session.dispatch(
+                    "python.format.preview",
+                    buildJsonObject { put("file", "helper.py") },
+                ).jsonObject
+                assertEquals("PREVIEW", fmtPreview.getValue("status").jsonPrimitive.content)
+                assertTrue(fmtPreview.getValue("renderedDiff").jsonPrimitive.content.contains("def compute(value: int) -> int:"))
+                val fmtApply = session.dispatch(
+                    "refactor.apply",
+                    buildJsonObject { put("planId", fmtPreview.getValue("planId").jsonPrimitive.content) },
+                ).jsonObject
+                assertEquals("applied", fmtApply.getValue("status").jsonPrimitive.content)
+                Files.readString(root.resolve("helper.py"))
+            } else {
+                helperUnformatted
+            }
 
             // 2. python.rename.preview -> refactor.apply -> patch.rollback
             val renamePreview = session.dispatch(

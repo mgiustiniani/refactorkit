@@ -14,6 +14,7 @@ data class PythonToolchain(
     val executable: Path,
     val pyrightExecutable: Path? = null,
     val pyrightLangServerExecutable: Path? = null,
+    val ruffExecutable: Path? = null,
 ) {
     init {
         require(executable.isAbsolute) { "Python executable must be an absolute path: $executable" }
@@ -28,6 +29,11 @@ data class PythonToolchain(
         pyrightLangServerExecutable?.let {
             require(it.isAbsolute && Files.isRegularFile(it) && Files.isExecutable(it)) {
                 "pyright-langserver executable must be an existing absolute regular executable file: $it"
+            }
+        }
+        ruffExecutable?.let {
+            require(it.isAbsolute && Files.isRegularFile(it) && Files.isExecutable(it)) {
+                "ruff executable must be an existing absolute regular executable file: $it"
             }
         }
     }
@@ -84,6 +90,25 @@ data class PythonToolchain(
         return line?.takeIf { it.isNotEmpty() }
     }
 
+    fun probeRuffVersion(timeoutMs: Long = DEFAULT_TIMEOUT_MS): String? {
+        val ruff = ruffExecutable ?: return null
+        val builder = ProcessBuilder(ruff.toString(), "--version")
+        builder.environment().clear()
+        val process = runCatching { builder.start() }.getOrNull() ?: return null
+        val finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+        if (!finished) {
+            process.destroyForcibly()
+            return null
+        }
+        if (process.exitValue() != 0) return null
+        return process.inputStream.readNBytes(MAX_VERSION_BYTES)
+            .toString(StandardCharsets.UTF_8)
+            .lineSequence()
+            .firstOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    }
+
     companion object {
         const val DEFAULT_TIMEOUT_MS: Long = 10_000L
         const val MAX_OUTPUT_BYTES: Int = 1 * 1024 * 1024
@@ -95,10 +120,12 @@ data class PythonToolchain(
             val python = findExecutable(listOf("python3", "python"), pathEnv, includeToolDir = false) ?: return null
             val pyright = findExecutable(listOf("pyright"), pathEnv, includeToolDir = true)
             val langServer = findExecutable(listOf("pyright-langserver"), pathEnv, includeToolDir = true)
+            val ruff = findExecutable(listOf("ruff"), pathEnv, includeToolDir = true)
             return PythonToolchain(
                 executable = python.toRealPath(),
                 pyrightExecutable = pyright?.normalize(),
                 pyrightLangServerExecutable = langServer?.normalize(),
+                ruffExecutable = ruff?.normalize(),
             )
         }
 
@@ -121,7 +148,11 @@ data class PythonToolchain(
                     dirs.add(xdgData.resolve("refactorkit-tools/node_modules/.bin"))
                 }
             }
-            for (dir in dirs) {
+            System.getProperty("user.home")?.takeIf { it.isNotBlank() }?.let {
+                dirs.add(Path.of(it, ".local", "bin"))
+            }
+            dirs.add(Path.of("/usr/bin"))
+            for (dir in dirs.distinct()) {
                 for (name in names) {
                     val candidate = dir.resolve(name)
                     if (Files.isRegularFile(candidate) && Files.isExecutable(candidate)) {

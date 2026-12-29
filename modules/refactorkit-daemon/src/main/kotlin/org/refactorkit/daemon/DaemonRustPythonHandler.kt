@@ -24,6 +24,7 @@ import org.refactorkit.core.SourcePosition
 import org.refactorkit.python.PyrightDiagnostics
 import org.refactorkit.python.PyrightSemanticClient
 import org.refactorkit.python.PythonAstBridge
+import org.refactorkit.python.PythonFormatter
 import org.refactorkit.python.PythonLanguageAdapter
 import org.refactorkit.python.PythonManagedRefactoringService
 import org.refactorkit.python.PythonToolchain
@@ -81,18 +82,21 @@ internal object DaemonRustPythonHandler {
         val toolchain = PythonToolchain.fromPathOrNull()
         val pythonVersion = toolchain?.probeVersion()
         val pyrightVersion = toolchain?.probePyrightVersion()
+        val ruffVersion = toolchain?.probeRuffVersion()
         val descriptor = PythonLanguageAdapter.descriptor()
         return buildJsonObject {
             put("available", toolchain != null)
             put("schema", LanguageCapabilityProtocol.render(listOf(descriptor)))
             put("operations", buildJsonArray {
                 add(JsonPrimitive("python.diagnostics"))
+                if (toolchain?.ruffExecutable != null) add(JsonPrimitive("python.format.preview"))
                 if (toolchain?.pyrightLangServerExecutable != null) add(JsonPrimitive("python.rename.preview"))
             })
             put("toolchains", buildJsonObject {
                 put("python", pythonVersion?.let(::JsonPrimitive) ?: JsonNull)
                 put("pyright", pyrightVersion?.let(::JsonPrimitive) ?: JsonNull)
                 put("pyrightLangServer", toolchain?.pyrightLangServerExecutable != null)
+                put("ruff", ruffVersion?.let(::JsonPrimitive) ?: JsonNull)
             })
         }
     }
@@ -248,6 +252,37 @@ internal object DaemonRustPythonHandler {
             put("pyrightVersion", JsonNull)
             put("diagnostics", renderDiagnostics(astDiagnostics))
         }
+    }
+
+    fun pythonFormatPreview(snapshot: ProjectSnapshot, params: JsonObject?): PreviewOutcome {
+        val p = params ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Missing params")
+        val fileParam = p.requiredString("file")
+        val toolchain = PythonToolchain.fromPathOrNull()
+            ?: throw JsonRpcException(
+                JsonRpcErrorCodes.PLAN_REFUSED,
+                "Python interpreter is not installed on PATH.",
+                buildJsonObject { put("refusalCode", "python.toolchainUnavailable") },
+            )
+        if (toolchain.ruffExecutable == null) {
+            throw JsonRpcException(
+                JsonRpcErrorCodes.PLAN_REFUSED,
+                "ruff is not installed on PATH.",
+                buildJsonObject { put("refusalCode", "python.ruffUnavailable") },
+            )
+        }
+        val source = findTrackedFile(snapshot, fileParam)
+        val plan = PythonFormatter.previewFormat(toolchain, snapshot, source) as PatchPlan
+        if (plan.status == PatchStatus.REFUSED) {
+            throw JsonRpcException(
+                JsonRpcErrorCodes.PLAN_REFUSED,
+                plan.summary,
+                buildJsonObject { plan.refusalCode?.let { put("refusalCode", it) } },
+            )
+        }
+        val gate = toolchain.pyrightExecutable?.let {
+            PythonManagedRefactoringService.diagnosticsGate(it, toolchain.executable)
+        } ?: DiagnosticsGate.disabled("python-pyright-unavailable")
+        return PreviewOutcome(plan, languageId = "python", providerName = "refactorkit-python", diagnosticsGate = gate)
     }
 
     fun pythonRenamePreview(snapshot: ProjectSnapshot, params: JsonObject?): PreviewOutcome {
