@@ -378,6 +378,7 @@ class DaemonSession(
         "rust.rename.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.rustRenamePreview(requireSnapshot(), params))
         "python.capabilities" -> DaemonRustPythonHandler.pythonCapabilities()
         "python.diagnostics"  -> DaemonRustPythonHandler.pythonDiagnostics(requireSnapshot(), params)
+        "python.format.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.pythonFormatPreview(requireSnapshot(), params))
         "python.rename.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.pythonRenamePreview(requireSnapshot(), params))
         else -> throw JsonRpcException(JsonRpcErrorCodes.METHOD_NOT_FOUND, "Method not found: $method")
         }
