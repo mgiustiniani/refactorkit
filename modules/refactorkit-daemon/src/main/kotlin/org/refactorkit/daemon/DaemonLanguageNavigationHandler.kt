@@ -19,6 +19,8 @@ import org.refactorkit.core.ProtocolPath
 import org.refactorkit.core.SourceFile
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourcePosition
+import org.refactorkit.core.SourceRange
+import org.refactorkit.core.StdioLspClient
 import org.refactorkit.cpp.CLanguageStandards
 import org.refactorkit.cpp.CppSemanticClient
 import org.refactorkit.cpp.CppToolchain
@@ -34,33 +36,91 @@ import org.refactorkit.scala.ScalaMetalsSemanticClient
 import org.refactorkit.scala.ScalaToolchain
 import org.refactorkit.swift.SourceKitLspSemanticClient
 import org.refactorkit.swift.SwiftToolchain
+import java.io.Closeable
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Unified read-only JSON-RPC handler for `language.definition` (F12) and
- * `language.references` (Shift+F12) across RefactorKit's LSP-backed language
- * adapters (Rust, Python, C/C++, Objective-C/C++, Go, Scala, Swift, C#, Clojure).
+ * Unified read-only JSON-RPC handler for `language.definition` (F12),
+ * `language.references` (Shift+F12), `language.documentSymbols` (Structure),
+ * and `language.workspaceSymbols` (Search Everywhere) across RefactorKit's
+ * LSP-backed language adapters.
  *
- * All returned locations are confined to the active saved workspace root by
- * `StdioLspClient` and enriched with a bounded single-line source preview.
+ * All returned locations and symbols are confined to the active saved workspace
+ * root by `StdioLspClient`.
  */
 internal object DaemonLanguageNavigationHandler {
     private const val MAX_LSP_OPEN_FILES = 256
     private const val MAX_PREVIEW_CHARS = 200
     private const val MAX_PREVIEW_FILE_BYTES = 1_048_576L
+    private const val MAX_SYMBOL_QUERY_CHARS = 256
     private val CLOJURE_EXTENSIONS = setOf(".clj", ".cljs", ".cljc", ".edn")
 
     private enum class NavigationKind { DEFINITION, REFERENCES }
 
+    private interface SemanticOps : Closeable {
+        val provider: String
+        val retryAttempts: Int
+        val retrySleepMs: Long
+        fun definition(relativePath: Path, position: SourcePosition): List<SourceLocation>
+        fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean): List<SourceLocation>
+        fun documentSymbols(relativePath: Path): List<StdioLspClient.LspDocumentSymbol>
+        fun workspaceSymbols(query: String): List<StdioLspClient.LspWorkspaceSymbol>
+    }
+
     fun definition(snapshot: ProjectSnapshot, params: JsonObject?): JsonElement =
-        query(snapshot, params, NavigationKind.DEFINITION)
+        queryLocations(snapshot, params, NavigationKind.DEFINITION)
 
     fun references(snapshot: ProjectSnapshot, params: JsonObject?): JsonElement =
-        query(snapshot, params, NavigationKind.REFERENCES)
+        queryLocations(snapshot, params, NavigationKind.REFERENCES)
 
-    private fun query(
+    fun documentSymbols(snapshot: ProjectSnapshot, params: JsonObject?): JsonElement {
+        val p = params ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Missing params")
+        val languageId = p.requiredString("languageId").trim().lowercase()
+        val fileParam = p.requiredString("file")
+        val explicitStandard = if (languageId in setOf("cpp", "objc")) p.optionalValidStandard("standard") else null
+        val target = findTrackedFile(snapshot, fileParam)
+
+        return openSemanticOps(languageId, snapshot, target, explicitStandard).use { ops ->
+            val symbols = retryIfEmpty(ops.retryAttempts, ops.retrySleepMs) {
+                ops.documentSymbols(target.path)
+            }
+            buildJsonObject {
+                put("languageId", languageId)
+                put("provider", ops.provider)
+                put("file", ProtocolPath.serialize(target.path))
+                put("symbols", renderDocumentSymbols(symbols))
+            }
+        }
+    }
+
+    fun workspaceSymbols(snapshot: ProjectSnapshot, params: JsonObject?): JsonElement {
+        val p = params ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Missing params")
+        val languageId = p.requiredString("languageId").trim().lowercase()
+        val query = (p.stringOrNull("query") ?: "").trim()
+        if (query.length > MAX_SYMBOL_QUERY_CHARS || query.contains('\u0000')) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid workspace symbol query")
+        }
+        val explicitStandard = if (languageId in setOf("cpp", "objc")) p.optionalValidStandard("standard") else null
+
+        return openSemanticOps(languageId, snapshot, target = null, explicitStandard = explicitStandard).use { ops ->
+            val symbols = if (query.isEmpty()) {
+                emptyList()
+            } else {
+                retryIfEmpty(minOf(ops.retryAttempts, 10), ops.retrySleepMs) {
+                    ops.workspaceSymbols(query)
+                }
+            }
+            buildJsonObject {
+                put("languageId", languageId)
+                put("provider", ops.provider)
+                put("symbols", renderWorkspaceSymbols(symbols))
+            }
+        }
+    }
+
+    private fun queryLocations(
         snapshot: ProjectSnapshot,
         params: JsonObject?,
         kind: NavigationKind,
@@ -71,256 +131,243 @@ internal object DaemonLanguageNavigationHandler {
         val line = p.requiredNonNegativeInt("line")
         val character = p.requiredNonNegativeInt("character")
         val includeDeclaration = p.booleanOrDefault("includeDeclaration", true)
+        val explicitStandard = if (languageId in setOf("cpp", "objc")) p.optionalValidStandard("standard") else null
         val target = findTrackedFile(snapshot, fileParam)
         val position = SourcePosition(line, character)
 
-        val (provider, locations) = when (languageId) {
-            "rust" -> "rust-analyzer" to queryRust(snapshot, target, position, kind, includeDeclaration)
-            "python" -> "pyright-langserver" to queryPython(snapshot, target, position, kind, includeDeclaration)
-            "cpp", "objc" -> {
-                val explicitStandard = p.optionalValidStandard("standard")
-                "clangd" to queryCppOrObjc(snapshot, target, position, explicitStandard, kind, includeDeclaration)
+        return openSemanticOps(languageId, snapshot, target, explicitStandard).use { ops ->
+            val locations = retryIfEmpty(ops.retryAttempts, ops.retrySleepMs) {
+                if (kind == NavigationKind.DEFINITION) {
+                    ops.definition(target.path, position)
+                } else {
+                    ops.references(target.path, position, includeDeclaration)
+                }
             }
-            "go" -> "gopls" to queryGo(snapshot, target, position, kind, includeDeclaration)
-            "scala" -> "metals" to queryScala(snapshot, target, position, kind, includeDeclaration)
-            "swift" -> "sourcekit-lsp" to querySwift(snapshot, target, position, kind, includeDeclaration)
-            "csharp" -> "csharp-ls" to queryCSharp(snapshot, target, position, kind, includeDeclaration)
-            "clojure" -> "clojure-lsp" to queryClojure(snapshot, target, position, kind, includeDeclaration)
-            else -> throw JsonRpcException(
-                JsonRpcErrorCodes.INVALID_PARAMS,
-                "Unsupported languageId for navigation: $languageId",
-            )
-        }
-
-        return buildJsonObject {
-            put("languageId", languageId)
-            put("provider", provider)
-            put("locations", renderLocations(snapshot, locations))
+            buildJsonObject {
+                put("languageId", languageId)
+                put("provider", ops.provider)
+                put("locations", renderLocations(snapshot, locations))
+            }
         }
     }
 
-    private fun queryRust(
+    private fun openSemanticOps(
+        languageId: String,
         snapshot: ProjectSnapshot,
-        target: SourceFile,
-        position: SourcePosition,
-        kind: NavigationKind,
-        includeDeclaration: Boolean,
-    ): List<SourceLocation> {
-        val toolchain = RustToolchain.fromPathOrNull()
-            ?: refuse("Rust toolchain is not installed on PATH.", "rust.toolchainUnavailable")
-        if (toolchain.rustAnalyzerExecutable == null) {
-            refuse("rust-analyzer is not installed on PATH.", "rust.rustAnalyzerUnavailable")
-        }
-        return RustAnalyzerSemanticClient.start(toolchain, snapshot.workspace.root).use { client ->
+        target: SourceFile?,
+        explicitStandard: String?,
+    ): SemanticOps = when (languageId) {
+        "rust" -> {
+            val toolchain = RustToolchain.fromPathOrNull()
+                ?: refuse("Rust toolchain is not installed on PATH.", "rust.toolchainUnavailable")
+            if (toolchain.rustAnalyzerExecutable == null) {
+                refuse("rust-analyzer is not installed on PATH.", "rust.rustAnalyzerUnavailable")
+            }
+            val client = RustAnalyzerSemanticClient.start(toolchain, snapshot.workspace.root)
             val files = snapshot.trackedFiles.filter { it.languageId == "rust" }.take(MAX_LSP_OPEN_FILES)
             for (sf in files) client.openDocument(sf.path, sf.content)
-            if (files.none { it.path == target.path }) client.openDocument(target.path, target.content)
-            retryIfEmpty(attempts = 25, sleepMs = 300L) {
-                if (kind == NavigationKind.DEFINITION) {
-                    client.definition(target.path, position)
-                } else {
-                    client.references(target.path, position, includeDeclaration)
-                }
+            if (target != null && files.none { it.path == target.path }) {
+                client.openDocument(target.path, target.content)
+            }
+            object : SemanticOps {
+                override val provider = "rust-analyzer"
+                override val retryAttempts = 25
+                override val retrySleepMs = 300L
+                override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
+                    client.references(relativePath, position, includeDeclaration)
+                override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
+                override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
+                override fun close() = client.close()
             }
         }
-    }
-
-    private fun queryPython(
-        snapshot: ProjectSnapshot,
-        target: SourceFile,
-        position: SourcePosition,
-        kind: NavigationKind,
-        includeDeclaration: Boolean,
-    ): List<SourceLocation> {
-        val toolchain = PythonToolchain.fromPathOrNull()
-            ?: refuse("Python interpreter is not installed on PATH.", "python.toolchainUnavailable")
-        val langServer = toolchain.pyrightLangServerExecutable
-            ?: refuse("pyright-langserver is not installed on PATH.", "python.pyrightLangServerUnavailable")
-        return PyrightSemanticClient.start(langServer, snapshot.workspace.root).use { client ->
+        "python" -> {
+            val toolchain = PythonToolchain.fromPathOrNull()
+                ?: refuse("Python interpreter is not installed on PATH.", "python.toolchainUnavailable")
+            val langServer = toolchain.pyrightLangServerExecutable
+                ?: refuse("pyright-langserver is not installed on PATH.", "python.pyrightLangServerUnavailable")
+            val client = PyrightSemanticClient.start(langServer, snapshot.workspace.root)
             val files = snapshot.trackedFiles.filter { it.languageId == "python" }.take(MAX_LSP_OPEN_FILES)
             for (sf in files) client.openDocument(sf.path, sf.content)
-            if (files.none { it.path == target.path }) client.openDocument(target.path, target.content)
-            retryIfEmpty(attempts = 8, sleepMs = 200L) {
-                if (kind == NavigationKind.DEFINITION) {
-                    client.definition(target.path, position)
-                } else {
-                    client.references(target.path, position, includeDeclaration)
-                }
+            if (target != null && files.none { it.path == target.path }) {
+                client.openDocument(target.path, target.content)
+            }
+            object : SemanticOps {
+                override val provider = "pyright-langserver"
+                override val retryAttempts = 8
+                override val retrySleepMs = 200L
+                override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
+                    client.references(relativePath, position, includeDeclaration)
+                override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
+                override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
+                override fun close() = client.close()
             }
         }
-    }
-
-    private fun queryCppOrObjc(
-        snapshot: ProjectSnapshot,
-        target: SourceFile,
-        position: SourcePosition,
-        explicitStandard: String?,
-        kind: NavigationKind,
-        includeDeclaration: Boolean,
-    ): List<SourceLocation> {
-        val toolchain = CppToolchain.fromPathOrNull()
-            ?: refuse("Clang C/C++ toolchain is not installed on PATH.", "cpp.toolchainUnavailable")
-        if (toolchain.clangdExecutable == null) {
-            refuse("clangd is not installed on PATH.", "cpp.clangdUnavailable")
-        }
-        val cFamilyFiles = snapshot.trackedFiles.filter(::isCFamilyFile).take(MAX_LSP_OPEN_FILES)
-        val trackedPaths = (cFamilyFiles.map { it.path } + target.path).distinct()
-        return CppSemanticClient.start(
-            toolchain = toolchain,
-            workspaceRoot = snapshot.workspace.root,
-            trackedRelativePaths = trackedPaths,
-            explicitStandard = explicitStandard,
-        ).use { client ->
+        "cpp", "objc" -> {
+            val toolchain = CppToolchain.fromPathOrNull()
+                ?: refuse("Clang C/C++ toolchain is not installed on PATH.", "cpp.toolchainUnavailable")
+            if (toolchain.clangdExecutable == null) {
+                refuse("clangd is not installed on PATH.", "cpp.clangdUnavailable")
+            }
+            val cFamilyFiles = snapshot.trackedFiles.filter(::isCFamilyFile).take(MAX_LSP_OPEN_FILES)
+            val trackedPaths = (cFamilyFiles.map { it.path } + listOfNotNull(target?.path)).distinct()
+            val client = CppSemanticClient.start(
+                toolchain = toolchain,
+                workspaceRoot = snapshot.workspace.root,
+                trackedRelativePaths = trackedPaths,
+                explicitStandard = explicitStandard,
+            )
             for (sf in cFamilyFiles) client.openDocument(sf.path, sf.content)
-            if (cFamilyFiles.none { it.path == target.path }) client.openDocument(target.path, target.content)
-            retryIfEmpty(attempts = 20, sleepMs = 250L) {
-                if (kind == NavigationKind.DEFINITION) {
-                    client.definition(target.path, position)
-                } else {
-                    client.references(target.path, position, includeDeclaration)
-                }
+            if (target != null && cFamilyFiles.none { it.path == target.path }) {
+                client.openDocument(target.path, target.content)
+            }
+            object : SemanticOps {
+                override val provider = "clangd"
+                override val retryAttempts = 20
+                override val retrySleepMs = 250L
+                override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
+                    client.references(relativePath, position, includeDeclaration)
+                override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
+                override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
+                override fun close() = client.close()
             }
         }
-    }
-
-    private fun queryGo(
-        snapshot: ProjectSnapshot,
-        target: SourceFile,
-        position: SourcePosition,
-        kind: NavigationKind,
-        includeDeclaration: Boolean,
-    ): List<SourceLocation> {
-        val toolchain = GoToolchain.fromPathOrNull()
-            ?: refuse("Go toolchain (go) is not installed on PATH.", "go.toolchainUnavailable")
-        if (toolchain.goplsExecutable == null) {
-            refuse("gopls is not installed on PATH.", "go.goplsUnavailable")
-        }
-        return GoplsSemanticClient.start(toolchain, snapshot.workspace.root).use { client ->
+        "go" -> {
+            val toolchain = GoToolchain.fromPathOrNull()
+                ?: refuse("Go toolchain (go) is not installed on PATH.", "go.toolchainUnavailable")
+            if (toolchain.goplsExecutable == null) {
+                refuse("gopls is not installed on PATH.", "go.goplsUnavailable")
+            }
+            val client = GoplsSemanticClient.start(toolchain, snapshot.workspace.root)
             val files = snapshot.trackedFiles.filter { it.languageId == "go" }.take(MAX_LSP_OPEN_FILES)
             for (sf in files) client.openDocument(sf.path, sf.content)
-            if (files.none { it.path == target.path }) client.openDocument(target.path, target.content)
-            retryIfEmpty(attempts = 10, sleepMs = 200L) {
-                if (kind == NavigationKind.DEFINITION) {
-                    client.definition(target.path, position)
-                } else {
-                    client.references(target.path, position, includeDeclaration)
-                }
+            if (target != null && files.none { it.path == target.path }) {
+                client.openDocument(target.path, target.content)
+            }
+            object : SemanticOps {
+                override val provider = "gopls"
+                override val retryAttempts = 10
+                override val retrySleepMs = 200L
+                override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
+                    client.references(relativePath, position, includeDeclaration)
+                override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
+                override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
+                override fun close() = client.close()
             }
         }
-    }
-
-    private fun queryScala(
-        snapshot: ProjectSnapshot,
-        target: SourceFile,
-        position: SourcePosition,
-        kind: NavigationKind,
-        includeDeclaration: Boolean,
-    ): List<SourceLocation> {
-        val toolchain = ScalaToolchain.fromPathOrNull()
-            ?: refuse("Scala toolchain (scalac) is not installed.", "scala.toolchainUnavailable")
-        if (toolchain.metalsExecutable == null) {
-            refuse("Metals language server is not installed.", "scala.metalsUnavailable")
-        }
-        return ScalaMetalsSemanticClient.start(toolchain, snapshot.workspace.root).use { client ->
+        "scala" -> {
+            val toolchain = ScalaToolchain.fromPathOrNull()
+                ?: refuse("Scala toolchain (scalac) is not installed.", "scala.toolchainUnavailable")
+            if (toolchain.metalsExecutable == null) {
+                refuse("Metals language server is not installed.", "scala.metalsUnavailable")
+            }
+            val client = ScalaMetalsSemanticClient.start(toolchain, snapshot.workspace.root)
             val files = snapshot.trackedFiles.filter { it.languageId == "scala" }.take(MAX_LSP_OPEN_FILES)
             for (sf in files) client.openDocument(sf.path, sf.content)
-            if (files.none { it.path == target.path }) client.openDocument(target.path, target.content)
-            retryIfEmpty(attempts = 12, sleepMs = 250L) {
-                if (kind == NavigationKind.DEFINITION) {
-                    client.definition(target.path, position)
-                } else {
-                    client.references(target.path, position, includeDeclaration)
-                }
+            if (target != null && files.none { it.path == target.path }) {
+                client.openDocument(target.path, target.content)
+            }
+            object : SemanticOps {
+                override val provider = "metals"
+                override val retryAttempts = 12
+                override val retrySleepMs = 250L
+                override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
+                    client.references(relativePath, position, includeDeclaration)
+                override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
+                override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
+                override fun close() = client.close()
             }
         }
-    }
-
-    private fun querySwift(
-        snapshot: ProjectSnapshot,
-        target: SourceFile,
-        position: SourcePosition,
-        kind: NavigationKind,
-        includeDeclaration: Boolean,
-    ): List<SourceLocation> {
-        val toolchain = SwiftToolchain.fromPathOrNull()
-            ?: refuse("Swift toolchain (swiftc) is not installed.", "swift.toolchainUnavailable")
-        if (toolchain.sourceKitLspExecutable == null) {
-            refuse("sourcekit-lsp is not installed.", "swift.sourceKitLspUnavailable")
-        }
-        return SourceKitLspSemanticClient.start(toolchain, snapshot.workspace.root).use { client ->
+        "swift" -> {
+            val toolchain = SwiftToolchain.fromPathOrNull()
+                ?: refuse("Swift toolchain (swiftc) is not installed.", "swift.toolchainUnavailable")
+            if (toolchain.sourceKitLspExecutable == null) {
+                refuse("sourcekit-lsp is not installed.", "swift.sourceKitLspUnavailable")
+            }
+            val client = SourceKitLspSemanticClient.start(toolchain, snapshot.workspace.root)
             val files = snapshot.trackedFiles.filter { it.languageId == "swift" }.take(MAX_LSP_OPEN_FILES)
             for (sf in files) client.openDocument(sf.path, sf.content)
-            if (files.none { it.path == target.path }) client.openDocument(target.path, target.content)
-            retryIfEmpty(attempts = 8, sleepMs = 200L) {
-                if (kind == NavigationKind.DEFINITION) {
-                    client.definition(target.path, position)
-                } else {
-                    client.references(target.path, position, includeDeclaration)
-                }
+            if (target != null && files.none { it.path == target.path }) {
+                client.openDocument(target.path, target.content)
+            }
+            object : SemanticOps {
+                override val provider = "sourcekit-lsp"
+                override val retryAttempts = 8
+                override val retrySleepMs = 200L
+                override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
+                    client.references(relativePath, position, includeDeclaration)
+                override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
+                override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
+                override fun close() = client.close()
             }
         }
-    }
-
-    private fun queryCSharp(
-        snapshot: ProjectSnapshot,
-        target: SourceFile,
-        position: SourcePosition,
-        kind: NavigationKind,
-        includeDeclaration: Boolean,
-    ): List<SourceLocation> {
-        val toolchain = CSharpToolchain.fromPathOrNull()
-            ?: refuse(".NET SDK (dotnet) is not installed.", "csharp.toolchainUnavailable")
-        if (toolchain.csharpLsExecutable == null) {
-            refuse("csharp-ls is not installed.", "csharp.lspUnavailable")
-        }
-        return CSharpLspSemanticClient.start(toolchain, snapshot.workspace.root).use { client ->
+        "csharp" -> {
+            val toolchain = CSharpToolchain.fromPathOrNull()
+                ?: refuse(".NET SDK (dotnet) is not installed.", "csharp.toolchainUnavailable")
+            if (toolchain.csharpLsExecutable == null) {
+                refuse("csharp-ls is not installed.", "csharp.lspUnavailable")
+            }
+            val client = CSharpLspSemanticClient.start(toolchain, snapshot.workspace.root)
             val files = snapshot.trackedFiles.filter { it.languageId == "csharp" }.take(MAX_LSP_OPEN_FILES)
             for (sf in files) client.openDocument(sf.path, sf.content)
-            if (files.none { it.path == target.path }) client.openDocument(target.path, target.content)
-            retryIfEmpty(attempts = 16, sleepMs = 250L) {
-                if (kind == NavigationKind.DEFINITION) {
-                    client.definition(target.path, position)
-                } else {
-                    client.references(target.path, position, includeDeclaration)
-                }
+            if (target != null && files.none { it.path == target.path }) {
+                client.openDocument(target.path, target.content)
+            }
+            object : SemanticOps {
+                override val provider = "csharp-ls"
+                override val retryAttempts = 16
+                override val retrySleepMs = 250L
+                override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
+                    client.references(relativePath, position, includeDeclaration)
+                override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
+                override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
+                override fun close() = client.close()
             }
         }
-    }
-
-    private fun queryClojure(
-        snapshot: ProjectSnapshot,
-        target: SourceFile,
-        position: SourcePosition,
-        kind: NavigationKind,
-        includeDeclaration: Boolean,
-    ): List<SourceLocation> {
-        val toolchain = ClojureToolchain.fromPathOrNull()
-            ?: refuse("Clojure toolchain is not installed.", "clojure.toolchainUnavailable")
-        if (toolchain.clojureLspExecutable == null) {
-            refuse("clojure-lsp is not installed.", "clojure.lspUnavailable")
-        }
-        return ClojureLspSemanticClient.start(toolchain, snapshot.workspace.root).use { client ->
+        "clojure" -> {
+            val toolchain = ClojureToolchain.fromPathOrNull()
+                ?: refuse("Clojure toolchain is not installed.", "clojure.toolchainUnavailable")
+            if (toolchain.clojureLspExecutable == null) {
+                refuse("clojure-lsp is not installed.", "clojure.lspUnavailable")
+            }
+            val client = ClojureLspSemanticClient.start(toolchain, snapshot.workspace.root)
             val files = snapshot.trackedFiles
                 .filter { sf -> sf.languageId == "clojure" || CLOJURE_EXTENSIONS.any { sf.path.toString().endsWith(it) } }
                 .take(MAX_LSP_OPEN_FILES)
             for (sf in files) client.openDocument(sf.path, sf.content)
-            if (files.none { it.path == target.path }) client.openDocument(target.path, target.content)
-            retryIfEmpty(attempts = 10, sleepMs = 250L) {
-                if (kind == NavigationKind.DEFINITION) {
-                    client.definition(target.path, position)
-                } else {
-                    client.references(target.path, position, includeDeclaration)
-                }
+            if (target != null && files.none { it.path == target.path }) {
+                client.openDocument(target.path, target.content)
+            }
+            object : SemanticOps {
+                override val provider = "clojure-lsp"
+                override val retryAttempts = 10
+                override val retrySleepMs = 250L
+                override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
+                    client.references(relativePath, position, includeDeclaration)
+                override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
+                override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
+                override fun close() = client.close()
             }
         }
+        else -> throw JsonRpcException(
+            JsonRpcErrorCodes.INVALID_PARAMS,
+            "Unsupported languageId for LSP symbol/navigation query: $languageId",
+        )
     }
 
-    private fun retryIfEmpty(
+    private fun <T> retryIfEmpty(
         attempts: Int,
         sleepMs: Long,
-        block: () -> List<SourceLocation>,
-    ): List<SourceLocation> {
-        var result: List<SourceLocation> = emptyList()
+        block: () -> List<T>,
+    ): List<T> {
+        var result: List<T> = emptyList()
         for (attempt in 0 until attempts) {
             result = runCatching(block).getOrDefault(emptyList())
             if (result.isNotEmpty()) return result
@@ -329,6 +376,42 @@ internal object DaemonLanguageNavigationHandler {
             }
         }
         return result
+    }
+
+    private fun renderRange(range: SourceRange): JsonObject = buildJsonObject {
+        put("startLine", range.start.line)
+        put("startCharacter", range.start.character)
+        put("endLine", range.end.line)
+        put("endCharacter", range.end.character)
+    }
+
+    private fun renderDocumentSymbols(symbols: List<StdioLspClient.LspDocumentSymbol>): JsonArray = buildJsonArray {
+        for (sym in symbols) {
+            add(buildJsonObject {
+                put("name", sym.name)
+                put("kind", sym.kind)
+                put("detail", sym.detail?.let(::JsonPrimitive) ?: JsonNull)
+                put("range", renderRange(sym.range))
+                put("selectionRange", renderRange(sym.selectionRange))
+                put("children", renderDocumentSymbols(sym.children))
+            })
+        }
+    }
+
+    private fun renderWorkspaceSymbols(symbols: List<StdioLspClient.LspWorkspaceSymbol>): JsonArray = buildJsonArray {
+        for (sym in symbols) {
+            val loc = sym.location
+            add(buildJsonObject {
+                put("name", sym.name)
+                put("kind", sym.kind)
+                put("containerName", sym.containerName?.let(::JsonPrimitive) ?: JsonNull)
+                put("file", ProtocolPath.serialize(loc.path))
+                put("line", loc.range.start.line)
+                put("character", loc.range.start.character)
+                put("endLine", loc.range.end.line)
+                put("endCharacter", loc.range.end.character)
+            })
+        }
     }
 
     private fun renderLocations(

@@ -84,6 +84,7 @@ class StdioLspClient(
             put("capabilities", buildJsonObject {
                 put("workspace", buildJsonObject {
                     put("applyEdit", false)
+                    put("symbol", buildJsonObject { put("dynamicRegistration", false) })
                     put("workspaceEdit", buildJsonObject {
                         put("documentChanges", true)
                     })
@@ -140,6 +141,44 @@ class StdioLspClient(
         }
         val result = request("textDocument/references", params, timeoutMs)
         return parseLocations(result, workspaceRoot)
+    }
+
+    data class LspDocumentSymbol(
+        val name: String,
+        val kind: String,
+        val detail: String?,
+        val range: SourceRange,
+        val selectionRange: SourceRange,
+        val children: List<LspDocumentSymbol>,
+    )
+
+    data class LspWorkspaceSymbol(
+        val name: String,
+        val kind: String,
+        val containerName: String?,
+        val location: SourceLocation,
+    )
+
+    fun documentSymbols(
+        path: Path,
+        workspaceRoot: Path,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    ): List<LspDocumentSymbol> {
+        val params = buildJsonObject {
+            put("textDocument", buildJsonObject { put("uri", path.toAbsolutePath().normalize().toUri().toString()) })
+        }
+        val result = request("textDocument/documentSymbol", params, timeoutMs)
+        return parseDocumentSymbols(result, workspaceRoot)
+    }
+
+    fun workspaceSymbols(
+        query: String,
+        workspaceRoot: Path,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    ): List<LspWorkspaceSymbol> {
+        val params = buildJsonObject { put("query", query) }
+        val result = request("workspace/symbol", params, timeoutMs)
+        return parseWorkspaceSymbols(result, workspaceRoot)
     }
 
     fun rename(
@@ -354,6 +393,95 @@ class StdioLspClient(
             FileEdit.Modify(path = path, textEdits = edits)
         }
         return WorkspaceEdit(edits = fileEdits)
+    }
+
+    private fun parseDocumentSymbols(element: JsonElement?, workspaceRoot: Path): List<LspDocumentSymbol> {
+        val arr = element as? JsonArray ?: return emptyList()
+        val root = workspaceRoot.toAbsolutePath().normalize()
+        var budget = 500
+
+        fun parseNode(obj: JsonObject, depth: Int): LspDocumentSymbol? {
+            if (budget <= 0 || depth > 8) return null
+            val name = obj["name"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            val kindNum = obj["kind"]?.jsonPrimitive?.intOrNull ?: 13
+            val kind = symbolKindName(kindNum)
+            // Hierarchical DocumentSymbol shape has `range` + `selectionRange`
+            val directRangeObj = obj["range"] as? JsonObject
+            if (directRangeObj != null) {
+                val range = parseRange(directRangeObj) ?: return null
+                val selRange = (obj["selectionRange"] as? JsonObject)?.let(::parseRange) ?: range
+                val detail = (obj["detail"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+                budget -= 1
+                val children = (obj["children"] as? JsonArray)
+                    ?.mapNotNull { (it as? JsonObject)?.let { child -> parseNode(child, depth + 1) } }
+                    ?: emptyList()
+                return LspDocumentSymbol(name, kind, detail, range, selRange, children)
+            }
+            // Flat SymbolInformation fallback shape has `location.uri` + `location.range`
+            val locObj = obj["location"] as? JsonObject ?: return null
+            val uriStr = locObj["uri"]?.jsonPrimitive?.content ?: return null
+            if (uriToWorkspaceRelative(uriStr, root) == null) return null
+            val range = (locObj["range"] as? JsonObject)?.let(::parseRange) ?: return null
+            val container = (obj["containerName"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+            budget -= 1
+            return LspDocumentSymbol(name, kind, container, range, range, emptyList())
+        }
+
+        return arr.mapNotNull { (it as? JsonObject)?.let { obj -> parseNode(obj, 0) } }
+    }
+
+    private fun parseWorkspaceSymbols(element: JsonElement?, workspaceRoot: Path): List<LspWorkspaceSymbol> {
+        val arr = element as? JsonArray ?: return emptyList()
+        val root = workspaceRoot.toAbsolutePath().normalize()
+        val out = ArrayList<LspWorkspaceSymbol>()
+        for (item in arr) {
+            if (out.size >= 100) break
+            val obj = item as? JsonObject ?: continue
+            val name = obj["name"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            val kindNum = obj["kind"]?.jsonPrimitive?.intOrNull ?: 13
+            val container = (obj["containerName"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+            val locObj = obj["location"] as? JsonObject ?: continue
+            val uriStr = locObj["uri"]?.jsonPrimitive?.content ?: continue
+            val relPath = uriToWorkspaceRelative(uriStr, root) ?: continue
+            val rangeObj = locObj["range"] as? JsonObject
+            val range = if (rangeObj != null) {
+                parseRange(rangeObj) ?: continue
+            } else {
+                SourceRange(SourcePosition(0, 0), SourcePosition(0, 0))
+            }
+            out += LspWorkspaceSymbol(name, symbolKindName(kindNum), container, SourceLocation(relPath, range))
+        }
+        return out
+    }
+
+    private fun symbolKindName(kind: Int): String = when (kind) {
+        1 -> "file"
+        2 -> "module"
+        3 -> "namespace"
+        4 -> "package"
+        5 -> "class"
+        6 -> "method"
+        7 -> "property"
+        8 -> "field"
+        9 -> "constructor"
+        10 -> "enum"
+        11 -> "interface"
+        12 -> "function"
+        13 -> "variable"
+        14 -> "constant"
+        15 -> "string"
+        16 -> "number"
+        17 -> "boolean"
+        18 -> "array"
+        19 -> "object"
+        20 -> "key"
+        21 -> "null"
+        22 -> "enum-member"
+        23 -> "struct"
+        24 -> "event"
+        25 -> "operator"
+        26 -> "type-parameter"
+        else -> "symbol"
     }
 
     private fun uriToWorkspaceRelative(uriStr: String, root: Path): Path? {
