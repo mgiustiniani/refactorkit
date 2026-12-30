@@ -283,7 +283,7 @@ class DaemonSession(
         if (!isolatedInspection && method !in setOf(
                 "server.version", "server.capabilities", "cpp.capabilities", "objc.capabilities", "go.capabilities",
                 "scala.capabilities", "swift.capabilities", "groovy.capabilities", "csharp.capabilities",
-                "clojure.capabilities", "rust.capabilities", "python.capabilities",
+                "clojure.capabilities", "rust.capabilities", "python.capabilities", "typescript.capabilities",
                 "project.open", "workspace.watch.status", "workspace.refresh", "patch.recover",
             )) refreshSavedWorkspaceIfDirty()
         return when (method) {
@@ -382,6 +382,10 @@ class DaemonSession(
         "python.diagnostics"  -> DaemonRustPythonHandler.pythonDiagnostics(requireSnapshot(), params)
         "python.format.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.pythonFormatPreview(requireSnapshot(), params))
         "python.rename.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.pythonRenamePreview(requireSnapshot(), params))
+        "typescript.capabilities" -> DaemonTypeScriptManagedHandler.typescriptCapabilities(workspaceRoot)
+        "typescript.diagnostics" -> DaemonTypeScriptManagedHandler.typescriptDiagnostics(requireSnapshot(), params)
+        "typescript.rename.preview" -> registerRustPythonPreview(DaemonTypeScriptManagedHandler.typescriptRenamePreview(requireSnapshot(), params))
+        "typescript.relocate.preview" -> registerRustPythonPreview(DaemonTypeScriptManagedHandler.typescriptRelocatePreview(requireSnapshot(), params))
         "language.definition" -> DaemonLanguageNavigationHandler.definition(requireSnapshot(), params, multiLanguageLspPool)
         "language.typeDefinition" -> DaemonLanguageNavigationHandler.typeDefinition(requireSnapshot(), params, multiLanguageLspPool)
         "language.implementation" -> DaemonLanguageNavigationHandler.implementation(requireSnapshot(), params, multiLanguageLspPool)
@@ -7824,8 +7828,8 @@ class DaemonSession(
         private val PROTOCOL_JSON = Json { encodeDefaults = true; explicitNulls = true }
 
         private val SCRIPT_EXTENSIONS = mapOf(
-            "ts" to "typescript", "tsx" to "typescript",
-            "js" to "javascript", "jsx" to "javascript",
+            "ts" to "typescript", "tsx" to "typescript", "mts" to "typescript", "cts" to "typescript",
+            "js" to "javascript", "jsx" to "javascript", "mjs" to "javascript", "cjs" to "javascript",
             // C is the admitted 0.8.0 language: its sources/headers must enter the
             // workspace inventory so c.preview runs against the real scanner snapshot.
             "c" to "c", "h" to "c",

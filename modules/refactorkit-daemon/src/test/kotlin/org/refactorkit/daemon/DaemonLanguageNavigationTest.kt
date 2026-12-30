@@ -12,6 +12,7 @@ import org.refactorkit.cpp.CppToolchain
 import org.refactorkit.go.GoToolchain
 import org.refactorkit.groovy.GroovyToolchain
 import org.refactorkit.python.PythonToolchain
+import org.refactorkit.typescript.TypeScriptAutoToolchain
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -449,6 +450,242 @@ class DaemonLanguageNavigationTest {
 
                 session.dispatch("patch.rollback", buildJsonObject { put("transactionId", txId) })
                 assertEquals(original, Files.readString(root.resolve("geom.py")))
+            }
+        } finally {
+            runCatching { Files.walk(root).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        }
+    }
+
+    @Test
+    fun resolvesTypeScriptHierarchiesOverlaysAndWalRefactoringsIncludingFileRelocation() {
+        val root = Files.createTempDirectory("refactorkit-ts-managed-")
+        try {
+            if (TypeScriptAutoToolchain.discover(root) == null) return
+
+            Files.writeString(
+                root.resolve("tsconfig.json"),
+                """{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true}}""",
+            )
+            Files.createDirectories(root.resolve("src"))
+            val constantsSource = "export const BASE_OFFSET = 5;\nexport const UNUSED_TOKEN = 99;\n"
+            val mathSource = """
+                import { UNUSED_TOKEN, BASE_OFFSET } from "./constants";
+
+                export interface Calculator {
+                  compute(a: number, b: number): number;
+                }
+
+                export class StandardCalculator implements Calculator {
+                  compute(a: number, b: number): number {
+                    return a + b + BASE_OFFSET;
+                  }
+                }
+
+                export function computeTotal(a: number, b: number): number {
+                  return new StandardCalculator().compute(a, b);
+                }
+            """.trimIndent() + "\n"
+            val appSource = """
+                import { computeTotal } from "./math";
+
+                export function runPipeline(seed: number): number {
+                  return computeTotal(seed, seed * 2);
+                }
+            """.trimIndent() + "\n"
+
+            Files.writeString(root.resolve("src/constants.ts"), constantsSource)
+            Files.writeString(root.resolve("src/math.ts"), mathSource)
+            Files.writeString(root.resolve("src/app.ts"), appSource)
+
+            val session = DaemonSession()
+            session.use {
+                session.dispatch("project.open", buildJsonObject { put("root", root.toString()) })
+
+                val caps = session.dispatch("typescript.capabilities", null).jsonObject
+                assertTrue(caps.getValue("available").jsonPrimitive.content.toBoolean())
+
+                // 1. Cross-file Definition & Implementation & Call Hierarchy
+                val defRes = session.dispatch(
+                    "language.definition",
+                    buildJsonObject {
+                        put("languageId", "typescript")
+                        put("file", "src/app.ts")
+                        put("line", 3)
+                        put("character", 12)
+                    },
+                ).jsonObject
+                assertEquals("typescript-language-service", defRes.getValue("provider").jsonPrimitive.content)
+                assertTrue(
+                    defRes.getValue("locations").jsonArray.any {
+                        it.jsonObject.getValue("file").jsonPrimitive.content == "src/math.ts"
+                    },
+                )
+
+                val implRes = session.dispatch(
+                    "language.implementation",
+                    buildJsonObject {
+                        put("languageId", "typescript")
+                        put("file", "src/math.ts")
+                        put("line", 2)
+                        put("character", 18)
+                    },
+                ).jsonObject
+                assertTrue(
+                    implRes.getValue("locations").jsonArray.any {
+                        it.jsonObject.getValue("preview").jsonPrimitive.content.contains("StandardCalculator")
+                    },
+                )
+
+                val callRes = session.dispatch(
+                    "language.callHierarchy",
+                    buildJsonObject {
+                        put("languageId", "typescript")
+                        put("file", "src/math.ts")
+                        put("line", 12)
+                        put("character", 18)
+                        put("direction", "both")
+                    },
+                ).jsonObject
+                assertEquals("computeTotal", callRes.getValue("target").jsonObject.getValue("name").jsonPrimitive.content)
+                val incomingNames = callRes.getValue("incoming").jsonArray
+                    .map { it.jsonObject.getValue("node").jsonObject.getValue("name").jsonPrimitive.content }
+                assertTrue("runPipeline" in incomingNames, "Expected runPipeline in incoming calls, got $incomingNames")
+
+                // 2. Unsaved buffer overlay Hover & Signature Help without modifying disk
+                val draftApp = """
+                    import { computeTotal } from "./math";
+
+                    export function draftFormatter(total: number): string {
+                      return String(total);
+                    }
+
+                    export function runPipeline(seed: number): number {
+                      const label = draftFormatter(computeTotal(seed, seed * 2));
+                      return label.length;
+                    }
+                """.trimIndent() + "\n"
+                val hoverRes = session.dispatch(
+                    "language.hover",
+                    buildJsonObject {
+                        put("languageId", "typescript")
+                        put("file", "src/app.ts")
+                        put("line", 7)
+                        put("character", 18)
+                        put("unsavedContent", draftApp)
+                    },
+                ).jsonObject
+                val hoverMd = hoverRes.getValue("hover").jsonObject.getValue("markdown").jsonPrimitive.content
+                assertTrue(hoverMd.contains("draftFormatter"), "Expected draftFormatter hover, got: $hoverMd")
+                assertEquals(appSource, Files.readString(root.resolve("src/app.ts")))
+
+                // 3. WAL Organize Imports (RemoveUnused) + Rollback
+                val orgPreview = session.dispatch(
+                    "language.organizeImports.preview",
+                    buildJsonObject {
+                        put("languageId", "typescript")
+                        put("file", "src/math.ts")
+                        put("mode", "RemoveUnused")
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", orgPreview.getValue("status").jsonPrimitive.content)
+                val orgApplied = session.dispatch(
+                    "refactor.apply",
+                    buildJsonObject { put("planId", orgPreview.getValue("planId").jsonPrimitive.content) },
+                ).jsonObject
+                val mathAfterOrg = Files.readString(root.resolve("src/math.ts"))
+                assertTrue(!mathAfterOrg.contains("UNUSED_TOKEN") && mathAfterOrg.contains("BASE_OFFSET"))
+                session.dispatch(
+                    "patch.rollback",
+                    buildJsonObject { put("transactionId", orgApplied.getValue("transactionId").jsonPrimitive.content) },
+                )
+                assertEquals(mathSource, Files.readString(root.resolve("src/math.ts")))
+
+                // 4. WAL Extract Variable (`seed * 2` -> `doubledSeed`) + Rollback
+                val extPreview = session.dispatch(
+                    "language.extract.preview",
+                    buildJsonObject {
+                        put("languageId", "typescript")
+                        put("file", "src/app.ts")
+                        put("startLine", 3)
+                        put("startCharacter", 28)
+                        put("endLine", 3)
+                        put("endCharacter", 36)
+                        put("kind", "variable")
+                        put("newName", "doubledSeed")
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", extPreview.getValue("status").jsonPrimitive.content)
+                val extApplied = session.dispatch(
+                    "refactor.apply",
+                    buildJsonObject { put("planId", extPreview.getValue("planId").jsonPrimitive.content) },
+                ).jsonObject
+                val appAfterExt = Files.readString(root.resolve("src/app.ts"))
+                assertTrue(appAfterExt.contains("doubledSeed"), "Expected doubledSeed in:\n$appAfterExt")
+                session.dispatch(
+                    "patch.rollback",
+                    buildJsonObject { put("transactionId", extApplied.getValue("transactionId").jsonPrimitive.content) },
+                )
+                assertEquals(appSource, Files.readString(root.resolve("src/app.ts")))
+
+                // 5. WAL Cross-File Rename (`computeTotal` -> `calculateGrandTotal`) + Rollback
+                val renPreview = session.dispatch(
+                    "typescript.rename.preview",
+                    buildJsonObject {
+                        put("file", "src/math.ts")
+                        put("line", 12)
+                        put("character", 18)
+                        put("newName", "calculateGrandTotal")
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", renPreview.getValue("status").jsonPrimitive.content)
+                val renApplied = session.dispatch(
+                    "refactor.apply",
+                    buildJsonObject { put("planId", renPreview.getValue("planId").jsonPrimitive.content) },
+                ).jsonObject
+                assertTrue(Files.readString(root.resolve("src/math.ts")).contains("export function calculateGrandTotal"))
+                assertTrue(Files.readString(root.resolve("src/app.ts")).contains("calculateGrandTotal(seed"))
+                session.dispatch(
+                    "patch.rollback",
+                    buildJsonObject { put("transactionId", renApplied.getValue("transactionId").jsonPrimitive.content) },
+                )
+                assertEquals(mathSource, Files.readString(root.resolve("src/math.ts")))
+                assertEquals(appSource, Files.readString(root.resolve("src/app.ts")))
+
+                // 6. WAL Source File Relocation (`src/math.ts` -> `src/core/math.ts`) + Rollback
+                val relPreview = session.dispatch(
+                    "typescript.relocate.preview",
+                    buildJsonObject {
+                        put("file", "src/math.ts")
+                        put("targetFile", "src/core/math.ts")
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", relPreview.getValue("status").jsonPrimitive.content)
+                val relApplied = session.dispatch(
+                    "refactor.apply",
+                    buildJsonObject { put("planId", relPreview.getValue("planId").jsonPrimitive.content) },
+                ).jsonObject
+                assertTrue(!Files.exists(root.resolve("src/math.ts")))
+                assertTrue(Files.isRegularFile(root.resolve("src/core/math.ts")))
+                assertTrue(Files.readString(root.resolve("src/core/math.ts")).contains("../constants"))
+                assertTrue(Files.readString(root.resolve("src/app.ts")).contains("./core/math"))
+                val moveChange = relApplied.getValue("changedFiles").jsonArray
+                    .map { it.jsonObject }
+                    .first { it.getValue("change").jsonPrimitive.content == "move" }
+                assertEquals("src/core/math.ts", moveChange.getValue("path").jsonPrimitive.content)
+                assertEquals("src/math.ts", moveChange.getValue("previousPath").jsonPrimitive.content)
+
+                val relRolledBack = session.dispatch(
+                    "patch.rollback",
+                    buildJsonObject { put("transactionId", relApplied.getValue("transactionId").jsonPrimitive.content) },
+                ).jsonObject
+                val rollbackMove = relRolledBack.getValue("changedFiles").jsonArray
+                    .map { it.jsonObject }
+                    .first { it.getValue("change").jsonPrimitive.content == "move" }
+                assertEquals("src/math.ts", rollbackMove.getValue("path").jsonPrimitive.content)
+                assertEquals("src/core/math.ts", rollbackMove.getValue("previousPath").jsonPrimitive.content)
+                assertTrue(!Files.exists(root.resolve("src/core/math.ts")))
+                assertEquals(mathSource, Files.readString(root.resolve("src/math.ts")))
+                assertEquals(appSource, Files.readString(root.resolve("src/app.ts")))
             }
         } finally {
             runCatching { Files.walk(root).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
