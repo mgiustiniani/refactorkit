@@ -24,6 +24,14 @@ object WebManagedRefactoringService {
     private val CSS_IDENT_PATTERN = Regex("""^[A-Za-z_][A-Za-z0-9_-]*$""")
     private val DOM_ID_PATTERN = Regex("""^[A-Za-z_][A-Za-z0-9_:-]*$""")
     private val CUSTOM_PROP_BODY_PATTERN = Regex("""^[A-Za-z0-9][A-Za-z0-9_-]*$""")
+    private val JS_FRAMEWORK_IDENT_PATTERN = Regex("""^[A-Za-z_${'$'}][A-Za-z0-9_${'$'}]*$""")
+    private val PASCAL_COMPONENT_PATTERN = Regex("""^[A-Z][A-Za-z0-9_${'$'}]*$""")
+    private val JS_RESERVED_WORDS = setOf(
+        "break", "case", "catch", "class", "const", "continue", "debugger", "default",
+        "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for",
+        "function", "if", "import", "in", "instanceof", "let", "new", "null", "return",
+        "super", "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with", "yield",
+    )
 
     fun isValidWebIdentifierInput(raw: String): Boolean {
         val trimmed = raw.trim()
@@ -32,7 +40,7 @@ object WebManagedRefactoringService {
             trimmed.startsWith("--") -> CUSTOM_PROP_BODY_PATTERN.matches(trimmed.removePrefix("--"))
             trimmed.startsWith(".") -> CSS_IDENT_PATTERN.matches(trimmed.removePrefix("."))
             trimmed.startsWith("#") -> DOM_ID_PATTERN.matches(trimmed.removePrefix("#"))
-            else -> DOM_ID_PATTERN.matches(trimmed)
+            else -> DOM_ID_PATTERN.matches(trimmed) || JS_FRAMEWORK_IDENT_PATTERN.matches(trimmed)
         }
     }
 
@@ -48,7 +56,7 @@ object WebManagedRefactoringService {
                 snapshot = snapshot,
                 operation = "renameSymbol",
                 code = "web.renameTargetNotFound",
-                summary = "Place the cursor on a CSS selector (`.class`, `#id`, `@keyframes`), custom property (`--var`), or HTML `class`/`id` token.",
+                summary = "Place the cursor on a CSS selector (`.class`, `#id`, `@keyframes`), custom property (`--var`), HTML `class`/`id`, or Vue/Svelte/Angular component binding.",
             )
 
         val (target, occurrences) = resolved
@@ -93,6 +101,10 @@ object WebManagedRefactoringService {
                 } else {
                     fileEdits.add(TextEdit(moduleAccess.rewriteSuffixRange, "[\"$normalizedNewName\"]"))
                 }
+            } else if (occ.svelteShorthandPropName != null && occ.svelteShorthandFullRange != null) {
+                fileEdits.add(TextEdit(occ.svelteShorthandFullRange, "${occ.svelteShorthandPropName}={$normalizedNewName}"))
+            } else if (occ.isKebabComponentTag) {
+                fileEdits.add(TextEdit(occ.range, JsxCssReferenceScanner.camelToKebab(normalizedNewName)))
             } else {
                 fileEdits.add(TextEdit(occ.range, normalizedNewName))
             }
@@ -114,6 +126,8 @@ object WebManagedRefactoringService {
             WebSymbolKind.DOM_ID -> "ID '#${target.canonicalName}' to '#$normalizedNewName'"
             WebSymbolKind.CUSTOM_PROPERTY -> "CSS custom property '${target.canonicalName}' to '$normalizedNewName'"
             WebSymbolKind.KEYFRAMES -> "@keyframes '${target.canonicalName}' to '$normalizedNewName'"
+            WebSymbolKind.FRAMEWORK_BINDING -> "component binding '${target.canonicalName}' to '$normalizedNewName'"
+            WebSymbolKind.FRAMEWORK_COMPONENT -> "component '<${target.canonicalName}>' to '<$normalizedNewName>'"
             WebSymbolKind.ASSET_PATH -> target.canonicalName
         }
 
@@ -365,6 +379,12 @@ object WebManagedRefactoringService {
             }
             WebSymbolKind.KEYFRAMES -> {
                 if (CSS_IDENT_PATTERN.matches(trimmed)) trimmed else null
+            }
+            WebSymbolKind.FRAMEWORK_BINDING -> {
+                if (JS_FRAMEWORK_IDENT_PATTERN.matches(trimmed) && trimmed !in JS_RESERVED_WORDS) trimmed else null
+            }
+            WebSymbolKind.FRAMEWORK_COMPONENT -> {
+                if (PASCAL_COMPONENT_PATTERN.matches(trimmed) && trimmed !in JS_RESERVED_WORDS) trimmed else null
             }
             WebSymbolKind.ASSET_PATH -> null
         }

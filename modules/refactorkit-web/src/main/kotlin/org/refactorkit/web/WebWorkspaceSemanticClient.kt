@@ -18,6 +18,8 @@ enum class WebSymbolKind {
     CUSTOM_PROPERTY,
     KEYFRAMES,
     ASSET_PATH,
+    FRAMEWORK_BINDING,
+    FRAMEWORK_COMPONENT,
 }
 
 data class WebCursorTarget(
@@ -27,6 +29,8 @@ data class WebCursorTarget(
     /** For CSS Module target scoping: non-null when bound specifically to one `.module.css` path. */
     val scopedModuleStylesheet: Path? = null,
     val resolvedAssetPath: Path? = null,
+    /** For Vue/Svelte/Angular component-scoped bindings and child component tags. */
+    val frameworkScopeFile: Path? = null,
 )
 
 data class WebSymbolOccurrence(
@@ -36,6 +40,11 @@ data class WebSymbolOccurrence(
     val detail: String? = null,
     /** Used when rewriting a JS dot access `styles.foo` to `styles["foo-bar"]`. */
     val cssModuleAccess: CssModuleMemberAccess? = null,
+    /** Used when renaming a Vue kebab-case child tag `<user-card>` from PascalCase `UserCard`. */
+    val isKebabComponentTag: Boolean = false,
+    /** Used when renaming a Svelte shorthand attribute `{title}` into `title={newName}`. */
+    val svelteShorthandPropName: String? = null,
+    val svelteShorthandFullRange: SourceRange? = null,
 )
 
 /**
@@ -85,6 +94,7 @@ class WebWorkspaceSemanticClient(
         languageFilter: String? = null,
     ): List<Diagnostic> = synchronized(lock) {
         val customProps = collectDeclaredCustomPropertiesLocked().keys
+        val tailwindProfile = tailwindProfileLocked()
         val targets = documents.keys.filter { path ->
             (relativePath == null || path == relativePath.normalize()) &&
                 (languageFilter == null || matchesLanguageFilter(path, languageFilter))
@@ -114,16 +124,28 @@ class WebWorkspaceSemanticClient(
                                     }
                                 }
                             }
+                            if (tailwindProfile.enabled && attr.nameLower == "class" && attr.tokens.size >= 2) {
+                                out.addAll(TailwindCssIntelligence.detectConflicts(path, attr.tokens, tailwindProfile))
+                            }
                         }
                     }
                     for (style in html.embeddedStyles) {
                         collectCssSemanticDiagnosticsLocked(path, style.stylesheet, customProps, out)
+                    }
+                    getFrameworkUnitLocked(path)?.let { unit ->
+                        out.addAll(unit.diagnostics.filter { it.location?.path == path })
                     }
                 }
                 isCssPath(path) -> {
                     val css = getCssAstLocked(path) ?: continue
                     out.addAll(css.parseDiagnostics)
                     collectCssSemanticDiagnosticsLocked(path, css, customProps, out)
+                }
+                JsxCssReferenceScanner.isScriptPath(path) && tailwindProfile.enabled -> {
+                    val jsx = getJsxAstLocked(path) ?: continue
+                    for (group in jsx.classAttributeGroups) {
+                        out.addAll(TailwindCssIntelligence.detectConflicts(path, group, tailwindProfile))
+                    }
                 }
             }
         }
@@ -135,11 +157,14 @@ class WebWorkspaceSemanticClient(
         when {
             isHtmlPath(norm) -> {
                 val html = getHtmlAstLocked(norm) ?: return@synchronized emptyList()
+                val fwSymbols = getFrameworkUnitLocked(norm)
+                    ?.let { WebFrameworkComponentAnalyzer.renderFrameworkSymbols(it, norm) }
+                    .orEmpty()
                 val domSymbols = html.roots.map(::renderHtmlElementSymbol)
                 val styleSymbols = html.embeddedStyles.flatMap { st ->
                     st.stylesheet.rules.map(::renderCssRuleSymbol)
                 }
-                domSymbols + styleSymbols
+                fwSymbols + domSymbols + styleSymbols
             }
             isCssPath(norm) -> {
                 val css = getCssAstLocked(norm) ?: return@synchronized emptyList()
@@ -182,6 +207,20 @@ class WebWorkspaceSemanticClient(
                 }
                 for (style in html.embeddedStyles) {
                     collectCssWorkspaceSymbols(path, style.stylesheet, needle, results)
+                }
+                getFrameworkUnitLocked(path)?.let { unit ->
+                    for (b in unit.bindings.values) {
+                        if (b.file == path && (needle.isEmpty() || b.name.lowercase().contains(needle))) {
+                            results.add(
+                                StdioLspClient.LspWorkspaceSymbol(
+                                    name = b.name,
+                                    kind = if (b.kind in setOf("function", "method")) "function" else "variable",
+                                    containerName = "${b.framework} (${ProtocolPath.serialize(path)})",
+                                    location = SourceLocation(b.file, b.nameRange),
+                                ),
+                            )
+                        }
+                    }
                 }
             } else if (isCssPath(path)) {
                 val css = getCssAstLocked(path) ?: continue
@@ -230,6 +269,21 @@ class WebWorkspaceSemanticClient(
                 findKeyframesOccurrencesLocked(target.canonicalName)
                     .filter { it.isDeclaration }
                     .map { SourceLocation(it.file, it.range) }
+            }
+            WebSymbolKind.FRAMEWORK_BINDING -> {
+                occurrencesForTargetLocked(target)
+                    .filter { it.isDeclaration }
+                    .map { SourceLocation(it.file, it.range) }
+            }
+            WebSymbolKind.FRAMEWORK_COMPONENT -> {
+                val asset = target.resolvedAssetPath
+                if (asset != null) {
+                    listOf(SourceLocation(asset, SourceRange(SourcePosition(0, 0), SourcePosition(0, 0))))
+                } else {
+                    occurrencesForTargetLocked(target)
+                        .filter { it.isDeclaration }
+                        .map { SourceLocation(it.file, it.range) }
+                }
             }
         }
     }
@@ -379,17 +433,29 @@ class WebWorkspaceSemanticClient(
                 val occs = findClassOccurrencesLocked(target.canonicalName, target.scopedModuleStylesheet)
                 val decls = occs.filter { it.isDeclaration }
                 val usages = occs.filter { !it.isDeclaration }
-                buildString {
-                    append("**CSS Class** `.${target.canonicalName}`")
-                    if (target.scopedModuleStylesheet != null) {
-                        append(" *(CSS Module `").append(ProtocolPath.serialize(target.scopedModuleStylesheet)).append("`)*")
-                    }
-                    append(" — ").append(decls.size).append(" rule(s), ").append(usages.size).append(" DOM/JSX reference(s)\n\n")
-                    for (d in decls.take(4)) {
-                        append("```css\n/* ").append(ProtocolPath.serialize(d.file)).append(" */\n")
-                            .append(d.detail ?: ".${target.canonicalName} { ... }").append("\n```\n")
-                    }
-                }.trim()
+                val twResolved = if (target.scopedModuleStylesheet == null) {
+                    TailwindCssIntelligence.resolveUtility(target.canonicalName, tailwindProfileLocked())
+                } else {
+                    null
+                }
+                if (decls.isEmpty() && twResolved != null) {
+                    twResolved.renderHoverMarkdown()
+                } else {
+                    buildString {
+                        append("**CSS Class** `.${target.canonicalName}`")
+                        if (target.scopedModuleStylesheet != null) {
+                            append(" *(CSS Module `").append(ProtocolPath.serialize(target.scopedModuleStylesheet)).append("`)*")
+                        }
+                        append(" — ").append(decls.size).append(" rule(s), ").append(usages.size).append(" DOM/JSX reference(s)\n\n")
+                        for (d in decls.take(4)) {
+                            append("```css\n/* ").append(ProtocolPath.serialize(d.file)).append(" */\n")
+                                .append(d.detail ?: ".${target.canonicalName} { ... }").append("\n```\n")
+                        }
+                        if (twResolved != null) {
+                            append("\n").append(twResolved.renderHoverMarkdown())
+                        }
+                    }.trim()
+                }
             }
             WebSymbolKind.DOM_ID -> {
                 val occs = findIdOccurrencesLocked(target.canonicalName)
@@ -417,6 +483,35 @@ class WebWorkspaceSemanticClient(
                     "**Workspace Asset** `${ProtocolPath.serialize(resolved)}`"
                 } else {
                     "**Unresolved Asset Path**"
+                }
+            }
+            WebSymbolKind.FRAMEWORK_BINDING -> {
+                val scopeFile = target.frameworkScopeFile ?: norm
+                val unit = getFrameworkUnitLocked(scopeFile)
+                val decl = unit?.bindings?.get(target.canonicalName)
+                val refsCount = unit?.references?.count { !it.isComponentTag && it.name == target.canonicalName } ?: 0
+                if (decl != null) {
+                    buildString {
+                        append("**").append(decl.framework).append(' ')
+                            .append(decl.kind.replaceFirstChar(Char::uppercase))
+                            .append("** `").append(decl.name).append("` (`")
+                            .append(ProtocolPath.serialize(decl.file)).append("`) — ")
+                            .append(refsCount).append(" reference(s)\n\n```ts\n")
+                            .append(decl.detail).append("\n```")
+                    }
+                } else {
+                    "**Framework Binding** `${target.canonicalName}`"
+                }
+            }
+            WebSymbolKind.FRAMEWORK_COMPONENT -> {
+                val scopeFile = target.frameworkScopeFile ?: norm
+                val unit = getFrameworkUnitLocked(scopeFile)
+                val imp = unit?.componentImports?.get(target.canonicalName)
+                val resolvedNote = target.resolvedAssetPath?.let { " (`${ProtocolPath.serialize(it)}`)" }.orEmpty()
+                if (imp != null) {
+                    "**${imp.framework} Component** `<${imp.localName}>` — imported from `${imp.rawSpecifier}`$resolvedNote"
+                } else {
+                    "**Component** `<${target.canonicalName}>`$resolvedNote"
                 }
             }
         }
@@ -489,7 +584,7 @@ class WebWorkspaceSemanticClient(
         if (isHtmlPath(norm)) {
             val html = getHtmlAstLocked(norm) ?: return@synchronized emptyList()
             for (el in html.allElements) {
-                if (el.tagLower == "img" && el.attributes.none { it.nameLower == "alt" } &&
+                if (el.tagLower == "img" && el.attributes.none { it.nameLower in HtmlSemanticParser.ALT_ATTRIBUTE_NAMES } &&
                     rangesTouch(el.openTagRange, range)
                 ) {
                     val openEndOffset = html.lineIndex.offsetAt(el.openTagRange.end)
@@ -556,7 +651,7 @@ class WebWorkspaceSemanticClient(
         actions
     }
 
-    internal fun resolveCursorTargetForRefactoring(
+    fun resolveCursorTargetForRefactoring(
         relativePath: Path,
         position: SourcePosition,
     ): Pair<WebCursorTarget, List<WebSymbolOccurrence>>? = synchronized(lock) {
@@ -575,6 +670,8 @@ class WebWorkspaceSemanticClient(
                 val hit = resolveCssCursorTargetLocked(path, style.stylesheet, pos)
                 if (hit != null) return hit
             }
+            val fwTarget = resolveFrameworkCursorTargetLocked(path, pos)
+            if (fwTarget != null) return fwTarget
             for (el in html.allElements) {
                 for (attr in el.attributes) {
                     val vRange = attr.valueRange ?: continue
@@ -621,6 +718,10 @@ class WebWorkspaceSemanticClient(
         }
 
         if (JsxCssReferenceScanner.isScriptPath(path)) {
+            if (WebFrameworkComponentAnalyzer.isAngularComponentScript(path)) {
+                val ngTarget = resolveFrameworkCursorTargetLocked(path, pos)
+                if (ngTarget != null) return ngTarget
+            }
             val jsx = getJsxAstLocked(path) ?: return null
             for (tok in jsx.classTokens) {
                 if (TextLineIndex.contains(tok.range, pos)) {
@@ -726,6 +827,130 @@ class WebWorkspaceSemanticClient(
         WebSymbolKind.DOM_ID -> findIdOccurrencesLocked(target.canonicalName)
         WebSymbolKind.KEYFRAMES -> findKeyframesOccurrencesLocked(target.canonicalName)
         WebSymbolKind.ASSET_PATH -> emptyList()
+        WebSymbolKind.FRAMEWORK_BINDING -> findFrameworkBindingOccurrencesLocked(target)
+        WebSymbolKind.FRAMEWORK_COMPONENT -> findFrameworkComponentOccurrencesLocked(target)
+    }
+
+    private fun resolveFrameworkCursorTargetLocked(path: Path, pos: SourcePosition): WebCursorTarget? {
+        val unit = getFrameworkUnitLocked(path) ?: return null
+        for (link in unit.assetLinks) {
+            if (TextLineIndex.contains(link.pathRange, pos)) {
+                val resolved = resolveRelativeAssetLocked(path, link.rawPath)
+                if (resolved != null) {
+                    return WebCursorTarget(
+                        kind = WebSymbolKind.ASSET_PATH,
+                        canonicalName = link.rawPath,
+                        tokenRange = link.pathRange,
+                        resolvedAssetPath = resolved,
+                    )
+                }
+            }
+        }
+        for (imp in unit.componentImports.values) {
+            if (imp.file == path && TextLineIndex.contains(imp.specifierRange, pos)) {
+                val resolved = resolveRelativeAssetLocked(imp.file, imp.rawSpecifier)
+                if (resolved != null) {
+                    return WebCursorTarget(
+                        kind = WebSymbolKind.ASSET_PATH,
+                        canonicalName = imp.rawSpecifier,
+                        tokenRange = imp.specifierRange,
+                        resolvedAssetPath = resolved,
+                    )
+                }
+            }
+            if (imp.file == path && TextLineIndex.contains(imp.nameRange, pos)) {
+                return WebCursorTarget(
+                    kind = WebSymbolKind.FRAMEWORK_COMPONENT,
+                    canonicalName = imp.localName,
+                    tokenRange = imp.nameRange,
+                    resolvedAssetPath = resolveRelativeAssetLocked(imp.file, imp.rawSpecifier),
+                    frameworkScopeFile = unit.scopeFile,
+                )
+            }
+        }
+        for (decl in unit.bindings.values) {
+            if (decl.file == path && TextLineIndex.contains(decl.nameRange, pos)) {
+                return WebCursorTarget(
+                    kind = WebSymbolKind.FRAMEWORK_BINDING,
+                    canonicalName = decl.name,
+                    tokenRange = decl.nameRange,
+                    frameworkScopeFile = unit.scopeFile,
+                )
+            }
+        }
+        for (ref in unit.references) {
+            if (ref.file == path && TextLineIndex.contains(ref.range, pos)) {
+                if (ref.isComponentTag) {
+                    val imp = unit.componentImports[ref.name]
+                    return WebCursorTarget(
+                        kind = WebSymbolKind.FRAMEWORK_COMPONENT,
+                        canonicalName = ref.name,
+                        tokenRange = ref.range,
+                        resolvedAssetPath = imp?.let { resolveRelativeAssetLocked(it.file, it.rawSpecifier) },
+                        frameworkScopeFile = unit.scopeFile,
+                    )
+                }
+                return WebCursorTarget(
+                    kind = WebSymbolKind.FRAMEWORK_BINDING,
+                    canonicalName = ref.name,
+                    tokenRange = ref.range,
+                    frameworkScopeFile = unit.scopeFile,
+                )
+            }
+        }
+        return null
+    }
+
+    private fun findFrameworkBindingOccurrencesLocked(target: WebCursorTarget): List<WebSymbolOccurrence> {
+        val scope = target.frameworkScopeFile ?: return emptyList()
+        val unit = getFrameworkUnitLocked(scope) ?: return emptyList()
+        val out = ArrayList<WebSymbolOccurrence>()
+        val decl = unit.bindings[target.canonicalName]
+        if (decl != null) {
+            out.add(WebSymbolOccurrence(decl.file, decl.nameRange, isDeclaration = true, detail = decl.detail))
+        }
+        for (ref in unit.references) {
+            if (!ref.isComponentTag && ref.name == target.canonicalName) {
+                out.add(
+                    WebSymbolOccurrence(
+                        file = ref.file,
+                        range = ref.range,
+                        isDeclaration = false,
+                        svelteShorthandPropName = if (ref.svelteShorthandAttrRange != null) ref.name else null,
+                        svelteShorthandFullRange = ref.svelteShorthandAttrRange,
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    private fun findFrameworkComponentOccurrencesLocked(target: WebCursorTarget): List<WebSymbolOccurrence> {
+        val scope = target.frameworkScopeFile ?: return emptyList()
+        val unit = getFrameworkUnitLocked(scope) ?: return emptyList()
+        val out = ArrayList<WebSymbolOccurrence>()
+        val imp = unit.componentImports[target.canonicalName]
+        if (imp != null) {
+            out.add(WebSymbolOccurrence(imp.file, imp.nameRange, isDeclaration = true, detail = imp.rawSpecifier))
+        }
+        for (ref in unit.references) {
+            if (ref.isComponentTag && ref.name == target.canonicalName) {
+                out.add(
+                    WebSymbolOccurrence(
+                        file = ref.file,
+                        range = ref.range,
+                        isDeclaration = false,
+                        isKebabComponentTag = ref.isKebabComponentTag,
+                    ),
+                )
+            }
+        }
+        return out
+    }
+
+    fun hasAngularCompanionTemplate(scriptPath: Path): Boolean = synchronized(lock) {
+        val tpl = WebFrameworkComponentAnalyzer.companionAngularTemplate(scriptPath.normalize()) ?: return@synchronized false
+        tpl in documents
     }
 
     private fun findCustomPropertyOccurrencesLocked(propName: String): List<WebSymbolOccurrence> {
@@ -932,7 +1157,13 @@ class WebWorkspaceSemanticClient(
     ) {
         for (rule in css.allRules) {
             val imp = rule.importAsset
-            if (imp != null && HtmlSemanticParser.isLocalWorkspaceAssetReference(imp.rawPath)) {
+            val isPackageCssImport = imp != null && (
+                imp.rawPath == "tailwindcss" ||
+                    imp.rawPath.startsWith("tailwindcss/") ||
+                    imp.rawPath.startsWith("@tailwindcss/") ||
+                    imp.rawPath.startsWith("~")
+                )
+            if (imp != null && !isPackageCssImport && HtmlSemanticParser.isLocalWorkspaceAssetReference(imp.rawPath)) {
                 if (resolveRelativeAssetLocked(path, imp.rawPath) == null) {
                     out.add(
                         Diagnostic(
@@ -1073,7 +1304,11 @@ class WebWorkspaceSemanticClient(
         linePrefix: String,
     ): List<StdioLspClient.LspCompletionItem> {
         if (Regex("""\bclass\s*=\s*['"][^'"]*$""").containsMatchIn(linePrefix)) {
-            return globalCssClassCompletionsLocked()
+            return globalCssClassCompletionsLocked() + TailwindCssIntelligence.completionItems(tailwindProfileLocked())
+        }
+        val fwUnit = getFrameworkUnitLocked(currentFile)
+        if (fwUnit != null && isInsideFrameworkExpressionPrefix(currentFile, linePrefix)) {
+            return WebFrameworkComponentAnalyzer.completionItemsForUnit(fwUnit)
         }
         if (
             Regex("""\b(?:for|aria-labelledby|aria-describedby|aria-controls)\s*=\s*['"][^'"]*$""").containsMatchIn(linePrefix) ||
@@ -1096,11 +1331,23 @@ class WebWorkspaceSemanticClient(
         if (Regex("""\b(?:href|src)\s*=\s*['"][^'"#]*$""").containsMatchIn(linePrefix)) {
             return workspaceAssetCompletionsLocked(
                 currentFile,
-                setOf("css", "js", "mjs", "ts", "svg", "png", "jpg", "jpeg", "webp", "html"),
+                setOf("css", "js", "mjs", "ts", "svg", "png", "jpg", "jpeg", "webp", "html", "vue", "svelte"),
             )
         }
         if (Regex("""<[A-Za-z0-9-]*$""").containsMatchIn(linePrefix)) {
-            return STANDARD_HTML_TAGS.map { tag ->
+            val componentTags = fwUnit?.componentImports?.values?.map { imp ->
+                StdioLspClient.LspCompletionItem(
+                    label = imp.localName,
+                    kind = "class",
+                    detail = "${imp.framework} component (${imp.rawSpecifier})",
+                    documentation = "Imported component `<${imp.localName}>`",
+                    insertText = imp.localName,
+                    filterText = imp.localName,
+                    sortText = "0_comp_${imp.localName}",
+                    replaceRange = null,
+                )
+            }.orEmpty()
+            return componentTags + STANDARD_HTML_TAGS.map { tag ->
                 StdioLspClient.LspCompletionItem(
                     label = tag,
                     kind = "keyword",
@@ -1108,12 +1355,30 @@ class WebWorkspaceSemanticClient(
                     documentation = null,
                     insertText = tag,
                     filterText = tag,
-                    sortText = "0_$tag",
+                    sortText = "1_$tag",
                     replaceRange = null,
                 )
             }
         }
-        return emptyList()
+        return fwUnit?.let(WebFrameworkComponentAnalyzer::completionItemsForUnit).orEmpty()
+    }
+
+    private fun isInsideFrameworkExpressionPrefix(currentFile: Path, linePrefix: String): Boolean {
+        val lastMustacheOpen = linePrefix.lastIndexOf("{{")
+        val lastMustacheClose = linePrefix.lastIndexOf("}}")
+        if (lastMustacheOpen >= 0 && lastMustacheOpen > lastMustacheClose) return true
+        if (WebFrameworkComponentAnalyzer.isSveltePath(currentFile)) {
+            val lastBraceOpen = linePrefix.lastIndexOf('{')
+            val lastBraceClose = linePrefix.lastIndexOf('}')
+            if (lastBraceOpen >= 0 && lastBraceOpen > lastBraceClose) return true
+        }
+        if (Regex("""(?:[:@]|v-(?:if|else-if|for|model|show|bind|on))[\w:.-]*\s*=\s*['"][^'"]*$""").containsMatchIn(linePrefix)) {
+            return true
+        }
+        if (Regex("""(?:\[[A-Za-z0-9_.-]+\]|\([A-Za-z0-9_.-]+\)|\[\([A-Za-z0-9_.-]+\)\]|\*ng[A-Za-z]+)\s*=\s*['"][^'"]*$""").containsMatchIn(linePrefix)) {
+            return true
+        }
+        return false
     }
 
     private fun jsxCompletionsLocked(
@@ -1122,7 +1387,7 @@ class WebWorkspaceSemanticClient(
         linePrefix: String,
     ): List<StdioLspClient.LspCompletionItem> {
         if (Regex("""\b(?:className|class)\s*=\s*(?:\{\s*)?['"][^'"]*$""").containsMatchIn(linePrefix)) {
-            return globalCssClassCompletionsLocked()
+            return globalCssClassCompletionsLocked() + TailwindCssIntelligence.completionItems(tailwindProfileLocked())
         }
         val jsx = getJsxAstLocked(currentFile) ?: return emptyList()
         val dotMatch = Regex("""\b([A-Za-z_${'$'}][A-Za-z0-9_${'$'}]*)\.([A-Za-z0-9_${'$'}]*)$""").find(linePrefix)
@@ -1132,7 +1397,7 @@ class WebWorkspaceSemanticClient(
             if (binding != null) {
                 val modCssPath = resolveRelativeAssetLocked(currentFile, binding.rawSpecifier)
                 val css = modCssPath?.let(::getCssAstLocked)
-                if (css != null && modCssPath != null) {
+                if (css != null) {
                     val classes = LinkedHashMap<String, String>()
                     for (rule in css.allRules) {
                         val preview = rule.declarations.take(3).joinToString("; ") { "${it.property}: ${it.value}" }
@@ -1332,6 +1597,38 @@ class WebWorkspaceSemanticClient(
         return parsed
     }
 
+    private fun tailwindProfileLocked(): TailwindWorkspaceProfile =
+        TailwindCssIntelligence.detectWorkspaceProfile(workspaceRoot, documents, allStylesheetsLocked())
+
+    private fun getFrameworkUnitLocked(path: Path): FrameworkUnitIndex? {
+        val norm = path.normalize()
+        return when {
+            WebFrameworkComponentAnalyzer.isVuePath(norm) || WebFrameworkComponentAnalyzer.isSveltePath(norm) -> {
+                val text = documents[norm] ?: return null
+                val html = getHtmlAstLocked(norm) ?: return null
+                WebFrameworkComponentAnalyzer.analyzeVueOrSvelte(norm, text, html, ::resolveRelativeAssetLocked)
+            }
+            WebFrameworkComponentAnalyzer.isAngularTemplatePath(norm) || WebFrameworkComponentAnalyzer.isAngularComponentScript(norm) -> {
+                val tsPath = if (WebFrameworkComponentAnalyzer.isAngularComponentScript(norm)) {
+                    norm
+                } else {
+                    WebFrameworkComponentAnalyzer.companionAngularScript(norm)
+                }
+                val htmlPath = if (WebFrameworkComponentAnalyzer.isAngularTemplatePath(norm)) {
+                    norm
+                } else {
+                    WebFrameworkComponentAnalyzer.companionAngularTemplate(norm)
+                }
+                val tsText = tsPath?.let { documents[it] }
+                val htmlText = htmlPath?.let { documents[it] }
+                if (tsText == null && htmlText == null) return null
+                val htmlAst = htmlPath?.let(::getHtmlAstLocked)
+                WebFrameworkComponentAnalyzer.analyzeAngularUnit(tsPath, tsText, htmlPath, htmlText, htmlAst)
+            }
+            else -> null
+        }
+    }
+
     private fun renderHtmlElementSymbol(el: HtmlElementNode): StdioLspClient.LspDocumentSymbol {
         val idAttr = el.attributes.firstOrNull { it.nameLower == "id" && !it.value.isNullOrBlank() }
         val classAttr = el.attributes.firstOrNull { it.nameLower == "class" && it.tokens.isNotEmpty() }
@@ -1422,7 +1719,7 @@ class WebWorkspaceSemanticClient(
     }
 
     companion object {
-        val HTML_EXTENSIONS = setOf("html", "htm")
+        val HTML_EXTENSIONS = setOf("html", "htm", "vue", "svelte")
         val CSS_EXTENSIONS = setOf("css", "scss")
 
         fun isHtmlPath(path: Path): Boolean {
@@ -1444,7 +1741,7 @@ class WebWorkspaceSemanticClient(
             isHtmlPath(path) || isCssPath(path) || JsxCssReferenceScanner.isScriptPath(path)
 
         fun matchesLanguageFilter(path: Path, languageId: String): Boolean = when (languageId.lowercase()) {
-            "html" -> isHtmlPath(path)
+            "html", "vue", "svelte" -> isHtmlPath(path)
             "css" -> isCssPath(path)
             else -> isHtmlPath(path) || isCssPath(path)
         }

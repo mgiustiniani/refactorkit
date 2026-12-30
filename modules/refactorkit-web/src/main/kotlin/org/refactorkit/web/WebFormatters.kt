@@ -235,6 +235,7 @@ object WebFormatters {
     private fun findTagClose(text: String, fromLt: Int): Int {
         var p = fromLt + 1
         val n = text.length
+        var braceDepth = 0
         while (p < n) {
             val c = text[p]
             if (c == '"' || c == '\'') {
@@ -244,7 +245,17 @@ object WebFormatters {
                 if (p < n) p++
                 continue
             }
-            if (c == '>') return p
+            if (c == '{') {
+                braceDepth++
+                p++
+                continue
+            }
+            if (c == '}' && braceDepth > 0) {
+                braceDepth--
+                p++
+                continue
+            }
+            if (c == '>' && braceDepth == 0) return p
             p++
         }
         return -1
@@ -291,7 +302,7 @@ object WebFormatters {
             i++
         }
         return sb.toString()
-            .replace(" >", ">")
-            .replace(" />", " />")
+            .replace(Regex("""\s+>$"""), ">")
+            .replace(Regex("""\s+/>$"""), " />")
     }
 }

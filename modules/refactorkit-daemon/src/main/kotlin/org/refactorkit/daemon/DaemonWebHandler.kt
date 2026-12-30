@@ -27,11 +27,15 @@ import org.refactorkit.core.RefactorKitVersion
 import org.refactorkit.core.SemanticEvidenceKind
 import org.refactorkit.core.SourceFile
 import org.refactorkit.core.SourcePosition
+import org.refactorkit.core.WorkspaceEdit
 import org.refactorkit.typescript.TypeScriptAutoToolchain
+import org.refactorkit.typescript.TypeScriptLanguageServiceClient
 import org.refactorkit.typescript.TypeScriptManagedRefactoringService
 import org.refactorkit.web.JsxCssReferenceScanner
 import org.refactorkit.web.TextLineIndex
+import org.refactorkit.web.WebFrameworkComponentAnalyzer
 import org.refactorkit.web.WebManagedRefactoringService
+import org.refactorkit.web.WebSymbolKind
 import org.refactorkit.web.WebWorkspaceSemanticClient
 import java.nio.file.Path
 
@@ -43,7 +47,7 @@ import java.nio.file.Path
 internal object DaemonWebHandler {
     private const val MAX_WEB_FILES = 512
 
-    fun htmlCapabilities(): JsonElement = renderCapabilities("html", setOf("html", "htm"))
+    fun htmlCapabilities(): JsonElement = renderCapabilities("html", setOf("html", "htm", "vue", "svelte"))
 
     fun cssCapabilities(): JsonElement = renderCapabilities("css", setOf("css", "scss"))
 
@@ -92,24 +96,72 @@ internal object DaemonWebHandler {
             jsx.idDeclarations.any { TextLineIndex.contains(it.range, position) } ||
             jsx.idReferences.any { TextLineIndex.contains(it.range, position) } ||
             jsx.moduleAccesses.any { TextLineIndex.contains(it.memberRange, position) }
-        if (!onWebToken) return null
 
-        val client = buildClientForSnapshot(snapshot, source)
-        val plan = WebManagedRefactoringService.previewRename(
+        val client = if (onWebToken || WebFrameworkComponentAnalyzer.isAngularComponentScript(source.path)) {
+            buildClientForSnapshot(snapshot, source)
+        } else {
+            return null
+        }
+
+        val angularResolved = if (!onWebToken && client.hasAngularCompanionTemplate(source.path)) {
+            client.resolveCursorTargetForRefactoring(source.path, position)
+                ?.takeIf { (target, occs) ->
+                    target.kind == WebSymbolKind.FRAMEWORK_BINDING &&
+                        occs.any { WebFrameworkComponentAnalyzer.isAngularTemplatePath(it.file) }
+                }
+        } else {
+            null
+        }
+
+        if (!onWebToken && angularResolved == null) return null
+
+        val webPlan = WebManagedRefactoringService.previewRename(
             snapshot = snapshot,
             client = client,
             relativePath = source.path,
             position = position,
             rawNewName = rawNewName,
         )
-        if (plan.status == PatchStatus.REFUSED) {
-            refuse(plan.summary, plan.refusalCode ?: "web.renameRefused")
+        if (webPlan.status == PatchStatus.REFUSED) {
+            refuse(webPlan.summary, webPlan.refusalCode ?: "web.renameRefused")
         }
+
+        // When renaming an Angular component member from `.component.ts`, merge full TypeScript
+        // compiler rename edits (if TypeScript is available) with Angular `.component.html` edits.
+        val finalPlan = if (angularResolved != null) {
+            val tsToolchain = TypeScriptAutoToolchain.discover(snapshot.workspace.root)
+            val tsPlan = if (tsToolchain != null && JsxCssReferenceScanner.isValidJsIdentifier(rawNewName.trim())) {
+                runCatching {
+                    TypeScriptLanguageServiceClient.start(tsToolchain, snapshot.workspace.root).use { tsClient ->
+                        DaemonTypeScriptManagedHandler.syncTrackedTypeScriptFiles(tsClient, snapshot, source)
+                        tsClient.previewRename(snapshot, source.path, position, rawNewName.trim())
+                    }
+                }.getOrNull()?.takeIf { it.status == PatchStatus.PREVIEW }
+            } else {
+                null
+            }
+            if (tsPlan != null) {
+                val htmlEdits = webPlan.workspaceEdit.edits.filter {
+                    WebFrameworkComponentAnalyzer.isAngularTemplatePath(it.path)
+                }
+                val mergedEdits = tsPlan.workspaceEdit.edits + htmlEdits
+                tsPlan.copy(
+                    summary = "${tsPlan.summary} (+ Angular template)",
+                    affectedFiles = mergedEdits.map { it.path }.toSet(),
+                    workspaceEdit = WorkspaceEdit(mergedEdits),
+                )
+            } else {
+                webPlan
+            }
+        } else {
+            webPlan
+        }
+
         return DaemonRustPythonHandler.PreviewOutcome(
-            plan = plan,
+            plan = finalPlan,
             languageId = "typescript",
             providerName = "refactorkit-web",
-            diagnosticsGate = gateForAffectedFiles(snapshot.workspace.root, plan.affectedFiles),
+            diagnosticsGate = gateForAffectedFiles(snapshot.workspace.root, finalPlan.affectedFiles),
         )
     }
 
@@ -233,6 +285,10 @@ internal object DaemonWebHandler {
                     put("engine", JsonPrimitive("refactorkit-web-ast (${RefactorKitVersion.VERSION})"))
                     put("cssModules", JsonPrimitive(true))
                     put("jsxCrossFile", JsonPrimitive(true))
+                    put("vueSfc", JsonPrimitive(true))
+                    put("svelteRunes", JsonPrimitive(true))
+                    put("angularTemplates", JsonPrimitive(true))
+                    put("tailwindCss", JsonPrimitive(true))
                 },
             )
         }

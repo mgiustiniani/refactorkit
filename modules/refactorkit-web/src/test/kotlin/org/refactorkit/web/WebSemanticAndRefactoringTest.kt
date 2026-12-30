@@ -276,4 +276,214 @@ class WebSemanticAndRefactoringTest {
             tempRoot.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun supportsVueSfcSvelteRunesAngularTemplatesAndTailwindCssIntelligence() {
+        val tempRoot = Files.createTempDirectory("rfk-web-frameworks")
+        try {
+            val twCssPath = Path.of("src/app.css")
+            val badgeVuePath = Path.of("src/UserBadge.vue")
+            val counterVuePath = Path.of("src/CounterCard.vue")
+            val counterSveltePath = Path.of("src/CounterWidget.svelte")
+            val ngTsPath = Path.of("src/orders.component.ts")
+            val ngHtmlPath = Path.of("src/orders.component.html")
+
+            val twCss = """
+                @import "tailwindcss";
+
+                @theme {
+                  --color-brand: #4f46e5;
+                  --radius-card: 1.25rem;
+                }
+            """.trimIndent()
+
+            val badgeVue = """
+                <template>
+                  <span class="rounded-card bg-brand text-white">{{ label }}</span>
+                </template>
+                <script setup lang="ts">
+                const { label } = defineProps<{ label: string }>();
+                </script>
+            """.trimIndent()
+
+            val counterVue = """
+                <script setup lang="ts">
+                import UserBadge from "./UserBadge.vue";
+                const count = ref(0);
+                const items = ref(["one", "two"]);
+                function increment() {
+                  count.value += 1;
+                }
+                </script>
+                <template>
+                  <section class="flex hidden md:block">
+                    <UserBadge label="Active" />
+                    <ul>
+                      <li v-for="entry in items">{{ entry }}</li>
+                    </ul>
+                    <button class="md:hover:bg-brand w-[320px]" @click="increment">{{ count }}</button>
+                  </section>
+                </template>
+            """.trimIndent()
+
+            val counterSvelte = """
+                <script lang="ts">
+                let clicks = ${'$'}state(0);
+                let { title } = ${'$'}props();
+                function bump() {
+                  clicks += 1;
+                }
+                </script>
+                <div class="hidden md:flex">
+                  <header {title}>{title}</header>
+                  <button disabled={clicks > 10} onclick={bump}>Count: {clicks}</button>
+                </div>
+            """.trimIndent()
+
+            val ngTs = """
+                import { Component, signal } from "@angular/core";
+
+                @Component({
+                  selector: "app-orders",
+                  templateUrl: "./orders.component.html",
+                })
+                export class OrdersComponent {
+                  orderTotal = signal(42);
+                  rows = signal(["A", "B"]);
+
+                  recalculate() {
+                    this.orderTotal.update((v) => v + 1);
+                  }
+                }
+            """.trimIndent()
+
+            val ngHtml = """
+                <div class="p-4 bg-brand">
+                  @if (orderTotal() > 0) {
+                    <strong>{{ orderTotal() }}</strong>
+                  }
+                  @for (row of rows(); track row) {
+                    <span>{{ row }}</span>
+                  }
+                  <button (click)="recalculate()">Refresh</button>
+                  <em>{{ unknownField }}</em>
+                </div>
+            """.trimIndent()
+
+            val files = listOf(
+                SourceFile(twCssPath, twCss, "css"),
+                SourceFile(badgeVuePath, badgeVue, "html"),
+                SourceFile(counterVuePath, counterVue, "html"),
+                SourceFile(counterSveltePath, counterSvelte, "html"),
+                SourceFile(ngTsPath, ngTs, "typescript"),
+                SourceFile(ngHtmlPath, ngHtml, "html"),
+            )
+            val snapshot = ProjectSnapshot(Workspace(tempRoot), emptyList(), files)
+            val client = WebWorkspaceSemanticClient(tempRoot)
+            for (sf in snapshot.trackedFiles) client.syncDocument(sf.path, sf.content)
+
+            // 1. Diagnostics: no bogus unresolved-asset on `@import "tailwindcss"`,
+            //    detects Tailwind `flex` + `hidden` conflict (but NOT `hidden md:flex` in Svelte!),
+            //    detects Vue `v-for` missing `:key`, and Angular `unknownField` (not `@for` local `row`).
+            val allDiags = client.diagnostics()
+            assertFalse(allDiags.any { it.code == "css.unresolved-asset" && it.message.contains("tailwindcss") })
+            assertTrue(allDiags.any { it.code == "tailwind.conflicting-utilities" && it.location?.path == counterVuePath })
+            assertFalse(allDiags.any { it.code == "tailwind.conflicting-utilities" && it.location?.path == counterSveltePath })
+            assertTrue(allDiags.any { it.code == "vue.v-for-missing-key" && it.location?.path == counterVuePath })
+            assertTrue(
+                allDiags.any {
+                    it.code == "angular.unresolved-template-member" &&
+                        it.location?.path == ngHtmlPath &&
+                        it.message.contains("unknownField")
+                },
+            )
+            assertFalse(allDiags.any { it.code == "angular.unresolved-template-member" && it.message.contains("'row'") })
+
+            // 2. Tailwind Hover preview on `md:hover:bg-brand` & Completion in `class="..."`
+            val twHover = client.hover(counterVuePath, SourcePosition(14, 26))
+            assertNotNull(twHover)
+            assertTrue(twHover.markdown.contains("@media (min-width: 768px)"))
+            assertTrue(twHover.markdown.contains(":hover"))
+            assertTrue(twHover.markdown.contains("var(--color-brand)"))
+
+            val twCompletions = client.completion(counterVuePath, SourcePosition(14, 20), " ")
+            assertTrue(twCompletions.items.any { it.label == "bg-brand" })
+            assertTrue(twCompletions.items.any { it.label == "rounded-card" })
+
+            // 3. Vue SFC `<template>` -> `<script setup>` F12 Definition, child component `<UserBadge />` -> `UserBadge.vue`, and Rename
+            val vueCountDef = client.definition(counterVuePath, SourcePosition(14, 70))
+            assertEquals(listOf(counterVuePath), vueCountDef.map { it.path })
+            assertEquals(2, vueCountDef.single().range.start.line)
+
+            val vueChildDef = client.definition(counterVuePath, SourcePosition(10, 8))
+            assertEquals(listOf(badgeVuePath), vueChildDef.map { it.path })
+
+            val vueRenamePlan = WebManagedRefactoringService.previewRename(
+                snapshot = snapshot,
+                client = client,
+                relativePath = counterVuePath,
+                position = SourcePosition(14, 70),
+                rawNewName = "totalCount",
+            )
+            assertEquals(PatchStatus.PREVIEW, vueRenamePlan.status)
+            val postVueRename = WorkspaceEditSimulator.apply(snapshot, vueRenamePlan.workspaceEdit)
+            val renamedVue = postVueRename.trackedFiles.first { it.path == counterVuePath }.content
+            assertTrue(renamedVue.contains("const totalCount = ref(0);"))
+            assertTrue(renamedVue.contains("totalCount.value += 1;"))
+            assertTrue(renamedVue.contains("{{ totalCount }}"))
+
+            // 4. Svelte 5 Runes Hover, Format (`disabled={clicks > 10}`), and Shorthand-Safe Rename
+            val svelteHover = client.hover(counterSveltePath, SourcePosition(9, 58))
+            assertNotNull(svelteHover)
+            assertTrue(svelteHover.markdown.contains("Svelte") && svelteHover.markdown.contains("${'$'}state"))
+
+            val svelteFormat = WebManagedRefactoringService.previewFormat(
+                snapshot,
+                files.first { it.path == counterSveltePath },
+            )
+            if (svelteFormat.status == PatchStatus.PREVIEW) {
+                val formattedSvelte = WorkspaceEditSimulator.apply(snapshot, svelteFormat.workspaceEdit)
+                    .trackedFiles.first { it.path == counterSveltePath }.content
+                assertTrue(formattedSvelte.contains("disabled={clicks > 10}"))
+            }
+
+            val sveltePropRename = WebManagedRefactoringService.previewRename(
+                snapshot = snapshot,
+                client = client,
+                relativePath = counterSveltePath,
+                position = SourcePosition(2, 8), // `title` in `let { title } = $props()`
+                rawNewName = "headingText",
+            )
+            assertEquals(PatchStatus.PREVIEW, sveltePropRename.status)
+            val renamedSvelte = WorkspaceEditSimulator.apply(snapshot, sveltePropRename.workspaceEdit)
+                .trackedFiles.first { it.path == counterSveltePath }.content
+            assertTrue(renamedSvelte.contains("title={headingText}"))
+            assertTrue(renamedSvelte.contains(">{headingText}</header>"))
+
+            // 5. Angular `orders.component.html` <-> `orders.component.ts` Cross-File Navigation & Rename
+            val ngDef = client.definition(ngHtmlPath, SourcePosition(2, 18))
+            assertEquals(listOf(ngTsPath), ngDef.map { it.path })
+            assertEquals(7, ngDef.single().range.start.line)
+
+            val ngTplUrlDef = client.definition(ngTsPath, SourcePosition(4, 24))
+            assertEquals(listOf(ngHtmlPath), ngTplUrlDef.map { it.path })
+
+            val ngRenamePlan = WebManagedRefactoringService.previewRename(
+                snapshot = snapshot,
+                client = client,
+                relativePath = ngHtmlPath,
+                position = SourcePosition(2, 18),
+                rawNewName = "grandTotal",
+            )
+            assertEquals(PatchStatus.PREVIEW, ngRenamePlan.status)
+            assertEquals(setOf(ngTsPath, ngHtmlPath), ngRenamePlan.affectedFiles)
+            val postNgRename = WorkspaceEditSimulator.apply(snapshot, ngRenamePlan.workspaceEdit)
+            assertTrue(postNgRename.trackedFiles.first { it.path == ngTsPath }.content.contains("grandTotal = signal(42);"))
+            assertTrue(postNgRename.trackedFiles.first { it.path == ngTsPath }.content.contains("this.grandTotal.update"))
+            assertTrue(postNgRename.trackedFiles.first { it.path == ngHtmlPath }.content.contains("@if (grandTotal() > 0)"))
+            assertTrue(postNgRename.trackedFiles.first { it.path == ngHtmlPath }.content.contains("{{ grandTotal() }}"))
+        } finally {
+            tempRoot.toFile().deleteRecursively()
+        }
+    }
 }

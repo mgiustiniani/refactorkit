@@ -846,6 +846,7 @@ print(json.dumps({"ok": True, "out": out}))
 
     private fun validateManagedLanguage(raw: String): String = when (val id = raw.trim().lowercase()) {
         "rust", "python", "cpp", "objc", "go", "scala", "swift", "groovy", "csharp", "clojure", "html", "css", "yaml", "properties" -> id
+        "vue", "svelte" -> "html"
         "yml" -> "yaml"
         "typescript", "javascript" -> "typescript"
         else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Unsupported managed languageId: $raw")

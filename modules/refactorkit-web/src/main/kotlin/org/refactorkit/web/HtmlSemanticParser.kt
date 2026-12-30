@@ -99,6 +99,13 @@ data class HtmlEmbeddedStyle(
     val stylesheet: CssStylesheetAst,
 )
 
+data class HtmlEmbeddedScript(
+    val openTagAttributes: List<HtmlAttribute>,
+    val contentStartOffset: Int,
+    val contentEndOffset: Int,
+    val content: String,
+)
+
 data class HtmlElementNode(
     val tagName: String,
     val tagLower: String,
@@ -119,12 +126,21 @@ data class HtmlDocumentAst(
     val allElements: List<HtmlElementNode>,
     val embeddedStyles: List<HtmlEmbeddedStyle>,
     val parseDiagnostics: List<Diagnostic>,
+    val embeddedScripts: List<HtmlEmbeddedScript> = emptyList(),
 )
 
 object HtmlSemanticParser {
     val VOID_ELEMENTS: Set<String> = setOf(
         "area", "base", "br", "col", "embed", "hr", "img",
         "input", "link", "meta", "param", "source", "track", "wbr",
+    )
+
+    val ALT_ATTRIBUTE_NAMES: Set<String> = setOf(
+        "alt",
+        ":alt",
+        "v-bind:alt",
+        "[alt]",
+        "[attr.alt]",
     )
 
     private val RAW_TEXT_ELEMENTS: Set<String> = setOf("script", "style", "textarea", "title")
@@ -183,6 +199,7 @@ object HtmlSemanticParser {
         val stack = ArrayList<MutableElement>()
         val roots = ArrayList<MutableElement>()
         val embeddedStyles = ArrayList<HtmlEmbeddedStyle>()
+        val embeddedScripts = ArrayList<HtmlEmbeddedScript>()
         val n = content.length
         var i = 0
 
@@ -292,6 +309,28 @@ object HtmlSemanticParser {
                     p += 2
                     break
                 }
+                if (content[p] == '{') {
+                    val braceEnd = findBalancedBraceEnd(content, p)
+                    val valStart = (p + 1).coerceAtMost(n)
+                    val innerEnd = if (braceEnd >= valStart) braceEnd else n
+                    val afterBrace = if (braceEnd in 0 until n) braceEnd + 1 else n
+                    val rawAttr = content.substring(p, afterBrace)
+                    val innerVal = content.substring(valStart, innerEnd)
+                    val innerRange = idx.range(valStart, innerEnd)
+                    attributes.add(
+                        HtmlAttribute(
+                            name = rawAttr,
+                            nameLower = rawAttr.lowercase(),
+                            nameRange = idx.range(p, afterBrace),
+                            fullRange = idx.range(p, afterBrace),
+                            value = innerVal,
+                            valueRange = innerRange,
+                            tokens = tokenizeAttributeValue(content, valStart, innerEnd, idx),
+                        ),
+                    )
+                    p = afterBrace
+                    continue
+                }
                 if (!isAttrNameChar(content[p])) {
                     p += 1
                     continue
@@ -322,6 +361,15 @@ object HtmlSemanticParser {
                         attrValueRange = idx.range(valStart, vEnd)
                         tokens = tokenizeAttributeValue(content, valStart, vEnd, idx)
                         p = if (vEnd < n) vEnd + 1 else n
+                        attrEnd = p
+                    } else if (q < n && content[q] == '{') {
+                        val braceEnd = findBalancedBraceEnd(content, q)
+                        val valStart = (q + 1).coerceAtMost(n)
+                        val vEnd = if (braceEnd >= valStart) braceEnd else n
+                        attrValue = content.substring(valStart, vEnd)
+                        attrValueRange = idx.range(valStart, vEnd)
+                        tokens = tokenizeAttributeValue(content, valStart, vEnd, idx)
+                        p = if (braceEnd in 0 until n) braceEnd + 1 else n
                         attrEnd = p
                     } else {
                         val valStart = q
@@ -418,6 +466,15 @@ object HtmlSemanticParser {
                         )
                         embeddedStyles.add(HtmlEmbeddedStyle(openEnd, rawEnd, rawCss, cssAst))
                         diagnostics.addAll(cssAst.parseDiagnostics)
+                    } else if (tagLower == "script") {
+                        embeddedScripts.add(
+                            HtmlEmbeddedScript(
+                                openTagAttributes = attributes,
+                                contentStartOffset = openEnd,
+                                contentEndOffset = rawEnd,
+                                content = content.substring(openEnd, rawEnd),
+                            ),
+                        )
                     }
                     i = afterClose
                 }
@@ -451,7 +508,7 @@ object HtmlSemanticParser {
 
         val seenIds = HashMap<String, SourceRange>()
         for (el in allElements) {
-            if (el.tagLower == "img" && el.attributes.none { it.nameLower == "alt" }) {
+            if (el.tagLower == "img" && el.attributes.none { it.nameLower in ALT_ATTRIBUTE_NAMES }) {
                 diagnostics.add(
                     Diagnostic(
                         message = "<img> element is missing an 'alt' attribute for accessibility",
@@ -485,6 +542,7 @@ object HtmlSemanticParser {
             allElements = allElements,
             embeddedStyles = embeddedStyles,
             parseDiagnostics = diagnostics,
+            embeddedScripts = embeddedScripts,
         )
     }
 
@@ -560,8 +618,43 @@ object HtmlSemanticParser {
         return null
     }
 
+    private fun findBalancedBraceEnd(text: String, openBraceOffset: Int): Int {
+        var depth = 0
+        var i = openBraceOffset
+        val n = text.length
+        while (i < n) {
+            val c = text[i]
+            if (c == '"' || c == '\'' || c == '`') {
+                val q = c
+                i++
+                while (i < n) {
+                    if (text[i] == '\\') {
+                        i += 2
+                        continue
+                    }
+                    if (text[i] == q) {
+                        i++
+                        break
+                    }
+                    i++
+                }
+                continue
+            }
+            if (c == '{') {
+                depth++
+            } else if (c == '}') {
+                depth--
+                if (depth <= 0) return i
+            }
+            i++
+        }
+        return -1
+    }
+
     private fun isTagStartChar(c: Char): Boolean = c.isLetter()
     private fun isTagNameChar(c: Char): Boolean = c.isLetterOrDigit() || c == '-' || c == ':' || c == '_'
     private fun isAttrNameChar(c: Char): Boolean =
-        c.isLetterOrDigit() || c == '-' || c == '_' || c == ':' || c == '.' || c == '@'
+        c.isLetterOrDigit() ||
+            c == '-' || c == '_' || c == ':' || c == '.' || c == '@' ||
+            c == '[' || c == ']' || c == '(' || c == ')' || c == '*' || c == '#'
 }
