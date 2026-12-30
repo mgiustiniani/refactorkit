@@ -60,9 +60,10 @@ class SourceKitLspSemanticClient private constructor(
         relativePath: Path,
         range: SourceRange,
         diagnostics: List<StdioLspClient.LspDiagnosticInput> = emptyList(),
+        only: List<String>? = null,
         timeoutMs: Long = StdioLspClient.DEFAULT_TIMEOUT_MS,
     ): List<StdioLspClient.LspCodeAction> =
-        lsp.codeActions(workspaceRoot.resolve(relativePath), range, diagnostics, workspaceRoot, timeoutMs)
+        lsp.codeActions(workspaceRoot.resolve(relativePath), range, diagnostics, workspaceRoot, timeoutMs, only)
 
     fun definition(
         relativePath: Path,
@@ -70,6 +71,28 @@ class SourceKitLspSemanticClient private constructor(
         timeoutMs: Long = StdioLspClient.DEFAULT_TIMEOUT_MS,
     ): List<SourceLocation> =
         lsp.definition(workspaceRoot.resolve(relativePath), position, workspaceRoot, timeoutMs)
+
+    fun typeDefinition(
+        relativePath: Path,
+        position: SourcePosition,
+        timeoutMs: Long = StdioLspClient.DEFAULT_TIMEOUT_MS,
+    ): List<SourceLocation> =
+        lsp.typeDefinition(workspaceRoot.resolve(relativePath), position, workspaceRoot, timeoutMs)
+
+    fun implementation(
+        relativePath: Path,
+        position: SourcePosition,
+        timeoutMs: Long = StdioLspClient.DEFAULT_TIMEOUT_MS,
+    ): List<SourceLocation> =
+        lsp.implementation(workspaceRoot.resolve(relativePath), position, workspaceRoot, timeoutMs)
+
+    fun callHierarchy(
+        relativePath: Path,
+        position: SourcePosition,
+        direction: String = "both",
+        timeoutMs: Long = StdioLspClient.DEFAULT_TIMEOUT_MS,
+    ): StdioLspClient.LspCallHierarchyResult =
+        lsp.callHierarchy(workspaceRoot.resolve(relativePath), position, direction, workspaceRoot, timeoutMs)
 
     fun references(
         relativePath: Path,

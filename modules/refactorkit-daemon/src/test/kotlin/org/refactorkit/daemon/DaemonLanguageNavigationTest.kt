@@ -10,6 +10,7 @@ import org.refactorkit.core.JsonRpcErrorCodes
 import org.refactorkit.core.JsonRpcException
 import org.refactorkit.cpp.CppToolchain
 import org.refactorkit.go.GoToolchain
+import org.refactorkit.groovy.GroovyToolchain
 import org.refactorkit.python.PythonToolchain
 import java.nio.file.Files
 import kotlin.test.Test
@@ -213,6 +214,23 @@ class DaemonLanguageNavigationTest {
 
             // Verify saved file on disk was NEVER modified by unsaved overlay operations!
             assertEquals(savedDiskBefore, Files.readString(root.resolve("app.go")))
+
+            // Test callHierarchy on ComputeSum in math.go (incoming from Run in app.go)
+            val hierarchyRes = session.dispatch(
+                "language.callHierarchy",
+                buildJsonObject {
+                    put("languageId", "go")
+                    put("file", "math.go")
+                    put("line", 2)
+                    put("character", 7)
+                    put("direction", "incoming")
+                },
+            ).jsonObject
+            assertEquals("ComputeSum", hierarchyRes.getValue("target").jsonObject.getValue("name").jsonPrimitive.content)
+            val incomingNames = hierarchyRes.getValue("incoming").jsonArray
+                .map { it.jsonObject.getValue("node").jsonObject.getValue("name").jsonPrimitive.content }
+            assertTrue("Run" in incomingNames, "Expected Run in incoming callHierarchy, got $incomingNames")
+
             session.close()
         } finally {
             runCatching { Files.walk(root).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
@@ -265,6 +283,173 @@ class DaemonLanguageNavigationTest {
                 )
             }
             assertEquals(JsonRpcErrorCodes.INVALID_PARAMS, ex.code)
+        } finally {
+            runCatching { Files.walk(root).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        }
+    }
+
+    @Test
+    fun supportsGroovySemanticHierarchyEditorAssistAndWalRefactorings() {
+        val toolchain = GroovyToolchain.fromPathOrNull()
+        if (toolchain?.groovyExecutable == null) return
+
+        val root = Files.createTempDirectory("refactorkit-nav-groovy-")
+        try {
+            val greeterSource = """
+                package demo
+
+                import java.util.Date
+                import java.util.Collections
+
+                interface Greeter {
+                    String greet(String person)
+                }
+
+                class FriendlyGreeter implements Greeter {
+                    String prefix = "Hello"
+
+                    String greet(String person) {
+                        return formatGreeting(person)
+                    }
+
+                    String formatGreeting(String target) {
+                        return prefix + ", " + target
+                    }
+                }
+            """.trimIndent() + "\n"
+            Files.writeString(root.resolve("Greeter.groovy"), greeterSource)
+
+            val session = DaemonSession()
+            session.use {
+                session.dispatch("project.open", buildJsonObject { put("root", root.toString()) })
+
+                val docSyms = session.dispatch(
+                    "language.documentSymbols",
+                    buildJsonObject {
+                        put("languageId", "groovy")
+                        put("file", "Greeter.groovy")
+                    },
+                ).jsonObject
+                assertEquals("groovy-ast", docSyms.getValue("provider").jsonPrimitive.content)
+                val topNames = docSyms.getValue("symbols").jsonArray
+                    .map { it.jsonObject.getValue("name").jsonPrimitive.content }
+                assertTrue("Greeter" in topNames && "FriendlyGreeter" in topNames, "Got $topNames")
+
+                val implRes = session.dispatch(
+                    "language.implementation",
+                    buildJsonObject {
+                        put("languageId", "groovy")
+                        put("file", "Greeter.groovy")
+                        put("line", 5)
+                        put("character", 12)
+                    },
+                ).jsonObject
+                val implPreviews = implRes.getValue("locations").jsonArray
+                    .mapNotNull { it.jsonObject["preview"]?.jsonPrimitive?.content }
+                assertTrue(implPreviews.any { it.contains("FriendlyGreeter") }, "Expected FriendlyGreeter implementation, got $implPreviews")
+
+                val callRes = session.dispatch(
+                    "language.callHierarchy",
+                    buildJsonObject {
+                        put("languageId", "groovy")
+                        put("file", "Greeter.groovy")
+                        put("line", 16)
+                        put("character", 14)
+                    },
+                ).jsonObject
+                assertEquals("formatGreeting", callRes.getValue("target").jsonObject.getValue("name").jsonPrimitive.content)
+                val callers = callRes.getValue("incoming").jsonArray
+                    .map { it.jsonObject.getValue("node").jsonObject.getValue("name").jsonPrimitive.content }
+                assertTrue("greet" in callers, "Expected greet as incoming caller, got $callers")
+
+                val orgPreview = session.dispatch(
+                    "language.organizeImports.preview",
+                    buildJsonObject {
+                        put("languageId", "groovy")
+                        put("file", "Greeter.groovy")
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", orgPreview.getValue("status").jsonPrimitive.content)
+                assertTrue(orgPreview.getValue("renderedDiff").jsonPrimitive.content.contains("-import java.util.Date"))
+                session.dispatch(
+                    "refactor.discard",
+                    buildJsonObject { put("planId", orgPreview.getValue("planId").jsonPrimitive.content) },
+                )
+
+                val renamePreview = session.dispatch(
+                    "groovy.rename.preview",
+                    buildJsonObject {
+                        put("file", "Greeter.groovy")
+                        put("line", 16)
+                        put("character", 14)
+                        put("newName", "buildGreeting")
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", renamePreview.getValue("status").jsonPrimitive.content)
+                val planId = renamePreview.getValue("planId").jsonPrimitive.content
+                val applied = session.dispatch("refactor.apply", buildJsonObject { put("planId", planId) }).jsonObject
+                val txId = applied.getValue("transactionId").jsonPrimitive.content
+                assertTrue(Files.readString(root.resolve("Greeter.groovy")).contains("buildGreeting(person)"))
+
+                session.dispatch("patch.rollback", buildJsonObject { put("transactionId", txId) })
+                assertEquals(greeterSource, Files.readString(root.resolve("Greeter.groovy")))
+            }
+        } finally {
+            runCatching { Files.walk(root).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        }
+    }
+
+    @Test
+    fun previewsAndAppliesPythonOrganizeImportsAndAstExtractWithRollback() {
+        val toolchain = PythonToolchain.fromPathOrNull() ?: return
+
+        val root = Files.createTempDirectory("refactorkit-refactor-python-")
+        try {
+            val original = "import sys\nimport math\n\ndef area(r: float) -> float:\n    return math.pi * (r * r)\n"
+            Files.writeString(root.resolve("geom.py"), original)
+
+            val session = DaemonSession()
+            session.use {
+                session.dispatch("project.open", buildJsonObject { put("root", root.toString()) })
+
+                val orgPreview = session.dispatch(
+                    "language.organizeImports.preview",
+                    buildJsonObject {
+                        put("languageId", "python")
+                        put("file", "geom.py")
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", orgPreview.getValue("status").jsonPrimitive.content)
+                assertTrue(orgPreview.getValue("renderedDiff").jsonPrimitive.content.contains("-import sys"))
+                session.dispatch(
+                    "refactor.discard",
+                    buildJsonObject { put("planId", orgPreview.getValue("planId").jsonPrimitive.content) },
+                )
+
+                // Extract `(r * r)` on line 4 cols 21..28 into local variable `radius_sq`
+                val extPreview = session.dispatch(
+                    "language.extract.preview",
+                    buildJsonObject {
+                        put("languageId", "python")
+                        put("file", "geom.py")
+                        put("startLine", 4)
+                        put("startCharacter", 21)
+                        put("endLine", 4)
+                        put("endCharacter", 28)
+                        put("kind", "variable")
+                        put("newName", "radius_sq")
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", extPreview.getValue("status").jsonPrimitive.content)
+                val extPlanId = extPreview.getValue("planId").jsonPrimitive.content
+                val applied = session.dispatch("refactor.apply", buildJsonObject { put("planId", extPlanId) }).jsonObject
+                val txId = applied.getValue("transactionId").jsonPrimitive.content
+                val updatedDisk = Files.readString(root.resolve("geom.py"))
+                assertTrue(updatedDisk.contains("radius_sq = (r * r)"), "Got:\n$updatedDisk")
+
+                session.dispatch("patch.rollback", buildJsonObject { put("transactionId", txId) })
+                assertEquals(original, Files.readString(root.resolve("geom.py")))
+            }
         } finally {
             runCatching { Files.walk(root).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
         }

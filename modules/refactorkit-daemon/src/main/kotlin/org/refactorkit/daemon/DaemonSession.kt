@@ -367,6 +367,7 @@ class DaemonSession(
         "swift.rename.preview" -> registerRustPythonPreview(DaemonSwiftHandler.swiftRenamePreview(requireSnapshot(), params))
         "groovy.capabilities" -> DaemonGroovyHandler.groovyCapabilities()
         "groovy.diagnostics"  -> DaemonGroovyHandler.groovyDiagnostics(requireSnapshot(), params)
+        "groovy.rename.preview" -> registerRustPythonPreview(DaemonGroovyHandler.groovyRenamePreview(requireSnapshot(), params))
         "csharp.capabilities" -> DaemonCSharpHandler.csharpCapabilities()
         "csharp.diagnostics"  -> DaemonCSharpHandler.csharpDiagnostics(requireSnapshot(), params)
         "csharp.rename.preview" -> registerRustPythonPreview(DaemonCSharpHandler.csharpRenamePreview(requireSnapshot(), params))
@@ -382,13 +383,22 @@ class DaemonSession(
         "python.format.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.pythonFormatPreview(requireSnapshot(), params))
         "python.rename.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.pythonRenamePreview(requireSnapshot(), params))
         "language.definition" -> DaemonLanguageNavigationHandler.definition(requireSnapshot(), params, multiLanguageLspPool)
+        "language.typeDefinition" -> DaemonLanguageNavigationHandler.typeDefinition(requireSnapshot(), params, multiLanguageLspPool)
+        "language.implementation" -> DaemonLanguageNavigationHandler.implementation(requireSnapshot(), params, multiLanguageLspPool)
         "language.references" -> DaemonLanguageNavigationHandler.references(requireSnapshot(), params, multiLanguageLspPool)
+        "language.callHierarchy" -> DaemonLanguageNavigationHandler.callHierarchy(requireSnapshot(), params, multiLanguageLspPool)
         "language.documentSymbols" -> DaemonLanguageNavigationHandler.documentSymbols(requireSnapshot(), params, multiLanguageLspPool)
         "language.workspaceSymbols" -> DaemonLanguageNavigationHandler.workspaceSymbols(requireSnapshot(), params, multiLanguageLspPool)
         "language.hover" -> DaemonLanguageNavigationHandler.hover(requireSnapshot(), params, multiLanguageLspPool)
         "language.completion" -> DaemonLanguageNavigationHandler.completion(requireSnapshot(), params, multiLanguageLspPool)
         "language.signatureHelp" -> DaemonLanguageNavigationHandler.signatureHelp(requireSnapshot(), params, multiLanguageLspPool)
         "language.codeActions" -> DaemonLanguageNavigationHandler.codeActions(requireSnapshot(), params, multiLanguageLspPool)
+        "language.organizeImports.preview" -> registerRustPythonPreview(
+            DaemonLanguageRefactoringHandler.organizeImportsPreview(requireSnapshot(), params, multiLanguageLspPool),
+        )
+        "language.extract.preview" -> registerRustPythonPreview(
+            DaemonLanguageRefactoringHandler.extractPreview(requireSnapshot(), params, multiLanguageLspPool),
+        )
         else -> throw JsonRpcException(JsonRpcErrorCodes.METHOD_NOT_FOUND, "Method not found: $method")
         }
     }

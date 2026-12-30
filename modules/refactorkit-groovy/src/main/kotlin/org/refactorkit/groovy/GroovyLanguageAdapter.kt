@@ -43,6 +43,30 @@ object GroovyLanguageAdapter {
                     diagnosticSnapshotModes = setOf(DiagnosticSnapshotMode.SAVED_DISK),
                     diagnosticRangeCapability = DiagnosticRangeCapability.EXACT_UTF16_OR_EXPLICIT_PARTIAL,
                 ),
+                LanguageCapability(
+                    operation = "definition",
+                    stability = CapabilityStability.EXPERIMENTAL,
+                    evidence = SemanticEvidenceKind.COMPILER,
+                    mutationAuthority = MutationAuthority.NONE,
+                ),
+                LanguageCapability(
+                    operation = "references",
+                    stability = CapabilityStability.EXPERIMENTAL,
+                    evidence = SemanticEvidenceKind.COMPILER,
+                    mutationAuthority = MutationAuthority.NONE,
+                ),
+                LanguageCapability(
+                    operation = "renameSymbol",
+                    stability = CapabilityStability.EXPERIMENTAL,
+                    evidence = SemanticEvidenceKind.COMPILER,
+                    mutationAuthority = MutationAuthority.PROPOSAL_ONLY,
+                ),
+                LanguageCapability(
+                    operation = "organizeImports",
+                    stability = CapabilityStability.EXPERIMENTAL,
+                    evidence = SemanticEvidenceKind.COMPILER,
+                    mutationAuthority = MutationAuthority.PROPOSAL_ONLY,
+                ),
             ),
         )
     }
