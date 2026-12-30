@@ -15,6 +15,7 @@ import org.refactorkit.core.RefactoringPlan
 import org.refactorkit.core.RiskLevel
 import org.refactorkit.core.SourceLocation
 import org.refactorkit.core.SourcePosition
+import org.refactorkit.core.SourceRange
 import org.refactorkit.core.StdioLspClient
 import org.refactorkit.core.WorkspaceEdit
 import java.io.Closeable
@@ -35,10 +36,48 @@ class CppSemanticClient private constructor(
     private val lsp: StdioLspClient,
     private val tempCompDbDir: Path?,
 ) : Closeable {
+    fun isAlive(): Boolean = lsp.isAlive()
+
     fun openDocument(relativePath: Path, content: String, version: Int = 1) {
         val family = CLanguageStandards.familyForPath(relativePath)
         lsp.didOpen(workspaceRoot.resolve(relativePath), family.languageId, content, version)
     }
+
+    fun syncDocument(relativePath: Path, content: String) {
+        val family = CLanguageStandards.familyForPath(relativePath)
+        lsp.syncDocument(workspaceRoot.resolve(relativePath), family.languageId, content)
+    }
+
+    fun hover(
+        relativePath: Path,
+        position: SourcePosition,
+        timeoutMs: Long = StdioLspClient.DEFAULT_TIMEOUT_MS,
+    ): StdioLspClient.LspHoverResult? =
+        lsp.hover(workspaceRoot.resolve(relativePath), position, timeoutMs)
+
+    fun completion(
+        relativePath: Path,
+        position: SourcePosition,
+        triggerCharacter: String? = null,
+        timeoutMs: Long = StdioLspClient.DEFAULT_TIMEOUT_MS,
+    ): StdioLspClient.LspCompletionResult =
+        lsp.completion(workspaceRoot.resolve(relativePath), position, triggerCharacter, timeoutMs)
+
+    fun signatureHelp(
+        relativePath: Path,
+        position: SourcePosition,
+        triggerCharacter: String? = null,
+        timeoutMs: Long = StdioLspClient.DEFAULT_TIMEOUT_MS,
+    ): StdioLspClient.LspSignatureHelpResult? =
+        lsp.signatureHelp(workspaceRoot.resolve(relativePath), position, triggerCharacter, timeoutMs)
+
+    fun codeActions(
+        relativePath: Path,
+        range: SourceRange,
+        diagnostics: List<StdioLspClient.LspDiagnosticInput> = emptyList(),
+        timeoutMs: Long = StdioLspClient.DEFAULT_TIMEOUT_MS,
+    ): List<StdioLspClient.LspCodeAction> =
+        lsp.codeActions(workspaceRoot.resolve(relativePath), range, diagnostics, workspaceRoot, timeoutMs)
 
     fun definition(
         relativePath: Path,
