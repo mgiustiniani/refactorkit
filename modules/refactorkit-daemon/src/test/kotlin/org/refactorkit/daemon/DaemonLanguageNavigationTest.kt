@@ -868,4 +868,113 @@ class DaemonLanguageNavigationTest {
             runCatching { Files.walk(root).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
         }
     }
+
+    @Test
+    fun resolvesEnterpriseSpringJakartaModelYamlPropertiesNavigationAndWalConfigRename() {
+        val root = Files.createTempDirectory("refactorkit-enterprise-daemon-e2e-")
+        try {
+            Files.createDirectories(root.resolve("src/main/java/com/acme"))
+            Files.createDirectories(root.resolve("src/main/resources"))
+
+            val propsJava = """
+                package com.acme;
+                import org.springframework.boot.context.properties.ConfigurationProperties;
+
+                @ConfigurationProperties(prefix = "app.orders")
+                public class OrderProperties {
+                    private int maxBatch;
+                }
+            """.trimIndent() + "\n"
+
+            val controllerJava = """
+                package com.acme;
+                import org.springframework.beans.factory.annotation.Value;
+                import org.springframework.web.bind.annotation.*;
+
+                @RestController
+                @RequestMapping("/api/orders")
+                public class OrderController {
+                    @Value("${'$'}{app.orders.max-batch:25}")
+                    private int maxBatch;
+
+                    @GetMapping("/{id}")
+                    public String findById(@PathVariable("id") String id) {
+                        return id;
+                    }
+                }
+            """.trimIndent() + "\n"
+
+            val appYml = """
+                server:
+                  port: 8181
+                app:
+                  orders:
+                    max-batch: 50
+            """.trimIndent() + "\n"
+
+            val appProps = """
+                app.orders.max-batch=100
+            """.trimIndent() + "\n"
+
+            Files.writeString(root.resolve("src/main/java/com/acme/OrderProperties.java"), propsJava)
+            Files.writeString(root.resolve("src/main/java/com/acme/OrderController.java"), controllerJava)
+            Files.writeString(root.resolve("src/main/resources/application.yml"), appYml)
+            Files.writeString(root.resolve("src/main/resources/application-prod.properties"), appProps)
+
+            DaemonSession().use { session ->
+                session.dispatch("project.open", buildJsonObject { put("root", root.toString()) })
+
+                val inspect = session.dispatch("enterprise.inspect", buildJsonObject {}).jsonObject
+                assertEquals(8181, inspect.getValue("serverPort").jsonPrimitive.content.toInt())
+                val endpoints = inspect.getValue("endpoints").jsonArray
+                assertEquals(1, endpoints.size)
+                assertEquals("/api/orders/{id}", endpoints.single().jsonObject.getValue("fullPath").jsonPrimitive.content)
+
+                // F12 Definition from application.yml `max-batch: 50` -> OrderProperties.java
+                val defRes = session.dispatch(
+                    "language.definition",
+                    buildJsonObject {
+                        put("languageId", "yaml")
+                        put("file", "src/main/resources/application.yml")
+                        put("line", 4)
+                        put("character", 6)
+                    },
+                ).jsonObject
+                val locs = defRes.getValue("locations").jsonArray
+                assertEquals(1, locs.size)
+                assertEquals(
+                    "src/main/java/com/acme/OrderProperties.java",
+                    locs.single().jsonObject.getValue("file").jsonPrimitive.content,
+                )
+
+                // WAL Cross-Language Config Rename (`app.orders.max-batch` -> `app.orders.batch-limit`) + Rollback
+                val renPreview = session.dispatch(
+                    "enterprise.config.rename.preview",
+                    buildJsonObject {
+                        put("key", "app.orders.max-batch")
+                        put("newKey", "app.orders.batch-limit")
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", renPreview.getValue("status").jsonPrimitive.content)
+
+                val renApplied = session.dispatch(
+                    "refactor.apply",
+                    buildJsonObject { put("planId", renPreview.getValue("planId").jsonPrimitive.content) },
+                ).jsonObject
+                assertTrue(Files.readString(root.resolve("src/main/resources/application.yml")).contains("batch-limit: 50"))
+                assertTrue(Files.readString(root.resolve("src/main/resources/application-prod.properties")).contains("app.orders.batch-limit=100"))
+                assertTrue(Files.readString(root.resolve("src/main/java/com/acme/OrderController.java")).contains("@Value(\"${'$'}{app.orders.batch-limit:25}\")"))
+
+                session.dispatch(
+                    "patch.rollback",
+                    buildJsonObject { put("transactionId", renApplied.getValue("transactionId").jsonPrimitive.content) },
+                )
+                assertEquals(appYml, Files.readString(root.resolve("src/main/resources/application.yml")))
+                assertEquals(appProps, Files.readString(root.resolve("src/main/resources/application-prod.properties")))
+                assertEquals(controllerJava, Files.readString(root.resolve("src/main/java/com/acme/OrderController.java")))
+            }
+        } finally {
+            runCatching { Files.walk(root).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        }
+    }
 }

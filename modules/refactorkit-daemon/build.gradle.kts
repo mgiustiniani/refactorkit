@@ -30,6 +30,7 @@ dependencies {
     implementation(project(":modules:refactorkit-clojure"))
     implementation(project(":modules:refactorkit-rust"))
     implementation(project(":modules:refactorkit-web"))
+    implementation(project(":modules:refactorkit-enterprise"))
     implementation(project(":modules:refactorkit-web-importer"))
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     testImplementation(kotlin("test"))

@@ -48,6 +48,7 @@ import org.refactorkit.swift.SwiftToolchain
 import org.refactorkit.typescript.TypeScriptAutoToolchain
 import org.refactorkit.typescript.TypeScriptLanguageServiceClient
 import org.refactorkit.typescript.TypeScriptManagedRefactoringService
+import org.refactorkit.enterprise.EnterpriseManagedRefactoringService
 import org.refactorkit.web.WebManagedRefactoringService
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -79,6 +80,14 @@ internal object DaemonLanguageRefactoringHandler {
         val source = findTrackedFile(snapshot, p.requiredString("file"))
         val explicitStandard = if (languageId in setOf("cpp", "objc")) p.optionalValidStandard("standard") else null
         val (providerName, gate) = providerAndGateFor(languageId, snapshot.workspace.root, explicitStandard)
+
+        if (languageId == "yaml" || languageId == "properties") {
+            val plan = EnterpriseManagedRefactoringService.previewOrganize(snapshot, source)
+            if (plan.status == PatchStatus.REFUSED) {
+                refuse(plan.summary, plan.refusalCode ?: "$languageId.organizeImportsNoChanges")
+            }
+            return DaemonRustPythonHandler.PreviewOutcome(plan, languageId, providerName, gate)
+        }
 
         if (languageId == "html" || languageId == "css") {
             val plan = WebManagedRefactoringService.previewOrganizeImports(snapshot, source)
@@ -708,11 +717,15 @@ print(json.dumps({"ok": True, "out": out}))
         "html", "css" -> {
             "refactorkit-web" to WebManagedRefactoringService.diagnosticsGate(root)
         }
+        "yaml", "properties" -> {
+            "refactorkit-enterprise" to EnterpriseManagedRefactoringService.diagnosticsGate(root)
+        }
         else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Unsupported languageId: $languageId")
     }
 
     private fun validateManagedLanguage(raw: String): String = when (val id = raw.trim().lowercase()) {
-        "rust", "python", "cpp", "objc", "go", "scala", "swift", "groovy", "csharp", "clojure", "html", "css" -> id
+        "rust", "python", "cpp", "objc", "go", "scala", "swift", "groovy", "csharp", "clojure", "html", "css", "yaml", "properties" -> id
+        "yml" -> "yaml"
         "typescript", "javascript" -> "typescript"
         else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Unsupported managed languageId: $raw")
     }
@@ -725,6 +738,12 @@ print(json.dumps({"ok": True, "out": out}))
         if (languageId == "clojure") {
             if (!CLOJURE_IDENT.matches(trimmed)) {
                 throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid Clojure symbol identifier: $raw")
+            }
+            return trimmed
+        }
+        if (languageId == "yaml" || languageId == "properties") {
+            if (!EnterpriseManagedRefactoringService.isValidConfigKeyInput(trimmed)) {
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid configuration key: $raw")
             }
             return trimmed
         }
