@@ -38,6 +38,8 @@ import org.refactorkit.scala.ScalaMetalsSemanticClient
 import org.refactorkit.scala.ScalaToolchain
 import org.refactorkit.swift.SourceKitLspSemanticClient
 import org.refactorkit.swift.SwiftToolchain
+import org.refactorkit.typescript.TypeScriptAutoToolchain
+import org.refactorkit.typescript.TypeScriptLanguageServiceClient
 import java.io.Closeable
 import java.io.IOException
 import java.nio.charset.StandardCharsets
@@ -593,10 +595,10 @@ internal object DaemonLanguageNavigationHandler {
         explicitStandard: String?,
         block: (SemanticOps) -> T,
     ): T {
-        val cacheKey = if (languageId in setOf("cpp", "objc")) {
-            "cfamily:${explicitStandard ?: "default"}"
-        } else {
-            languageId
+        val cacheKey = when (languageId) {
+            "cpp", "objc" -> "cfamily:${explicitStandard ?: "default"}"
+            "javascript" -> "typescript"
+            else -> languageId
         }
         val create = { createSemanticOps(languageId, snapshot, targetPath, overlays, explicitStandard) }
         return if (pool != null) {
@@ -645,6 +647,7 @@ internal object DaemonLanguageNavigationHandler {
         "cpp", "objc" -> isCFamilyFile(sf)
         "clojure" -> sf.languageId == "clojure" || CLOJURE_EXTENSIONS.any { sf.path.toString().endsWith(it) }
         "groovy" -> sf.languageId == "groovy" || sf.path.toString().endsWith(".groovy") || sf.path.toString().endsWith(".gradle")
+        "typescript", "javascript" -> TypeScriptAutoToolchain.isManagedSourcePath(sf.path)
         else -> sf.languageId == languageId
     }
 
@@ -966,6 +969,43 @@ internal object DaemonLanguageNavigationHandler {
             val client = GroovyAstSemanticClient.start(toolchain, snapshot.workspace.root)
             object : SemanticOps {
                 override val provider = "groovy-ast"
+                override val retryAttempts = 2
+                override val retrySleepMs = 50L
+                override var warmedUp = true
+                override fun isAlive() = client.isAlive()
+                override fun syncDocument(relativePath: Path, content: String) = client.syncDocument(relativePath, content)
+                override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun typeDefinition(relativePath: Path, position: SourcePosition) = client.typeDefinition(relativePath, position)
+                override fun implementation(relativePath: Path, position: SourcePosition) = client.implementation(relativePath, position)
+                override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
+                    client.references(relativePath, position, includeDeclaration)
+                override fun callHierarchy(relativePath: Path, position: SourcePosition, direction: String) =
+                    client.callHierarchy(relativePath, position, direction)
+                override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
+                override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
+                override fun hover(relativePath: Path, position: SourcePosition) = client.hover(relativePath, position)
+                override fun completion(relativePath: Path, position: SourcePosition, triggerCharacter: String?) =
+                    client.completion(relativePath, position, triggerCharacter)
+                override fun signatureHelp(relativePath: Path, position: SourcePosition, triggerCharacter: String?) =
+                    client.signatureHelp(relativePath, position, triggerCharacter)
+                override fun codeActions(
+                    relativePath: Path,
+                    range: SourceRange,
+                    diagnostics: List<StdioLspClient.LspDiagnosticInput>,
+                    only: List<String>?,
+                ) = client.codeActions(relativePath, range, diagnostics, only)
+                override fun close() = client.close()
+            }
+        }
+        "typescript", "javascript" -> {
+            val toolchain = TypeScriptAutoToolchain.discover(snapshot.workspace.root)
+                ?: refuse(
+                    "Node.js (>= 18) and TypeScript compiler package (`typescript/lib/typescript.js`) were not found.",
+                    "typescript.toolchainUnavailable",
+                )
+            val client = TypeScriptLanguageServiceClient.start(toolchain, snapshot.workspace.root)
+            object : SemanticOps {
+                override val provider = "typescript-language-service"
                 override val retryAttempts = 2
                 override val retrySleepMs = 50L
                 override var warmedUp = true

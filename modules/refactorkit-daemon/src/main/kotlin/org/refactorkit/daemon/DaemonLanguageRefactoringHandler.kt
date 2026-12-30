@@ -45,6 +45,9 @@ import org.refactorkit.scala.ScalaManagedRefactoringService
 import org.refactorkit.scala.ScalaToolchain
 import org.refactorkit.swift.SwiftManagedRefactoringService
 import org.refactorkit.swift.SwiftToolchain
+import org.refactorkit.typescript.TypeScriptAutoToolchain
+import org.refactorkit.typescript.TypeScriptLanguageServiceClient
+import org.refactorkit.typescript.TypeScriptManagedRefactoringService
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -62,6 +65,7 @@ import java.util.concurrent.TimeUnit
 internal object DaemonLanguageRefactoringHandler {
     private val json = Json { ignoreUnknownKeys = true }
     private val ASCII_IDENT = Regex("""^[A-Za-z_][A-Za-z0-9_]*$""")
+    private val TS_IDENT = Regex("""^[A-Za-z_${'$'}][A-Za-z0-9_${'$'}]*$""")
     private val CLOJURE_IDENT = Regex("""^[A-Za-z_*+!\-?<>=][A-Za-z0-9_*+!\-?<>=.]*$""")
 
     fun organizeImportsPreview(
@@ -74,6 +78,23 @@ internal object DaemonLanguageRefactoringHandler {
         val source = findTrackedFile(snapshot, p.requiredString("file"))
         val explicitStandard = if (languageId in setOf("cpp", "objc")) p.optionalValidStandard("standard") else null
         val (providerName, gate) = providerAndGateFor(languageId, snapshot.workspace.root, explicitStandard)
+
+        if (languageId == "typescript") {
+            val toolchain = TypeScriptAutoToolchain.discover(snapshot.workspace.root)
+                ?: refuse(
+                    "Node.js (>= 18) and TypeScript compiler package (`typescript/lib/typescript.js`) were not found.",
+                    "typescript.toolchainUnavailable",
+                )
+            val mode = p.stringOrNull("mode") ?: "All"
+            val plan = TypeScriptLanguageServiceClient.start(toolchain, snapshot.workspace.root).use { client ->
+                DaemonTypeScriptManagedHandler.syncTrackedTypeScriptFiles(client, snapshot, source)
+                client.previewOrganizeImports(snapshot, source.path, mode)
+            }
+            if (plan.status == PatchStatus.REFUSED) {
+                refuse(plan.summary, plan.refusalCode ?: "typescript.organizeImportsNoChanges")
+            }
+            return DaemonRustPythonHandler.PreviewOutcome(plan, "typescript", providerName, gate)
+        }
 
         if (languageId == "groovy") {
             val toolchain = GroovyToolchain.fromPathOrNull()
@@ -207,14 +228,39 @@ internal object DaemonLanguageRefactoringHandler {
         }
         val opName = if (kind == "function") "extractFunction" else "extractVariable"
         val defaultName = if (kind == "function") {
-            if (languageId == "clojure") "extracted-fn" else if (languageId == "csharp" || languageId == "go") "ExtractedHelper" else "extracted_helper"
+            when (languageId) {
+                "clojure" -> "extracted-fn"
+                "csharp", "go" -> "ExtractedHelper"
+                "typescript", "groovy", "scala", "swift" -> "extractedHelper"
+                else -> "extracted_helper"
+            }
         } else {
-            if (languageId == "clojure") "extracted-val" else "extracted_value"
+            when (languageId) {
+                "clojure" -> "extracted-val"
+                "typescript", "groovy", "scala", "swift" -> "extractedValue"
+                else -> "extracted_value"
+            }
         }
         val requestedName = p.stringOrNull("newName")?.let { validateIdentifier(languageId, it) } ?: defaultName
         val explicitStandard = if (languageId in setOf("cpp", "objc")) p.optionalValidStandard("standard") else null
         val (providerName, gate) = providerAndGateFor(languageId, snapshot.workspace.root, explicitStandard)
         val selectionRange = SourceRange(SourcePosition(startLine, startCharacter), SourcePosition(endLine, endCharacter))
+
+        if (languageId == "typescript") {
+            val toolchain = TypeScriptAutoToolchain.discover(snapshot.workspace.root)
+                ?: refuse(
+                    "Node.js (>= 18) and TypeScript compiler package (`typescript/lib/typescript.js`) were not found.",
+                    "typescript.toolchainUnavailable",
+                )
+            val plan = TypeScriptLanguageServiceClient.start(toolchain, snapshot.workspace.root).use { client ->
+                DaemonTypeScriptManagedHandler.syncTrackedTypeScriptFiles(client, snapshot, source)
+                client.previewExtract(snapshot, source.path, selectionRange, kind, requestedName)
+            }
+            if (plan.status == PatchStatus.REFUSED) {
+                refuse(plan.summary, plan.refusalCode ?: "typescript.extractUnavailable")
+            }
+            return DaemonRustPythonHandler.PreviewOutcome(plan, "typescript", providerName, gate)
+        }
 
         if (languageId == "groovy") {
             val toolchain = GroovyToolchain.fromPathOrNull()
@@ -632,11 +678,20 @@ print(json.dumps({"ok": True, "out": out}))
                 ?: refuse("Clojure toolchain is not installed.", "clojure.toolchainUnavailable")
             "refactorkit-clojure" to ClojureManagedRefactoringService.diagnosticsGate(tc)
         }
+        "typescript" -> {
+            val tc = TypeScriptAutoToolchain.discover(root)
+                ?: refuse(
+                    "Node.js (>= 18) and TypeScript compiler package (`typescript/lib/typescript.js`) were not found.",
+                    "typescript.toolchainUnavailable",
+                )
+            "refactorkit-typescript" to TypeScriptManagedRefactoringService.diagnosticsGate(tc, root)
+        }
         else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Unsupported languageId: $languageId")
     }
 
     private fun validateManagedLanguage(raw: String): String = when (val id = raw.trim().lowercase()) {
         "rust", "python", "cpp", "objc", "go", "scala", "swift", "groovy", "csharp", "clojure" -> id
+        "typescript", "javascript" -> "typescript"
         else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Unsupported managed languageId: $raw")
     }
 
@@ -648,6 +703,12 @@ print(json.dumps({"ok": True, "out": out}))
         if (languageId == "clojure") {
             if (!CLOJURE_IDENT.matches(trimmed)) {
                 throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid Clojure symbol identifier: $raw")
+            }
+            return trimmed
+        }
+        if (languageId == "typescript") {
+            if (!TS_IDENT.matches(trimmed)) {
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid TypeScript/JavaScript identifier: $raw")
             }
             return trimmed
         }
