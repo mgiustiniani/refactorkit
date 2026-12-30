@@ -40,6 +40,7 @@ import org.refactorkit.swift.SourceKitLspSemanticClient
 import org.refactorkit.swift.SwiftToolchain
 import org.refactorkit.typescript.TypeScriptAutoToolchain
 import org.refactorkit.typescript.TypeScriptLanguageServiceClient
+import org.refactorkit.enterprise.EnterpriseWorkspaceClient
 import org.refactorkit.web.WebWorkspaceSemanticClient
 import java.io.Closeable
 import java.io.IOException
@@ -600,6 +601,7 @@ internal object DaemonLanguageNavigationHandler {
             "cpp", "objc" -> "cfamily:${explicitStandard ?: "default"}"
             "javascript" -> "typescript"
             "html", "css" -> "web"
+            "yaml", "yml", "properties" -> "enterprise"
             else -> languageId
         }
         val create = { createSemanticOps(languageId, snapshot, targetPath, overlays, explicitStandard) }
@@ -652,6 +654,7 @@ internal object DaemonLanguageNavigationHandler {
         "typescript", "javascript" ->
             TypeScriptAutoToolchain.isManagedSourcePath(sf.path) || WebWorkspaceSemanticClient.isWebGraphPath(sf.path)
         "html", "css" -> WebWorkspaceSemanticClient.isWebGraphPath(sf.path)
+        "yaml", "yml", "properties" -> EnterpriseWorkspaceClient.isEnterpriseGraphPath(sf.path)
         else -> sf.languageId == languageId
     }
 
@@ -1097,6 +1100,39 @@ internal object DaemonLanguageNavigationHandler {
                     client.callHierarchy(relativePath, position, direction)
                 override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
                 override fun workspaceSymbols(query: String) = client.workspaceSymbols(query, languageId)
+                override fun hover(relativePath: Path, position: SourcePosition) = client.hover(relativePath, position)
+                override fun completion(relativePath: Path, position: SourcePosition, triggerCharacter: String?) =
+                    client.completion(relativePath, position, triggerCharacter)
+                override fun signatureHelp(relativePath: Path, position: SourcePosition, triggerCharacter: String?) =
+                    client.signatureHelp(relativePath, position, triggerCharacter)
+                override fun codeActions(
+                    relativePath: Path,
+                    range: SourceRange,
+                    diagnostics: List<StdioLspClient.LspDiagnosticInput>,
+                    only: List<String>?,
+                ) = client.codeActions(relativePath, range, diagnostics, only)
+                override fun close() = client.close()
+            }
+        }
+        "yaml", "yml", "properties" -> {
+            val normalizedLang = if (languageId == "yml") "yaml" else languageId
+            val client = EnterpriseWorkspaceClient(snapshot.workspace.root)
+            object : SemanticOps {
+                override val provider = "refactorkit-enterprise-ast"
+                override val retryAttempts = 1
+                override val retrySleepMs = 10L
+                override var warmedUp = true
+                override fun isAlive() = client.isAlive()
+                override fun syncDocument(relativePath: Path, content: String) = client.syncDocument(relativePath, content)
+                override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun typeDefinition(relativePath: Path, position: SourcePosition) = client.typeDefinition(relativePath, position)
+                override fun implementation(relativePath: Path, position: SourcePosition) = client.implementation(relativePath, position)
+                override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
+                    client.references(relativePath, position, includeDeclaration)
+                override fun callHierarchy(relativePath: Path, position: SourcePosition, direction: String) =
+                    client.callHierarchy(relativePath, position, direction)
+                override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
+                override fun workspaceSymbols(query: String) = client.workspaceSymbols(query, normalizedLang)
                 override fun hover(relativePath: Path, position: SourcePosition) = client.hover(relativePath, position)
                 override fun completion(relativePath: Path, position: SourcePosition, triggerCharacter: String?) =
                     client.completion(relativePath, position, triggerCharacter)

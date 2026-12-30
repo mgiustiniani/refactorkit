@@ -23,6 +23,7 @@ include(
     ":modules:refactorkit-mcp",
     ":modules:refactorkit-web-importer",
     ":modules:refactorkit-web",
+    ":modules:refactorkit-enterprise",
     ":modules:refactorkit-tree-sitter",
     ":modules:refactorkit-typescript",
     ":modules:refactorkit-c",
