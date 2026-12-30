@@ -7,20 +7,28 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import org.refactorkit.core.Diagnostic
 import org.refactorkit.core.JsonRpcErrorCodes
 import org.refactorkit.core.JsonRpcException
 import org.refactorkit.core.LanguageCapabilityProtocol
+import org.refactorkit.core.PatchStatus
 import org.refactorkit.core.ProjectSnapshot
 import org.refactorkit.core.ProtocolPath
 import org.refactorkit.core.SourceFile
+import org.refactorkit.core.SourcePosition
+import org.refactorkit.groovy.GroovyAstSemanticClient
 import org.refactorkit.groovy.GroovyCompilerDiagnostics
 import org.refactorkit.groovy.GroovyLanguageAdapter
+import org.refactorkit.groovy.GroovyManagedRefactoringService
 import org.refactorkit.groovy.GroovyToolchain
 import java.nio.file.Path
 
 internal object DaemonGroovyHandler {
+    private val IDENTIFIER_PATTERN = Regex("""^[A-Za-z_][A-Za-z0-9_]*$""")
+    private const val MAX_AST_OPEN_FILES = 256
+
     fun groovyCapabilities(): JsonElement {
         val toolchain = GroovyToolchain.fromPathOrNull()
         val versions = toolchain?.probeVersions()
@@ -30,12 +38,63 @@ internal object DaemonGroovyHandler {
             put("schema", LanguageCapabilityProtocol.render(listOf(descriptor)))
             put("operations", buildJsonArray {
                 if (toolchain != null) add(JsonPrimitive("groovy.diagnostics"))
+                if (toolchain?.groovyExecutable != null) {
+                    add(JsonPrimitive("groovy.rename.preview"))
+                    add(JsonPrimitive("groovy.organizeImports.preview"))
+                    add(JsonPrimitive("groovy.extract.preview"))
+                }
             })
             put("toolchains", buildJsonObject {
                 put("groovyc", versions?.groovyc?.let(::JsonPrimitive) ?: JsonNull)
                 put("groovy", versions?.groovy?.let(::JsonPrimitive) ?: JsonNull)
             })
         }
+    }
+
+    fun groovyRenamePreview(
+        snapshot: ProjectSnapshot,
+        params: JsonObject?,
+    ): DaemonRustPythonHandler.PreviewOutcome {
+        val p = params ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Missing params")
+        val fileParam = p.requiredString("file")
+        val line = p.requiredNonNegativeInt("line")
+        val character = p.requiredNonNegativeInt("character")
+        val newName = p.requiredIdentifier("newName")
+        val toolchain = GroovyToolchain.fromPathOrNull()
+            ?: throw JsonRpcException(
+                JsonRpcErrorCodes.PLAN_REFUSED,
+                "Groovy toolchain (groovyc) is not installed on PATH.",
+                buildJsonObject { put("refusalCode", "groovy.toolchainUnavailable") },
+            )
+        if (toolchain.groovyExecutable == null) {
+            throw JsonRpcException(
+                JsonRpcErrorCodes.PLAN_REFUSED,
+                "groovy runtime executable is not installed on PATH.",
+                buildJsonObject { put("refusalCode", "groovy.runtimeUnavailable") },
+            )
+        }
+        val target = findTrackedFile(snapshot, fileParam)
+        val plan = GroovyAstSemanticClient.start(toolchain, snapshot.workspace.root).use { client ->
+            val files = snapshot.trackedFiles
+                .filter { it.path.toString().endsWith(".groovy") || it.path.toString().endsWith(".gradle") }
+                .take(MAX_AST_OPEN_FILES)
+            for (gf in files) client.syncDocument(gf.path, gf.content)
+            if (files.none { it.path == target.path }) client.syncDocument(target.path, target.content)
+            client.previewRename(snapshot, target.path, SourcePosition(line, character), newName)
+        }
+        if (plan.status == PatchStatus.REFUSED) {
+            throw JsonRpcException(
+                JsonRpcErrorCodes.PLAN_REFUSED,
+                plan.summary,
+                buildJsonObject { plan.refusalCode?.let { put("refusalCode", it) } },
+            )
+        }
+        return DaemonRustPythonHandler.PreviewOutcome(
+            plan = plan,
+            languageId = "groovy",
+            providerName = "refactorkit-groovy",
+            diagnosticsGate = GroovyManagedRefactoringService.diagnosticsGate(toolchain),
+        )
     }
 
     fun groovyDiagnostics(snapshot: ProjectSnapshot, params: JsonObject?): JsonElement {
@@ -109,4 +168,22 @@ internal object DaemonGroovyHandler {
 
     private fun JsonObject.stringOrNull(key: String): String? =
         (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+
+    private fun JsonObject.requiredString(key: String): String =
+        stringOrNull(key) ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Missing required parameter: $key")
+
+    private fun JsonObject.requiredNonNegativeInt(key: String): Int {
+        val value = (this[key] as? JsonPrimitive)?.intOrNull
+            ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Missing or invalid integer parameter: $key")
+        if (value < 0) throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Parameter $key must be >= 0")
+        return value
+    }
+
+    private fun JsonObject.requiredIdentifier(key: String): String {
+        val value = requiredString(key).trim()
+        if (!IDENTIFIER_PATTERN.matches(value)) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid Groovy identifier for $key: $value")
+        }
+        return value
+    }
 }

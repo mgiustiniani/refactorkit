@@ -99,7 +99,10 @@ class StdioLspClient(
                     })
                     put("rename", buildJsonObject { put("prepareSupport", true) })
                     put("definition", buildJsonObject { put("dynamicRegistration", false) })
+                    put("typeDefinition", buildJsonObject { put("dynamicRegistration", false) })
+                    put("implementation", buildJsonObject { put("dynamicRegistration", false) })
                     put("references", buildJsonObject { put("dynamicRegistration", false) })
+                    put("callHierarchy", buildJsonObject { put("dynamicRegistration", false) })
                     put("documentSymbol", buildJsonObject { put("hierarchicalDocumentSymbolSupport", true) })
                     put("hover", buildJsonObject {
                         put("dynamicRegistration", false)
@@ -121,11 +124,17 @@ class StdioLspClient(
                     })
                     put("codeAction", buildJsonObject {
                         put("dynamicRegistration", false)
+                        put("resolveSupport", buildJsonObject {
+                            put("properties", buildJsonArray { add(JsonPrimitive("edit")) })
+                        })
                         put("codeActionLiteralSupport", buildJsonObject {
                             put("codeActionKind", buildJsonObject {
                                 put("valueSet", buildJsonArray {
                                     add(JsonPrimitive("quickfix"))
                                     add(JsonPrimitive("refactor"))
+                                    add(JsonPrimitive("refactor.extract"))
+                                    add(JsonPrimitive("refactor.inline"))
+                                    add(JsonPrimitive("refactor.rewrite"))
                                     add(JsonPrimitive("source"))
                                     add(JsonPrimitive("source.organizeImports"))
                                 })
@@ -184,6 +193,16 @@ class StdioLspClient(
 
     fun definition(path: Path, position: SourcePosition, workspaceRoot: Path, timeoutMs: Long = DEFAULT_TIMEOUT_MS): List<SourceLocation> {
         val result = request("textDocument/definition", textDocPositionParams(path, position), timeoutMs)
+        return parseLocations(result, workspaceRoot)
+    }
+
+    fun typeDefinition(path: Path, position: SourcePosition, workspaceRoot: Path, timeoutMs: Long = DEFAULT_TIMEOUT_MS): List<SourceLocation> {
+        val result = request("textDocument/typeDefinition", textDocPositionParams(path, position), timeoutMs)
+        return parseLocations(result, workspaceRoot)
+    }
+
+    fun implementation(path: Path, position: SourcePosition, workspaceRoot: Path, timeoutMs: Long = DEFAULT_TIMEOUT_MS): List<SourceLocation> {
+        val result = request("textDocument/implementation", textDocPositionParams(path, position), timeoutMs)
         return parseLocations(result, workspaceRoot)
     }
 
@@ -279,6 +298,68 @@ class StdioLspClient(
         val edits: List<LspFileTextEdits>,
     )
 
+    data class LspCallHierarchyNode(
+        val name: String,
+        val kind: String,
+        val detail: String?,
+        val file: Path,
+        val range: SourceRange,
+        val selectionRange: SourceRange,
+    )
+
+    data class LspCallHierarchyEdge(
+        val node: LspCallHierarchyNode,
+        val fromRanges: List<SourceRange>,
+    )
+
+    data class LspCallHierarchyResult(
+        val target: LspCallHierarchyNode?,
+        val incoming: List<LspCallHierarchyEdge>,
+        val outgoing: List<LspCallHierarchyEdge>,
+    )
+
+    fun callHierarchy(
+        path: Path,
+        position: SourcePosition,
+        direction: String = "both",
+        workspaceRoot: Path,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    ): LspCallHierarchyResult {
+        val root = workspaceRoot.toAbsolutePath().normalize()
+        val prepared = request("textDocument/prepareCallHierarchy", textDocPositionParams(path, position), timeoutMs)
+        val rawItems = (prepared as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        val (primaryRaw, targetNode) = rawItems.firstNotNullOfOrNull { itemObj ->
+            parseCallHierarchyNode(itemObj, root)?.let { itemObj to it }
+        } ?: return LspCallHierarchyResult(target = null, incoming = emptyList(), outgoing = emptyList())
+
+        val wantIncoming = direction == "incoming" || direction == "both"
+        val wantOutgoing = direction == "outgoing" || direction == "both"
+
+        val incomingEdges = if (wantIncoming) {
+            val res = runCatching {
+                request("callHierarchy/incomingCalls", buildJsonObject { put("item", primaryRaw) }, timeoutMs)
+            }.getOrNull()
+            parseCallHierarchyEdges(res, "from", root)
+        } else {
+            emptyList()
+        }
+
+        val outgoingEdges = if (wantOutgoing) {
+            val res = runCatching {
+                request("callHierarchy/outgoingCalls", buildJsonObject { put("item", primaryRaw) }, timeoutMs)
+            }.getOrNull()
+            parseCallHierarchyEdges(res, "to", root)
+        } else {
+            emptyList()
+        }
+
+        return LspCallHierarchyResult(
+            target = targetNode,
+            incoming = incomingEdges,
+            outgoing = outgoingEdges,
+        )
+    }
+
     fun hover(
         path: Path,
         position: SourcePosition,
@@ -348,6 +429,7 @@ class StdioLspClient(
         diagnostics: List<LspDiagnosticInput> = emptyList(),
         workspaceRoot: Path,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        only: List<String>? = null,
     ): List<LspCodeAction> {
         val params = buildJsonObject {
             put("textDocument", buildJsonObject { put("uri", path.toAbsolutePath().normalize().toUri().toString()) })
@@ -363,10 +445,17 @@ class StdioLspClient(
                         })
                     }
                 })
+                if (!only.isNullOrEmpty()) {
+                    put("only", buildJsonArray {
+                        for (kind in only) {
+                            if (kind.isNotBlank()) add(JsonPrimitive(kind.trim()))
+                        }
+                    })
+                }
             })
         }
         val result = request("textDocument/codeAction", params, timeoutMs)
-        return parseCodeActions(result, workspaceRoot)
+        return parseCodeActions(result, workspaceRoot, timeoutMs)
     }
 
     fun documentSymbols(
@@ -820,15 +909,70 @@ class StdioLspClient(
         return LspSignatureHelpResult(signatures, activeSig, activeParam)
     }
 
-    private fun parseCodeActions(element: JsonElement?, workspaceRoot: Path): List<LspCodeAction> {
+    private fun parseCallHierarchyNode(obj: JsonObject, root: Path): LspCallHierarchyNode? {
+        val name = (obj["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val uriStr = (obj["uri"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+        val relPath = uriToWorkspaceRelative(uriStr, root) ?: return null
+        val range = (obj["range"] as? JsonObject)?.let(::parseRange) ?: return null
+        val selRange = (obj["selectionRange"] as? JsonObject)?.let(::parseRange) ?: range
+        val kind = symbolKindName((obj["kind"] as? JsonPrimitive)?.intOrNull ?: 12)
+        val detail = (obj["detail"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+            ?.take(256)
+        return LspCallHierarchyNode(
+            name = name.take(160),
+            kind = kind,
+            detail = detail,
+            file = relPath,
+            range = range,
+            selectionRange = selRange,
+        )
+    }
+
+    private fun parseCallHierarchyEdges(
+        element: JsonElement?,
+        peerKey: String,
+        root: Path,
+    ): List<LspCallHierarchyEdge> {
+        val arr = element as? JsonArray ?: return emptyList()
+        val out = ArrayList<LspCallHierarchyEdge>()
+        for (entry in arr) {
+            if (out.size >= 100) break
+            val obj = entry as? JsonObject ?: continue
+            val peerObj = obj[peerKey] as? JsonObject ?: continue
+            val node = parseCallHierarchyNode(peerObj, root) ?: continue
+            val fromRanges = (obj["fromRanges"] as? JsonArray)
+                ?.take(16)
+                ?.mapNotNull { (it as? JsonObject)?.let(::parseRange) }
+                .orEmpty()
+                .ifEmpty { listOf(node.selectionRange) }
+            out += LspCallHierarchyEdge(node = node, fromRanges = fromRanges)
+        }
+        return out
+    }
+
+    private fun parseCodeActions(
+        element: JsonElement?,
+        workspaceRoot: Path,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    ): List<LspCodeAction> {
         val arr = element as? JsonArray ?: return emptyList()
         val actions = ArrayList<LspCodeAction>()
+        var resolveAttempts = 0
         for (entry in arr) {
             if (actions.size >= 32) break
             val obj = entry as? JsonObject ?: continue
             val title = (obj["title"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
                 ?: continue
-            val editObj = obj["edit"] as? JsonObject ?: continue
+            var editObj = obj["edit"] as? JsonObject
+            if (editObj == null && obj["data"] != null && obj["data"] !is JsonNull && resolveAttempts < 8) {
+                resolveAttempts += 1
+                val resolved = runCatching {
+                    request("codeAction/resolve", obj, minOf(timeoutMs, 10_000L)) as? JsonObject
+                }.getOrNull()
+                editObj = resolved?.get("edit") as? JsonObject
+            }
+            if (editObj == null) continue
             val wsEdit = runCatching { parseWorkspaceEdit(editObj, workspaceRoot) }.getOrNull() ?: continue
             val fileEdits = wsEdit.edits.mapNotNull { fe ->
                 (fe as? FileEdit.Modify)?.takeIf { it.textEdits.isNotEmpty() }?.let {

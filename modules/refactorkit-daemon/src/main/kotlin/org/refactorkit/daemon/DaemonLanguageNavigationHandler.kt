@@ -28,6 +28,8 @@ import org.refactorkit.csharp.CSharpLspSemanticClient
 import org.refactorkit.csharp.CSharpToolchain
 import org.refactorkit.go.GoToolchain
 import org.refactorkit.go.GoplsSemanticClient
+import org.refactorkit.groovy.GroovyAstSemanticClient
+import org.refactorkit.groovy.GroovyToolchain
 import org.refactorkit.python.PyrightSemanticClient
 import org.refactorkit.python.PythonToolchain
 import org.refactorkit.rust.RustAnalyzerSemanticClient
@@ -61,7 +63,7 @@ internal object DaemonLanguageNavigationHandler {
     private const val MAX_TOTAL_OVERLAY_BYTES = 4 * 1024 * 1024
     private val CLOJURE_EXTENSIONS = setOf(".clj", ".cljs", ".cljc", ".edn")
 
-    private enum class NavigationKind { DEFINITION, REFERENCES }
+    private enum class NavigationKind { DEFINITION, TYPE_DEFINITION, IMPLEMENTATION, REFERENCES }
 
     internal interface SemanticOps : Closeable {
         val provider: String
@@ -71,7 +73,14 @@ internal object DaemonLanguageNavigationHandler {
         fun isAlive(): Boolean
         fun syncDocument(relativePath: Path, content: String)
         fun definition(relativePath: Path, position: SourcePosition): List<SourceLocation>
+        fun typeDefinition(relativePath: Path, position: SourcePosition): List<SourceLocation>
+        fun implementation(relativePath: Path, position: SourcePosition): List<SourceLocation>
         fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean): List<SourceLocation>
+        fun callHierarchy(
+            relativePath: Path,
+            position: SourcePosition,
+            direction: String,
+        ): StdioLspClient.LspCallHierarchyResult
         fun documentSymbols(relativePath: Path): List<StdioLspClient.LspDocumentSymbol>
         fun workspaceSymbols(query: String): List<StdioLspClient.LspWorkspaceSymbol>
         fun hover(relativePath: Path, position: SourcePosition): StdioLspClient.LspHoverResult?
@@ -89,6 +98,7 @@ internal object DaemonLanguageNavigationHandler {
             relativePath: Path,
             range: SourceRange,
             diagnostics: List<StdioLspClient.LspDiagnosticInput>,
+            only: List<String>? = null,
         ): List<StdioLspClient.LspCodeAction>
     }
 
@@ -163,11 +173,73 @@ internal object DaemonLanguageNavigationHandler {
         pool: LspSessionPool? = null,
     ): JsonElement = queryLocations(snapshot, params, NavigationKind.DEFINITION, pool)
 
+    fun typeDefinition(
+        snapshot: ProjectSnapshot,
+        params: JsonObject?,
+        pool: LspSessionPool? = null,
+    ): JsonElement = queryLocations(snapshot, params, NavigationKind.TYPE_DEFINITION, pool)
+
+    fun implementation(
+        snapshot: ProjectSnapshot,
+        params: JsonObject?,
+        pool: LspSessionPool? = null,
+    ): JsonElement = queryLocations(snapshot, params, NavigationKind.IMPLEMENTATION, pool)
+
     fun references(
         snapshot: ProjectSnapshot,
         params: JsonObject?,
         pool: LspSessionPool? = null,
     ): JsonElement = queryLocations(snapshot, params, NavigationKind.REFERENCES, pool)
+
+    fun callHierarchy(
+        snapshot: ProjectSnapshot,
+        params: JsonObject?,
+        pool: LspSessionPool? = null,
+    ): JsonElement {
+        val p = params ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Missing params")
+        val languageId = p.requiredString("languageId").trim().lowercase()
+        val fileParam = p.requiredString("file")
+        val line = p.requiredNonNegativeInt("line")
+        val character = p.requiredNonNegativeInt("character")
+        val direction = when (val raw = p.stringOrNull("direction")?.trim()?.lowercase()) {
+            null, "both" -> "both"
+            "incoming", "outgoing" -> raw
+            else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Unsupported callHierarchy direction: $raw")
+        }
+        val explicitStandard = if (languageId in setOf("cpp", "objc")) p.optionalValidStandard("standard") else null
+        val overlays = parseOverlays(snapshot, p, fileParam)
+        val targetPath = resolveTargetPath(snapshot, fileParam, overlays)
+        val position = SourcePosition(line, character)
+
+        return withSemanticOps(pool, languageId, snapshot, targetPath, overlays, explicitStandard) { ops ->
+            val attempts = if (ops.warmedUp) 2 else minOf(ops.retryAttempts, 10)
+            var result = StdioLspClient.LspCallHierarchyResult(null, emptyList(), emptyList())
+            for (attempt in 0 until attempts) {
+                result = runCatching { ops.callHierarchy(targetPath, position, direction) }
+                    .getOrDefault(StdioLspClient.LspCallHierarchyResult(null, emptyList(), emptyList()))
+                if (result.target != null) break
+                if (attempt + 1 < attempts) Thread.sleep(ops.retrySleepMs)
+            }
+            if (result.target != null) ops.warmedUp = true
+            buildJsonObject {
+                put("languageId", languageId)
+                put("provider", ops.provider)
+                put("target", result.target?.let(::renderCallHierarchyNode) ?: JsonNull)
+                put(
+                    "incoming",
+                    buildJsonArray {
+                        for (edge in result.incoming) add(renderCallHierarchyEdge(edge))
+                    },
+                )
+                put(
+                    "outgoing",
+                    buildJsonArray {
+                        for (edge in result.outgoing) add(renderCallHierarchyEdge(edge))
+                    },
+                )
+            }
+        }
+    }
 
     fun documentSymbols(
         snapshot: ProjectSnapshot,
@@ -486,10 +558,11 @@ internal object DaemonLanguageNavigationHandler {
         return withSemanticOps(pool, languageId, snapshot, targetPath, overlays, explicitStandard) { ops ->
             val attempts = if (ops.warmedUp) 2 else ops.retryAttempts
             val locations = retryIfEmpty(attempts, ops.retrySleepMs) {
-                if (kind == NavigationKind.DEFINITION) {
-                    ops.definition(targetPath, position)
-                } else {
-                    ops.references(targetPath, position, includeDeclaration)
+                when (kind) {
+                    NavigationKind.DEFINITION -> ops.definition(targetPath, position)
+                    NavigationKind.TYPE_DEFINITION -> ops.typeDefinition(targetPath, position)
+                    NavigationKind.IMPLEMENTATION -> ops.implementation(targetPath, position)
+                    NavigationKind.REFERENCES -> ops.references(targetPath, position, includeDeclaration)
                 }
             }
             if (locations.isNotEmpty()) ops.warmedUp = true
@@ -500,6 +573,16 @@ internal object DaemonLanguageNavigationHandler {
             }
         }
     }
+
+    internal fun <T> withPooledSemanticOps(
+        pool: LspSessionPool?,
+        languageId: String,
+        snapshot: ProjectSnapshot,
+        targetPath: Path?,
+        overlays: Map<Path, String> = emptyMap(),
+        explicitStandard: String? = null,
+        block: (SemanticOps) -> T,
+    ): T = withSemanticOps(pool, languageId, snapshot, targetPath, overlays, explicitStandard, block)
 
     private fun <T> withSemanticOps(
         pool: LspSessionPool?,
@@ -561,6 +644,7 @@ internal object DaemonLanguageNavigationHandler {
     private fun fileMatchesLanguage(sf: SourceFile, languageId: String): Boolean = when (languageId) {
         "cpp", "objc" -> isCFamilyFile(sf)
         "clojure" -> sf.languageId == "clojure" || CLOJURE_EXTENSIONS.any { sf.path.toString().endsWith(it) }
+        "groovy" -> sf.languageId == "groovy" || sf.path.toString().endsWith(".groovy") || sf.path.toString().endsWith(".gradle")
         else -> sf.languageId == languageId
     }
 
@@ -586,8 +670,12 @@ internal object DaemonLanguageNavigationHandler {
                 override fun isAlive() = client.isAlive()
                 override fun syncDocument(relativePath: Path, content: String) = client.syncDocument(relativePath, content)
                 override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun typeDefinition(relativePath: Path, position: SourcePosition) = client.typeDefinition(relativePath, position)
+                override fun implementation(relativePath: Path, position: SourcePosition) = client.implementation(relativePath, position)
                 override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
                     client.references(relativePath, position, includeDeclaration)
+                override fun callHierarchy(relativePath: Path, position: SourcePosition, direction: String) =
+                    client.callHierarchy(relativePath, position, direction)
                 override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
                 override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
                 override fun hover(relativePath: Path, position: SourcePosition) = client.hover(relativePath, position)
@@ -599,7 +687,8 @@ internal object DaemonLanguageNavigationHandler {
                     relativePath: Path,
                     range: SourceRange,
                     diagnostics: List<StdioLspClient.LspDiagnosticInput>,
-                ) = client.codeActions(relativePath, range, diagnostics)
+                    only: List<String>?,
+                ) = client.codeActions(relativePath, range, diagnostics, only)
                 override fun close() = client.close()
             }
         }
@@ -617,8 +706,12 @@ internal object DaemonLanguageNavigationHandler {
                 override fun isAlive() = client.isAlive()
                 override fun syncDocument(relativePath: Path, content: String) = client.syncDocument(relativePath, content)
                 override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun typeDefinition(relativePath: Path, position: SourcePosition) = client.typeDefinition(relativePath, position)
+                override fun implementation(relativePath: Path, position: SourcePosition) = client.implementation(relativePath, position)
                 override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
                     client.references(relativePath, position, includeDeclaration)
+                override fun callHierarchy(relativePath: Path, position: SourcePosition, direction: String) =
+                    client.callHierarchy(relativePath, position, direction)
                 override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
                 override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
                 override fun hover(relativePath: Path, position: SourcePosition) = client.hover(relativePath, position)
@@ -630,7 +723,8 @@ internal object DaemonLanguageNavigationHandler {
                     relativePath: Path,
                     range: SourceRange,
                     diagnostics: List<StdioLspClient.LspDiagnosticInput>,
-                ) = client.codeActions(relativePath, range, diagnostics)
+                    only: List<String>?,
+                ) = client.codeActions(relativePath, range, diagnostics, only)
                 override fun close() = client.close()
             }
         }
@@ -656,8 +750,12 @@ internal object DaemonLanguageNavigationHandler {
                 override fun isAlive() = client.isAlive()
                 override fun syncDocument(relativePath: Path, content: String) = client.syncDocument(relativePath, content)
                 override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun typeDefinition(relativePath: Path, position: SourcePosition) = client.typeDefinition(relativePath, position)
+                override fun implementation(relativePath: Path, position: SourcePosition) = client.implementation(relativePath, position)
                 override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
                     client.references(relativePath, position, includeDeclaration)
+                override fun callHierarchy(relativePath: Path, position: SourcePosition, direction: String) =
+                    client.callHierarchy(relativePath, position, direction)
                 override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
                 override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
                 override fun hover(relativePath: Path, position: SourcePosition) = client.hover(relativePath, position)
@@ -669,7 +767,8 @@ internal object DaemonLanguageNavigationHandler {
                     relativePath: Path,
                     range: SourceRange,
                     diagnostics: List<StdioLspClient.LspDiagnosticInput>,
-                ) = client.codeActions(relativePath, range, diagnostics)
+                    only: List<String>?,
+                ) = client.codeActions(relativePath, range, diagnostics, only)
                 override fun close() = client.close()
             }
         }
@@ -688,8 +787,12 @@ internal object DaemonLanguageNavigationHandler {
                 override fun isAlive() = client.isAlive()
                 override fun syncDocument(relativePath: Path, content: String) = client.syncDocument(relativePath, content)
                 override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun typeDefinition(relativePath: Path, position: SourcePosition) = client.typeDefinition(relativePath, position)
+                override fun implementation(relativePath: Path, position: SourcePosition) = client.implementation(relativePath, position)
                 override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
                     client.references(relativePath, position, includeDeclaration)
+                override fun callHierarchy(relativePath: Path, position: SourcePosition, direction: String) =
+                    client.callHierarchy(relativePath, position, direction)
                 override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
                 override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
                 override fun hover(relativePath: Path, position: SourcePosition) = client.hover(relativePath, position)
@@ -701,7 +804,8 @@ internal object DaemonLanguageNavigationHandler {
                     relativePath: Path,
                     range: SourceRange,
                     diagnostics: List<StdioLspClient.LspDiagnosticInput>,
-                ) = client.codeActions(relativePath, range, diagnostics)
+                    only: List<String>?,
+                ) = client.codeActions(relativePath, range, diagnostics, only)
                 override fun close() = client.close()
             }
         }
@@ -720,8 +824,12 @@ internal object DaemonLanguageNavigationHandler {
                 override fun isAlive() = client.isAlive()
                 override fun syncDocument(relativePath: Path, content: String) = client.syncDocument(relativePath, content)
                 override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun typeDefinition(relativePath: Path, position: SourcePosition) = client.typeDefinition(relativePath, position)
+                override fun implementation(relativePath: Path, position: SourcePosition) = client.implementation(relativePath, position)
                 override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
                     client.references(relativePath, position, includeDeclaration)
+                override fun callHierarchy(relativePath: Path, position: SourcePosition, direction: String) =
+                    client.callHierarchy(relativePath, position, direction)
                 override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
                 override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
                 override fun hover(relativePath: Path, position: SourcePosition) = client.hover(relativePath, position)
@@ -733,7 +841,8 @@ internal object DaemonLanguageNavigationHandler {
                     relativePath: Path,
                     range: SourceRange,
                     diagnostics: List<StdioLspClient.LspDiagnosticInput>,
-                ) = client.codeActions(relativePath, range, diagnostics)
+                    only: List<String>?,
+                ) = client.codeActions(relativePath, range, diagnostics, only)
                 override fun close() = client.close()
             }
         }
@@ -752,8 +861,12 @@ internal object DaemonLanguageNavigationHandler {
                 override fun isAlive() = client.isAlive()
                 override fun syncDocument(relativePath: Path, content: String) = client.syncDocument(relativePath, content)
                 override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun typeDefinition(relativePath: Path, position: SourcePosition) = client.typeDefinition(relativePath, position)
+                override fun implementation(relativePath: Path, position: SourcePosition) = client.implementation(relativePath, position)
                 override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
                     client.references(relativePath, position, includeDeclaration)
+                override fun callHierarchy(relativePath: Path, position: SourcePosition, direction: String) =
+                    client.callHierarchy(relativePath, position, direction)
                 override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
                 override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
                 override fun hover(relativePath: Path, position: SourcePosition) = client.hover(relativePath, position)
@@ -765,7 +878,8 @@ internal object DaemonLanguageNavigationHandler {
                     relativePath: Path,
                     range: SourceRange,
                     diagnostics: List<StdioLspClient.LspDiagnosticInput>,
-                ) = client.codeActions(relativePath, range, diagnostics)
+                    only: List<String>?,
+                ) = client.codeActions(relativePath, range, diagnostics, only)
                 override fun close() = client.close()
             }
         }
@@ -784,8 +898,12 @@ internal object DaemonLanguageNavigationHandler {
                 override fun isAlive() = client.isAlive()
                 override fun syncDocument(relativePath: Path, content: String) = client.syncDocument(relativePath, content)
                 override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun typeDefinition(relativePath: Path, position: SourcePosition) = client.typeDefinition(relativePath, position)
+                override fun implementation(relativePath: Path, position: SourcePosition) = client.implementation(relativePath, position)
                 override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
                     client.references(relativePath, position, includeDeclaration)
+                override fun callHierarchy(relativePath: Path, position: SourcePosition, direction: String) =
+                    client.callHierarchy(relativePath, position, direction)
                 override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
                 override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
                 override fun hover(relativePath: Path, position: SourcePosition) = client.hover(relativePath, position)
@@ -797,7 +915,8 @@ internal object DaemonLanguageNavigationHandler {
                     relativePath: Path,
                     range: SourceRange,
                     diagnostics: List<StdioLspClient.LspDiagnosticInput>,
-                ) = client.codeActions(relativePath, range, diagnostics)
+                    only: List<String>?,
+                ) = client.codeActions(relativePath, range, diagnostics, only)
                 override fun close() = client.close()
             }
         }
@@ -816,8 +935,12 @@ internal object DaemonLanguageNavigationHandler {
                 override fun isAlive() = client.isAlive()
                 override fun syncDocument(relativePath: Path, content: String) = client.syncDocument(relativePath, content)
                 override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun typeDefinition(relativePath: Path, position: SourcePosition) = client.typeDefinition(relativePath, position)
+                override fun implementation(relativePath: Path, position: SourcePosition) = client.implementation(relativePath, position)
                 override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
                     client.references(relativePath, position, includeDeclaration)
+                override fun callHierarchy(relativePath: Path, position: SourcePosition, direction: String) =
+                    client.callHierarchy(relativePath, position, direction)
                 override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
                 override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
                 override fun hover(relativePath: Path, position: SourcePosition) = client.hover(relativePath, position)
@@ -829,7 +952,45 @@ internal object DaemonLanguageNavigationHandler {
                     relativePath: Path,
                     range: SourceRange,
                     diagnostics: List<StdioLspClient.LspDiagnosticInput>,
-                ) = client.codeActions(relativePath, range, diagnostics)
+                    only: List<String>?,
+                ) = client.codeActions(relativePath, range, diagnostics, only)
+                override fun close() = client.close()
+            }
+        }
+        "groovy" -> {
+            val toolchain = GroovyToolchain.fromPathOrNull()
+                ?: refuse("Groovy toolchain (groovyc) is not installed on PATH.", "groovy.toolchainUnavailable")
+            if (toolchain.groovyExecutable == null) {
+                refuse("groovy runtime executable is not installed on PATH.", "groovy.runtimeUnavailable")
+            }
+            val client = GroovyAstSemanticClient.start(toolchain, snapshot.workspace.root)
+            object : SemanticOps {
+                override val provider = "groovy-ast"
+                override val retryAttempts = 2
+                override val retrySleepMs = 50L
+                override var warmedUp = true
+                override fun isAlive() = client.isAlive()
+                override fun syncDocument(relativePath: Path, content: String) = client.syncDocument(relativePath, content)
+                override fun definition(relativePath: Path, position: SourcePosition) = client.definition(relativePath, position)
+                override fun typeDefinition(relativePath: Path, position: SourcePosition) = client.typeDefinition(relativePath, position)
+                override fun implementation(relativePath: Path, position: SourcePosition) = client.implementation(relativePath, position)
+                override fun references(relativePath: Path, position: SourcePosition, includeDeclaration: Boolean) =
+                    client.references(relativePath, position, includeDeclaration)
+                override fun callHierarchy(relativePath: Path, position: SourcePosition, direction: String) =
+                    client.callHierarchy(relativePath, position, direction)
+                override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
+                override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
+                override fun hover(relativePath: Path, position: SourcePosition) = client.hover(relativePath, position)
+                override fun completion(relativePath: Path, position: SourcePosition, triggerCharacter: String?) =
+                    client.completion(relativePath, position, triggerCharacter)
+                override fun signatureHelp(relativePath: Path, position: SourcePosition, triggerCharacter: String?) =
+                    client.signatureHelp(relativePath, position, triggerCharacter)
+                override fun codeActions(
+                    relativePath: Path,
+                    range: SourceRange,
+                    diagnostics: List<StdioLspClient.LspDiagnosticInput>,
+                    only: List<String>?,
+                ) = client.codeActions(relativePath, range, diagnostics, only)
                 override fun close() = client.close()
             }
         }
@@ -972,6 +1133,25 @@ internal object DaemonLanguageNavigationHandler {
             }
         }
         return result
+    }
+
+    private fun renderCallHierarchyNode(node: StdioLspClient.LspCallHierarchyNode): JsonObject = buildJsonObject {
+        put("name", node.name)
+        put("kind", node.kind)
+        put("detail", node.detail?.let(::JsonPrimitive) ?: JsonNull)
+        put("file", ProtocolPath.serialize(node.file))
+        put("range", renderRange(node.range))
+        put("selectionRange", renderRange(node.selectionRange))
+    }
+
+    private fun renderCallHierarchyEdge(edge: StdioLspClient.LspCallHierarchyEdge): JsonObject = buildJsonObject {
+        put("node", renderCallHierarchyNode(edge.node))
+        put(
+            "fromRanges",
+            buildJsonArray {
+                for (r in edge.fromRanges) add(renderRange(r))
+            },
+        )
     }
 
     private fun renderRange(range: SourceRange): JsonObject = buildJsonObject {
