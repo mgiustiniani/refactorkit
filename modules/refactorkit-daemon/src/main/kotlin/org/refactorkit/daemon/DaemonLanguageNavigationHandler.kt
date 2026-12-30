@@ -40,6 +40,7 @@ import org.refactorkit.swift.SourceKitLspSemanticClient
 import org.refactorkit.swift.SwiftToolchain
 import org.refactorkit.typescript.TypeScriptAutoToolchain
 import org.refactorkit.typescript.TypeScriptLanguageServiceClient
+import org.refactorkit.web.WebWorkspaceSemanticClient
 import java.io.Closeable
 import java.io.IOException
 import java.nio.charset.StandardCharsets
@@ -598,6 +599,7 @@ internal object DaemonLanguageNavigationHandler {
         val cacheKey = when (languageId) {
             "cpp", "objc" -> "cfamily:${explicitStandard ?: "default"}"
             "javascript" -> "typescript"
+            "html", "css" -> "web"
             else -> languageId
         }
         val create = { createSemanticOps(languageId, snapshot, targetPath, overlays, explicitStandard) }
@@ -647,7 +649,9 @@ internal object DaemonLanguageNavigationHandler {
         "cpp", "objc" -> isCFamilyFile(sf)
         "clojure" -> sf.languageId == "clojure" || CLOJURE_EXTENSIONS.any { sf.path.toString().endsWith(it) }
         "groovy" -> sf.languageId == "groovy" || sf.path.toString().endsWith(".groovy") || sf.path.toString().endsWith(".gradle")
-        "typescript", "javascript" -> TypeScriptAutoToolchain.isManagedSourcePath(sf.path)
+        "typescript", "javascript" ->
+            TypeScriptAutoToolchain.isManagedSourcePath(sf.path) || WebWorkspaceSemanticClient.isWebGraphPath(sf.path)
+        "html", "css" -> WebWorkspaceSemanticClient.isWebGraphPath(sf.path)
         else -> sf.languageId == languageId
     }
 
@@ -1004,10 +1008,83 @@ internal object DaemonLanguageNavigationHandler {
                     "typescript.toolchainUnavailable",
                 )
             val client = TypeScriptLanguageServiceClient.start(toolchain, snapshot.workspace.root)
+            val webClient = WebWorkspaceSemanticClient(snapshot.workspace.root)
             object : SemanticOps {
                 override val provider = "typescript-language-service"
                 override val retryAttempts = 2
                 override val retrySleepMs = 50L
+                override var warmedUp = true
+                override fun isAlive() = client.isAlive()
+                override fun syncDocument(relativePath: Path, content: String) {
+                    if (TypeScriptAutoToolchain.isManagedSourcePath(relativePath)) {
+                        client.syncDocument(relativePath, content)
+                    }
+                    if (WebWorkspaceSemanticClient.isWebGraphPath(relativePath)) {
+                        webClient.syncDocument(relativePath, content)
+                    }
+                }
+                override fun definition(relativePath: Path, position: SourcePosition): List<SourceLocation> {
+                    val webDefs = webClient.definition(relativePath, position)
+                    if (webDefs.isNotEmpty()) return webDefs
+                    return client.definition(relativePath, position)
+                }
+                override fun typeDefinition(relativePath: Path, position: SourcePosition) = client.typeDefinition(relativePath, position)
+                override fun implementation(relativePath: Path, position: SourcePosition): List<SourceLocation> {
+                    val webImpls = webClient.implementation(relativePath, position)
+                    if (webImpls.isNotEmpty()) return webImpls
+                    return client.implementation(relativePath, position)
+                }
+                override fun references(
+                    relativePath: Path,
+                    position: SourcePosition,
+                    includeDeclaration: Boolean,
+                ): List<SourceLocation> {
+                    val webRefs = webClient.references(relativePath, position, includeDeclaration)
+                    if (webRefs.isNotEmpty()) return webRefs
+                    return client.references(relativePath, position, includeDeclaration)
+                }
+                override fun callHierarchy(relativePath: Path, position: SourcePosition, direction: String) =
+                    client.callHierarchy(relativePath, position, direction)
+                override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
+                override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
+                override fun hover(relativePath: Path, position: SourcePosition): StdioLspClient.LspHoverResult? {
+                    val webHover = webClient.hover(relativePath, position)
+                    if (webHover != null) return webHover
+                    return client.hover(relativePath, position)
+                }
+                override fun completion(
+                    relativePath: Path,
+                    position: SourcePosition,
+                    triggerCharacter: String?,
+                ): StdioLspClient.LspCompletionResult {
+                    val webComp = webClient.completion(relativePath, position, triggerCharacter)
+                    val tsComp = client.completion(relativePath, position, triggerCharacter)
+                    if (webComp.items.isEmpty()) return tsComp
+                    return StdioLspClient.LspCompletionResult(
+                        isIncomplete = tsComp.isIncomplete,
+                        items = webComp.items + tsComp.items,
+                    )
+                }
+                override fun signatureHelp(relativePath: Path, position: SourcePosition, triggerCharacter: String?) =
+                    client.signatureHelp(relativePath, position, triggerCharacter)
+                override fun codeActions(
+                    relativePath: Path,
+                    range: SourceRange,
+                    diagnostics: List<StdioLspClient.LspDiagnosticInput>,
+                    only: List<String>?,
+                ) = client.codeActions(relativePath, range, diagnostics, only)
+                override fun close() {
+                    runCatching { webClient.close() }
+                    client.close()
+                }
+            }
+        }
+        "html", "css" -> {
+            val client = WebWorkspaceSemanticClient(snapshot.workspace.root)
+            object : SemanticOps {
+                override val provider = "refactorkit-web-ast"
+                override val retryAttempts = 1
+                override val retrySleepMs = 10L
                 override var warmedUp = true
                 override fun isAlive() = client.isAlive()
                 override fun syncDocument(relativePath: Path, content: String) = client.syncDocument(relativePath, content)
@@ -1019,7 +1096,7 @@ internal object DaemonLanguageNavigationHandler {
                 override fun callHierarchy(relativePath: Path, position: SourcePosition, direction: String) =
                     client.callHierarchy(relativePath, position, direction)
                 override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
-                override fun workspaceSymbols(query: String) = client.workspaceSymbols(query)
+                override fun workspaceSymbols(query: String) = client.workspaceSymbols(query, languageId)
                 override fun hover(relativePath: Path, position: SourcePosition) = client.hover(relativePath, position)
                 override fun completion(relativePath: Path, position: SourcePosition, triggerCharacter: String?) =
                     client.completion(relativePath, position, triggerCharacter)
