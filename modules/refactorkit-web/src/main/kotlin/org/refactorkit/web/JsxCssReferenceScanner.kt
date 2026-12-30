@@ -35,6 +35,8 @@ data class JsxWebReferencesAst(
     val idReferences: List<HtmlValueToken>,
     /** Tracks `styles.` trailing dot offsets (`line/col` right after `.`) for completion. */
     val incompleteModuleDots: List<Pair<String, Int>>,
+    /** Per-attribute `class` / `className` token groups so Tailwind conflict checks stay scoped to one element. */
+    val classAttributeGroups: List<List<HtmlValueToken>> = emptyList(),
 )
 
 object JsxCssReferenceScanner {
@@ -116,9 +118,10 @@ object JsxCssReferenceScanner {
         }
 
         val classTokens = ArrayList<HtmlValueToken>()
+        val classAttributeGroups = ArrayList<List<HtmlValueToken>>()
         val idDecls = ArrayList<HtmlValueToken>()
         val idRefs = ArrayList<HtmlValueToken>()
-        scanJsxStaticAttributes(masked, content, idx, classTokens, idDecls, idRefs)
+        scanJsxStaticAttributes(masked, content, idx, classTokens, classAttributeGroups, idDecls, idRefs)
 
         return JsxWebReferencesAst(
             path = path,
@@ -130,6 +133,7 @@ object JsxCssReferenceScanner {
             idDeclarations = idDecls,
             idReferences = idRefs,
             incompleteModuleDots = incompleteDots,
+            classAttributeGroups = classAttributeGroups,
         )
     }
 
@@ -221,6 +225,7 @@ object JsxCssReferenceScanner {
         original: String,
         idx: TextLineIndex,
         classTokens: MutableList<HtmlValueToken>,
+        classAttributeGroups: MutableList<List<HtmlValueToken>>,
         idDecls: MutableList<HtmlValueToken>,
         idRefs: MutableList<HtmlValueToken>,
     ) {
@@ -231,7 +236,10 @@ object JsxCssReferenceScanner {
             val valEnd = valGroup.range.last + 1
             val tokens = tokenizeWhitespace(original, valStart, valEnd, idx)
             when (attrName) {
-                "className", "class" -> classTokens.addAll(tokens)
+                "className", "class" -> {
+                    classTokens.addAll(tokens)
+                    if (tokens.isNotEmpty()) classAttributeGroups.add(tokens)
+                }
                 "id" -> idDecls.addAll(tokens)
                 else -> idRefs.addAll(tokens)
             }

@@ -1201,4 +1201,134 @@ class DaemonLanguageNavigationTest {
             runCatching { Files.walk(javaRoot).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
         }
     }
+
+    @Test
+    fun executesFullStackWebFrameworksVueSvelteAngularAndTailwindThroughDaemonSession() {
+        val webRoot = Files.createTempDirectory("refactorkit-web-frameworks-daemon-")
+        try {
+            Files.createDirectories(webRoot.resolve("src"))
+            val appCss = "@import \"tailwindcss\";\n@theme {\n  --color-brand: #4f46e5;\n}\n"
+            val counterVue = """
+                <script setup lang="ts">
+                const count = ref(1);
+                function increment() {
+                  count.value += 1;
+                }
+                </script>
+                <template>
+                  <button class="flex hidden bg-brand" @click="increment">{{ count }}</button>
+                </template>
+            """.trimIndent() + "\n"
+            val widgetSvelte = """
+                <script lang="ts">
+                let score = ${'$'}state(10);
+                </script>
+                <span class="p-4 bg-brand">{score}</span>
+            """.trimIndent() + "\n"
+            val cartTs = """
+                export class CartComponent {
+                  itemCount = signal(3);
+                  addOne() {
+                    this.itemCount.update((n) => n + 1);
+                  }
+                }
+            """.trimIndent() + "\n"
+            val cartHtml = """
+                <section class="bg-brand text-white">
+                  <span>{{ itemCount() }}</span>
+                  <button (click)="addOne()">Add</button>
+                </section>
+            """.trimIndent() + "\n"
+
+            Files.writeString(webRoot.resolve("src/app.css"), appCss)
+            Files.writeString(webRoot.resolve("src/Counter.vue"), counterVue)
+            Files.writeString(webRoot.resolve("src/Widget.svelte"), widgetSvelte)
+            Files.writeString(webRoot.resolve("src/cart.component.ts"), cartTs)
+            Files.writeString(webRoot.resolve("src/cart.component.html"), cartHtml)
+
+            DaemonSession().use { session ->
+                val htmlCaps = session.dispatch("html.capabilities", buildJsonObject {}).jsonObject
+                assertEquals("true", htmlCaps.getValue("toolchains").jsonObject.getValue("vueSfc").jsonPrimitive.content)
+                assertEquals("true", htmlCaps.getValue("toolchains").jsonObject.getValue("tailwindCss").jsonPrimitive.content)
+
+                session.dispatch("project.open", buildJsonObject { put("root", webRoot.toString()) })
+
+                // 1. Diagnostics on Counter.vue detects Tailwind `flex` + `hidden` conflict
+                val vueDiags = session.dispatch(
+                    "html.diagnostics",
+                    buildJsonObject { put("file", "src/Counter.vue") },
+                ).jsonObject.getValue("diagnostics").jsonArray
+                assertTrue(vueDiags.any { it.jsonObject["code"]?.jsonPrimitive?.content == "tailwind.conflicting-utilities" })
+
+                // 2. Hover on `bg-brand` in Widget.svelte returns Tailwind CSS `@theme` preview
+                val twHover = session.dispatch(
+                    "language.hover",
+                    buildJsonObject {
+                        put("languageId", "svelte")
+                        put("file", "src/Widget.svelte")
+                        put("line", 3)
+                        put("character", 20)
+                    },
+                ).jsonObject
+                val hoverMd = twHover.getValue("hover").jsonObject.getValue("markdown").jsonPrimitive.content
+                assertTrue(hoverMd.contains("var(--color-brand)"))
+
+                // 3. F12 Definition from Angular `cart.component.html` `itemCount()` -> `cart.component.ts`
+                val ngDef = session.dispatch(
+                    "language.definition",
+                    buildJsonObject {
+                        put("languageId", "html")
+                        put("file", "src/cart.component.html")
+                        put("line", 1)
+                        put("character", 14)
+                    },
+                ).jsonObject.getValue("locations").jsonArray
+                assertEquals("src/cart.component.ts", ngDef.single().jsonObject.getValue("file").jsonPrimitive.content)
+
+                // 4. Draft overlay rename on Vue SFC (`unsavedContent`) produces `draftFileEdits` with zero disk writes
+                val draftVue = counterVue.replace("ref(1)", "ref(99)")
+                val vueOverlayRename = session.dispatch(
+                    "html.rename.preview",
+                    buildJsonObject {
+                        put("file", "src/Counter.vue")
+                        put("line", 7)
+                        put("character", 63)
+                        put("newName", "clickTotal")
+                        put("unsavedContent", draftVue)
+                    },
+                ).jsonObject
+                assertEquals("true", vueOverlayRename.getValue("isOverlayPreview").jsonPrimitive.content)
+                assertTrue(vueOverlayRename.getValue("renderedDiff").jsonPrimitive.content.contains("const clickTotal = ref(99);"))
+                assertTrue(vueOverlayRename.getValue("renderedDiff").jsonPrimitive.content.contains("{{ clickTotal }}"))
+                assertEquals(counterVue, Files.readString(webRoot.resolve("src/Counter.vue")))
+
+                // 5. Cross-file Angular WAL Rename (`itemCount` -> `totalItems` across `.component.html` & `.component.ts`) + Rollback
+                val ngRenPreview = session.dispatch(
+                    "html.rename.preview",
+                    buildJsonObject {
+                        put("file", "src/cart.component.html")
+                        put("line", 1)
+                        put("character", 14)
+                        put("newName", "totalItems")
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", ngRenPreview.getValue("status").jsonPrimitive.content)
+                val ngApplied = session.dispatch(
+                    "refactor.apply",
+                    buildJsonObject { put("planId", ngRenPreview.getValue("planId").jsonPrimitive.content) },
+                ).jsonObject
+                assertTrue(Files.readString(webRoot.resolve("src/cart.component.ts")).contains("totalItems = signal(3);"))
+                assertTrue(Files.readString(webRoot.resolve("src/cart.component.html")).contains("{{ totalItems() }}"))
+
+                session.dispatch(
+                    "patch.rollback",
+                    buildJsonObject { put("transactionId", ngApplied.getValue("transactionId").jsonPrimitive.content) },
+                )
+                assertEquals(cartTs, Files.readString(webRoot.resolve("src/cart.component.ts")))
+                assertEquals(cartHtml, Files.readString(webRoot.resolve("src/cart.component.html")))
+            }
+        } finally {
+            runCatching { Files.walk(webRoot).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        }
+    }
 }

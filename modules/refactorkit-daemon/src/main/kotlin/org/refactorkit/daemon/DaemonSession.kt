@@ -284,6 +284,7 @@ class DaemonSession(
                 "server.version", "server.capabilities", "cpp.capabilities", "objc.capabilities", "go.capabilities",
                 "scala.capabilities", "swift.capabilities", "groovy.capabilities", "csharp.capabilities",
                 "clojure.capabilities", "rust.capabilities", "python.capabilities", "typescript.capabilities",
+                "html.capabilities", "css.capabilities", "yaml.capabilities", "properties.capabilities",
                 "project.open", "workspace.watch.status", "workspace.refresh", "patch.recover",
             )) refreshSavedWorkspaceIfDirty()
         return when (method) {
@@ -7937,7 +7938,7 @@ class DaemonSession(
         private val SCRIPT_EXTENSIONS = mapOf(
             "ts" to "typescript", "tsx" to "typescript", "mts" to "typescript", "cts" to "typescript",
             "js" to "javascript", "jsx" to "javascript", "mjs" to "javascript", "cjs" to "javascript",
-            "html" to "html", "htm" to "html",
+            "html" to "html", "htm" to "html", "vue" to "html", "svelte" to "html",
             "css" to "css", "scss" to "css",
             // C is the admitted 0.8.0 language: its sources/headers must enter the
             // workspace inventory so c.preview runs against the real scanner snapshot.

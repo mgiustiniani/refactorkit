@@ -41,6 +41,7 @@ import org.refactorkit.swift.SwiftToolchain
 import org.refactorkit.typescript.TypeScriptAutoToolchain
 import org.refactorkit.typescript.TypeScriptLanguageServiceClient
 import org.refactorkit.enterprise.EnterpriseWorkspaceClient
+import org.refactorkit.web.WebFrameworkComponentAnalyzer
 import org.refactorkit.web.WebWorkspaceSemanticClient
 import java.io.Closeable
 import java.io.IOException
@@ -600,7 +601,7 @@ internal object DaemonLanguageNavigationHandler {
         val cacheKey = when (languageId) {
             "cpp", "objc" -> "cfamily:${explicitStandard ?: "default"}"
             "javascript" -> "typescript"
-            "html", "css" -> "web"
+            "html", "css", "vue", "svelte" -> "web"
             "yaml", "yml", "properties" -> "enterprise"
             else -> languageId
         }
@@ -653,7 +654,7 @@ internal object DaemonLanguageNavigationHandler {
         "groovy" -> sf.languageId == "groovy" || sf.path.toString().endsWith(".groovy") || sf.path.toString().endsWith(".gradle")
         "typescript", "javascript" ->
             TypeScriptAutoToolchain.isManagedSourcePath(sf.path) || WebWorkspaceSemanticClient.isWebGraphPath(sf.path)
-        "html", "css" -> WebWorkspaceSemanticClient.isWebGraphPath(sf.path)
+        "html", "css", "vue", "svelte" -> WebWorkspaceSemanticClient.isWebGraphPath(sf.path)
         "yaml", "yml", "properties" -> EnterpriseWorkspaceClient.isEnterpriseGraphPath(sf.path)
         else -> sf.languageId == languageId
     }
@@ -1043,6 +1044,12 @@ internal object DaemonLanguageNavigationHandler {
                     includeDeclaration: Boolean,
                 ): List<SourceLocation> {
                     val webRefs = webClient.references(relativePath, position, includeDeclaration)
+                    if (WebFrameworkComponentAnalyzer.isAngularComponentScript(relativePath) && webRefs.isNotEmpty()) {
+                        val tsRefs = client.references(relativePath, position, includeDeclaration)
+                        return (tsRefs + webRefs).distinctBy {
+                            listOf(ProtocolPath.serialize(it.path), it.range.start.line, it.range.start.character)
+                        }
+                    }
                     if (webRefs.isNotEmpty()) return webRefs
                     return client.references(relativePath, position, includeDeclaration)
                 }
@@ -1082,7 +1089,8 @@ internal object DaemonLanguageNavigationHandler {
                 }
             }
         }
-        "html", "css" -> {
+        "html", "css", "vue", "svelte" -> {
+            val normalizedWebLang = if (languageId in setOf("vue", "svelte")) "html" else languageId
             val client = WebWorkspaceSemanticClient(snapshot.workspace.root)
             object : SemanticOps {
                 override val provider = "refactorkit-web-ast"
@@ -1099,7 +1107,7 @@ internal object DaemonLanguageNavigationHandler {
                 override fun callHierarchy(relativePath: Path, position: SourcePosition, direction: String) =
                     client.callHierarchy(relativePath, position, direction)
                 override fun documentSymbols(relativePath: Path) = client.documentSymbols(relativePath)
-                override fun workspaceSymbols(query: String) = client.workspaceSymbols(query, languageId)
+                override fun workspaceSymbols(query: String) = client.workspaceSymbols(query, normalizedWebLang)
                 override fun hover(relativePath: Path, position: SourcePosition) = client.hover(relativePath, position)
                 override fun completion(relativePath: Path, position: SourcePosition, triggerCharacter: String?) =
                     client.completion(relativePath, position, triggerCharacter)
