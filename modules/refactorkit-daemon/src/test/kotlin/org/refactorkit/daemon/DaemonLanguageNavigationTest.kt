@@ -116,6 +116,29 @@ class DaemonLanguageNavigationTest {
                 .map { it.jsonObject.getValue("file").jsonPrimitive.content }
                 .toSet()
             assertEquals(setOf("app.go", "math.go"), refFiles)
+
+            val docSyms = session.dispatch(
+                "language.documentSymbols",
+                buildJsonObject {
+                    put("languageId", "go")
+                    put("file", "math.go")
+                },
+            ).jsonObject
+            assertEquals("gopls", docSyms.getValue("provider").jsonPrimitive.content)
+            val docSymNames = docSyms.getValue("symbols").jsonArray
+                .map { it.jsonObject.getValue("name").jsonPrimitive.content }
+            assertTrue("ComputeSum" in docSymNames, "Expected ComputeSum in documentSymbols, got $docSymNames")
+
+            val wsSyms = session.dispatch(
+                "language.workspaceSymbols",
+                buildJsonObject {
+                    put("languageId", "go")
+                    put("query", "ComputeSum")
+                },
+            ).jsonObject
+            val wsSymNames = wsSyms.getValue("symbols").jsonArray
+                .map { it.jsonObject.getValue("name").jsonPrimitive.content }
+            assertTrue(wsSymNames.any { it.contains("ComputeSum") }, "Expected ComputeSum in workspaceSymbols, got $wsSymNames")
         } finally {
             runCatching { Files.walk(root).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
         }

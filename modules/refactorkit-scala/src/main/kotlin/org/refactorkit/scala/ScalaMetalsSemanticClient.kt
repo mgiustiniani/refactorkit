@@ -42,6 +42,18 @@ class ScalaMetalsSemanticClient private constructor(
     ): List<SourceLocation> =
         lsp.references(workspaceRoot.resolve(relativePath), position, workspaceRoot, includeDeclaration, timeoutMs)
 
+    fun documentSymbols(
+        relativePath: Path,
+        timeoutMs: Long = StdioLspClient.DEFAULT_TIMEOUT_MS,
+    ): List<StdioLspClient.LspDocumentSymbol> =
+        lsp.documentSymbols(workspaceRoot.resolve(relativePath), workspaceRoot, timeoutMs)
+
+    fun workspaceSymbols(
+        query: String,
+        timeoutMs: Long = StdioLspClient.DEFAULT_TIMEOUT_MS,
+    ): List<StdioLspClient.LspWorkspaceSymbol> =
+        lsp.workspaceSymbols(query, workspaceRoot, timeoutMs)
+
     fun previewRename(
         snapshot: ProjectSnapshot,
         relativePath: Path,
