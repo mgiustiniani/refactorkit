@@ -264,6 +264,7 @@ class DaemonSession(
     private var kotlinSemanticLease: String? = null
     private val workspaceIndex = WorkspaceIndexSession()
     private val cSavedQueries = CSavedCompilerQuerySession()
+    private val multiLanguageLspPool = DaemonLanguageNavigationHandler.LspSessionPool()
     private var savedWorkspaceWatcher: SavedWorkspaceWatcher? = null
     private var savedWorkspaceWatcherFailure: String? = null
     private var workspaceRefreshCount: Long = 0
@@ -380,10 +381,14 @@ class DaemonSession(
         "python.diagnostics"  -> DaemonRustPythonHandler.pythonDiagnostics(requireSnapshot(), params)
         "python.format.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.pythonFormatPreview(requireSnapshot(), params))
         "python.rename.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.pythonRenamePreview(requireSnapshot(), params))
-        "language.definition" -> DaemonLanguageNavigationHandler.definition(requireSnapshot(), params)
-        "language.references" -> DaemonLanguageNavigationHandler.references(requireSnapshot(), params)
-        "language.documentSymbols" -> DaemonLanguageNavigationHandler.documentSymbols(requireSnapshot(), params)
-        "language.workspaceSymbols" -> DaemonLanguageNavigationHandler.workspaceSymbols(requireSnapshot(), params)
+        "language.definition" -> DaemonLanguageNavigationHandler.definition(requireSnapshot(), params, multiLanguageLspPool)
+        "language.references" -> DaemonLanguageNavigationHandler.references(requireSnapshot(), params, multiLanguageLspPool)
+        "language.documentSymbols" -> DaemonLanguageNavigationHandler.documentSymbols(requireSnapshot(), params, multiLanguageLspPool)
+        "language.workspaceSymbols" -> DaemonLanguageNavigationHandler.workspaceSymbols(requireSnapshot(), params, multiLanguageLspPool)
+        "language.hover" -> DaemonLanguageNavigationHandler.hover(requireSnapshot(), params, multiLanguageLspPool)
+        "language.completion" -> DaemonLanguageNavigationHandler.completion(requireSnapshot(), params, multiLanguageLspPool)
+        "language.signatureHelp" -> DaemonLanguageNavigationHandler.signatureHelp(requireSnapshot(), params, multiLanguageLspPool)
+        "language.codeActions" -> DaemonLanguageNavigationHandler.codeActions(requireSnapshot(), params, multiLanguageLspPool)
         else -> throw JsonRpcException(JsonRpcErrorCodes.METHOD_NOT_FOUND, "Method not found: $method")
         }
     }
@@ -7313,6 +7318,7 @@ class DaemonSession(
     }
 
     private fun closeSemanticAdapters() {
+        multiLanguageLspPool.close()
         semanticAdapters.values.forEach { runCatching { it.close() } }
         semanticAdapters.keys.toList().forEach(::removeTypeScriptIndex)
         semanticAdapters.clear()

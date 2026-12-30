@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
@@ -43,6 +44,7 @@ class StdioLspClient(
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val nextId = AtomicInteger(1)
     private val pending = ConcurrentHashMap<Int, CompletableFuture<JsonRpcResponse>>()
+    private val openedDocuments = ConcurrentHashMap<String, Pair<Int, String>>()
     private val writeLock = Any()
     private val process: Process
     private val input: BufferedInputStream
@@ -90,10 +92,46 @@ class StdioLspClient(
                     })
                 })
                 put("textDocument", buildJsonObject {
+                    put("synchronization", buildJsonObject {
+                        put("dynamicRegistration", false)
+                        put("willSave", false)
+                        put("didSave", false)
+                    })
                     put("rename", buildJsonObject { put("prepareSupport", true) })
                     put("definition", buildJsonObject { put("dynamicRegistration", false) })
                     put("references", buildJsonObject { put("dynamicRegistration", false) })
                     put("documentSymbol", buildJsonObject { put("hierarchicalDocumentSymbolSupport", true) })
+                    put("hover", buildJsonObject {
+                        put("dynamicRegistration", false)
+                        put("contentFormat", buildJsonArray { add(JsonPrimitive("markdown")); add(JsonPrimitive("plaintext")) })
+                    })
+                    put("completion", buildJsonObject {
+                        put("dynamicRegistration", false)
+                        put("completionItem", buildJsonObject {
+                            put("snippetSupport", false)
+                            put("documentationFormat", buildJsonArray { add(JsonPrimitive("markdown")); add(JsonPrimitive("plaintext")) })
+                        })
+                    })
+                    put("signatureHelp", buildJsonObject {
+                        put("dynamicRegistration", false)
+                        put("signatureInformation", buildJsonObject {
+                            put("documentationFormat", buildJsonArray { add(JsonPrimitive("markdown")); add(JsonPrimitive("plaintext")) })
+                            put("parameterInformation", buildJsonObject { put("labelOffsetSupport", true) })
+                        })
+                    })
+                    put("codeAction", buildJsonObject {
+                        put("dynamicRegistration", false)
+                        put("codeActionLiteralSupport", buildJsonObject {
+                            put("codeActionKind", buildJsonObject {
+                                put("valueSet", buildJsonArray {
+                                    add(JsonPrimitive("quickfix"))
+                                    add(JsonPrimitive("refactor"))
+                                    add(JsonPrimitive("source"))
+                                    add(JsonPrimitive("source.organizeImports"))
+                                })
+                            })
+                        })
+                    })
                 })
             })
             put("workspaceFolders", buildJsonArray {
@@ -108,13 +146,38 @@ class StdioLspClient(
         return result
     }
 
+    fun isAlive(): Boolean = !closed && process.isAlive
+
     fun didOpen(path: Path, languageId: String, content: String, version: Int = 1) {
+        val uri = path.toAbsolutePath().normalize().toUri().toString()
+        openedDocuments[uri] = version to content
         notify("textDocument/didOpen", buildJsonObject {
             put("textDocument", buildJsonObject {
-                put("uri", path.toAbsolutePath().normalize().toUri().toString())
+                put("uri", uri)
                 put("languageId", languageId)
                 put("version", version)
                 put("text", content)
+            })
+        })
+    }
+
+    fun syncDocument(path: Path, languageId: String, content: String) {
+        val uri = path.toAbsolutePath().normalize().toUri().toString()
+        val existing = openedDocuments[uri]
+        if (existing == null) {
+            didOpen(path, languageId, content, 1)
+            return
+        }
+        if (existing.second == content) return
+        val nextVersion = existing.first + 1
+        openedDocuments[uri] = nextVersion to content
+        notify("textDocument/didChange", buildJsonObject {
+            put("textDocument", buildJsonObject {
+                put("uri", uri)
+                put("version", nextVersion)
+            })
+            put("contentChanges", buildJsonArray {
+                add(buildJsonObject { put("text", content) })
             })
         })
     }
@@ -158,6 +221,153 @@ class StdioLspClient(
         val containerName: String?,
         val location: SourceLocation,
     )
+
+    data class LspHoverResult(
+        val markdown: String,
+        val range: SourceRange?,
+    )
+
+    data class LspCompletionItem(
+        val label: String,
+        val kind: String,
+        val detail: String?,
+        val documentation: String?,
+        val insertText: String,
+        val filterText: String?,
+        val sortText: String?,
+        val replaceRange: SourceRange?,
+    )
+
+    data class LspCompletionResult(
+        val isIncomplete: Boolean,
+        val items: List<LspCompletionItem>,
+    )
+
+    data class LspParameterInfo(
+        val label: String,
+        val documentation: String?,
+    )
+
+    data class LspSignatureInfo(
+        val label: String,
+        val documentation: String?,
+        val parameters: List<LspParameterInfo>,
+    )
+
+    data class LspSignatureHelpResult(
+        val signatures: List<LspSignatureInfo>,
+        val activeSignature: Int,
+        val activeParameter: Int,
+    )
+
+    data class LspDiagnosticInput(
+        val message: String,
+        val range: SourceRange,
+        val severity: Int = 1,
+        val code: String? = null,
+    )
+
+    data class LspFileTextEdits(
+        val path: Path,
+        val edits: List<TextEdit>,
+    )
+
+    data class LspCodeAction(
+        val title: String,
+        val kind: String?,
+        val isPreferred: Boolean,
+        val edits: List<LspFileTextEdits>,
+    )
+
+    fun hover(
+        path: Path,
+        position: SourcePosition,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    ): LspHoverResult? {
+        val result = request("textDocument/hover", textDocPositionParams(path, position), timeoutMs) ?: return null
+        if (result is JsonNull) return null
+        val obj = result as? JsonObject ?: return null
+        val markdown = extractMarkupText(obj["contents"])?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val range = (obj["range"] as? JsonObject)?.let(::parseRange)
+        return LspHoverResult(markdown.take(MAX_HOVER_CHARS), range)
+    }
+
+    fun completion(
+        path: Path,
+        position: SourcePosition,
+        triggerCharacter: String? = null,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    ): LspCompletionResult {
+        val params = buildJsonObject {
+            put("textDocument", buildJsonObject { put("uri", path.toAbsolutePath().normalize().toUri().toString()) })
+            put("position", buildJsonObject {
+                put("line", position.line)
+                put("character", position.character)
+            })
+            put("context", buildJsonObject {
+                if (!triggerCharacter.isNullOrEmpty()) {
+                    put("triggerKind", 2)
+                    put("triggerCharacter", triggerCharacter.take(1))
+                } else {
+                    put("triggerKind", 1)
+                }
+            })
+        }
+        val result = request("textDocument/completion", params, timeoutMs)
+        return parseCompletions(result)
+    }
+
+    fun signatureHelp(
+        path: Path,
+        position: SourcePosition,
+        triggerCharacter: String? = null,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    ): LspSignatureHelpResult? {
+        val params = buildJsonObject {
+            put("textDocument", buildJsonObject { put("uri", path.toAbsolutePath().normalize().toUri().toString()) })
+            put("position", buildJsonObject {
+                put("line", position.line)
+                put("character", position.character)
+            })
+            if (!triggerCharacter.isNullOrEmpty()) {
+                put("context", buildJsonObject {
+                    put("triggerKind", 2)
+                    put("triggerCharacter", triggerCharacter.take(1))
+                    put("isRetrigger", false)
+                })
+            }
+        }
+        val result = request("textDocument/signatureHelp", params, timeoutMs) ?: return null
+        if (result is JsonNull) return null
+        return parseSignatureHelp(result as? JsonObject ?: return null)
+    }
+
+    fun codeActions(
+        path: Path,
+        range: SourceRange,
+        diagnostics: List<LspDiagnosticInput> = emptyList(),
+        workspaceRoot: Path,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    ): List<LspCodeAction> {
+        val params = buildJsonObject {
+            put("textDocument", buildJsonObject { put("uri", path.toAbsolutePath().normalize().toUri().toString()) })
+            put("range", encodeRange(range))
+            put("context", buildJsonObject {
+                put("diagnostics", buildJsonArray {
+                    for (diag in diagnostics.take(32)) {
+                        add(buildJsonObject {
+                            put("range", encodeRange(diag.range))
+                            put("severity", diag.severity.coerceIn(1, 4))
+                            put("message", diag.message.take(1024))
+                            if (!diag.code.isNullOrBlank()) put("code", diag.code.take(128))
+                        })
+                    }
+                })
+            })
+        }
+        val result = request("textDocument/codeAction", params, timeoutMs)
+        return parseCodeActions(result, workspaceRoot)
+    }
 
     fun documentSymbols(
         path: Path,
@@ -484,6 +694,171 @@ class StdioLspClient(
         else -> "symbol"
     }
 
+    private fun completionKindName(kind: Int?): String = when (kind) {
+        1 -> "text"
+        2 -> "method"
+        3 -> "function"
+        4 -> "constructor"
+        5 -> "field"
+        6 -> "variable"
+        7 -> "class"
+        8 -> "interface"
+        9 -> "module"
+        10 -> "property"
+        11 -> "unit"
+        12 -> "value"
+        13 -> "enum"
+        14 -> "keyword"
+        15 -> "snippet"
+        16 -> "color"
+        17 -> "file"
+        18 -> "reference"
+        19 -> "folder"
+        20 -> "enum-member"
+        21 -> "constant"
+        22 -> "struct"
+        23 -> "event"
+        24 -> "operator"
+        25 -> "type-parameter"
+        else -> "text"
+    }
+
+    private fun extractMarkupText(elem: JsonElement?): String? = when (elem) {
+        null, is JsonNull -> null
+        is JsonPrimitive -> if (elem.isString) elem.content else null
+        is JsonArray -> elem.mapNotNull(::extractMarkupText).filter { it.isNotBlank() }.joinToString("\n\n")
+        is JsonObject -> {
+            val lang = (elem["language"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
+            val value = (elem["value"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            if (value == null) null
+            else if (!lang.isNullOrEmpty()) "```$lang\n$value\n```"
+            else value
+        }
+    }
+
+    private fun stripLspSnippetTabstops(raw: String): String =
+        raw
+            .replace(Regex("""\$\{\d+:([^}]*)\}"""), "$1")
+            .replace(Regex("""\$\{\d+\}"""), "")
+            .replace(Regex("""\$\d+"""), "")
+
+    private fun parseCompletions(element: JsonElement?): LspCompletionResult {
+        if (element == null || element is JsonNull) return LspCompletionResult(isIncomplete = false, items = emptyList())
+        val (rawItems, rawIncomplete) = when (element) {
+            is JsonArray -> element to false
+            is JsonObject -> (element["items"] as? JsonArray ?: JsonArray(emptyList())) to
+                ((element["isIncomplete"] as? JsonPrimitive)?.booleanOrNull ?: false)
+            else -> return LspCompletionResult(isIncomplete = false, items = emptyList())
+        }
+        val items = ArrayList<LspCompletionItem>(minOf(rawItems.size, MAX_COMPLETION_ITEMS))
+        for (entry in rawItems) {
+            if (items.size >= MAX_COMPLETION_ITEMS) break
+            val obj = entry as? JsonObject ?: continue
+            val label = (obj["label"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+                ?: continue
+            val kind = completionKindName((obj["kind"] as? JsonPrimitive)?.intOrNull)
+            val detail = (obj["detail"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+                ?.take(512)
+            val doc = extractMarkupText(obj["documentation"])?.trim()?.takeIf { it.isNotEmpty() }?.take(4096)
+            val textEdit = obj["textEdit"] as? JsonObject
+            val editRange = (textEdit?.get("range") as? JsonObject ?: textEdit?.get("replace") as? JsonObject)?.let(::parseRange)
+            val rawInsert = ((textEdit?.get("newText") as? JsonPrimitive)?.takeIf { it.isString }?.content)
+                ?: ((obj["insertText"] as? JsonPrimitive)?.takeIf { it.isString }?.content)
+                ?: label
+            val insertFormat = (obj["insertTextFormat"] as? JsonPrimitive)?.intOrNull
+            val insertText = (if (insertFormat == 2) stripLspSnippetTabstops(rawInsert) else rawInsert).take(4096)
+            val filterText = (obj["filterText"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.take(256)
+            val sortText = (obj["sortText"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.take(256)
+            items += LspCompletionItem(
+                label = label.take(256),
+                kind = kind,
+                detail = detail,
+                documentation = doc,
+                insertText = insertText,
+                filterText = filterText,
+                sortText = sortText,
+                replaceRange = editRange,
+            )
+        }
+        return LspCompletionResult(
+            isIncomplete = rawIncomplete || rawItems.size > MAX_COMPLETION_ITEMS,
+            items = items,
+        )
+    }
+
+    private fun parseSignatureHelp(obj: JsonObject): LspSignatureHelpResult? {
+        val rawSigs = obj["signatures"] as? JsonArray ?: return null
+        if (rawSigs.isEmpty()) return null
+        val signatures = ArrayList<LspSignatureInfo>(minOf(rawSigs.size, 16))
+        for (entry in rawSigs.take(16)) {
+            val sObj = entry as? JsonObject ?: continue
+            val sigLabel = (sObj["label"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+                ?: continue
+            val sigDoc = extractMarkupText(sObj["documentation"])?.trim()?.takeIf { it.isNotEmpty() }?.take(4096)
+            val rawParams = sObj["parameters"] as? JsonArray ?: JsonArray(emptyList())
+            val params = rawParams.take(32).mapNotNull { pElem ->
+                val pObj = pElem as? JsonObject ?: return@mapNotNull null
+                val pLabelElem = pObj["label"]
+                val pLabel = when (pLabelElem) {
+                    is JsonPrimitive -> if (pLabelElem.isString) pLabelElem.content else null
+                    is JsonArray -> if (pLabelElem.size == 2) {
+                        val s = pLabelElem[0].jsonPrimitive.intOrNull
+                        val e = pLabelElem[1].jsonPrimitive.intOrNull
+                        if (s != null && e != null && s >= 0 && e >= s && e <= sigLabel.length) sigLabel.substring(s, e)
+                        else null
+                    } else null
+                    else -> null
+                }?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                val pDoc = extractMarkupText(pObj["documentation"])?.trim()?.takeIf { it.isNotEmpty() }?.take(2048)
+                LspParameterInfo(pLabel.take(256), pDoc)
+            }
+            signatures += LspSignatureInfo(sigLabel.take(1024), sigDoc, params)
+        }
+        if (signatures.isEmpty()) return null
+        val activeSig = ((obj["activeSignature"] as? JsonPrimitive)?.intOrNull ?: 0).coerceIn(0, signatures.size - 1)
+        val activeParam = ((obj["activeParameter"] as? JsonPrimitive)?.intOrNull ?: 0).coerceAtLeast(0)
+        return LspSignatureHelpResult(signatures, activeSig, activeParam)
+    }
+
+    private fun parseCodeActions(element: JsonElement?, workspaceRoot: Path): List<LspCodeAction> {
+        val arr = element as? JsonArray ?: return emptyList()
+        val actions = ArrayList<LspCodeAction>()
+        for (entry in arr) {
+            if (actions.size >= 32) break
+            val obj = entry as? JsonObject ?: continue
+            val title = (obj["title"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+                ?: continue
+            val editObj = obj["edit"] as? JsonObject ?: continue
+            val wsEdit = runCatching { parseWorkspaceEdit(editObj, workspaceRoot) }.getOrNull() ?: continue
+            val fileEdits = wsEdit.edits.mapNotNull { fe ->
+                (fe as? FileEdit.Modify)?.takeIf { it.textEdits.isNotEmpty() }?.let {
+                    LspFileTextEdits(it.path, it.textEdits)
+                }
+            }
+            if (fileEdits.isEmpty()) continue
+            val kind = (obj["kind"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+            val isPreferred = (obj["isPreferred"] as? JsonPrimitive)?.booleanOrNull ?: false
+            actions += LspCodeAction(
+                title = title.take(256),
+                kind = kind?.take(64),
+                isPreferred = isPreferred,
+                edits = fileEdits,
+            )
+        }
+        return actions
+    }
+
+    private fun encodeRange(range: SourceRange): JsonObject = buildJsonObject {
+        put("start", buildJsonObject {
+            put("line", range.start.line)
+            put("character", range.start.character)
+        })
+        put("end", buildJsonObject {
+            put("line", range.end.line)
+            put("character", range.end.character)
+        })
+    }
+
     private fun uriToWorkspaceRelative(uriStr: String, root: Path): Path? {
         val uri = runCatching { URI.create(uriStr) }.getOrNull() ?: return null
         if (uri.scheme != "file") return null
@@ -506,5 +881,7 @@ class StdioLspClient(
         const val DEFAULT_MAX_FRAME_BYTES: Int = 8 * 1024 * 1024
         const val DEFAULT_TIMEOUT_MS: Long = 30_000L
         private const val MAX_STDERR_BYTES: Int = 1 * 1024 * 1024
+        private const val MAX_HOVER_CHARS: Int = 16_384
+        private const val MAX_COMPLETION_ITEMS: Int = 150
     }
 }

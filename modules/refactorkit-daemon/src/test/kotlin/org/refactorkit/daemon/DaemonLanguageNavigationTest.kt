@@ -139,6 +139,81 @@ class DaemonLanguageNavigationTest {
             val wsSymNames = wsSyms.getValue("symbols").jsonArray
                 .map { it.jsonObject.getValue("name").jsonPrimitive.content }
             assertTrue(wsSymNames.any { it.contains("ComputeSum") }, "Expected ComputeSum in workspaceSymbols, got $wsSymNames")
+
+            // Test unsaved buffer overlay (`unsavedContent`): add `DraftMultiply` ONLY in memory!
+            val savedDiskBefore = Files.readString(root.resolve("app.go"))
+            val unsavedAppGo = """
+                package navdemo
+
+                // DraftMultiply multiplies two integers in an unsaved editor buffer.
+                func DraftMultiply(left int, right int) int {
+                    return left * right
+                }
+
+                func Run() int {
+                    val := DraftMultiply(6, 7)
+                    return ComputeSum(val, 0)
+                }
+            """.trimIndent() + "\n"
+
+            val overlayOutline = session.dispatch(
+                "language.documentSymbols",
+                buildJsonObject {
+                    put("languageId", "go")
+                    put("file", "app.go")
+                    put("unsavedContent", unsavedAppGo)
+                },
+            ).jsonObject
+            val overlaySymNames = overlayOutline.getValue("symbols").jsonArray
+                .map { it.jsonObject.getValue("name").jsonPrimitive.content }
+            assertTrue("DraftMultiply" in overlaySymNames, "Expected unsaved DraftMultiply in outline, got $overlaySymNames")
+
+            val hoverRes = session.dispatch(
+                "language.hover",
+                buildJsonObject {
+                    put("languageId", "go")
+                    put("file", "app.go")
+                    put("line", 8)
+                    put("character", 15)
+                    put("unsavedContent", unsavedAppGo)
+                },
+            ).jsonObject
+            val hoverMarkdown = hoverRes.getValue("hover").jsonObject.getValue("markdown").jsonPrimitive.content
+            assertTrue(hoverMarkdown.contains("DraftMultiply"), "Expected DraftMultiply in hover, got $hoverMarkdown")
+
+            val sigRes = session.dispatch(
+                "language.signatureHelp",
+                buildJsonObject {
+                    put("languageId", "go")
+                    put("file", "app.go")
+                    put("line", 8)
+                    put("character", 26)
+                    put("triggerCharacter", "(")
+                    put("unsavedContent", unsavedAppGo)
+                },
+            ).jsonObject
+            val sigHelp = sigRes.getValue("signatureHelp").jsonObject
+            val sigLabels = sigHelp.getValue("signatures").jsonArray
+                .map { it.jsonObject.getValue("label").jsonPrimitive.content }
+            assertTrue(sigLabels.any { it.contains("DraftMultiply") }, "Expected DraftMultiply signature, got $sigLabels")
+
+            val compRes = session.dispatch(
+                "language.completion",
+                buildJsonObject {
+                    put("languageId", "go")
+                    put("file", "app.go")
+                    put("line", 8)
+                    put("character", 18)
+                    put("unsavedContent", unsavedAppGo)
+                },
+            ).jsonObject
+            val compLabels = compRes.getValue("items").jsonArray
+                .map { it.jsonObject.getValue("label").jsonPrimitive.content }
+            assertTrue(compLabels.any { it.startsWith("DraftMultiply") }, "Expected DraftMultiply completion, got $compLabels")
+
+            // Verify saved file on disk was NEVER modified by unsaved overlay operations!
+            assertEquals(savedDiskBefore, Files.readString(root.resolve("app.go")))
+            session.close()
         } finally {
             runCatching { Files.walk(root).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
         }
