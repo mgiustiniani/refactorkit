@@ -386,6 +386,14 @@ class DaemonSession(
         "typescript.diagnostics" -> DaemonTypeScriptManagedHandler.typescriptDiagnostics(requireSnapshot(), params)
         "typescript.rename.preview" -> registerRustPythonPreview(DaemonTypeScriptManagedHandler.typescriptRenamePreview(requireSnapshot(), params))
         "typescript.relocate.preview" -> registerRustPythonPreview(DaemonTypeScriptManagedHandler.typescriptRelocatePreview(requireSnapshot(), params))
+        "html.capabilities" -> DaemonWebHandler.htmlCapabilities()
+        "html.diagnostics" -> DaemonWebHandler.htmlDiagnostics(requireSnapshot(), params)
+        "html.format.preview" -> registerRustPythonPreview(DaemonWebHandler.htmlFormatPreview(requireSnapshot(), params))
+        "html.rename.preview" -> registerRustPythonPreview(DaemonWebHandler.htmlRenamePreview(requireSnapshot(), params))
+        "css.capabilities" -> DaemonWebHandler.cssCapabilities()
+        "css.diagnostics" -> DaemonWebHandler.cssDiagnostics(requireSnapshot(), params)
+        "css.format.preview" -> registerRustPythonPreview(DaemonWebHandler.cssFormatPreview(requireSnapshot(), params))
+        "css.rename.preview" -> registerRustPythonPreview(DaemonWebHandler.cssRenamePreview(requireSnapshot(), params))
         "language.definition" -> DaemonLanguageNavigationHandler.definition(requireSnapshot(), params, multiLanguageLspPool)
         "language.typeDefinition" -> DaemonLanguageNavigationHandler.typeDefinition(requireSnapshot(), params, multiLanguageLspPool)
         "language.implementation" -> DaemonLanguageNavigationHandler.implementation(requireSnapshot(), params, multiLanguageLspPool)
@@ -7830,6 +7838,8 @@ class DaemonSession(
         private val SCRIPT_EXTENSIONS = mapOf(
             "ts" to "typescript", "tsx" to "typescript", "mts" to "typescript", "cts" to "typescript",
             "js" to "javascript", "jsx" to "javascript", "mjs" to "javascript", "cjs" to "javascript",
+            "html" to "html", "htm" to "html",
+            "css" to "css", "scss" to "css",
             // C is the admitted 0.8.0 language: its sources/headers must enter the
             // workspace inventory so c.preview runs against the real scanner snapshot.
             "c" to "c", "h" to "c",

@@ -691,4 +691,181 @@ class DaemonLanguageNavigationTest {
             runCatching { Files.walk(root).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
         }
     }
+
+    @Test
+    fun resolvesHtmlCssCssModulesAndTsxCrossFileNavigationAssistAndWalRefactorings() {
+        val root = Files.createTempDirectory("refactorkit-web-daemon-e2e-")
+        try {
+            Files.createDirectories(root.resolve("styles"))
+            Files.createDirectories(root.resolve("src"))
+
+            val cssSource = """
+                @import "./z.css";
+                @import "./a.css";
+
+                :root {
+                  --brand-color: #2563eb;
+                }
+
+                .hero-cta {
+                  color: var(--brand-color);
+                }
+            """.trimIndent() + "\n"
+
+            val moduleCssSource = """
+                .cardTitle {
+                  font-weight: 700;
+                }
+            """.trimIndent() + "\n"
+
+            val htmlSource = """
+                <!DOCTYPE html>
+                <html>
+                  <head>
+                    <link rel="stylesheet" href="./styles/app.css">
+                  </head>
+                  <body>
+                    <button id="launch-btn" class="hero-cta">Launch</button>
+                  </body>
+                </html>
+            """.trimIndent() + "\n"
+
+            val tsxSource = """
+                import styles from "./Card.module.css";
+                export function Card() {
+                  return <div className="hero-cta"><h3 className={styles.cardTitle}>Hello</h3></div>;
+                }
+            """.trimIndent() + "\n"
+
+            Files.writeString(root.resolve("styles/a.css"), "/* a */\n")
+            Files.writeString(root.resolve("styles/z.css"), "/* z */\n")
+            Files.writeString(root.resolve("styles/app.css"), cssSource)
+            Files.writeString(root.resolve("src/Card.module.css"), moduleCssSource)
+            Files.writeString(root.resolve("index.html"), htmlSource)
+            Files.writeString(root.resolve("src/Card.tsx"), tsxSource)
+
+            DaemonSession().use { session ->
+                session.dispatch("project.open", buildJsonObject { put("root", root.toString()) })
+
+                val htmlCaps = session.dispatch("html.capabilities", buildJsonObject {}).jsonObject
+                val cssCaps = session.dispatch("css.capabilities", buildJsonObject {}).jsonObject
+                assertEquals(true, htmlCaps.getValue("available").jsonPrimitive.content.toBoolean())
+                assertEquals(true, cssCaps.getValue("available").jsonPrimitive.content.toBoolean())
+
+                // 1. Cross-file Definition from HTML class="hero-cta" -> styles/app.css
+                val defRes = session.dispatch(
+                    "language.definition",
+                    buildJsonObject {
+                        put("languageId", "html")
+                        put("file", "index.html")
+                        put("line", 6)
+                        put("character", 38)
+                    },
+                ).jsonObject
+                val defLocs = defRes.getValue("locations").jsonArray
+                assertEquals(1, defLocs.size)
+                assertEquals("styles/app.css", defLocs.single().jsonObject.getValue("file").jsonPrimitive.content)
+
+                // 2. Unsaved CSS overlay completion inside HTML class="..." without modifying disk
+                val compRes = session.dispatch(
+                    "language.completion",
+                    buildJsonObject {
+                        put("languageId", "html")
+                        put("file", "index.html")
+                        put("line", 6)
+                        put("character", 43)
+                        put(
+                            "unsavedOverlays",
+                            kotlinx.serialization.json.buildJsonArray {
+                                add(
+                                    buildJsonObject {
+                                        put("file", "styles/app.css")
+                                        put("content", cssSource + "\n.draft-badge { padding: 4px; }\n")
+                                    },
+                                )
+                            },
+                        )
+                    },
+                ).jsonObject
+                val labels = compRes.getValue("items").jsonArray.map { it.jsonObject.getValue("label").jsonPrimitive.content }
+                assertTrue("draft-badge" in labels)
+                assertEquals(cssSource, Files.readString(root.resolve("styles/app.css")))
+
+                // 3. Cross-file WAL Rename `.hero-cta` -> `primary-cta` across styles/app.css, index.html, and src/Card.tsx
+                val renamePreview = session.dispatch(
+                    "css.rename.preview",
+                    buildJsonObject {
+                        put("file", "styles/app.css")
+                        put("line", 7)
+                        put("character", 3)
+                        put("newName", "primary-cta")
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", renamePreview.getValue("status").jsonPrimitive.content)
+                val renameApplied = session.dispatch(
+                    "refactor.apply",
+                    buildJsonObject { put("planId", renamePreview.getValue("planId").jsonPrimitive.content) },
+                ).jsonObject
+                assertTrue(Files.readString(root.resolve("styles/app.css")).contains(".primary-cta"))
+                assertTrue(Files.readString(root.resolve("index.html")).contains("class=\"primary-cta\""))
+                assertTrue(Files.readString(root.resolve("src/Card.tsx")).contains("className=\"primary-cta\""))
+
+                session.dispatch(
+                    "patch.rollback",
+                    buildJsonObject { put("transactionId", renameApplied.getValue("transactionId").jsonPrimitive.content) },
+                )
+                assertEquals(cssSource, Files.readString(root.resolve("styles/app.css")))
+                assertEquals(htmlSource, Files.readString(root.resolve("index.html")))
+                assertEquals(tsxSource, Files.readString(root.resolve("src/Card.tsx")))
+
+                // 4. CSS Module WAL Rename `.cardTitle` -> `card-heading` (updates Card.module.css + Card.tsx)
+                val modPreview = session.dispatch(
+                    "css.rename.preview",
+                    buildJsonObject {
+                        put("file", "src/Card.module.css")
+                        put("line", 0)
+                        put("character", 3)
+                        put("newName", "card-heading")
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", modPreview.getValue("status").jsonPrimitive.content)
+                val modApplied = session.dispatch(
+                    "refactor.apply",
+                    buildJsonObject { put("planId", modPreview.getValue("planId").jsonPrimitive.content) },
+                ).jsonObject
+                assertTrue(Files.readString(root.resolve("src/Card.module.css")).contains(".card-heading"))
+                assertTrue(Files.readString(root.resolve("src/Card.tsx")).contains("styles[\"card-heading\"]"))
+
+                session.dispatch(
+                    "patch.rollback",
+                    buildJsonObject { put("transactionId", modApplied.getValue("transactionId").jsonPrimitive.content) },
+                )
+                assertEquals(moduleCssSource, Files.readString(root.resolve("src/Card.module.css")))
+                assertEquals(tsxSource, Files.readString(root.resolve("src/Card.tsx")))
+
+                // 5. WAL Organize CSS @import + Extract CSS Custom Property + Rollback
+                val orgPreview = session.dispatch(
+                    "language.organizeImports.preview",
+                    buildJsonObject {
+                        put("languageId", "css")
+                        put("file", "styles/app.css")
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", orgPreview.getValue("status").jsonPrimitive.content)
+                val orgApplied = session.dispatch(
+                    "refactor.apply",
+                    buildJsonObject { put("planId", orgPreview.getValue("planId").jsonPrimitive.content) },
+                ).jsonObject
+                val afterOrg = Files.readString(root.resolve("styles/app.css"))
+                assertTrue(afterOrg.indexOf("./a.css") < afterOrg.indexOf("./z.css"))
+                session.dispatch(
+                    "patch.rollback",
+                    buildJsonObject { put("transactionId", orgApplied.getValue("transactionId").jsonPrimitive.content) },
+                )
+                assertEquals(cssSource, Files.readString(root.resolve("styles/app.css")))
+            }
+        } finally {
+            runCatching { Files.walk(root).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        }
+    }
 }

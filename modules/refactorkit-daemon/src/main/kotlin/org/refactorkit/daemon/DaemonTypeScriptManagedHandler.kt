@@ -29,6 +29,7 @@ import org.refactorkit.core.SourcePosition
 import org.refactorkit.typescript.TypeScriptAutoToolchain
 import org.refactorkit.typescript.TypeScriptLanguageServiceClient
 import org.refactorkit.typescript.TypeScriptManagedRefactoringService
+import org.refactorkit.web.WebManagedRefactoringService
 import java.nio.file.Path
 
 /**
@@ -99,6 +100,17 @@ internal object DaemonTypeScriptManagedHandler {
         val target = findTrackedFile(snapshot, p.requiredString("file"))
         val line = p.requiredNonNegativeInt("line")
         val character = p.requiredNonNegativeInt("character")
+        val rawNewName = p.requiredString("newName").trim()
+        val position = SourcePosition(line, character)
+        if (WebManagedRefactoringService.isValidWebIdentifierInput(rawNewName)) {
+            val crossFileWebOutcome = DaemonWebHandler.tryCrossFileScriptWebRenamePreview(
+                snapshot = snapshot,
+                source = target,
+                position = position,
+                rawNewName = rawNewName,
+            )
+            if (crossFileWebOutcome != null) return crossFileWebOutcome
+        }
         val newName = p.requiredIdentifier("newName")
         val toolchain = TypeScriptAutoToolchain.discover(snapshot.workspace.root)
             ?: refuse(

@@ -48,6 +48,7 @@ import org.refactorkit.swift.SwiftToolchain
 import org.refactorkit.typescript.TypeScriptAutoToolchain
 import org.refactorkit.typescript.TypeScriptLanguageServiceClient
 import org.refactorkit.typescript.TypeScriptManagedRefactoringService
+import org.refactorkit.web.WebManagedRefactoringService
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -78,6 +79,14 @@ internal object DaemonLanguageRefactoringHandler {
         val source = findTrackedFile(snapshot, p.requiredString("file"))
         val explicitStandard = if (languageId in setOf("cpp", "objc")) p.optionalValidStandard("standard") else null
         val (providerName, gate) = providerAndGateFor(languageId, snapshot.workspace.root, explicitStandard)
+
+        if (languageId == "html" || languageId == "css") {
+            val plan = WebManagedRefactoringService.previewOrganizeImports(snapshot, source)
+            if (plan.status == PatchStatus.REFUSED) {
+                refuse(plan.summary, plan.refusalCode ?: "$languageId.organizeImportsNoChanges")
+            }
+            return DaemonRustPythonHandler.PreviewOutcome(plan, languageId, providerName, gate)
+        }
 
         if (languageId == "typescript") {
             val toolchain = TypeScriptAutoToolchain.discover(snapshot.workspace.root)
@@ -236,6 +245,8 @@ internal object DaemonLanguageRefactoringHandler {
             }
         } else {
             when (languageId) {
+                "css" -> "--extracted-token"
+                "html" -> "extracted-style"
                 "clojure" -> "extracted-val"
                 "typescript", "groovy", "scala", "swift" -> "extractedValue"
                 else -> "extracted_value"
@@ -245,6 +256,14 @@ internal object DaemonLanguageRefactoringHandler {
         val explicitStandard = if (languageId in setOf("cpp", "objc")) p.optionalValidStandard("standard") else null
         val (providerName, gate) = providerAndGateFor(languageId, snapshot.workspace.root, explicitStandard)
         val selectionRange = SourceRange(SourcePosition(startLine, startCharacter), SourcePosition(endLine, endCharacter))
+
+        if (languageId == "html" || languageId == "css") {
+            val plan = WebManagedRefactoringService.previewExtract(snapshot, source, selectionRange, requestedName)
+            if (plan.status == PatchStatus.REFUSED) {
+                refuse(plan.summary, plan.refusalCode ?: "$languageId.extractUnavailable")
+            }
+            return DaemonRustPythonHandler.PreviewOutcome(plan, languageId, providerName, gate)
+        }
 
         if (languageId == "typescript") {
             val toolchain = TypeScriptAutoToolchain.discover(snapshot.workspace.root)
@@ -686,11 +705,14 @@ print(json.dumps({"ok": True, "out": out}))
                 )
             "refactorkit-typescript" to TypeScriptManagedRefactoringService.diagnosticsGate(tc, root)
         }
+        "html", "css" -> {
+            "refactorkit-web" to WebManagedRefactoringService.diagnosticsGate(root)
+        }
         else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Unsupported languageId: $languageId")
     }
 
     private fun validateManagedLanguage(raw: String): String = when (val id = raw.trim().lowercase()) {
-        "rust", "python", "cpp", "objc", "go", "scala", "swift", "groovy", "csharp", "clojure" -> id
+        "rust", "python", "cpp", "objc", "go", "scala", "swift", "groovy", "csharp", "clojure", "html", "css" -> id
         "typescript", "javascript" -> "typescript"
         else -> throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Unsupported managed languageId: $raw")
     }
@@ -703,6 +725,12 @@ print(json.dumps({"ok": True, "out": out}))
         if (languageId == "clojure") {
             if (!CLOJURE_IDENT.matches(trimmed)) {
                 throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid Clojure symbol identifier: $raw")
+            }
+            return trimmed
+        }
+        if (languageId == "html" || languageId == "css") {
+            if (!WebManagedRefactoringService.isValidWebIdentifierInput(trimmed)) {
+                throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid HTML/CSS selector or custom property identifier: $raw")
             }
             return trimmed
         }
