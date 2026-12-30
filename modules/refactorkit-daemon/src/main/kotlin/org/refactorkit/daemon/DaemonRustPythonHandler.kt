@@ -53,6 +53,7 @@ internal object DaemonRustPythonHandler {
         val languageId: String,
         val providerName: String,
         val diagnosticsGate: DiagnosticsGate,
+        val overlaySnapshot: ProjectSnapshot? = null,
     )
 
     fun rustCapabilities(): JsonElement {

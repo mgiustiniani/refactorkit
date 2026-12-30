@@ -1,6 +1,8 @@
 package org.refactorkit.daemon
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -384,6 +386,125 @@ internal object DaemonLanguageRefactoringHandler {
             evidence = RefactoringEvidence.LANGUAGE_SERVER,
         )
         return DaemonRustPythonHandler.PreviewOutcome(plan, languageId, providerName, gate)
+    }
+
+    fun safeDeletePreview(
+        snapshot: ProjectSnapshot,
+        params: JsonObject?,
+        pool: DaemonLanguageNavigationHandler.LspSessionPool,
+    ): DaemonRustPythonHandler.PreviewOutcome {
+        val p = params ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Missing params")
+        val languageId = validateManagedLanguage(p.requiredString("languageId"))
+        val source = findTrackedFile(snapshot, p.requiredString("file"))
+        val line = p.requiredNonNegativeInt("line")
+        val character = p.requiredNonNegativeInt("character")
+        val explicitStandard = if (languageId in setOf("cpp", "objc")) p.optionalValidStandard("standard") else null
+        val (providerName, gate) = providerAndGateFor(languageId, snapshot.workspace.root, explicitStandard)
+        return DaemonPolyglotAdvancedRefactorer.safeDeletePreview(
+            snapshot = snapshot,
+            languageId = languageId,
+            source = source,
+            position = SourcePosition(line, character),
+            explicitStandard = explicitStandard,
+            providerName = providerName,
+            gate = gate,
+            pool = pool,
+        )
+    }
+
+    fun inlinePreview(
+        snapshot: ProjectSnapshot,
+        params: JsonObject?,
+        pool: DaemonLanguageNavigationHandler.LspSessionPool,
+    ): DaemonRustPythonHandler.PreviewOutcome {
+        val p = params ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Missing params")
+        val languageId = validateManagedLanguage(p.requiredString("languageId"))
+        val source = findTrackedFile(snapshot, p.requiredString("file"))
+        val line = p.requiredNonNegativeInt("line")
+        val character = p.requiredNonNegativeInt("character")
+        val explicitStandard = if (languageId in setOf("cpp", "objc")) p.optionalValidStandard("standard") else null
+        val (providerName, gate) = providerAndGateFor(languageId, snapshot.workspace.root, explicitStandard)
+        return DaemonPolyglotAdvancedRefactorer.inlinePreview(
+            snapshot = snapshot,
+            languageId = languageId,
+            source = source,
+            position = SourcePosition(line, character),
+            explicitStandard = explicitStandard,
+            providerName = providerName,
+            gate = gate,
+            pool = pool,
+        )
+    }
+
+    fun signatureInspect(
+        snapshot: ProjectSnapshot,
+        params: JsonObject?,
+        pool: DaemonLanguageNavigationHandler.LspSessionPool,
+    ): JsonElement {
+        val p = params ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Missing params")
+        val languageId = validateManagedLanguage(p.requiredString("languageId"))
+        val source = findTrackedFile(snapshot, p.requiredString("file"))
+        val line = p.requiredNonNegativeInt("line")
+        val character = p.requiredNonNegativeInt("character")
+        val explicitStandard = if (languageId in setOf("cpp", "objc")) p.optionalValidStandard("standard") else null
+        return DaemonPolyglotAdvancedRefactorer.inspectSignature(
+            snapshot = snapshot,
+            languageId = languageId,
+            source = source,
+            position = SourcePosition(line, character),
+            explicitStandard = explicitStandard,
+            pool = pool,
+        )
+    }
+
+    fun changeSignaturePreview(
+        snapshot: ProjectSnapshot,
+        params: JsonObject?,
+        pool: DaemonLanguageNavigationHandler.LspSessionPool,
+    ): DaemonRustPythonHandler.PreviewOutcome {
+        val p = params ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Missing params")
+        val languageId = validateManagedLanguage(p.requiredString("languageId"))
+        val source = findTrackedFile(snapshot, p.requiredString("file"))
+        val line = p.requiredNonNegativeInt("line")
+        val character = p.requiredNonNegativeInt("character")
+        val explicitStandard = if (languageId in setOf("cpp", "objc")) p.optionalValidStandard("standard") else null
+        val rawParams = p["parameters"] as? JsonArray
+            ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Missing `parameters` array for Change Signature.")
+        if (rawParams.size > 32) {
+            throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Too many parameters in Change Signature (max 32).")
+        }
+        val specs = rawParams.map { elem ->
+            val obj = elem as? JsonObject
+                ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid parameter entry in Change Signature.")
+            val origIdxPrim = obj["originalIndex"] as? JsonPrimitive
+            val origIdx = if (origIdxPrim == null || !origIdxPrim.isString && origIdxPrim.content == "null") {
+                null
+            } else {
+                origIdxPrim.intOrNull
+                    ?: throw JsonRpcException(JsonRpcErrorCodes.INVALID_PARAMS, "Invalid integer `originalIndex`.")
+            }
+            val validName = validateIdentifier(languageId, obj.requiredString("name"))
+            val typeAnn = obj.stringOrNull("typeAnnotation")?.take(128)
+            val defVal = obj.stringOrNull("defaultValue")?.take(256)
+            DaemonPolyglotAdvancedRefactorer.SignatureParamSpec(
+                originalIndex = origIdx,
+                name = validName,
+                typeAnnotation = typeAnn,
+                defaultValue = defVal,
+            )
+        }
+        val (providerName, gate) = providerAndGateFor(languageId, snapshot.workspace.root, explicitStandard)
+        return DaemonPolyglotAdvancedRefactorer.changeSignaturePreview(
+            snapshot = snapshot,
+            languageId = languageId,
+            source = source,
+            position = SourcePosition(line, character),
+            specs = specs,
+            explicitStandard = explicitStandard,
+            providerName = providerName,
+            gate = gate,
+            pool = pool,
+        )
     }
 
     private fun substitutePlaceholderIdentifier(

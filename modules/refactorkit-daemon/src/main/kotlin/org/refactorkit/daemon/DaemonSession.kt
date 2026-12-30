@@ -349,61 +349,61 @@ class DaemonSession(
         "c.preview"         -> cPreview(params)
         "cpp.capabilities"  -> DaemonCppHandler.cppCapabilities()
         "cpp.diagnostics"   -> DaemonCppHandler.cppDiagnostics(requireSnapshot(), params)
-        "cpp.format.preview" -> registerRustPythonPreview(DaemonCppHandler.cppFormatPreview(requireSnapshot(), params))
-        "cpp.rename.preview" -> registerRustPythonPreview(DaemonCppHandler.cppRenamePreview(requireSnapshot(), params))
+        "cpp.format.preview" -> previewWithOptionalOverlay(params) { DaemonCppHandler.cppFormatPreview(it, params) }
+        "cpp.rename.preview" -> previewWithOptionalOverlay(params) { DaemonCppHandler.cppRenamePreview(it, params) }
         "objc.capabilities"  -> DaemonCppHandler.objcCapabilities()
         "objc.diagnostics"   -> DaemonCppHandler.cppDiagnostics(requireSnapshot(), params)
-        "objc.format.preview" -> registerRustPythonPreview(DaemonCppHandler.cppFormatPreview(requireSnapshot(), params))
-        "objc.rename.preview" -> registerRustPythonPreview(DaemonCppHandler.cppRenamePreview(requireSnapshot(), params))
+        "objc.format.preview" -> previewWithOptionalOverlay(params) { DaemonCppHandler.cppFormatPreview(it, params) }
+        "objc.rename.preview" -> previewWithOptionalOverlay(params) { DaemonCppHandler.cppRenamePreview(it, params) }
         "go.capabilities"   -> DaemonGoHandler.goCapabilities()
         "go.diagnostics"    -> DaemonGoHandler.goDiagnostics(requireSnapshot(), params)
-        "go.format.preview" -> registerRustPythonPreview(DaemonGoHandler.goFormatPreview(requireSnapshot(), params))
-        "go.rename.preview" -> registerRustPythonPreview(DaemonGoHandler.goRenamePreview(requireSnapshot(), params))
+        "go.format.preview" -> previewWithOptionalOverlay(params) { DaemonGoHandler.goFormatPreview(it, params) }
+        "go.rename.preview" -> previewWithOptionalOverlay(params) { DaemonGoHandler.goRenamePreview(it, params) }
         "scala.capabilities" -> DaemonScalaHandler.scalaCapabilities()
         "scala.diagnostics"  -> DaemonScalaHandler.scalaDiagnostics(requireSnapshot(), params)
-        "scala.rename.preview" -> registerRustPythonPreview(DaemonScalaHandler.scalaRenamePreview(requireSnapshot(), params))
+        "scala.rename.preview" -> previewWithOptionalOverlay(params) { DaemonScalaHandler.scalaRenamePreview(it, params) }
         "swift.capabilities" -> DaemonSwiftHandler.swiftCapabilities()
         "swift.diagnostics"  -> DaemonSwiftHandler.swiftDiagnostics(requireSnapshot(), params)
-        "swift.rename.preview" -> registerRustPythonPreview(DaemonSwiftHandler.swiftRenamePreview(requireSnapshot(), params))
+        "swift.rename.preview" -> previewWithOptionalOverlay(params) { DaemonSwiftHandler.swiftRenamePreview(it, params) }
         "groovy.capabilities" -> DaemonGroovyHandler.groovyCapabilities()
         "groovy.diagnostics"  -> DaemonGroovyHandler.groovyDiagnostics(requireSnapshot(), params)
-        "groovy.rename.preview" -> registerRustPythonPreview(DaemonGroovyHandler.groovyRenamePreview(requireSnapshot(), params))
+        "groovy.rename.preview" -> previewWithOptionalOverlay(params) { DaemonGroovyHandler.groovyRenamePreview(it, params) }
         "csharp.capabilities" -> DaemonCSharpHandler.csharpCapabilities()
         "csharp.diagnostics"  -> DaemonCSharpHandler.csharpDiagnostics(requireSnapshot(), params)
-        "csharp.rename.preview" -> registerRustPythonPreview(DaemonCSharpHandler.csharpRenamePreview(requireSnapshot(), params))
+        "csharp.rename.preview" -> previewWithOptionalOverlay(params) { DaemonCSharpHandler.csharpRenamePreview(it, params) }
         "clojure.capabilities" -> DaemonClojureHandler.clojureCapabilities()
         "clojure.diagnostics"  -> DaemonClojureHandler.clojureDiagnostics(requireSnapshot(), params)
-        "clojure.rename.preview" -> registerRustPythonPreview(DaemonClojureHandler.clojureRenamePreview(requireSnapshot(), params))
+        "clojure.rename.preview" -> previewWithOptionalOverlay(params) { DaemonClojureHandler.clojureRenamePreview(it, params) }
         "rust.capabilities" -> DaemonRustPythonHandler.rustCapabilities()
         "rust.diagnostics"  -> DaemonRustPythonHandler.rustDiagnostics(requireSnapshot(), params)
-        "rust.format.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.rustFormatPreview(requireSnapshot(), params))
-        "rust.rename.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.rustRenamePreview(requireSnapshot(), params))
+        "rust.format.preview" -> previewWithOptionalOverlay(params) { DaemonRustPythonHandler.rustFormatPreview(it, params) }
+        "rust.rename.preview" -> previewWithOptionalOverlay(params) { DaemonRustPythonHandler.rustRenamePreview(it, params) }
         "python.capabilities" -> DaemonRustPythonHandler.pythonCapabilities()
         "python.diagnostics"  -> DaemonRustPythonHandler.pythonDiagnostics(requireSnapshot(), params)
-        "python.format.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.pythonFormatPreview(requireSnapshot(), params))
-        "python.rename.preview" -> registerRustPythonPreview(DaemonRustPythonHandler.pythonRenamePreview(requireSnapshot(), params))
+        "python.format.preview" -> previewWithOptionalOverlay(params) { DaemonRustPythonHandler.pythonFormatPreview(it, params) }
+        "python.rename.preview" -> previewWithOptionalOverlay(params) { DaemonRustPythonHandler.pythonRenamePreview(it, params) }
         "typescript.capabilities" -> DaemonTypeScriptManagedHandler.typescriptCapabilities(workspaceRoot)
         "typescript.diagnostics" -> DaemonTypeScriptManagedHandler.typescriptDiagnostics(requireSnapshot(), params)
-        "typescript.rename.preview" -> registerRustPythonPreview(DaemonTypeScriptManagedHandler.typescriptRenamePreview(requireSnapshot(), params))
+        "typescript.rename.preview" -> previewWithOptionalOverlay(params) { DaemonTypeScriptManagedHandler.typescriptRenamePreview(it, params) }
         "typescript.relocate.preview" -> registerRustPythonPreview(DaemonTypeScriptManagedHandler.typescriptRelocatePreview(requireSnapshot(), params))
         "html.capabilities" -> DaemonWebHandler.htmlCapabilities()
         "html.diagnostics" -> DaemonWebHandler.htmlDiagnostics(requireSnapshot(), params)
-        "html.format.preview" -> registerRustPythonPreview(DaemonWebHandler.htmlFormatPreview(requireSnapshot(), params))
-        "html.rename.preview" -> registerRustPythonPreview(DaemonWebHandler.htmlRenamePreview(requireSnapshot(), params))
+        "html.format.preview" -> previewWithOptionalOverlay(params) { DaemonWebHandler.htmlFormatPreview(it, params) }
+        "html.rename.preview" -> previewWithOptionalOverlay(params) { DaemonWebHandler.htmlRenamePreview(it, params) }
         "css.capabilities" -> DaemonWebHandler.cssCapabilities()
         "css.diagnostics" -> DaemonWebHandler.cssDiagnostics(requireSnapshot(), params)
-        "css.format.preview" -> registerRustPythonPreview(DaemonWebHandler.cssFormatPreview(requireSnapshot(), params))
-        "css.rename.preview" -> registerRustPythonPreview(DaemonWebHandler.cssRenamePreview(requireSnapshot(), params))
+        "css.format.preview" -> previewWithOptionalOverlay(params) { DaemonWebHandler.cssFormatPreview(it, params) }
+        "css.rename.preview" -> previewWithOptionalOverlay(params) { DaemonWebHandler.cssRenamePreview(it, params) }
         "yaml.capabilities" -> DaemonEnterpriseHandler.yamlCapabilities()
         "yaml.diagnostics" -> DaemonEnterpriseHandler.yamlDiagnostics(requireSnapshot(), params)
-        "yaml.format.preview" -> registerRustPythonPreview(DaemonEnterpriseHandler.yamlFormatPreview(requireSnapshot(), params))
-        "yaml.rename.preview" -> registerRustPythonPreview(DaemonEnterpriseHandler.yamlRenamePreview(requireSnapshot(), params))
+        "yaml.format.preview" -> previewWithOptionalOverlay(params) { DaemonEnterpriseHandler.yamlFormatPreview(it, params) }
+        "yaml.rename.preview" -> previewWithOptionalOverlay(params) { DaemonEnterpriseHandler.yamlRenamePreview(it, params) }
         "properties.capabilities" -> DaemonEnterpriseHandler.propertiesCapabilities()
         "properties.diagnostics" -> DaemonEnterpriseHandler.propertiesDiagnostics(requireSnapshot(), params)
-        "properties.format.preview" -> registerRustPythonPreview(DaemonEnterpriseHandler.propertiesFormatPreview(requireSnapshot(), params))
-        "properties.rename.preview" -> registerRustPythonPreview(DaemonEnterpriseHandler.propertiesRenamePreview(requireSnapshot(), params))
+        "properties.format.preview" -> previewWithOptionalOverlay(params) { DaemonEnterpriseHandler.propertiesFormatPreview(it, params) }
+        "properties.rename.preview" -> previewWithOptionalOverlay(params) { DaemonEnterpriseHandler.propertiesRenamePreview(it, params) }
         "enterprise.inspect" -> DaemonEnterpriseHandler.enterpriseInspect(requireSnapshot(), params)
-        "enterprise.config.rename.preview" -> registerRustPythonPreview(DaemonEnterpriseHandler.enterpriseRenameConfigPreview(requireSnapshot(), params))
+        "enterprise.config.rename.preview" -> previewWithOptionalOverlay(params) { DaemonEnterpriseHandler.enterpriseRenameConfigPreview(it, params) }
         "language.definition" -> DaemonLanguageNavigationHandler.definition(requireSnapshot(), params, multiLanguageLspPool)
         "language.typeDefinition" -> DaemonLanguageNavigationHandler.typeDefinition(requireSnapshot(), params, multiLanguageLspPool)
         "language.implementation" -> DaemonLanguageNavigationHandler.implementation(requireSnapshot(), params, multiLanguageLspPool)
@@ -415,12 +415,29 @@ class DaemonSession(
         "language.completion" -> DaemonLanguageNavigationHandler.completion(requireSnapshot(), params, multiLanguageLspPool)
         "language.signatureHelp" -> DaemonLanguageNavigationHandler.signatureHelp(requireSnapshot(), params, multiLanguageLspPool)
         "language.codeActions" -> DaemonLanguageNavigationHandler.codeActions(requireSnapshot(), params, multiLanguageLspPool)
-        "language.organizeImports.preview" -> registerRustPythonPreview(
-            DaemonLanguageRefactoringHandler.organizeImportsPreview(requireSnapshot(), params, multiLanguageLspPool),
-        )
-        "language.extract.preview" -> registerRustPythonPreview(
-            DaemonLanguageRefactoringHandler.extractPreview(requireSnapshot(), params, multiLanguageLspPool),
-        )
+        "language.organizeImports.preview" -> previewWithOptionalOverlay(params) {
+            DaemonLanguageRefactoringHandler.organizeImportsPreview(it, params, multiLanguageLspPool)
+        }
+        "language.extract.preview" -> previewWithOptionalOverlay(params) {
+            DaemonLanguageRefactoringHandler.extractPreview(it, params, multiLanguageLspPool)
+        }
+        "language.safeDelete.preview" -> previewWithOptionalOverlay(params) {
+            DaemonLanguageRefactoringHandler.safeDeletePreview(it, params, multiLanguageLspPool)
+        }
+        "language.inline.preview" -> previewWithOptionalOverlay(params) {
+            DaemonLanguageRefactoringHandler.inlinePreview(it, params, multiLanguageLspPool)
+        }
+        "language.signature.inspect" -> {
+            val composed = DaemonOverlaySnapshotComposer.compose(requireSnapshot(), params)
+            DaemonLanguageRefactoringHandler.signatureInspect(composed.snapshot, params, multiLanguageLspPool)
+        }
+        "language.changeSignature.preview" -> previewWithOptionalOverlay(params) {
+            DaemonLanguageRefactoringHandler.changeSignaturePreview(it, params, multiLanguageLspPool)
+        }
+        "java.annotationProcessors.inspect" -> DaemonJavaModernizeHandler.inspectAnnotationProcessors(requireSnapshot(), params)
+        "java.modernize.preview" -> previewWithOptionalOverlay(params) {
+            DaemonJavaModernizeHandler.modernizePreview(it, params)
+        }
         else -> throw JsonRpcException(JsonRpcErrorCodes.METHOD_NOT_FOUND, "Method not found: $method")
         }
     }
@@ -433,7 +450,79 @@ class DaemonSession(
         put("apiVersion", RefactorKitVersion.API_VERSION)
     }
 
+    private fun previewWithOptionalOverlay(
+        params: JsonObject?,
+        produce: (ProjectSnapshot) -> DaemonRustPythonHandler.PreviewOutcome,
+    ): JsonElement {
+        val composed = DaemonOverlaySnapshotComposer.compose(requireSnapshot(), params)
+        val raw = produce(composed.snapshot)
+        if (!composed.hasOverlay) {
+            return registerRustPythonPreview(raw)
+        }
+        val gateProvider = raw.diagnosticsGate.provider
+        if (gateProvider != null) {
+            val beforeErrors = runCatching { gateProvider.invoke(composed.snapshot) }
+                .getOrDefault(emptyList())
+                .filter { it.severity == Diagnostic.Severity.ERROR }
+                .map { "${it.location?.path}:${it.code}:${it.message}" }
+                .toSet()
+            val afterSnap = WorkspaceEditSimulator.apply(composed.snapshot, raw.plan.workspaceEdit)
+            val newErrors = runCatching { gateProvider.invoke(afterSnap) }
+                .getOrDefault(emptyList())
+                .filter { it.severity == Diagnostic.Severity.ERROR }
+                .filter { "${it.location?.path}:${it.code}:${it.message}" !in beforeErrors }
+            if (newErrors.isNotEmpty()) {
+                val first = newErrors.first()
+                throw JsonRpcException(
+                    JsonRpcErrorCodes.PLAN_REFUSED,
+                    "Overlay refactoring introduced compiler/AST error (${raw.diagnosticsGate.id}): ${first.message}",
+                    buildJsonObject { put("refusalCode", "overlay.diagnosticsGateFailed") },
+                )
+            }
+        }
+        return registerRustPythonPreview(raw.copy(overlaySnapshot = composed.snapshot))
+    }
+
     private fun registerRustPythonPreview(outcome: DaemonRustPythonHandler.PreviewOutcome): JsonElement {
+        val overlaySnap = outcome.overlaySnapshot
+        if (overlaySnap != null) {
+            val base = planToJson(outcome.plan, providerName = outcome.providerName, saved = overlaySnap)
+            val allModify = outcome.plan.workspaceEdit.edits.all { it is FileEdit.Modify }
+            return buildJsonObject {
+                for ((k, v) in base) put(k, v)
+                put("isOverlayPreview", true)
+                put("applyAuthority", "editor-draft")
+                put("draftBufferApplySupported", allModify)
+                put(
+                    "draftFileEdits",
+                    buildJsonArray {
+                        for (edit in outcome.plan.workspaceEdit.edits.filterIsInstance<FileEdit.Modify>()) {
+                            add(
+                                buildJsonObject {
+                                    put("file", ProtocolPath.serialize(edit.path))
+                                    put(
+                                        "textEdits",
+                                        buildJsonArray {
+                                            for (te in edit.textEdits) {
+                                                add(
+                                                    buildJsonObject {
+                                                        put("startLine", te.range.start.line)
+                                                        put("startCharacter", te.range.start.character)
+                                                        put("endLine", te.range.end.line)
+                                                        put("endCharacter", te.range.end.character)
+                                                        put("newText", te.newText)
+                                                    },
+                                                )
+                                            }
+                                        },
+                                    )
+                                },
+                            )
+                        }
+                    },
+                )
+            }
+        }
         val snap = requireSnapshot()
         if (outcome.plan.workspaceEdit.edits.isNotEmpty()) {
             pendingPlans.insert(

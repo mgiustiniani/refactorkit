@@ -977,4 +977,228 @@ class DaemonLanguageNavigationTest {
             runCatching { Files.walk(root).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
         }
     }
+
+    @Test
+    fun executesPolyglotSafeDeleteInlineChangeSignatureDraftOverlaysAndJavaModernization() {
+        val polyglotRoot = Files.createTempDirectory("refactorkit-polyglot-depth-e2e-")
+        val javaRoot = Files.createTempDirectory("refactorkit-java-modernize-e2e-")
+        try {
+            val pySource = """
+                def unused_helper(x: int) -> int:
+                    return x + 1
+
+                def used_helper(a: int, b: int) -> int:
+                    return a * b
+
+                def compute_total(qty: int) -> int:
+                    tax_rate = 2 + 3
+                    return used_helper(qty, tax_rate)
+            """.trimIndent() + "\n"
+
+            val cssSource = """
+                :root {
+                  --brand-gap: 12px;
+                }
+                .card {
+                  padding: var(--brand-gap);
+                }
+            """.trimIndent() + "\n"
+
+            Files.writeString(polyglotRoot.resolve("pricing.py"), pySource)
+            Files.writeString(polyglotRoot.resolve("styles.css"), cssSource)
+
+            DaemonSession().use { session ->
+                session.dispatch("project.open", buildJsonObject { put("root", polyglotRoot.toString()) })
+
+                // 1. Safe Delete refuses on `used_helper` (has active call site) and succeeds on `unused_helper`
+                val refusedDelete = runCatching {
+                    session.dispatch(
+                        "language.safeDelete.preview",
+                        buildJsonObject {
+                            put("languageId", "python")
+                            put("file", "pricing.py")
+                            put("line", 3)
+                            put("character", 5)
+                        },
+                    )
+                }.exceptionOrNull()
+                assertTrue(refusedDelete != null && refusedDelete.message.orEmpty().contains("active reference"))
+
+                val safeDelPreview = session.dispatch(
+                    "language.safeDelete.preview",
+                    buildJsonObject {
+                        put("languageId", "python")
+                        put("file", "pricing.py")
+                        put("line", 0)
+                        put("character", 5)
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", safeDelPreview.getValue("status").jsonPrimitive.content)
+
+                // 2. Inline Python `tax_rate = 2 + 3` -> `(2 + 3)` and Inline CSS `--brand-gap` -> `12px`
+                val inlinePy = session.dispatch(
+                    "language.inline.preview",
+                    buildJsonObject {
+                        put("languageId", "python")
+                        put("file", "pricing.py")
+                        put("line", 7)
+                        put("character", 6)
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", inlinePy.getValue("status").jsonPrimitive.content)
+                assertTrue(inlinePy.getValue("renderedDiff").jsonPrimitive.content.contains("used_helper(qty, (2 + 3))"))
+
+                val inlineCss = session.dispatch(
+                    "language.inline.preview",
+                    buildJsonObject {
+                        put("languageId", "css")
+                        put("file", "styles.css")
+                        put("line", 1)
+                        put("character", 4)
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", inlineCss.getValue("status").jsonPrimitive.content)
+                assertTrue(inlineCss.getValue("renderedDiff").jsonPrimitive.content.contains("padding: 12px;"))
+
+                // 3. Signature Inspect + Change Signature on `used_helper(a, b)` -> `(factor, a, offset = 10)`
+                val sigInfo = session.dispatch(
+                    "language.signature.inspect",
+                    buildJsonObject {
+                        put("languageId", "python")
+                        put("file", "pricing.py")
+                        put("line", 3)
+                        put("character", 5)
+                    },
+                ).jsonObject
+                assertEquals("used_helper", sigInfo.getValue("callableName").jsonPrimitive.content)
+                assertEquals(2, sigInfo.getValue("parameters").jsonArray.size)
+
+                val changeSig = session.dispatch(
+                    "language.changeSignature.preview",
+                    buildJsonObject {
+                        put("languageId", "python")
+                        put("file", "pricing.py")
+                        put("line", 3)
+                        put("character", 5)
+                        put(
+                            "parameters",
+                            kotlinx.serialization.json.buildJsonArray {
+                                add(
+                                    buildJsonObject {
+                                        put("originalIndex", 1)
+                                        put("name", "factor")
+                                        put("typeAnnotation", "int")
+                                    },
+                                )
+                                add(
+                                    buildJsonObject {
+                                        put("originalIndex", 0)
+                                        put("name", "a")
+                                        put("typeAnnotation", "int")
+                                    },
+                                )
+                                add(
+                                    buildJsonObject {
+                                        put("name", "offset")
+                                        put("typeAnnotation", "int")
+                                        put("defaultValue", "10")
+                                    },
+                                )
+                            },
+                        )
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", changeSig.getValue("status").jsonPrimitive.content)
+                val sigDiff = changeSig.getValue("renderedDiff").jsonPrimitive.content
+                assertTrue(sigDiff.contains("def used_helper(factor: int, a: int, offset: int)"))
+                assertTrue(sigDiff.contains("used_helper(tax_rate, qty, 10)"))
+
+                // 4. Unsaved Editor Buffer Overlay Preview (zero disk writes, editor-draft authority + draftFileEdits)
+                val draftCss = cssSource.replace("12px", "24px")
+                val overlayPreview = session.dispatch(
+                    "language.inline.preview",
+                    buildJsonObject {
+                        put("languageId", "css")
+                        put("file", "styles.css")
+                        put("line", 1)
+                        put("character", 4)
+                        put("unsavedContent", draftCss)
+                    },
+                ).jsonObject
+                assertEquals("true", overlayPreview.getValue("isOverlayPreview").jsonPrimitive.content)
+                assertEquals("editor-draft", overlayPreview.getValue("applyAuthority").jsonPrimitive.content)
+                assertTrue(overlayPreview.getValue("renderedDiff").jsonPrimitive.content.contains("padding: 24px;"))
+                assertTrue(overlayPreview.getValue("draftFileEdits").jsonArray.isNotEmpty())
+                assertEquals(cssSource, Files.readString(polyglotRoot.resolve("styles.css")))
+            }
+
+            // 5. Lombok / Annotation Processor Audit + Java 8 -> JDK 21 Modernization WAL Apply & Rollback
+            Files.createDirectories(javaRoot.resolve("src/main/java/com/acme"))
+            val legacyJava = """
+                package com.acme;
+                import lombok.Data;
+                import java.util.*;
+                import java.util.stream.Collectors;
+
+                @Data
+                public class LegacyReport {
+                    public String summarize(Object raw, List<String> names) {
+                        Integer count = new Integer(42);
+                        List<String> empty = Collections.emptyList();
+                        List<String> copy = names.stream().collect(Collectors.toUnmodifiableList());
+                        String first = names.get(0);
+                        if (raw instanceof String) {
+                            String text = (String) raw;
+                            return String.format("item=%s,count=%d,first=%s", text, count, first);
+                        }
+                        return empty.toString() + copy.size();
+                    }
+                }
+            """.trimIndent() + "\n"
+            Files.writeString(
+                javaRoot.resolve("pom.xml"),
+                "<project><modelVersion>4.0.0</modelVersion><groupId>com.acme</groupId><artifactId>legacy</artifactId><version>1.0.0</version></project>\n",
+            )
+            Files.writeString(javaRoot.resolve("src/main/java/com/acme/LegacyReport.java"), legacyJava)
+
+            DaemonSession().use { javaSession ->
+                javaSession.dispatch("project.open", buildJsonObject { put("root", javaRoot.toString()) })
+
+                val procAudit = javaSession.dispatch("java.annotationProcessors.inspect", buildJsonObject {}).jsonObject
+                val processors = procAudit.getValue("processors").jsonArray
+                assertTrue(processors.any { it.jsonObject.getValue("id").jsonPrimitive.content == "lombok" })
+                assertTrue(procAudit.getValue("diagnostics").jsonArray.isNotEmpty())
+
+                val modPreview = javaSession.dispatch(
+                    "java.modernize.preview",
+                    buildJsonObject {
+                        put("file", "src/main/java/com/acme/LegacyReport.java")
+                        put("targetJdk", 21)
+                    },
+                ).jsonObject
+                assertEquals("PREVIEW", modPreview.getValue("status").jsonPrimitive.content)
+
+                val modApplied = javaSession.dispatch(
+                    "refactor.apply",
+                    buildJsonObject { put("planId", modPreview.getValue("planId").jsonPrimitive.content) },
+                ).jsonObject
+                val modernized = Files.readString(javaRoot.resolve("src/main/java/com/acme/LegacyReport.java"))
+                assertTrue(modernized.contains("Integer.valueOf(42)"))
+                assertTrue(modernized.contains("List.of()"))
+                assertTrue(modernized.contains(".toList()"))
+                assertTrue(modernized.contains("names.getFirst()"))
+                assertTrue(modernized.contains("if (raw instanceof String text)"))
+                assertTrue(modernized.contains("\".formatted("))
+
+                javaSession.dispatch(
+                    "patch.rollback",
+                    buildJsonObject { put("transactionId", modApplied.getValue("transactionId").jsonPrimitive.content) },
+                )
+                assertEquals(legacyJava, Files.readString(javaRoot.resolve("src/main/java/com/acme/LegacyReport.java")))
+            }
+        } finally {
+            runCatching { Files.walk(polyglotRoot).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+            runCatching { Files.walk(javaRoot).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        }
+    }
 }
